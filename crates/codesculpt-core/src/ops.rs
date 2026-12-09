@@ -426,10 +426,21 @@ fn bevel_edges_unchecked(
         }
     }
 
+    if matches!(sel, EdgeSelector::All) && segments > 1 {
+        if let Some((rounded, used_width)) = try_bevel_box_all(mesh, width, segments, op_id) {
+            if used_width < width {
+                warnings.push(format!(
+                    "bevel: width={width} clamped to {used_width:.4} to fit edge geometry"
+                ));
+            }
+            return Ok((rounded, join_warnings(warnings)));
+        }
+    }
+
     // General path: chamfer/bevel arbitrary selected edges via vertex-split & corner bridging
     if segments > 1 {
         warnings.push(format!(
-            "bevel: segs={segments} is only supported on prism/rim edges; fell back to 1-segment chamfer"
+            "bevel: segs={segments} requires a supported prism/rim selection or an axis-aligned box; fell back to 1-segment chamfer"
         ));
     }
     let (out, clamped_w) = bevel_general_polyhedron(mesh, &edges, width, op_id)?;
@@ -840,6 +851,141 @@ fn collect_z_cylinder_surfaces(mesh: &PolyMesh) -> Vec<(AnalyticSurface, bool)> 
         }
     }
     out
+}
+
+/// Build a rounded axis-aligned box from flat sides, edge strips and spherical corner patches.
+fn try_bevel_box_all(
+    mesh: &PolyMesh,
+    width: f64,
+    segments: usize,
+    op_id: u32,
+) -> Option<(PolyMesh, f64)> {
+    use std::collections::BTreeMap;
+
+    if mesh.verts.len() != 8 || mesh.faces.len() != 6
+        || mesh.faces.iter().any(|face| face.verts.len() != 4)
+    {
+        return None;
+    }
+    let bounds = mesh.aabb();
+    let center = bounds.center();
+    let half = bounds.size() * 0.5;
+    let half = [half.x, half.y, half.z];
+    let min_half = half[0].min(half[1]).min(half[2]);
+    if min_half <= 1e-7 {
+        return None;
+    }
+
+    // Each source vertex must be a unique corner of this AABB.
+    let mut seen = [false; 8];
+    let mut corners = Vec::with_capacity(8);
+    for point in &mesh.verts {
+        let p = *point - center;
+        let mut corner = 0;
+        for (axis, c) in [p.x, p.y, p.z].into_iter().enumerate() {
+            if (c.abs() - half[axis]).abs() > min_half * 1e-9 {
+                return None;
+            }
+            corner |= usize::from(c > 0.0) << axis;
+        }
+        if seen[corner] {
+            return None;
+        }
+        seen[corner] = true;
+        corners.push(corner);
+    }
+    let width_used = width.min(min_half * 0.95);
+    let mut out = PolyMesh::new();
+    out.materials = mesh.materials.clone();
+    out.smooth_angle_deg = mesh.smooth_angle_deg;
+    out.weighted_normals = mesh.weighted_normals;
+
+    // Integer weights identify vertices shared between a corner patch and adjacent strips.
+    let mut ids = BTreeMap::new();
+    for corner in 0..8 {
+        let sign = |axis: usize| if corner & (1usize << axis) == 0 { -1.0 } else { 1.0 };
+        let inset = Vec3::new(
+            sign(0) * (half[0] - width_used),
+            sign(1) * (half[1] - width_used),
+            sign(2) * (half[2] - width_used),
+        );
+        for y in 0..=segments {
+            for z in 0..=segments-y {
+                let x = segments - y - z;
+                let ray = Vec3::new(sign(0)*x as f64, sign(1)*y as f64, sign(2)*z as f64);
+                let vi = out.add_vert(center + inset + ray.normalized() * width_used);
+                ids.insert((corner, [x, y, z]), vi);
+            }
+        }
+    }
+    let triangle_vertex = |corner, y, z| ids[&(corner, [segments-y-z, y, z])];
+    let mut add_face = |mut vertices: SmallVec<[usize; 4]>, tag: Option<&str>, material| {
+        let a = out.verts[vertices[0]];
+        let b = out.verts[vertices[1]];
+        let c = out.verts[vertices[2]];
+        if (b - a).cross(c - a).dot(a - center) < 0.0 {
+            vertices.reverse();
+        }
+        let fi = out.add_face(vertices, op_id, tag);
+        out.faces[fi].mat_id = material;
+        fi
+    };
+
+    let bevel_material = mesh.faces[0].mat_id;
+    for corner in 0..8 {
+        for y in 0..segments {
+            for z in 0..segments-y {
+                let a = triangle_vertex(corner, y, z);
+                let b = triangle_vertex(corner, y + 1, z);
+                let c = triangle_vertex(corner, y, z + 1);
+                add_face(smallvec![a, b, c], Some("bevel_corner"), bevel_material);
+                if y + z + 1 < segments {
+                    let d = triangle_vertex(corner, y + 1, z + 1);
+                    add_face(smallvec![b, d, c], Some("bevel_corner"), bevel_material);
+                }
+            }
+        }
+    }
+
+    for axis in 0..3 {
+        let next_axis = (axis + 1) % 3;
+        let last_axis = (axis + 2) % 3;
+        let weights = |step| {
+            let mut w = [0; 3];
+            w[next_axis] = step;
+            w[last_axis] = segments - step;
+            w
+        };
+        for corner in (0..8).filter(|corner| corner & (1 << axis) == 0) {
+            let far = corner | (1 << axis);
+            for step in 0..segments {
+                let a = weights(step);
+                let b = weights(step + 1);
+                add_face(smallvec![ids[&(corner,a)], ids[&(far,a)], ids[&(far,b)], ids[&(corner,b)]],
+                    Some("bevel"), bevel_material);
+            }
+        }
+    }
+
+    let mut flat = Vec::new();
+    let mut used_sides = [false; 6];
+    for face in &mesh.faces {
+        let axis = (0..3).find(|axis| {
+            let bit = 1usize << axis;
+            face.verts.iter().all(|&vi| (corners[vi] ^ corners[face.verts[0]]) & bit == 0)
+        })?;
+        let side = axis * 2 + ((corners[face.verts[0]] >> axis) & 1);
+        if used_sides[side] { return None; }
+        used_sides[side] = true;
+        let mut w = [0; 3];
+        w[axis] = segments;
+        let verts = face.verts.iter().map(|&vi| ids[&(corners[vi],w)]).collect();
+        flat.push((add_face(verts, None, face.mat_id), face));
+    }
+    for (fi, face) in flat {
+        out.faces[fi].tags = face.tags.clone();
+    }
+    Some((out, width_used))
 }
 
 fn try_bevel_vertical_prism(

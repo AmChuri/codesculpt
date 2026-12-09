@@ -333,7 +333,11 @@ mod tests {
     fn test_fallback_bevel_segs_warning() {
         let mut s = Scene::new();
         s.strict_manifold = true;
-        let obs = eval_script(&mut s, Dialect::Pipe, "a = box(2, 2, 2) | bevel(all, 0.3, segs=4)").unwrap();
+        let obs = eval_script(
+            &mut s,
+            Dialect::Pipe,
+            "a = box(2, 2, 2) | rot(0, 0, 17) | bevel(all, 0.3, segs=4)",
+        ).unwrap();
         assert!(obs.ok);
         assert!(
             obs.warnings.iter().any(|w| w.contains("fell back to 1-segment chamfer")),
