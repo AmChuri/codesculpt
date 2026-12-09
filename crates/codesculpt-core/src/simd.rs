@@ -284,9 +284,9 @@ mod imp {
 #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
 mod imp {
     use core::arch::x86_64::{
-        __m128, _mm_add_ps, _mm_and_ps, _mm_andnot_ps, _mm_cmpeq_ps, _mm_cmpge_ps, _mm_cmpgt_ps,
-        _mm_cmplt_ps, _mm_loadu_ps, _mm_max_ps, _mm_min_ps, _mm_movemask_ps, _mm_mul_ps, _mm_or_ps,
-        _mm_set1_ps, _mm_set_ps, _mm_storeu_ps, _mm_sub_ps,
+        __m128, _mm_add_ps, _mm_and_ps, _mm_andnot_ps, _mm_cmpge_ps, _mm_cmpgt_ps, _mm_cmplt_ps,
+        _mm_loadu_ps, _mm_max_ps, _mm_min_ps, _mm_movemask_ps, _mm_mul_ps, _mm_or_ps, _mm_set1_ps,
+        _mm_set_ps, _mm_storeu_ps, _mm_sub_ps,
     };
 
     #[derive(Clone, Copy, Debug)]
@@ -393,7 +393,6 @@ mod imp {
             // SAFETY: baseline x86_64 SSE bitwise AND-NOT for false branch.
             let f = unsafe { _mm_andnot_ps(mask.0, if_false.0) };
             // SAFETY: baseline x86_64 SSE bitwise OR combining selected lanes.
-            let _ = _mm_cmpeq_ps;
             Self(unsafe { _mm_or_ps(t, f) })
         }
     }
