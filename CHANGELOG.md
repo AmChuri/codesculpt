@@ -23,4 +23,10 @@
   #263 `text3d` punctuation (Tom Myers), #303 `--max-faces` (Rafael Braz),
   #136 repeated `--out`/`--render`/`--draw` is an error (Faris Basha TM).
   Already fixed upstream, not needed: #202, #203, #283, #316, #147.
+- Also merged: #366 failed scripts end with a verified corrected line (`fix: ...`) (wrong-nebula),
+  #21 rounded seams on booleans, `add/cut/intersect(..., fillet=r)` (Lutz Paelike),
+  #348 local wall-thickness lint and `--min-wall`, #356 section/wire/scale preview modes (TryWorld),
+  #353 printer profiles from JSON and the Bambu Lab A2L (deep3390),
+  #164 browser GLB preview page with WASD navigation (Evgeny Yurchenko).
+  Too far behind current code to port (to rebuild where useful): #218, #209, #216, #41, #16, #18, #19, #160, #162.
 
