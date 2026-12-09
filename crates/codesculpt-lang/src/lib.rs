@@ -206,7 +206,7 @@ add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst)"#;
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap) deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -235,6 +235,19 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
 /// Progressive on-demand domain specs (loaded only when requested).
 pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
     match topic.trim().to_lowercase().as_str() {
+        "maker" | "recipes" => Ok(
+            "CodeSculpt-Pipe // Maker recipes (mm; whole printable parts in one call, on z=0, centred):\n\
+             - `pot(h, d, base=0.6d, neck=0.65d, lip=, belly=0.45, wall=2, segs=96)` — smooth matki/vase; wall=0 = solid (vase mode)\n\
+             - `tray(w, d, h, wall=2, r=4, floor=wall)` — open rounded box/dish\n\
+             - `base, lid = lidbox(w, d, h, wall=2, r=4, lid=6, fit=\"slip\", print=true)` — box + plug lid (print=true lays the lid beside it, plate down)\n\
+             - `plaque(w, d, t=2.4, r=3, border=0, border_h=1)` — tag/sign plate, optional raised border\n\
+             - `star(r, h, points=5, inner=0.382)` — star prism, point up\n\
+             - `teardrop(d, len)` — horizontal hole cutter along +y, point up (prints without support); add 0.3 to d for a pin\n\
+             - `rrect(w, d, r=0)` -> rounded-rect points for extrude2d/loft\n\
+             - `fit(\"press\"|\"snug\"|\"slip\"|\"loose\"|\"magnet\"|\"hole\")` -> per-side clearance in mm (measured FDM prints)\n\
+             - `outline(\"f.svg\", z0, z1, width=)` — SVG shapes/text; `heightmap(\"img.png\", width=, depth=1, base=1)` — picture relief\n\
+             - viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`"
+        ),
         "deform" => Ok(
             "CodeSculpt-Pipe // Deform & Solidify:\n\
              - `solidify(t, offset=-1.0, open_top=false)` — true vertex-normal offset shell (safe on concave/curved shapes)\n\

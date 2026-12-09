@@ -24,6 +24,7 @@ pub mod image_io;
 pub mod import;
 pub mod instancing;
 pub mod invariants;
+pub mod maker;
 pub mod math;
 pub mod mesh;
 pub mod ops;

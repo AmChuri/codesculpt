@@ -46,7 +46,7 @@ fn print_help() {
            codesculpt view [-o viewer.html] [--title T] [--unit mm] [--open] FILE.(sculpt|glb|stl|obj)...\n\
            codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
            codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
-           codesculpt spec [--dialect pipe|compact] [--topic deform|curves|uv|remesh|scene] [--gbnf]\n\
+           codesculpt spec [--dialect pipe|compact] [--topic maker|deform|curves|uv|remesh|scene] [--gbnf]\n\
            codesculpt version | --version | -V\n\
            codesculpt --help\n\
          \n\
@@ -127,7 +127,7 @@ fn main() {
                     }
                     "--topic" | "-t" => {
                         if i + 1 >= args.len() {
-                            eprintln!("ERR: --topic requires value (deform|curves|uv|remesh|scene)");
+                            eprintln!("ERR: --topic requires value (maker|deform|curves|uv|remesh|scene)");
                             process::exit(2);
                         }
                         topic = Some(args[i + 1].clone());

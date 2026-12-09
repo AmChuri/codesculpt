@@ -1,0 +1,24 @@
+use codesculpt_core::Scene;
+use codesculpt_lang::{eval_script, spec_topic, Dialect};
+
+#[test]
+fn recipes_build_watertight_parts_in_a_few_lines() {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let src = "units(\"mm\")\n\
+        matki = pot(60, 70)\n\
+        base, lid = lidbox(50, 40, 16, fit=\"slip\")\n\
+        dish = tray(60, 40, 12, r=8) | move(0, 80, 0)\n\
+        tag = plaque(80, 30, border=2) | move(-90, 0, 0)\n\
+        s = star(10, 6) | cut(teardrop(4.3, 12) | move(0, -12, 3)) | move(-90, 50, 0)\n\
+        gap = fit(\"slip\")\n\
+        pts = rrect(20, 10, 3)\n\
+        r = extrude2d(pts, 0, 2) | move(0, -60, 0)";
+    eval_script(&mut s, Dialect::Pipe, src).unwrap();
+    for p in ["matki", "base", "lid", "dish", "tag", "s", "r"] {
+        let inv = s.get_invariants(p).unwrap();
+        assert!(inv.watertight && inv.volume > 0.0, "{p}: {inv:?}");
+    }
+    assert_eq!(s.get_scalar("gap"), Some(0.25));
+    assert!(spec_topic("maker").unwrap().contains("lidbox("));
+}

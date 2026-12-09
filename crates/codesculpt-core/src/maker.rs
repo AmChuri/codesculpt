@@ -1,0 +1,259 @@
+//! Maker recipes: whole printable parts in one call, so an LLM writes `pot(h=60, d=70)` instead of
+//! a page of profile maths. Every recipe returns a watertight solid in model units (mm in
+//! practice), sitting on z = 0 and centred on the Z axis unless noted.
+//!
+//! Fit numbers come from measured prints on a Bambu Lab A1 with PLA (CodeSculpt's maker notes):
+//! a small pocket prints ~0.09 mm per side tighter than drawn, horizontal holes ~0.3 mm small, and
+//! sharp acute tips print long, so pockets and tiles get rounded corners.
+
+use crate::boolean::{boolean_op, BoolOp};
+use crate::curves::make_extrude_2d_with_holes;
+use crate::mesh::PolyMesh;
+use crate::primitives::{make_extrude_2d, make_revolve};
+
+type Pt = (f64, f64);
+
+/// Per-side clearance (mm) for a named fit, measured on FDM prints.
+pub fn fit(kind: &str) -> Result<f64, String> {
+    Ok(match kind {
+        "press" | "tight" => 0.10,  // pressed in, holds without glue (saw-edged tiles)
+        "snug" => 0.15,
+        "slip" | "sliding" => 0.25, // slides in and out by hand
+        "loose" | "free" => 0.40,   // moves freely (hinges, lids that lift off)
+        "magnet" => 0.05,           // disc magnet pressed into a pocket
+        "hole" => 0.15,             // vertical round hole around a pin (horizontal holes: use teardrop + 0.3)
+        other => return Err(format!("fit: unknown kind '{other}' (press, snug, slip, loose, magnet, hole)")),
+    })
+}
+
+/// Rounded rectangle outline (CCW), `w` x `d`, corner radius `r`, centred.
+pub fn rrect(w: f64, d: f64, r: f64, segs: usize) -> Result<Vec<Pt>, String> {
+    if !(w > 0.0 && d > 0.0) {
+        return Err("rrect: w and d must be > 0".into());
+    }
+    let r = r.clamp(0.0, w.min(d) / 2.0 - 1e-6).max(0.0);
+    if r < 1e-6 {
+        return Ok(vec![(-w / 2.0, -d / 2.0), (w / 2.0, -d / 2.0), (w / 2.0, d / 2.0), (-w / 2.0, d / 2.0)]);
+    }
+    let n = segs.max(2);
+    let mut pts = Vec::with_capacity(4 * (n + 1));
+    let corners = [(w / 2.0 - r, -d / 2.0 + r, -90.0), (w / 2.0 - r, d / 2.0 - r, 0.0), (-w / 2.0 + r, d / 2.0 - r, 90.0), (-w / 2.0 + r, -d / 2.0 + r, 180.0)];
+    for (cx, cy, a0) in corners {
+        for k in 0..=n {
+            let a = (a0 + 90.0 * k as f64 / n as f64).to_radians();
+            pts.push((cx + r * a.cos(), cy + r * a.sin()));
+        }
+    }
+    Ok(pts)
+}
+
+/// Smooth pot / vase / matki: `h` tall, widest `d` at `belly` (share of `h`), standing on a
+/// `base` diameter, closing to a `neck` diameter with a `lip` flare at the top. `wall` > 0 hollows
+/// it (open at the top, floor = wall thick); `wall` = 0 gives a solid (e.g. for vase-mode printing).
+pub struct PotOpts {
+    pub h: f64,
+    pub d: f64,
+    pub base: f64,
+    pub neck: f64,
+    pub lip: f64,
+    pub belly: f64,
+    pub wall: f64,
+    pub segs: usize,
+}
+
+fn hermite(p0: f64, m0: f64, p1: f64, m1: f64, t: f64) -> f64 {
+    let (t2, t3) = (t * t, t * t * t);
+    (2.0 * t3 - 3.0 * t2 + 1.0) * p0 + (t3 - 2.0 * t2 + t) * m0 + (-2.0 * t3 + 3.0 * t2) * p1 + (t3 - t2) * m1
+}
+
+pub fn pot(o: &PotOpts, op_id: u32) -> Result<PolyMesh, String> {
+    if !(o.h > 0.0 && o.d > 0.0 && o.base > 0.0 && o.neck > 0.0) {
+        return Err("pot: h, d, base and neck must be > 0".into());
+    }
+    if o.wall < 0.0 || o.wall * 2.5 >= o.neck.min(o.base) {
+        return Err("pot: wall must be >= 0 and well under the neck and base widths".into());
+    }
+    let belly = o.belly.clamp(0.15, 0.85);
+    let lip_h = (o.h * 0.06).max(o.wall * 1.5).min(o.h * 0.2);
+    let neck_z = o.h - lip_h;
+    let zb = belly * o.h;
+    let (rb, rm, rn) = (o.base / 2.0, o.d / 2.0, o.neck / 2.0);
+    let n = 48usize;
+    let mut outer: Vec<Pt> = Vec::new();
+    // base to belly, belly to neck (zero slope at the belly), then the lip flare
+    for k in 0..=n {
+        let t = k as f64 / n as f64;
+        outer.push((hermite(rb, (rm - rb) * 1.4, rm, 0.0, t), zb * t));
+    }
+    for k in 1..=n {
+        let t = k as f64 / n as f64;
+        outer.push((hermite(rm, 0.0, rn, (rn - rm) * 0.6, t), zb + (neck_z - zb) * t));
+    }
+    let lip_r = rn + o.lip;
+    for k in 1..=12 {
+        let t = k as f64 / 12.0;
+        outer.push((rn + (lip_r - rn) * (1.0 - (1.0 - t) * (1.0 - t)), neck_z + lip_h * t));
+    }
+    let mut profile: Vec<Pt> = vec![(0.0, 0.0)];
+    profile.extend(outer.iter().copied());
+    if o.wall > 0.0 {
+        // inner wall: offset along the profile normal, down to a floor `wall` thick
+        let w = o.wall;
+        let mut inner: Vec<Pt> = Vec::new();
+        for i in (0..outer.len()).rev() {
+            let (r, z) = outer[i];
+            if z < w + 1e-9 {
+                break;
+            }
+            let (a, b) = (outer[i.saturating_sub(1)], outer[(i + 1).min(outer.len() - 1)]);
+            let (tr, tz) = (b.0 - a.0, b.1 - a.1);
+            let l = tr.hypot(tz).max(1e-12);
+            let (nr, nz) = (tz / l, -tr / l); // outward normal of an upward profile
+            let p = (r - w * nr, z - w * nz);
+            if p.1 > w && p.0 > 0.0 && p.1 <= o.h {
+                inner.push(p);
+            }
+        }
+        if let Some(&(r_top, _)) = inner.first() {
+            // flat rim: from the outer top straight across to the inner wall
+            profile.push((r_top, o.h));
+        }
+        profile.extend(inner.iter().copied());
+        let r_floor = inner.last().map_or(rb - w, |p| p.0);
+        profile.push((r_floor, w));
+        profile.push((0.0, w));
+    } else {
+        profile.push((0.0, o.h));
+    }
+    make_revolve(&profile, o.segs.clamp(16, 128), op_id)
+}
+
+/// Open tray / dish: rounded-rect footprint `w` x `d`, `h` tall, walls `wall`, floor `floor`.
+pub fn tray(w: f64, d: f64, h: f64, wall: f64, r: f64, floor: f64, op_id: u32) -> Result<PolyMesh, String> {
+    if !(h > floor && floor > 0.0 && wall > 0.0 && 2.0 * wall < w.min(d)) {
+        return Err("tray: need h > floor > 0 and 0 < 2*wall < min(w, d)".into());
+    }
+    let outer = rrect(w, d, r, 8)?;
+    let inner = rrect(w - 2.0 * wall, d - 2.0 * wall, (r - wall).max(0.0), 8)?;
+    let base = make_extrude_2d(&outer, 0.0, floor, op_id)?;
+    let walls = make_extrude_2d_with_holes(&outer, &[inner], floor - 0.01, h, op_id)?;
+    boolean_op(&base, &walls, BoolOp::Union, None, op_id)
+}
+
+/// Box and lid. The lid is a plate with a plug ring that sits inside the box walls with `fit`
+/// clearance per side. `print = true` lays the lid upside down next to the box, ready for the
+/// plate; otherwise it sits on the box. Returns `[box, lid]`.
+#[expect(clippy::too_many_arguments, reason = "mirrors the recipe parameters")]
+pub fn lidbox(w: f64, d: f64, h: f64, wall: f64, r: f64, lid: f64, fitc: f64, print: bool, op_id: u32) -> Result<(PolyMesh, PolyMesh), String> {
+    let floor = wall.max(1.2);
+    let bx = tray(w, d, h, wall, r, floor, op_id)?;
+    let plate_t = wall.max(1.6);
+    let plug = (lid - plate_t).max(2.0);
+    let ri = (r - wall).max(0.0);
+    let (pw, pd) = (w - 2.0 * wall - 2.0 * fitc, d - 2.0 * wall - 2.0 * fitc);
+    let plate = make_extrude_2d(&rrect(w, d, r, 8)?, 0.0, plate_t, op_id)?;
+    let ring = make_extrude_2d_with_holes(
+        &rrect(pw, pd, (ri - fitc).max(0.0), 8)?,
+        &[rrect(pw - 2.0 * wall, pd - 2.0 * wall, (ri - fitc - wall).max(0.0), 8)?],
+        plate_t - 0.01,
+        plate_t + plug,
+        op_id,
+    )?;
+    let mut lid_m = boolean_op(&plate, &ring, BoolOp::Union, None, op_id)?;
+    if print {
+        // upside down = plate on the bed already (plate at z 0, ring up); put it beside the box
+        lid_m.translate(crate::math::Vec3::new(w + 6.0, 0.0, 0.0));
+    } else {
+        // flip onto the box: plate on top at z = h, ring hanging inside
+        lid_m.scale(crate::math::Vec3::new(1.0, -1.0, -1.0));
+        lid_m.translate(crate::math::Vec3::new(0.0, 0.0, h + plate_t));
+    }
+    Ok((bx, lid_m))
+}
+
+/// Flat plaque / tag: rounded-rect `w` x `d`, `t` thick, optional raised `border` (width) of
+/// height `border_h` (0 = none).
+pub fn plaque(w: f64, d: f64, t: f64, r: f64, border: f64, border_h: f64, op_id: u32) -> Result<PolyMesh, String> {
+    let out = rrect(w, d, r, 8)?;
+    let base = make_extrude_2d(&out, 0.0, t, op_id)?;
+    if border <= 0.0 || border_h <= 0.0 {
+        return Ok(base);
+    }
+    let inner = rrect(w - 2.0 * border, d - 2.0 * border, (r - border).max(0.0), 8)?;
+    let rim = make_extrude_2d_with_holes(&out, &[inner], t - 0.01, t + border_h, op_id)?;
+    boolean_op(&base, &rim, BoolOp::Union, None, op_id)
+}
+
+/// Star prism: `points` points, outer radius `r`, inner radius `r * inner`, `h` tall, top point up.
+pub fn star(points: usize, r: f64, inner: f64, h: f64, op_id: u32) -> Result<PolyMesh, String> {
+    let n = points.clamp(3, 64);
+    let pts: Vec<Pt> = (0..2 * n)
+        .map(|i| {
+            let rr = if i % 2 == 0 { r } else { r * inner };
+            let a = std::f64::consts::FRAC_PI_2 + i as f64 * std::f64::consts::PI / n as f64;
+            (rr * a.cos(), rr * a.sin())
+        })
+        .collect();
+    make_extrude_2d(&pts, 0.0, h, op_id)
+}
+
+/// Horizontal hole cutter that prints without support: a circle `d` plus a 45 deg roof (point up),
+/// running along +Y for `len` from y = 0, centred at z = 0. Add ~0.3 mm to `d` for a slip fit.
+pub fn teardrop(d: f64, len: f64, op_id: u32) -> Result<PolyMesh, String> {
+    let r = d / 2.0;
+    let n = 48;
+    let mut pts: Vec<Pt> = Vec::new();
+    // circle from 45 deg (upper right) clockwise round the bottom to 135 deg (upper left), then the apex
+    for k in 0..=n {
+        let a = (45.0 - 270.0 * k as f64 / n as f64).to_radians();
+        pts.push((r * a.cos(), r * a.sin()));
+    }
+    pts.push((0.0, r * std::f64::consts::SQRT_2));
+    // rot(-90) about x maps 2D +y to -z, so mirror the outline first: the point must end up at +z
+    for p in &mut pts {
+        p.1 = -p.1;
+    }
+    // extrude along z, then turn so the length runs along +y and the point is up (+z)
+    let mut m = make_extrude_2d(&pts, 0.0, len, op_id)?;
+    m.rotate_deg(-90.0, 0.0, 0.0);
+    Ok(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MeshInvariants;
+
+    fn ok(m: &PolyMesh) -> MeshInvariants {
+        assert_eq!(crate::boolean::check_overlapping_components(m), crate::boolean::OverlapCheck::Clear);
+        let inv = MeshInvariants::compute(m);
+        assert!(inv.watertight && inv.non_manifold_edges == 0 && inv.volume > 0.0, "{inv:?}");
+        inv
+    }
+
+    #[test]
+    fn pot_hollow_and_solid() {
+        let o = PotOpts { h: 60.0, d: 70.0, base: 40.0, neck: 45.0, lip: 2.0, belly: 0.45, wall: 2.0, segs: 64 };
+        let hollow = ok(&pot(&o, 1).unwrap());
+        let solid = ok(&pot(&PotOpts { wall: 0.0, ..o }, 1).unwrap());
+        assert!(hollow.volume < solid.volume * 0.35, "{} vs {}", hollow.volume, solid.volume);
+        assert!((hollow.size[2] - 60.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tray_lidbox_plaque_star_teardrop() {
+        ok(&tray(60.0, 40.0, 20.0, 2.0, 5.0, 1.6, 1).unwrap());
+        let (b, l) = lidbox(50.0, 50.0, 16.0, 2.0, 4.0, 6.0, 0.25, true, 1).unwrap();
+        ok(&b);
+        ok(&l);
+        ok(&plaque(80.0, 30.0, 2.0, 3.0, 2.0, 1.0, 1).unwrap());
+        ok(&star(5, 10.0, 0.382, 4.0, 1).unwrap());
+        let t = ok(&teardrop(4.3, 10.0, 1).unwrap());
+        assert!((t.size[1] - 10.0).abs() < 1e-6 && t.size[2] > 4.3);
+        // point up: the top of the bounding box is the apex (r * sqrt 2), the bottom the circle
+        let bb = teardrop(4.3, 10.0, 1).unwrap().aabb();
+        assert!((bb.max.z - 2.15 * std::f64::consts::SQRT_2).abs() < 1e-6 && (bb.min.z + 2.15).abs() < 1e-3, "{bb:?}");
+        assert!(bb.min.y.abs() < 1e-9 && (bb.max.y - 10.0).abs() < 1e-9);
+        assert!(fit("slip").unwrap() > fit("press").unwrap());
+    }
+}

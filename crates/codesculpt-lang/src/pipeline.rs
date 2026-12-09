@@ -501,6 +501,13 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "pow" | "rand" => 2,
         "clamp" => 3,
         "len" | "sum" => 1,
+        "fit" => 1,
+        "rrect" => 4,
+        "pot" => 2,
+        "tray" | "lidbox" => 3,
+        "plaque" => 3,
+        "star" => 2,
+        "teardrop" => 2,
         "bezier" => 2,
         "nurbs" | "bspline" => 3,
         "clearance" | "section" => 2,
@@ -586,7 +593,7 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
 
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
-    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "load_scene", "load_solid", "bezier", "nurbs",
+    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
 ];
@@ -676,6 +683,14 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "pow" => &["base", "exp"],
         "rand" => &["i", "seed"],
         "len" | "sum" => &["xs", "list"],
+        "fit" => &["kind"],
+        "rrect" => &["w", "d", "r", "segs"],
+        "pot" => &["h", "d", "base", "neck", "lip", "belly", "wall", "segs", "rot", "rotate", "at", "z0"],
+        "tray" => &["w", "d", "h", "wall", "r", "floor", "rot", "rotate", "at", "z0"],
+        "lidbox" => &["w", "d", "h", "wall", "r", "lid", "fit", "print"],
+        "plaque" => &["w", "d", "t", "r", "border", "border_h", "rot", "rotate", "at", "z0"],
+        "star" => &["r", "h", "points", "inner", "rot", "rotate", "at", "z0"],
+        "teardrop" => &["d", "len", "rot", "rotate", "at", "z0"],
         "bezier" => &["points", "pts", "segs", "segments"],
         "nurbs" | "bspline" => &["points", "pts", "degree", "deg", "segs", "segments", "weights"],
         "clearance" => &["a", "b"],
@@ -1979,6 +1994,35 @@ impl<'a> Parser<'a> {
                 let seed = rand_arg(get_num(1, "seed", Some(0.0))?, "seed", &ctx)?;
                 return Ok(Val::Num(seeded_rand(i, seed)));
             }
+            "fit" => {
+                let k = kw.get("kind").or_else(|| pos.first()).ok_or(format!("{ctx}: missing kind"))?.as_str(&ctx)?;
+                return codesculpt_core::maker::fit(k).map(Val::Num).map_err(|e| format!("{ctx}: {e}"));
+            }
+            "rrect" => {
+                let w = get_num(0, "w", None)?;
+                let d = get_num(1, "d", Some(w))?;
+                let r = get_num(2, "r", Some(0.0))?;
+                let segs = whole_count(get_num(3, "segs", Some(8.0))?, &ctx)?;
+                let pts = codesculpt_core::maker::rrect(w, d, r, segs).map_err(|e| format!("{ctx}: {e}"))?;
+                return Ok(Val::List(pts.into_iter().map(|(x, y)| Val::List(vec![Val::Num(x), Val::Num(y)])).collect()));
+            }
+            "lidbox" => {
+                let w = get_num(0, "w", None)?;
+                let d = get_num(1, "d", Some(w))?;
+                let h = get_num(2, "h", None)?;
+                let wall = get_num(99, "wall", Some(2.0))?;
+                let r = get_num(99, "r", Some(4.0))?;
+                let lid = get_num(99, "lid", Some(6.0))?;
+                let fitc = match kw.get("fit") {
+                    Some(Val::Str(k)) => codesculpt_core::maker::fit(k).map_err(|e| format!("{ctx}: {e}"))?,
+                    Some(v) => v.as_num(&ctx)?,
+                    None => codesculpt_core::maker::fit("slip").unwrap_or(0.25),
+                };
+                let print = kw.get("print").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(true);
+                let op_id = self.scene.next_op();
+                let (b, l) = codesculpt_core::maker::lidbox(w, d, h, wall, r, lid, fitc, print, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+                return Ok(Val::List(vec![Val::Mesh(b), Val::Mesh(l)]));
+            }
             "len" | "sum" => {
                 let v = kw
                     .get("xs")
@@ -2315,6 +2359,48 @@ impl<'a> Parser<'a> {
 
         let op_id = self.scene.next_op();
         let mut mesh = match name {
+            "pot" => {
+                let h = get_num(0, "h", None)?;
+                let d = get_num(1, "d", None)?;
+                let wall = get_num(99, "wall", Some(2.0))?;
+                let o = codesculpt_core::maker::PotOpts {
+                    h,
+                    d,
+                    base: get_num(99, "base", Some(d * 0.6))?,
+                    neck: get_num(99, "neck", Some(d * 0.65))?,
+                    lip: get_num(99, "lip", Some(wall.max(1.5)))?,
+                    belly: get_num(99, "belly", Some(0.45))?,
+                    wall,
+                    segs: whole_count(get_num(99, "segs", Some(96.0))?, &ctx)?,
+                };
+                codesculpt_core::maker::pot(&o, op_id).map_err(|e| format!("{ctx}: {e}"))?
+            }
+            "tray" => {
+                let w = get_num(0, "w", None)?;
+                let d = get_num(1, "d", Some(w))?;
+                let h = get_num(2, "h", None)?;
+                let wall = get_num(99, "wall", Some(2.0))?;
+                codesculpt_core::maker::tray(w, d, h, wall, get_num(99, "r", Some(4.0))?, get_num(99, "floor", Some(wall))?, op_id)
+                    .map_err(|e| format!("{ctx}: {e}"))?
+            }
+            "plaque" => {
+                let w = get_num(0, "w", None)?;
+                let d = get_num(1, "d", None)?;
+                let t = get_num(2, "t", Some(2.4))?;
+                codesculpt_core::maker::plaque(w, d, t, get_num(99, "r", Some(3.0))?, get_num(99, "border", Some(0.0))?, get_num(99, "border_h", Some(1.0))?, op_id)
+                    .map_err(|e| format!("{ctx}: {e}"))?
+            }
+            "star" => {
+                let r = get_num(0, "r", None)?;
+                let h = get_num(1, "h", None)?;
+                let points = whole_count(get_num(99, "points", Some(5.0))?, &ctx)?;
+                codesculpt_core::maker::star(points, r, get_num(99, "inner", Some(0.382))?, h, op_id).map_err(|e| format!("{ctx}: {e}"))?
+            }
+            "teardrop" => {
+                let d = get_num(0, "d", None)?;
+                let len = get_num(1, "len", None)?;
+                codesculpt_core::maker::teardrop(d, len, op_id).map_err(|e| format!("{ctx}: {e}"))?
+            }
             "box" => {
                 let sx = get_num_any(0, &["sx", "x", "w", "width"], None)?;
                 let sy = get_num_any(1, &["sy", "y", "d", "depth"], Some(sx))?;

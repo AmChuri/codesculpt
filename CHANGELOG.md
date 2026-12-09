@@ -38,4 +38,10 @@
 - Language: `a if cond else b` (lazy: only the chosen branch is built, chains), comparisons
   `< > <= >= == !=`, `and`/`or`/`not`, and `+` joins lists and strings. One parametric script can
   now cover variants, which keeps LLM scripts short.
+- Maker recipes (`codesculpt spec --topic maker`, MCP `inspect(topic="maker")`): `pot()` smooth
+  matki/vase (hollow or solid), `tray()`, `base, lid = lidbox(...)` with a plug lid and print layout,
+  `plaque()` with optional raised border, `star()`, `teardrop()` support-free horizontal hole
+  cutter, `rrect()` rounded-rect points, and `fit("press"|"snug"|"slip"|"loose"|"magnet"|"hole")`
+  per-side clearances from measured FDM prints. A whole print set is a handful of lines.
+- Language: list indexing `xs[i]` (negative from the end) and multi-assign `a, b = [..]`.
 
