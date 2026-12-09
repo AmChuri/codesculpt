@@ -2,7 +2,7 @@
 //! orientation, diagnostic heatmaps, and slicer-ready .3mf / .step export.
 
 use codesculpt_print::{
-    default_material_for_printer, get_material, get_printer, list_heat_inserts, list_materials,
+    default_material_for_printer, get_material, list_heat_inserts, list_materials,
     list_printers, load_input_path, mcp, parse_tech, DfmCheckStatus, DfmOptions,
     Export3mfOptions, MaterialProfile, OrientCandidate, PrintError, PrinterProfile, Tech,
     UnitMode, UnitScale, DEFAULT_PRINTER_ID,
@@ -62,13 +62,18 @@ fn print_help() {
         "codesculpt-print {} — pure-Rust 3D printing DFM audit, orientation & .3mf/.step export\n\
          \n\
          USAGE:\n\
-           codesculpt-print check <input|-> [--printer <id>] [--material <id>] [--unit m|mm|auto] [--scale <f64>] [--heatmap <path.png>] [--skip-wall-thickness] [--layer-height <f64>] [--nozzle <f64>] [--json] [--detail summary|compact|full] [--include-faces]\n\
-           codesculpt-print orient <input|-> [--printer <id>] [--material <id>] [--unit m|mm|auto] [--scale <f64>] [--layer-height <f64>] [--nozzle <f64>] [--out <path>] [--json] [--detail summary|compact|full] [--include-faces]\n\
-           codesculpt-print export <input|-> --out <path.(3mf|step|stl|obj|glb)> [--printer <id>] [--material <id>] [--unit m|mm|auto] [--scale <f64>] [--layer-height <f64>] [--nozzle <f64>] [--orient] [--no-thumbnail] [--modifier <part>] [--json]\n\
+           codesculpt-print check <input|-> [--printer <id|profile.json>] [--material <id>] [--unit m|mm|auto] [--scale <f64>] [--heatmap <path.png>] [--skip-wall-thickness] [--layer-height <f64>] [--nozzle <f64>] [--json] [--detail summary|compact|full] [--include-faces]\n\
+           codesculpt-print orient <input|-> [--printer <id|profile.json>] [--material <id>] [--unit m|mm|auto] [--scale <f64>] [--layer-height <f64>] [--nozzle <f64>] [--out <path>] [--json] [--detail summary|compact|full] [--include-faces]\n\
+           codesculpt-print export <input|-> --out <path.(3mf|step|stl|obj|glb)> [--printer <id|profile.json>] [--material <id>] [--unit m|mm|auto] [--scale <f64>] [--layer-height <f64>] [--nozzle <f64>] [--orient] [--no-thumbnail] [--modifier <part>] [--json]\n\
            codesculpt-print profiles [--tech fdm|sla|msla|sls] [--json]\n\
            codesculpt-print --mcp [--root DIR]...   (or CODESCULPT_MCP_ROOT=DIR[:DIR]) limit MCP file access to DIR\n\
            codesculpt-print --version\n\
-           codesculpt-print --help",
+           codesculpt-print --help\n\
+         \n\
+         CUSTOM PRINTERS:\n\
+           --printer takes a built-in id, a profile .json, or an id whose <id>.json is in $CODESCULPT_PRINT_PROFILES.\n\
+           A profile names a built-in \"base\" and overrides fields, e.g.\n\
+           {{\"id\": \"my_printer\", \"name\": \"My Printer\", \"base\": \"bambu_a1\", \"build_volume_mm\": [300, 300, 300]}}",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -267,8 +272,9 @@ fn resolve_printer_and_material(
     printer_id: &str,
     material_id: Option<&str>,
 ) -> Result<(&'static PrinterProfile, &'static MaterialProfile), CliErr> {
-    let printer =
-        get_printer(printer_id).ok_or_else(|| PrintError::UnknownPrinter(printer_id.into()))?;
+    let printer = codesculpt_print::custom_profiles::resolve_printer(printer_id)
+        .map_err(CliErr::usage)?
+        .ok_or_else(|| PrintError::UnknownPrinter(printer_id.into()))?;
     let material = match material_id {
         Some(m) => get_material(m).ok_or_else(|| PrintError::UnknownMaterial(m.into()))?,
         None => default_material_for_printer(printer),
@@ -732,7 +738,14 @@ fn run_profiles(args: &[String]) -> Result<ExitCode, CliErr> {
         }
     }
 
-    let printers = list_printers(tech);
+    let mut printers = list_printers(tech);
+    // user profiles from $CODESCULPT_PRINT_PROFILES (none when it is unset)
+    printers.extend(
+        codesculpt_print::custom_profiles::list_custom_printers()
+            .map_err(CliErr::usage)?
+            .into_iter()
+            .filter(|p| tech.is_none_or(|t| p.tech == t)),
+    );
     let materials = list_materials(tech);
     let heat_inserts = list_heat_inserts();
 
