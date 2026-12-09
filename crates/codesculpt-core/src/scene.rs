@@ -1,7 +1,7 @@
 //! Transactional multi-part modeling scene with O(1) copy-on-write snapshots,
 //! automatic topological invariant checks, and a compact (~100-token) LLM observation channel.
 
-use crate::boolean::{boolean_op, BoolOp, OverlapCheck};
+use crate::boolean::{boolean_op_certified, BoolOp, OverlapCheck};
 use crate::export_opts::{export_mesh_with_options, export_mesh_with_options_named, write_glb_bytes_opts_named, ExportSettings, GlbOptions};
 use crate::features::{
     extract_features_with_cached_wall, wall_thickness_only, MeshFeatures, WallThicknessReport,
@@ -42,6 +42,7 @@ pub enum SceneError {
 struct CachedPart {
     mesh: Arc<PolyMesh>,
     inv: MeshInvariants,
+    certs: (bool, bool),
     overlap: OnceLock<OverlapCheck>,
     self_ix: OnceLock<OverlapCheck>,
     features: OnceLock<MeshFeatures>,
@@ -55,6 +56,7 @@ impl CachedPart {
     fn new(
         mesh: Arc<PolyMesh>,
         inv: MeshInvariants,
+        certs: (bool, bool),
         overlap: Option<OverlapCheck>,
         self_ix: Option<OverlapCheck>,
     ) -> Self {
@@ -69,6 +71,7 @@ impl CachedPart {
         Self {
             mesh,
             inv,
+            certs,
             overlap: overlap_cell,
             self_ix: self_ix_cell,
             features: OnceLock::new(),
@@ -1189,7 +1192,27 @@ impl Scene {
         }
     }
 
-    pub fn set_part(&mut self, name: impl Into<String>, mut mesh: PolyMesh) -> Result<MeshInvariants, SceneError> {
+    /// O(1) lookup of `(self_intersection_certified, manifold_certified)` when `arc` is the exact
+    /// immutable `Arc<PolyMesh>` currently stored under `name`. Avoids re-hashing unchanged parts.
+    #[doc(hidden)]
+    pub fn part_certificates_for_arc(&self, name: &str, arc: &Arc<PolyMesh>) -> Option<(bool, bool)> {
+        let cp = self.parts.get(name)?;
+        Arc::ptr_eq(&cp.mesh, arc).then_some(cp.certs)
+    }
+
+    pub fn set_part(&mut self, name: impl Into<String>, mesh: PolyMesh) -> Result<MeshInvariants, SceneError> {
+        self.set_part_certified(name, mesh, None)
+    }
+
+    /// Insert or replace `name` when the caller just produced `mesh` with known `(si_ok, manifold_ok)`
+    /// certificates and has not mutated `mesh` since, avoiding an entry `geometry_fingerprint()` pass.
+    #[doc(hidden)]
+    pub fn set_part_certified(
+        &mut self,
+        name: impl Into<String>,
+        mut mesh: PolyMesh,
+        known_certs: Option<(bool, bool)>,
+    ) -> Result<MeshInvariants, SceneError> {
         let name = name.into();
         if self.max_faces_per_part > 0 && mesh.faces.len() > self.max_faces_per_part {
             return Err(SceneError::OpFailed(format!(
@@ -1198,37 +1221,50 @@ impl Scene {
                 self.max_faces_per_part
             )));
         }
-        // One fingerprint pass answers both certificates for the invariants and the checks below.
-        let (mut si_ok, mut manifold_ok) = mesh.certificates();
+        let mut certs_stamped = known_certs.is_none();
+        // One fingerprint pass (or zero when `known_certs` is supplied) answers both certificates.
+        let (mut si_ok, mut manifold_ok) = known_certs.unwrap_or_else(|| mesh.certificates());
         let mut inv = MeshInvariants::compute_known(&mesh, manifold_ok);
         if inv.boundary_edges == 0 && inv.signed_volume < 0.0 {
             mesh.flip_winding();
-            (si_ok, manifold_ok) = mesh.certificates();
+            certs_stamped = false;
+            (si_ok, manifold_ok) = if known_certs.is_some() {
+                (si_ok, manifold_ok)
+            } else {
+                mesh.certificates()
+            };
             inv = MeshInvariants::compute_known(&mesh, manifold_ok);
         }
-        let (cached_overlap, cached_self_ix) = if self.strict_manifold {
+        let (final_certs, (cached_overlap, cached_self_ix)) = if self.strict_manifold {
             let checks = Self::validate_strict_solid(&name, "result", &mesh, &inv, si_ok)?;
             // Later booleans on this part then only re-check the faces they create, and later
             // invariant passes skip the edge and vertex-fan checks just made.
-            let manifold = !manifold_ok
+            let newly_mf = !manifold_ok
                 && inv.watertight
                 && inv.boundary_edges == 0
                 && inv.non_manifold_edges == 0
                 && mesh.faces_have_distinct_verts(0);
-            mesh.add_certificates(checks.1 == Some(OverlapCheck::Clear) && !si_ok, manifold);
-            checks
+            let final_si = si_ok || checks.1 == Some(OverlapCheck::Clear);
+            let final_mf = manifold_ok || newly_mf;
+            let stamp_si = final_si && (!certs_stamped || !si_ok);
+            let stamp_mf = final_mf && (!certs_stamped || newly_mf);
+            mesh.add_certificates(stamp_si, stamp_mf);
+            ((final_si, final_mf), checks)
         } else {
+            if !certs_stamped {
+                mesh.add_certificates(si_ok, manifold_ok);
+            }
             let ov = if inv.components <= 1 {
                 Some(OverlapCheck::Clear)
             } else {
                 None
             };
-            (ov, None)
+            ((si_ok, manifold_ok), (ov, None))
         };
         self.last_modified = Some(name.clone());
         self.scalars.remove(&name);
         self.consumed_operands.remove(&name);
-        let mut entry = CachedPart::new(Arc::new(mesh), inv.clone(), cached_overlap, cached_self_ix);
+        let mut entry = CachedPart::new(Arc::new(mesh), inv.clone(), final_certs, cached_overlap, cached_self_ix);
         entry.seq = self.parts.get(&name).map_or(self.revision, |e| e.seq);
         self.parts.insert(name, Arc::new(entry));
         self.revision += 1;
@@ -1509,10 +1545,12 @@ impl Scene {
 
     pub fn boolean_parts(&mut self, target: &str, other: &str, op_kind: BoolOp, keep_other: bool) -> Result<MeshInvariants, SceneError> {
         let a = Arc::clone(self.get_part(target)?);
+        let a_certs = self.part_certificates_for_arc(target, &a);
         let b = Arc::clone(self.get_part(other)?);
         let op = self.next_op();
-        let res = boolean_op(&a, &b, op_kind, Some(other), op).map_err(SceneError::OpFailed)?;
-        let inv = self.set_part(target, res)?;
+        let (res, certs) = boolean_op_certified(&a, a_certs, &b, op_kind, Some(other), op)
+            .map_err(SceneError::OpFailed)?;
+        let inv = self.set_part_certified(target, res, Some(certs))?;
         if !keep_other && target != other {
             self.parts.remove(other);
         }
@@ -2201,6 +2239,7 @@ mod tests {
         let entry = Arc::new(CachedPart::new(
             Arc::new(m),
             inv,
+            (false, false),
             Some(OverlapCheck::Unverified),
             None,
         ));
@@ -2285,7 +2324,7 @@ mod tests {
         let mut mesh = primitives::make_box(2.0, 2.0, 2.0, 1);
         mesh.faces.pop();
         let inv = MeshInvariants::compute(&mesh);
-        let entry = Arc::new(CachedPart::new(Arc::new(mesh), inv, None, None));
+        let entry = Arc::new(CachedPart::new(Arc::new(mesh), inv, (false, false), None, None));
         let mut scene = Scene::new();
         scene.parts.insert("open".into(), Arc::clone(&entry));
         let report = scene.lint(crate::invariants::LintOptions::default());

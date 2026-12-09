@@ -609,7 +609,7 @@ mod imp {
     }
 }
 
-pub(crate) use imp::F32x4;
+pub(crate) use imp::{F32x4, Mask32x4};
 
 impl F32x4 {
     /// `[base, base + step, base + 2*step, base + 3*step]`.

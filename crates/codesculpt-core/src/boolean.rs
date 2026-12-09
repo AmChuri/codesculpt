@@ -21,6 +21,7 @@
 //!    un-normalizing the final mesh back to world coordinates.
 
 use crate::analytic::SurfaceRef;
+use crate::bvh4::Bvh4;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{Face, LineageId, PolyMesh, Tag};
 use smallvec::SmallVec;
@@ -36,30 +37,38 @@ pub enum BoolOp {
     Intersect,
 }
 
+/// Hot triangle geometry (`152 B`), kept separate from cold emission metadata ([`TriMeta`]) so BVH
+/// build, ray-parity, AABB queries, plane clipping, and self-intersection passes stay cache-dense.
 #[derive(Debug, Clone, Copy)]
 struct Tri {
     v: [Vec3; 3],
     normal: Vec3,
     w: f64,
     aabb: Aabb,
-    centroid: Vec3,
+}
+
+/// Cold per-triangle provenance (`24 B`), touched only when emitting kept fragments of `src_tris`.
+#[derive(Debug, Clone, Copy, Default)]
+struct TriMeta {
     tag_idx: u32,
-    lineage: LineageId,
     mat_id: u16,
     surface: Option<SurfaceRef>,
+    lineage: LineageId,
 }
 
 impl Tri {
     #[inline]
-    fn from_verts(
-        v0: Vec3,
-        v1: Vec3,
-        v2: Vec3,
-        tag_idx: u32,
-        lineage: LineageId,
-        mat_id: u16,
-        surface: Option<SurfaceRef>,
-    ) -> Option<Self> {
+    fn centroid(&self) -> Vec3 {
+        (self.v[0] + self.v[1] + self.v[2]) * (1.0 / 3.0)
+    }
+
+    #[inline]
+    fn center_sum(&self) -> Vec3 {
+        self.v[0] + self.v[1] + self.v[2]
+    }
+
+    #[inline]
+    fn from_verts(v0: Vec3, v1: Vec3, v2: Vec3) -> Option<Self> {
         let n = (v1 - v0).cross(v2 - v0);
         let l = n.len();
         if l < 1e-13 {
@@ -71,28 +80,28 @@ impl Tri {
             min: v0.min(v1).min(v2),
             max: v0.max(v1).max(v2),
         };
-        let centroid = (v0 + v1 + v2) * (1.0 / 3.0);
         Some(Self {
             v: [v0, v1, v2],
             normal,
             w,
             aabb,
-            centroid,
-            tag_idx,
-            lineage,
-            mat_id,
-            surface,
         })
     }
 
     /// Scale-invariant triangle builder: normalizes edge lengths before cross product so valid
     /// micro-scale or macro-scale triangles are never dropped by an absolute area threshold.
     #[inline]
-    fn from_verts_rel(v0: Vec3, v1: Vec3, v2: Vec3, tag_idx: u32, lineage: LineageId, mat_id: u16) -> Option<Self> {
+    fn from_verts_rel(v0: Vec3, v1: Vec3, v2: Vec3) -> Option<Self> {
         let e1 = v1 - v0;
         let e2 = v2 - v0;
-        let max_c = e1.x.abs().max(e1.y.abs()).max(e1.z.abs())
-            .max(e2.x.abs()).max(e2.y.abs()).max(e2.z.abs());
+        let max_c = e1
+            .x
+            .abs()
+            .max(e1.y.abs())
+            .max(e1.z.abs())
+            .max(e2.x.abs())
+            .max(e2.y.abs())
+            .max(e2.z.abs());
         if !max_c.is_finite() || max_c <= 0.0 {
             return None;
         }
@@ -108,33 +117,19 @@ impl Tri {
             min: v0.min(v1).min(v2),
             max: v0.max(v1).max(v2),
         };
-        let centroid = (v0 + v1 + v2) * (1.0 / 3.0);
         Some(Self {
             v: [v0, v1, v2],
             normal,
             w,
             aabb,
-            centroid,
-            tag_idx,
-            lineage,
-            mat_id,
-            surface: None,
         })
     }
 }
 
-/// Flat array-backed binary AABB-BVH (64B node = 1 cache line) for O(log N) overlap & ray queries.
-struct BvhNode {
-    aabb: Aabb,
-    left: u32,  // if count > 0, start index into `indices`; else left child node index
-    right: u32, // right child node index (unused for leaf)
-    count: u32, // > 0 => leaf
-}
-
 struct TriBvh {
-    nodes: Vec<BvhNode>,
-    indices: Vec<u32>,
+    bvh: Bvh4,
     root_aabb: Aabb,
+    ray_pad: f64,
     uniform_ray_pad: bool,
     /// Built over only the triangles the parity rays of the queried points can reach (see
     /// `LocalPatch::classify`): the exact winding-number fallback, which needs every triangle,
@@ -158,26 +153,18 @@ const INSIDE_RAYS: [(Vec3, Vec3); 2] = [
 
 impl TriBvh {
     fn build(tris: &[Tri]) -> Self {
-        let n = tris.len();
-        if n == 0 {
-            return Self {
-                nodes: Vec::new(),
-                indices: Vec::new(),
-                root_aabb: Aabb::empty(),
-                uniform_ray_pad: true,
-                partial: false,
-                needed_fallback: std::sync::atomic::AtomicBool::new(false),
-            };
-        }
-        let mut indices: Vec<u32> = (0..n as u32).collect();
-        let mut nodes = Vec::with_capacity(n / 2 + 2);
-        Self::build_rec(tris, &mut indices, &mut nodes, 0, n);
-        let root_aabb = nodes[0].aabb;
-        let uniform_ray_pad = root_aabb.size().len_sq() <= 100.0;
+        let bvh = Bvh4::build(tris.len(), |i| tris[i].aabb, |i| tris[i].center_sum());
+        let root_aabb = bvh.root_aabb;
+        let uniform_ray_pad = !root_aabb.is_valid() || root_aabb.size().len_sq() <= 100.0;
+        let ray_pad = if uniform_ray_pad {
+            1e-4
+        } else {
+            aabb_ray_pad(&root_aabb)
+        };
         Self {
-            nodes,
-            indices,
+            bvh,
             root_aabb,
+            ray_pad,
             uniform_ray_pad,
             partial: false,
             needed_fallback: std::sync::atomic::AtomicBool::new(false),
@@ -187,200 +174,68 @@ impl TriBvh {
     /// Mark this BVH as covering only the ray-reachable part of a solid whose bounds are
     /// `full_bounds`. Early-outs and the ray-pad mode then match a BVH over the whole solid.
     fn into_partial(mut self, full_bounds: Aabb) -> Self {
-        if self.nodes.is_empty() {
+        if self.bvh.is_empty() {
             // Keep the empty-BVH early-outs (`point_inside` answers outside): never reached by
             // a patch, which always has triangles near B.
             return self;
         }
+        self.bvh = self.bvh.with_root_aabb(full_bounds);
         self.root_aabb = full_bounds;
         self.uniform_ray_pad = full_bounds.size().len_sq() <= 100.0;
+        self.ray_pad = if self.uniform_ray_pad {
+            1e-4
+        } else {
+            aabb_ray_pad(&full_bounds)
+        };
         self.partial = true;
         self
     }
 
-    fn build_rec(tris: &[Tri], indices: &mut [u32], nodes: &mut Vec<BvhNode>, start: usize, end: usize) -> u32 {
-        let mut aabb = Aabb::empty();
-        let mut cmin = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
-        let mut cmax = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-        for &idx in &indices[start..end] {
-            let t = &tris[idx as usize];
-            aabb.min = aabb.min.min(t.aabb.min);
-            aabb.max = aabb.max.max(t.aabb.max);
-            cmin = cmin.min(t.centroid);
-            cmax = cmax.max(t.centroid);
-        }
-        let count = end - start;
-        let node_idx = nodes.len() as u32;
-        nodes.push(BvhNode {
-            aabb,
-            left: start as u32,
-            right: 0,
-            count: count as u32,
-        });
-        if count <= 8 {
-            return node_idx;
-        }
-        let ext = cmax - cmin;
-        let axis = if ext.x >= ext.y && ext.x >= ext.z {
-            0
-        } else if ext.y >= ext.z {
-            1
-        } else {
-            2
-        };
-        let mid = start + count / 2;
-        indices[start..end].select_nth_unstable_by(mid - start, |&a, &b| {
-            let ca = tris[a as usize].centroid;
-            let cb = tris[b as usize].centroid;
-            let (va, vb) = match axis {
-                0 => (ca.x, cb.x),
-                1 => (ca.y, cb.y),
-                _ => (ca.z, cb.z),
-            };
-            va.total_cmp(&vb).then_with(|| a.cmp(&b))
-        });
-        let left = Self::build_rec(tris, indices, nodes, start, mid);
-        let right = Self::build_rec(tris, indices, nodes, mid, end);
-        nodes[node_idx as usize].left = left;
-        nodes[node_idx as usize].right = right;
-        nodes[node_idx as usize].count = 0;
-        node_idx
-    }
-
-    /// Collect all triangle indices whose AABB overlaps `query` (within `eps`).
+    /// Collect all triangle indices whose leaf lane AABB overlaps `query` (within `eps`).
+    #[inline]
     fn query_aabb(&self, query: &Aabb, eps: f64, out: &mut Vec<u32>) {
-        out.clear();
-        if self.nodes.is_empty() {
-            return;
-        }
-        let qmin = query.min - Vec3::splat(eps);
-        let qmax = query.max + Vec3::splat(eps);
-        let rb = &self.root_aabb;
-        if rb.max.x < qmin.x || rb.min.x > qmax.x
-            || rb.max.y < qmin.y || rb.min.y > qmax.y
-            || rb.max.z < qmin.z || rb.min.z > qmax.z
-        {
-            return;
-        }
-        let mut stack: SmallVec<[u32; 64]> = SmallVec::new();
-        stack.push(0);
-        while let Some(ni) = stack.pop() {
-            let node = &self.nodes[ni as usize];
-            let nb = &node.aabb;
-            if nb.max.x < qmin.x || nb.min.x > qmax.x
-                || nb.max.y < qmin.y || nb.min.y > qmax.y
-                || nb.max.z < qmin.z || nb.min.z > qmax.z
-            {
-                continue;
-            }
-            if node.count > 0 {
-                let s = node.left as usize;
-                let e = s + node.count as usize;
-                out.extend_from_slice(&self.indices[s..e]);
-            } else {
-                stack.push(node.left);
-                stack.push(node.right);
-            }
-        }
+        self.bvh.query_aabb(query, eps, out);
     }
 
-    /// Fast O(log N) exact ray-parity inside test along a non-axis-aligned golden-ratio ray.
-    /// If ray 1 grazes an edge/vertex, tries a second independent irrational ray in O(log N)
-    /// before falling back to exact Generalized Winding Number.
+    /// Fast O(log N) exact ray-parity inside test along a non-axis-aligned golden-ratio ray
+    /// accelerated by 4-wide SIMD [`Bvh4`] child pruning. If ray 1 grazes an edge/vertex, tries a
+    /// second independent irrational ray before falling back to exact Generalized Winding Number.
     fn point_inside(&self, tris: &[Tri], p: Vec3) -> bool {
-        if self.nodes.is_empty() || !self.root_aabb.overlaps(&Aabb { min: p, max: p }, 1e-6) {
+        if self.bvh.is_empty() || !self.root_aabb.overlaps(&Aabb { min: p, max: p }, 1e-6) {
             return false;
         }
-        const RAYS: [(Vec3, Vec3); 2] = INSIDE_RAYS;
-
-        let mut stack: SmallVec<[u32; 64]> = SmallVec::new();
-        if self.uniform_ray_pad {
-            // Fast branchless uniform-pad path (99.9% of normalized CSG calls): pre-shift `p` once!
-            let p_lo = p + Vec3::splat(1e-4);
-            let p_hi = p - Vec3::splat(1e-4);
-            for &(ray_dir, inv_dir) in &RAYS {
-                let mut hits = 0u32;
-                let mut grazing = false;
-                stack.clear();
-                stack.push(0);
-                while let Some(ni) = stack.pop() {
-                    let node = &self.nodes[ni as usize];
-                    if !ray_hits_aabb_preshifted(p_lo, p_hi, inv_dir, &node.aabb) {
+        let p_lo = p + Vec3::splat(self.ray_pad);
+        let p_hi = p - Vec3::splat(self.ray_pad);
+        let uniform = self.uniform_ray_pad;
+        for &(ray_dir, inv_dir) in &INSIDE_RAYS {
+            let mut hits = 0u32;
+            let completed = self.bvh.traverse_pos_ray(p_lo, p_hi, inv_dir, |leaf| {
+                for &ti in leaf {
+                    let lt = &tris[ti as usize];
+                    let hit_bb = if uniform {
+                        ray_hits_aabb_preshifted(p_lo, p_hi, inv_dir, &lt.aabb)
+                    } else {
+                        ray_hits_aabb_padded(p, inv_dir, &lt.aabb, aabb_ray_pad(&lt.aabb))
+                    };
+                    if !hit_bb {
                         continue;
                     }
-                    if node.count > 0 {
-                        let s = node.left as usize;
-                        let e = s + node.count as usize;
-                        for &ti in &self.indices[s..e] {
-                            let lt = &tris[ti as usize];
-                            if !ray_hits_aabb_preshifted(p_lo, p_hi, inv_dir, &lt.aabb) {
-                                continue;
-                            }
-                            match ray_tri_intersect(p, ray_dir, lt.v[0], lt.v[1], lt.v[2]) {
-                                RayHit::Hit => hits += 1,
-                                RayHit::Graze => {
-                                    grazing = true;
-                                    break;
-                                }
-                                RayHit::Miss => {}
-                            }
-                        }
-                        if grazing {
-                            break;
-                        }
-                    } else {
-                        stack.push(node.left);
-                        stack.push(node.right);
+                    match ray_tri_intersect(p, ray_dir, lt.v[0], lt.v[1], lt.v[2]) {
+                        RayHit::Hit => hits += 1,
+                        RayHit::Graze => return false,
+                        RayHit::Miss => {}
                     }
                 }
-                if !grazing {
-                    return (hits & 1) == 1;
-                }
-            }
-        } else {
-            for &(ray_dir, inv_dir) in &RAYS {
-                let mut hits = 0u32;
-                let mut grazing = false;
-                stack.clear();
-                stack.push(0);
-                while let Some(ni) = stack.pop() {
-                    let node = &self.nodes[ni as usize];
-                    if !ray_hits_aabb_padded(p, inv_dir, &node.aabb, aabb_ray_pad(&node.aabb)) {
-                        continue;
-                    }
-                    if node.count > 0 {
-                        let s = node.left as usize;
-                        let e = s + node.count as usize;
-                        for &ti in &self.indices[s..e] {
-                            let lt = &tris[ti as usize];
-                            if !ray_hits_aabb_padded(p, inv_dir, &lt.aabb, aabb_ray_pad(&lt.aabb)) {
-                                continue;
-                            }
-                            match ray_tri_intersect(p, ray_dir, lt.v[0], lt.v[1], lt.v[2]) {
-                                RayHit::Hit => hits += 1,
-                                RayHit::Graze => {
-                                    grazing = true;
-                                    break;
-                                }
-                                RayHit::Miss => {}
-                            }
-                        }
-                        if grazing {
-                            break;
-                        }
-                    } else {
-                        stack.push(node.left);
-                        stack.push(node.right);
-                    }
-                }
-                if !grazing {
-                    return (hits & 1) == 1;
-                }
+                true
+            });
+            if completed {
+                return (hits & 1) == 1;
             }
         }
         if self.partial {
             // The winding number needs the whole solid; the caller retries globally.
-            self.needed_fallback.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.needed_fallback
+                .store(true, std::sync::atomic::Ordering::Relaxed);
             return false;
         }
         // Exact Generalized Winding Number fallback (Jacobson et al. 2013)
@@ -1062,8 +917,10 @@ fn extract_tris(
     mat_remap: &[u16],
     surf_offset: u32,
     tag_table: &mut Vec<SmallVec<[Tag; 2]>>,
-) -> Vec<Tri> {
-    let mut out = Vec::with_capacity(mesh.faces.len() * 2);
+) -> (Vec<Tri>, Vec<TriMeta>) {
+    let cap = mesh.faces.len() * 2;
+    let mut out = Vec::with_capacity(cap);
+    let mut meta = Vec::with_capacity(cap);
     for (fi, f) in mesh.faces.iter().enumerate() {
         let tid = intern_tags(&f.tags, extra_tag, tag_table);
         let mid = if mat_remap.is_empty() {
@@ -1072,21 +929,24 @@ fn extract_tris(
             mat_remap.get(f.mat_id as usize).copied().unwrap_or(0)
         };
         let surf = f.surface.map(|sr| SurfaceRef::new(sr.id + surf_offset, sr.same_sense));
+        let tm = TriMeta {
+            tag_idx: tid,
+            mat_id: mid,
+            surface: surf,
+            lineage: f.lineage,
+        };
         for [a, b, c] in mesh.triangulate_face(fi) {
             if let Some(tri) = Tri::from_verts(
                 nf_frame.to_norm(mesh.verts[a]),
                 nf_frame.to_norm(mesh.verts[b]),
                 nf_frame.to_norm(mesh.verts[c]),
-                tid,
-                f.lineage,
-                mid,
-                surf,
             ) {
                 out.push(tri);
+                meta.push(tm);
             }
         }
     }
-    out
+    (out, meta)
 }
 
 /// Where triangle `v` meets a plane (signed vertex distances `d`), as the extent of those points
@@ -1402,15 +1262,22 @@ fn arrangement_cdt(
 }
 
 #[inline]
-fn push_out_tri(t: &Tri, v: [Vec3; 3], flip: bool, out: &mut Vec<OutTri>) {
+fn push_out_tri(m: &TriMeta, v: [Vec3; 3], flip: bool, out: &mut Vec<OutTri>) {
     let v = if flip { [v[0], v[2], v[1]] } else { v };
-    let surface = if flip { t.surface.map(SurfaceRef::flipped) } else { t.surface };
-    out.push(OutTri { v, tag_idx: t.tag_idx, lineage: t.lineage, mat_id: t.mat_id, surface });
+    let surface = if flip { m.surface.map(SurfaceRef::flipped) } else { m.surface };
+    out.push(OutTri {
+        v,
+        tag_idx: m.tag_idx,
+        lineage: m.lineage,
+        mat_id: m.mat_id,
+        surface,
+    });
 }
 
 /// Emit `t` whole (no cut), split at its `steiner` edge points when there are any.
 fn emit_whole_tri(
     t: &Tri,
+    m: &TriMeta,
     steiner: &[Vec3],
     flip: bool,
     out: &mut Vec<OutTri>,
@@ -1418,11 +1285,11 @@ fn emit_whole_tri(
 ) {
     if !steiner.is_empty() && arrangement_cdt(t, &[], steiner, cdt_scratch) {
         for tri in &cdt_scratch.cdt.t {
-            push_out_tri(t, tri.map(|i| cdt_scratch.pts3[i as usize]), flip, out);
+            push_out_tri(m, tri.map(|i| cdt_scratch.pts3[i as usize]), flip, out);
         }
         return;
     }
-    push_out_tri(t, t.v, flip, out);
+    push_out_tri(m, t.v, flip, out);
 }
 
 /// Split `t` exactly along its intersection segments with `other` (a constrained triangulation
@@ -1434,6 +1301,7 @@ fn emit_whole_tri(
 #[expect(clippy::too_many_arguments, reason = "per-triangle split stage of process_csg_side")]
 fn split_tri_arrangement(
     t: &Tri,
+    tm: &TriMeta,
     cands: &[u32],
     other_tris: &[Tri],
     other_bvh: &TriBvh,
@@ -1449,17 +1317,18 @@ fn split_tri_arrangement(
         return false;
     }
     if segs.is_empty() {
-        let loc = classify_point_vs_mesh(t.centroid, t.normal, other_tris, other_bvh, coplanar_cands);
+        let tc = t.centroid();
+        let loc = classify_point_vs_mesh(tc, t.normal, other_tris, other_bvh, coplanar_cands);
         if !coplanar_cands.is_empty() {
             for &v in &t.v {
-                let p = t.centroid.lerp(v, 0.9);
+                let p = tc.lerp(v, 0.9);
                 if classify_point_vs_mesh(p, t.normal, other_tris, other_bvh, coplanar_cands) != loc {
                     return false;
                 }
             }
         }
         if let Some(flip) = keep_decision(op, is_a, loc) {
-            emit_whole_tri(t, steiner, flip, out_tris, cdt_scratch);
+            emit_whole_tri(t, tm, steiner, flip, out_tris, cdt_scratch);
         }
         return true;
     }
@@ -1495,7 +1364,7 @@ fn split_tri_arrangement(
     for ti in 0..nt {
         if let Some(flip) = cdt_scratch.keep[cdt_scratch.label[ti] as usize] {
             let tri = cdt_scratch.cdt.t[ti];
-            push_out_tri(t, tri.map(|i| cdt_scratch.pts3[i as usize]), flip, out_tris);
+            push_out_tri(tm, tri.map(|i| cdt_scratch.pts3[i as usize]), flip, out_tris);
         }
     }
     true
@@ -1504,6 +1373,7 @@ fn split_tri_arrangement(
 #[expect(clippy::too_many_arguments, reason = "one side of the split stage, run on two threads")]
 fn process_csg_side(
     src_tris: &[Tri],
+    src_meta: &[TriMeta],
     other_tris: &[Tri],
     other_bvh: &TriBvh,
     op: BoolOp,
@@ -1523,32 +1393,32 @@ fn process_csg_side(
     let mut cdt_scratch = crate::cdt::CdtScratch::with_capacity(64, 128);
     let root_bb = other_bvh.root_aabb;
 
-    for t in src_tris {
+    for (ti, t) in src_tris.iter().enumerate() {
         // Ultra-fast root-AABB rejection: guaranteed strictly outside opposing solid -> zero BVH/ray work!
         if !t.aabb.overlaps(&root_bb, 1e-5) {
             if let Some(flip) = keep_decision(op, is_a, Loc::Outside) {
-                let v = if flip { [t.v[0], t.v[2], t.v[1]] } else { t.v };
-                let surface = if flip { t.surface.map(SurfaceRef::flipped) } else { t.surface };
-                out_tris.push(OutTri { v, tag_idx: t.tag_idx, lineage: t.lineage, mat_id: t.mat_id, surface });
+                push_out_tri(&src_meta[ti], t.v, flip, &mut out_tris);
             }
             continue;
         }
+        let tm = &src_meta[ti];
         long_edge_points(t, split_len, &root_bb, fz, &mut steiner);
         other_bvh.query_aabb(&t.aabb, 1e-5, &mut cands);
         if cands.is_empty() {
-            let loc = if other_bvh.point_inside(other_tris, t.centroid) {
+            let loc = if other_bvh.point_inside(other_tris, t.centroid()) {
                 Loc::Inside
             } else {
                 Loc::Outside
             };
             if let Some(flip) = keep_decision(op, is_a, loc) {
-                emit_whole_tri(t, &steiner, flip, &mut out_tris, &mut cdt_scratch);
+                emit_whole_tri(t, tm, &steiner, flip, &mut out_tris, &mut cdt_scratch);
             }
             continue;
         }
         if arrangement
             && split_tri_arrangement(
                 t,
+                tm,
                 &cands,
                 other_tris,
                 other_bvh,
@@ -1565,12 +1435,10 @@ fn process_csg_side(
         }
         subdivide_tri_local(t, &cands, other_tris, &mut scratch_a, &mut scratch_b, &mut cuts, &mut coplanar_cands);
         if scratch_a.is_empty() {
-            // No cutting plane intersected `t` — classify `t.centroid` directly without polygon emission
-            let loc = classify_point_vs_mesh(t.centroid, t.normal, other_tris, other_bvh, &coplanar_cands);
+            // No cutting plane intersected `t` — classify `t.centroid()` directly without polygon emission
+            let loc = classify_point_vs_mesh(t.centroid(), t.normal, other_tris, other_bvh, &coplanar_cands);
             if let Some(flip) = keep_decision(op, is_a, loc) {
-                let v = if flip { [t.v[0], t.v[2], t.v[1]] } else { t.v };
-                let surface = if flip { t.surface.map(SurfaceRef::flipped) } else { t.surface };
-                out_tris.push(OutTri { v, tag_idx: t.tag_idx, lineage: t.lineage, mat_id: t.mat_id, surface });
+                push_out_tri(tm, t.v, flip, &mut out_tris);
             }
             continue;
         }
@@ -1582,23 +1450,33 @@ fn process_csg_side(
             c = c / (poly.len() as f64);
             let loc = classify_point_vs_mesh(c, t.normal, other_tris, other_bvh, &coplanar_cands);
             if let Some(flip) = keep_decision(op, is_a, loc) {
-                emit_poly_tris(poly, t.normal, flip, t.tag_idx, t.lineage, t.mat_id, t.surface, &mut out_tris);
+                emit_poly_tris(
+                    poly,
+                    t.normal,
+                    flip,
+                    tm.tag_idx,
+                    tm.lineage,
+                    tm.mat_id,
+                    tm.surface,
+                    &mut out_tris,
+                );
             }
         }
     }
     out_tris
 }
 
-/// Precomputed operand-A state (`tris_a`, `bvh_a`, material remap, tag table prefix) so
+/// Precomputed operand-A state (`tris_a`, `meta_a`, `bvh_a`, material remap, tag table prefix) so
 /// perturbation retries only re-triangulate and re-index perturbed operand B.
 struct PreparedCsgA<'a> {
     a: &'a PolyMesh,
     nf_frame: NormFrame,
     tris_a: Vec<Tri>,
+    meta_a: Vec<TriMeta>,
     bvh_a: TriBvh,
-    /// The leading `n_src_a` triangles of `tris_a` are subdivided and emitted (all of A for a
-    /// global boolean, the patch for a localized one); the rest only classify B's fragments,
-    /// which are still ray-tested against the whole closed solid A.
+    /// The leading `n_src_a` triangles of `tris_a` (paired 1:1 with `meta_a`) are subdivided and
+    /// emitted (all of A for a global boolean, the patch for a localized one); the rest only
+    /// classify B's fragments, which are still ray-tested against the whole closed solid A.
     n_src_a: usize,
     /// Seam with the untouched faces (empty for a global boolean).
     frozen: Frozen,
@@ -1676,18 +1554,18 @@ impl<'a> PreparedCsgA<'a> {
         }
 
         let mut tag_table: Vec<SmallVec<[Tag; 2]>> = Vec::with_capacity(16);
-        let (tris_a, n_src_a, frozen) = match local {
+        let (tris_a, meta_a, n_src_a, frozen) = match local {
             None => {
-                let t = extract_tris(a, nf_frame, None, &[], 0, &mut tag_table);
+                let (t, m) = extract_tris(a, nf_frame, None, &[], 0, &mut tag_table);
                 let n = t.len();
-                (t, n, Frozen { keys: Vec::new(), edges: Vec::new() })
+                (t, m, n, Frozen { keys: Vec::new(), edges: Vec::new() })
             }
             Some(lp) => {
-                let mut t = extract_tris_of(a, &lp.patch, nf_frame, &mut tag_table);
+                let (mut t, m) = extract_tris_of(a, &lp.patch, nf_frame, &mut tag_table);
                 let n = t.len();
-                t.extend(extract_tris_of(a, &lp.classify, nf_frame, &mut tag_table));
+                extract_tris_geom_only(a, &lp.classify, nf_frame, &mut t);
                 let keys = lp.seam_keys.iter().map(|&(k, _)| k).collect();
-                (t, n, Frozen { keys, edges: lp.seam_edges.clone() })
+                (t, m, n, Frozen { keys, edges: lp.seam_edges.clone() })
             }
         };
         let tag_table_a_len = tag_table.len();
@@ -1700,6 +1578,7 @@ impl<'a> PreparedCsgA<'a> {
             a,
             nf_frame: *nf_frame,
             tris_a,
+            meta_a,
             bvh_a,
             n_src_a,
             frozen,
@@ -1727,7 +1606,7 @@ impl<'a> PreparedCsgA<'a> {
 
         self.tag_table.truncate(self.tag_table_a_len);
         let b_surf_offset = self.a.surfaces.len() as u32;
-        let tris_b = extract_tris(
+        let (tris_b, meta_b) = extract_tris(
             b,
             &NormFrame::IDENTITY,
             b_tag,
@@ -1769,6 +1648,7 @@ impl<'a> PreparedCsgA<'a> {
         let split_len = if arr { split_len } else { f64::INFINITY };
         let tris_a = &self.tris_a;
         let src_a = &tris_a[..self.n_src_a];
+        let meta_a = &self.meta_a;
         let bvh_a = &self.bvh_a;
 
         // Only spawn an OS thread for very large meshes (>=8,000 tris) on native targets (never wasm32).
@@ -1778,6 +1658,7 @@ impl<'a> PreparedCsgA<'a> {
                 let h_b = s.spawn(|| {
                     process_csg_side(
                         &tris_b,
+                        &meta_b,
                         tris_a,
                         bvh_a,
                         op,
@@ -1788,22 +1669,44 @@ impl<'a> PreparedCsgA<'a> {
                     )
                 });
                 let mut out_a =
-                    process_csg_side(src_a, &tris_b, &bvh_b, op, true, split_len, fz, arr);
+                    process_csg_side(src_a, meta_a, &tris_b, &bvh_b, op, true, split_len, fz, arr);
                 // A panic on the worker side must not turn into a silently missing half of the result.
                 let out_b = h_b.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
                 out_a.extend(out_b);
                 out_a
             })
         } else {
-            let mut out_a = process_csg_side(src_a, &tris_b, &bvh_b, op, true, split_len, fz, arr);
-            let out_b = process_csg_side(&tris_b, tris_a, bvh_a, op, false, f64::INFINITY, &NO_FROZEN, arr);
+            let mut out_a =
+                process_csg_side(src_a, meta_a, &tris_b, &bvh_b, op, true, split_len, fz, arr);
+            let out_b = process_csg_side(
+                &tris_b,
+                &meta_b,
+                tris_a,
+                bvh_a,
+                op,
+                false,
+                f64::INFINITY,
+                &NO_FROZEN,
+                arr,
+            );
             out_a.extend(out_b);
             out_a
         };
         #[cfg(target_arch = "wasm32")]
         let out_tris = {
-            let mut out_a = process_csg_side(src_a, &tris_b, &bvh_b, op, true, split_len, fz, arr);
-            let out_b = process_csg_side(&tris_b, tris_a, bvh_a, op, false, f64::INFINITY, &NO_FROZEN, arr);
+            let mut out_a =
+                process_csg_side(src_a, meta_a, &tris_b, &bvh_b, op, true, split_len, fz, arr);
+            let out_b = process_csg_side(
+                &tris_b,
+                &meta_b,
+                tris_a,
+                bvh_a,
+                op,
+                false,
+                f64::INFINITY,
+                &NO_FROZEN,
+                arr,
+            );
             out_a.extend(out_b);
             out_a
         };
@@ -1895,6 +1798,61 @@ struct LocalPatch {
     classify: Vec<usize>,
     /// Bounds of all of A (the root box of the partial classification BVH).
     a_bounds: Aabb,
+}
+
+struct PreparedSplice {
+    shell: PolyMesh,
+    new_world_verts: Vec<Vec3>,
+    patch_faces: Vec<Face>,
+}
+
+type SavedFaceAttr = (usize, Vec<[f32; 2]>, Vec<[f32; 4]>);
+
+struct SavedSplice {
+    orig_nv: usize,
+    orig_nf: usize,
+    orig_verts: Vec<Vec3>,
+    kept_len: usize,
+    kept_to_orig_v: Option<Vec<usize>>,
+    removed_patch: Vec<(usize, Face)>,
+    kept_op_ids: Vec<u32>,
+    saved_attrs: Vec<SavedFaceAttr>,
+    materials: Vec<crate::mesh::Material>,
+    surfaces: Vec<crate::analytic::AnalyticSurface>,
+    shell_a: PolyMesh,
+}
+
+impl SavedSplice {
+    fn reconstruct_a(&self, res: &PolyMesh) -> PolyMesh {
+        let mut out = self.shell_a.clone();
+        out.verts = self.orig_verts.clone();
+        out.materials = self.materials.clone();
+        out.surfaces = self.surfaces.clone();
+        out.faces = Vec::with_capacity(self.orig_nf);
+        let mut patch_it = self.removed_patch.iter().peekable();
+        let mut attr_it = self.saved_attrs.iter().peekable();
+        let mut ki = 0usize;
+        for fi in 0..self.orig_nf {
+            if let Some((_, pf)) = patch_it.next_if(|(pfi, _)| *pfi == fi) {
+                out.faces.push(pf.clone());
+            } else if ki < self.kept_len {
+                let mut f = res.faces[ki].clone();
+                if let Some(ref inv_v) = self.kept_to_orig_v {
+                    for vi in &mut f.verts {
+                        *vi = inv_v[*vi];
+                    }
+                }
+                f.op_id = self.kept_op_ids[ki];
+                if let Some((_, uvs, cols)) = attr_it.next_if(|(aki, _, _)| *aki == ki) {
+                    f.uvs = uvs.clone();
+                    f.colors = cols.clone();
+                }
+                out.faces.push(f);
+                ki += 1;
+            }
+        }
+        out
+    }
 }
 
 impl LocalPatch {
@@ -2189,17 +2147,17 @@ impl LocalPatch {
         })
     }
 
-    /// Splice the rebuilt patch `m` (working coordinates, `to_world` maps back) onto the kept
-    /// faces of the original world-space operand `a`. Kept faces and seam vertices keep their
-    /// exact original coordinates. Returns `None` unless every seam edge ends up shared by
-    /// exactly two oppositely oriented faces and every vertex the patch touches has a single
-    /// closed fan of faces around it.
-    fn splice(&self, a: &PolyMesh, m: PolyMesh, to_world: impl Fn(Vec3) -> Vec3, op_id: u32) -> Option<PolyMesh> {
-        let mut out = m;
-        let patch_verts = std::mem::take(&mut out.verts);
-        let patch_faces = std::mem::take(&mut out.faces);
+    /// Validate and prepare splicing the rebuilt patch `m` (working coordinates, `to_world` maps
+    /// back) onto the kept faces of world-space operand `a`, without cloning or mutating `a`.
+    /// Returns `None` unless every seam vertex survives, every seam edge ends up shared by exactly
+    /// two oppositely oriented faces, and every vertex the patch touches has a single closed fan.
+    fn prepare_splice(&self, a: &PolyMesh, m: PolyMesh, to_world: impl Fn(Vec3) -> Vec3) -> Option<PreparedSplice> {
+        let mut shell = m;
+        let patch_verts = std::mem::take(&mut shell.verts);
+        let mut patch_faces = std::mem::take(&mut shell.faces);
+        let orig_nv = a.verts.len();
+        let mut new_world_verts: Vec<Vec3> = Vec::new();
         let mut seam_hit = vec![false; self.seam_keys.len()];
-        out.verts = a.verts.clone();
         let mut remap: Vec<usize> = Vec::with_capacity(patch_verts.len());
         for &p in &patch_verts {
             let key = Frozen::key(p);
@@ -2209,30 +2167,25 @@ impl LocalPatch {
             match self.patch_vkeys.binary_search_by(|e| e.0.cmp(&key)) {
                 Ok(i) => remap.push(self.patch_vkeys[i].1),
                 Err(_) => {
-                    remap.push(out.verts.len());
-                    out.verts.push(to_world(p));
+                    remap.push(orig_nv + new_world_verts.len());
+                    new_world_verts.push(to_world(p));
                 }
             }
         }
-        out.faces.reserve(self.keep.len() + patch_faces.len());
-        for &fi in &self.keep {
-            let mut f = a.faces[fi].clone();
-            // Same attributes a global boolean gives every surviving face of A.
-            f.op_id = op_id;
-            f.uvs.clear();
-            f.colors.clear();
-            out.faces.push(f);
+        // A seam vertex the patch lost (merged or collapsed away) would leave a T-junction.
+        if seam_hit.contains(&false) {
+            return None;
         }
-        for mut f in patch_faces {
+        for f in &mut patch_faces {
             for vi in &mut f.verts {
                 *vi = remap[*vi];
             }
-            out.faces.push(f);
         }
 
+        let total_nv = orig_nv + new_world_verts.len();
         // Seam proof: every edge between two seam vertices (A index space) must be used exactly
         // twice, in opposite directions, across kept (`seam_keep_pos`) and rebuilt faces together.
-        let mut is_seam = vec![false; out.verts.len()];
+        let mut is_seam = vec![false; total_nv];
         for &(_, v) in &self.seam_keys {
             is_seam[v] = true;
         }
@@ -2240,8 +2193,8 @@ impl LocalPatch {
         let relevant_faces = self
             .seam_keep_pos
             .iter()
-            .map(|&ki| &out.faces[ki])
-            .chain(&out.faces[self.keep.len()..]);
+            .map(|&ki| &a.faces[self.keep[ki]])
+            .chain(patch_faces.iter());
         for f in relevant_faces {
             let n = f.verts.len();
             for i in 0..n {
@@ -2267,29 +2220,132 @@ impl LocalPatch {
             }
             i = j;
         }
-        // A seam vertex the patch lost (merged or collapsed away) would leave a T-junction.
-        if seam_hit.contains(&false) {
-            return None;
-        }
         // Vertex links: every vertex the rebuilt faces use must have one closed fan around it.
         // Only kept faces in `seam_keep_pos` and the rebuilt faces can touch a vertex in `in_patch_v`.
-        let mut in_patch_v = vec![false; out.verts.len()];
-        for f in &out.faces[self.keep.len()..] {
+        let mut in_patch_v = vec![false; total_nv];
+        for f in &patch_faces {
             for &vi in &f.verts {
                 in_patch_v[vi] = true;
             }
         }
-        let n_rel = self.seam_keep_pos.len() + (out.faces.len() - self.keep.len());
+        let n_rel = self.seam_keep_pos.len() + patch_faces.len();
         let rel_iter = self
             .seam_keep_pos
             .iter()
-            .map(|&ki| &out.faces[ki])
-            .chain(&out.faces[self.keep.len()..]);
+            .map(|&ki| &a.faces[self.keep[ki]])
+            .chain(patch_faces.iter());
         if pinched_vertex_count_faces(rel_iter, n_rel, Some(&in_patch_v)) > 0 {
             return None;
         }
+        Some(PreparedSplice {
+            shell,
+            new_world_verts,
+            patch_faces,
+        })
+    }
+
+    fn finish_splice_borrowed(&self, a: &PolyMesh, prep: PreparedSplice, op_id: u32) -> PolyMesh {
+        let mut out = prep.shell;
+        out.verts.reserve_exact(a.verts.len() + prep.new_world_verts.len());
+        out.verts.extend_from_slice(&a.verts);
+        out.verts.extend(prep.new_world_verts);
+        out.faces.reserve_exact(self.keep.len() + prep.patch_faces.len());
+        for &fi in &self.keep {
+            let mut f = a.faces[fi].clone();
+            // Same attributes a global boolean gives every surviving face of A.
+            f.op_id = op_id;
+            f.uvs.clear();
+            f.colors.clear();
+            out.faces.push(f);
+        }
+        out.faces.extend(prep.patch_faces);
         out.compact_unused_verts();
-        Some(out)
+        out
+    }
+
+    /// Consume `a` in place after [`Self::prepare_splice`] succeeded, moving all kept [`Face`]s
+    /// directly without cloning tags/vertices while returning a lightweight [`SavedSplice`] undo
+    /// token for rare post-boolean fallbacks.
+    fn finish_splice_owned(
+        &self,
+        a: &mut PolyMesh,
+        prep: PreparedSplice,
+        op_id: u32,
+    ) -> (PolyMesh, Vec<u128>, SavedSplice) {
+        let old_sigs: Vec<u128> = self.patch.iter().map(|&fi| face_geom_signature(a, fi)).collect();
+        let orig_nv = a.verts.len();
+        let orig_nf = a.faces.len();
+        let orig_verts = a.verts.clone();
+        let mut out = prep.shell;
+        let mut verts = std::mem::take(&mut a.verts);
+        verts.extend(prep.new_world_verts);
+        out.verts = verts;
+
+        let kept_len = self.keep.len();
+        let mut kept_faces = Vec::with_capacity(kept_len + prep.patch_faces.len());
+        let mut kept_op_ids = Vec::with_capacity(kept_len);
+        let mut removed_patch = Vec::with_capacity(self.patch.len());
+        let mut saved_attrs: Vec<SavedFaceAttr> = Vec::new();
+        let mut ki = 0usize;
+        for (fi, mut f) in a.faces.drain(..).enumerate() {
+            if ki < kept_len && self.keep[ki] == fi {
+                kept_op_ids.push(f.op_id);
+                if !f.uvs.is_empty() || !f.colors.is_empty() {
+                    saved_attrs.push((ki, std::mem::take(&mut f.uvs), std::mem::take(&mut f.colors)));
+                }
+                f.op_id = op_id;
+                kept_faces.push(f);
+                ki += 1;
+            } else {
+                removed_patch.push((fi, f));
+            }
+        }
+        debug_assert_eq!(ki, kept_len);
+        kept_faces.extend(prep.patch_faces);
+        out.faces = kept_faces;
+
+        // Record inverse compaction map for `0..orig_nv` only if `compact_unused_verts` will drop any vertex.
+        let pre_nv = out.verts.len();
+        let mut used = vec![false; pre_nv];
+        let mut used_count = 0usize;
+        for f in &out.faces {
+            for &vi in &f.verts {
+                if !used[vi] {
+                    used[vi] = true;
+                    used_count += 1;
+                }
+            }
+        }
+        let kept_to_orig_v = if used_count < pre_nv {
+            let mut inv_v = Vec::with_capacity(orig_nv.min(used_count));
+            for (old_vi, &u) in used[..orig_nv].iter().enumerate() {
+                if u {
+                    inv_v.push(old_vi);
+                }
+            }
+            out.compact_unused_verts();
+            Some(inv_v)
+        } else {
+            None
+        };
+
+        let materials = std::mem::take(&mut a.materials);
+        let surfaces = std::mem::take(&mut a.surfaces);
+        let shell_a = std::mem::take(a);
+        let saved = SavedSplice {
+            orig_nv,
+            orig_nf,
+            orig_verts,
+            kept_len,
+            kept_to_orig_v,
+            removed_patch,
+            kept_op_ids,
+            saved_attrs,
+            materials,
+            surfaces,
+            shell_a,
+        };
+        (out, old_sigs, saved)
     }
 }
 
@@ -2352,26 +2408,52 @@ fn extract_tris_of(
     faces: &[usize],
     nf_frame: &NormFrame,
     tag_table: &mut Vec<SmallVec<[Tag; 2]>>,
-) -> Vec<Tri> {
-    let mut out = Vec::with_capacity(faces.len() * 2);
+) -> (Vec<Tri>, Vec<TriMeta>) {
+    let cap = faces.len() * 2;
+    let mut out = Vec::with_capacity(cap);
+    let mut meta = Vec::with_capacity(cap);
     for &fi in faces {
         let f = &mesh.faces[fi];
         let tid = intern_tags(&f.tags, None, tag_table);
+        let tm = TriMeta {
+            tag_idx: tid,
+            mat_id: f.mat_id,
+            surface: f.surface,
+            lineage: f.lineage,
+        };
         for [a, b, c] in mesh.triangulate_face(fi) {
             if let Some(tri) = Tri::from_verts(
                 nf_frame.to_norm(mesh.verts[a]),
                 nf_frame.to_norm(mesh.verts[b]),
                 nf_frame.to_norm(mesh.verts[c]),
-                tid,
-                f.lineage,
-                f.mat_id,
-                f.surface,
+            ) {
+                out.push(tri);
+                meta.push(tm);
+            }
+        }
+    }
+    (out, meta)
+}
+
+/// Extract only hot [`Tri`] geometry (skipping tag interning and [`TriMeta`]) for classification-only faces.
+fn extract_tris_geom_only(
+    mesh: &PolyMesh,
+    faces: &[usize],
+    nf_frame: &NormFrame,
+    out: &mut Vec<Tri>,
+) {
+    out.reserve(faces.len() * 2);
+    for &fi in faces {
+        for [a, b, c] in mesh.triangulate_face(fi) {
+            if let Some(tri) = Tri::from_verts(
+                nf_frame.to_norm(mesh.verts[a]),
+                nf_frame.to_norm(mesh.verts[b]),
+                nf_frame.to_norm(mesh.verts[c]),
             ) {
                 out.push(tri);
             }
         }
     }
-    out
 }
 
 fn assemble_clean_mesh(
@@ -4714,6 +4796,21 @@ const BOOL_FEATURE_RATIO: f64 = 32.0;
 /// Upper bound on normalized coordinates (keeps absolute tolerances far above f64 round-off).
 const BOOL_MAX_NORM_EXTENT: f64 = 1.0e6;
 
+enum OperandA<'a> {
+    Borrowed(&'a PolyMesh),
+    Owned(&'a mut PolyMesh),
+}
+
+impl OperandA<'_> {
+    #[inline]
+    fn as_ref(&self) -> &PolyMesh {
+        match self {
+            Self::Borrowed(m) => m,
+            Self::Owned(m) => m,
+        }
+    }
+}
+
 pub fn boolean_op(
     a: &PolyMesh,
     b: &PolyMesh,
@@ -4723,6 +4820,129 @@ pub fn boolean_op(
 ) -> Result<PolyMesh, String> {
     let (res, _) = boolean_op_with_certs(a, None, b, op, b_name, op_id, true)?;
     Ok(res)
+}
+
+/// Like [`boolean_op`], taking optional pre-verified certificates on immutable `a` and returning
+/// `(result, (si_certified, manifold_certified))` without hashing `result` up front.
+#[doc(hidden)]
+pub fn boolean_op_certified(
+    a: &PolyMesh,
+    known_a_certs: Option<(bool, bool)>,
+    b: &PolyMesh,
+    op: BoolOp,
+    b_name: Option<&str>,
+    op_id: u32,
+) -> Result<(PolyMesh, (bool, bool)), String> {
+    boolean_op_with_certs(a, known_a_certs, b, op, b_name, op_id, false)
+}
+
+/// Like [`boolean_op_certified`], consuming uniquely owned `a` so localized booleans move kept
+/// faces in place without cloning tags or vertex lists.
+#[doc(hidden)]
+pub fn boolean_op_owned_certified(
+    a: PolyMesh,
+    known_a_certs: Option<(bool, bool)>,
+    b: &PolyMesh,
+    op: BoolOp,
+    b_name: Option<&str>,
+    op_id: u32,
+) -> Result<(PolyMesh, (bool, bool)), String> {
+    let a_certs = known_a_certs.unwrap_or_else(|| a.certificates());
+    boolean_op_owned_step(a, a_certs, b, op, b_name, op_id, false).map_err(|e| e.1)
+}
+
+type OwnedBoolStepResult = Result<(PolyMesh, (bool, bool)), Box<(PolyMesh, String)>>;
+
+fn boolean_op_owned_step(
+    mut a: PolyMesh,
+    a_certs: (bool, bool),
+    b: &PolyMesh,
+    op: BoolOp,
+    b_name: Option<&str>,
+    op_id: u32,
+    require_clean_edges: bool,
+) -> OwnedBoolStepResult {
+    let (a_si, a_manifold) = a_certs;
+    let a_si_eff = a_si
+        || (a.faces.len() <= SI_CERTIFY_SMALL_FACES
+            && self_intersection_pass(&a, None, OVERLAP_WORLD_BUDGET).0 == OverlapCheck::Clear);
+    let (mut res, mut prov, saved) =
+        match boolean_op_unchecked_core(OperandA::Owned(&mut a), b, op, b_name, op_id, true, true) {
+            Ok(v) => v,
+            Err(msg) => return Err(Box::new((a, msg))),
+        };
+
+    let mut restored_a: Option<PolyMesh> = None;
+    let ensure_a = |a_slot: &mut PolyMesh,
+                    restored: &mut Option<PolyMesh>,
+                    sv: &Option<SavedSplice>,
+                    cur_res: &PolyMesh| {
+        if restored.is_none() {
+            if let Some(ref s) = sv {
+                *restored = Some(s.reconstruct_a(cur_res));
+            } else {
+                *restored = Some(std::mem::take(a_slot));
+            }
+        }
+    };
+
+    let possibly_noop = match saved {
+        Some(ref sv) => {
+            res.faces.is_empty()
+                || (!matches!(op, BoolOp::Intersect)
+                    && res.verts.len() == sv.orig_nv
+                    && res.faces.len() <= sv.orig_nf.max(1) * 2)
+        }
+        None => {
+            a.faces.is_empty()
+                || res.faces.is_empty()
+                || (!matches!(op, BoolOp::Intersect)
+                    && res.verts.len() == a.verts.len()
+                    && res.faces.len() <= a.faces.len().max(1) * 2)
+        }
+    };
+    if possibly_noop && !b.faces.is_empty() {
+        ensure_a(&mut a, &mut restored_a, &saved, &res);
+        if let Some(ref a_ref) = restored_a {
+            if let Some(msg) = silent_noop_reason(a_ref, b, op, &res) {
+                let ret_a = restored_a.take().unwrap_or_default();
+                return Err(Box::new((ret_a, msg)));
+            }
+        }
+    }
+
+    let prev_for_cert = restored_a.as_ref().unwrap_or(&a);
+    let mut si = certify_from_operand(prev_for_cert, a_si_eff, &res, &prov);
+    if si == SiVerdict::Overlap {
+        ensure_a(&mut a, &mut restored_a, &saved, &res);
+        if let Some(ref a_ref) = restored_a {
+            if let Ok((alt, alt_prov)) = boolean_op_unchecked(a_ref, b, op, b_name, op_id, true, false) {
+                if silent_noop_reason(a_ref, b, op, &alt).is_none() {
+                    let alt_si = certify_from_operand(a_ref, a_si_eff, &alt, &alt_prov);
+                    if alt_si != SiVerdict::Overlap {
+                        (res, prov, si) = (alt, alt_prov, alt_si);
+                    }
+                }
+            }
+        }
+    }
+    let si_ok = si == SiVerdict::Clear;
+    let manifold_ok = match prov.proof {
+        Proof::Whole => true,
+        Proof::GivenA => a_manifold,
+        Proof::None => false,
+    } && !res.faces.is_empty()
+        && res.faces_have_distinct_verts(prov.kept_prefix);
+
+    if require_clean_edges
+        && (res.faces.is_empty()
+            || (!manifold_ok && count_bad_or_unoriented_edges(&res, &NO_FROZEN) != 0))
+    {
+        ensure_a(&mut a, &mut restored_a, &saved, &res);
+        let ret_a = restored_a.take().unwrap_or(a);
+        return Err(Box::new((ret_a, String::new())));
+    }
+    Ok((res, (si_ok, manifold_ok)))
 }
 
 fn boolean_op_with_certs(
@@ -4978,10 +5198,6 @@ fn surface_sample_decisive(container: &PolyMesh, probe: &PolyMesh, want_inside: 
                 to_local(container.verts[i]),
                 to_local(container.verts[j]),
                 to_local(container.verts[k]),
-                0,
-                0,
-                0,
-                None,
             ) {
                 tris.push(t);
             }
@@ -5028,22 +5244,47 @@ fn boolean_op_unchecked(
     retry_reflected: bool,
     arrangement: bool,
 ) -> Result<(PolyMesh, Provenance), String> {
-    let bb_a = a.aabb();
+    let (res, prov, _) =
+        boolean_op_unchecked_core(OperandA::Borrowed(a), b, op, b_name, op_id, retry_reflected, arrangement)?;
+    Ok((res, prov))
+}
+
+fn boolean_op_unchecked_core(
+    a_op: OperandA<'_>,
+    b: &PolyMesh,
+    op: BoolOp,
+    b_name: Option<&str>,
+    op_id: u32,
+    retry_reflected: bool,
+    arrangement: bool,
+) -> Result<(PolyMesh, Provenance, Option<SavedSplice>), String> {
+    let (bb_a, a_valid) = {
+        let a = a_op.as_ref();
+        let bb = a.aabb();
+        (bb, bb.is_valid())
+    };
     let bb_b = b.aabb();
-    if !bb_a.is_valid() || !bb_b.is_valid() {
+    if !a_valid || !bb_b.is_valid() {
         return Ok((
             match op {
                 BoolOp::Union => {
-                    if bb_a.is_valid() {
-                        a.clone()
+                    if a_valid {
+                        match a_op {
+                            OperandA::Borrowed(a) => a.clone(),
+                            OperandA::Owned(a) => a.clone(),
+                        }
                     } else {
                         b.clone()
                     }
                 }
-                BoolOp::Difference => a.clone(),
+                BoolOp::Difference => match a_op {
+                    OperandA::Borrowed(a) => a.clone(),
+                    OperandA::Owned(a) => a.clone(),
+                },
                 BoolOp::Intersect => PolyMesh::new(),
             },
             Provenance::default(),
+            None,
         ));
     }
 
@@ -5055,15 +5296,19 @@ fn boolean_op_unchecked(
     let rel_eps = 1e-5 * scale;
 
     if !bb_a.overlaps(&bb_b, rel_eps) {
-        return Ok((match op {
-            BoolOp::Union => {
-                let mut out = a.clone();
-                out.append_mesh(b);
-                out
-            }
-            BoolOp::Difference => a.clone(),
-            BoolOp::Intersect => PolyMesh::new(),
-        }, Provenance::default()));
+        return Ok((
+            match op {
+                BoolOp::Union => {
+                    let mut out = a_op.as_ref().clone();
+                    out.append_mesh(b);
+                    out
+                }
+                BoolOp::Difference => a_op.as_ref().clone(),
+                BoolOp::Intersect => PolyMesh::new(),
+            },
+            Provenance::default(),
+            None,
+        ));
     }
 
     // The kernel's weld/coplanarity tolerances are absolute in normalized space, so they must
@@ -5143,67 +5388,94 @@ fn boolean_op_unchecked(
         InteriorGrazing,
     }
 
-    let local_step = |tool: &PolyMesh, wide: bool, arr: bool| -> Result<(PolyMesh, Provenance), LocalFail> {
-        let Some(lp) = LocalPatch::select(a, tool, &nf_frame, wide) else {
-            return Err(LocalFail::CannotLocalize);
-        };
-        let mut prep = PreparedCsgA::with_faces(a, tool, &nf_frame, Some(&lp));
-        prep.arrangement = arr;
-        let (m, bad) = prep.run(tool, op, tag_str.as_deref(), op_id);
-        if prep
-            .bvh_a
-            .needed_fallback
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
-            return Err(LocalFail::BoundaryIssue);
-        }
-        if bad != 0 {
-            if bad_edges_near_frozen(&m, &prep.frozen) {
+    let local_step =
+        |a_ref: &PolyMesh, tool: &PolyMesh, wide: bool, arr: bool| -> Result<(LocalPatch, PreparedSplice), LocalFail> {
+            let Some(lp) = LocalPatch::select(a_ref, tool, &nf_frame, wide) else {
+                return Err(LocalFail::CannotLocalize);
+            };
+            let mut prep = PreparedCsgA::with_faces(a_ref, tool, &nf_frame, Some(&lp));
+            prep.arrangement = arr;
+            let (m, bad) = prep.run(tool, op, tag_str.as_deref(), op_id);
+            if prep
+                .bvh_a
+                .needed_fallback
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
                 return Err(LocalFail::BoundaryIssue);
             }
-            return Err(LocalFail::InteriorGrazing);
-        }
-        let kept = lp.keep.len();
-        match lp.splice(a, m, to_world, op_id) {
-            Some(r) => Ok((
-                r,
-                Provenance {
-                    kept_prefix: kept,
-                    rebuilt_from: lp.patch,
-                    proof: Proof::GivenA,
-                },
-            )),
-            None => Err(LocalFail::BoundaryIssue),
-        }
-    };
+            if bad != 0 {
+                if bad_edges_near_frozen(&m, &prep.frozen) {
+                    return Err(LocalFail::BoundaryIssue);
+                }
+                return Err(LocalFail::InteriorGrazing);
+            }
+            match lp.prepare_splice(a_ref, m, to_world) {
+                Some(ps) => Ok((lp, ps)),
+                None => Err(LocalFail::BoundaryIssue),
+            }
+        };
 
-    let local_attempt = |tool: &PolyMesh| -> Result<(PolyMesh, Provenance), LocalFail> {
-        let first = local_step(tool, false, arrangement);
-        match first {
-            Ok(_) | Err(LocalFail::CannotLocalize) => first,
-            Err(LocalFail::BoundaryIssue) => match local_step(tool, true, arrangement) {
-                Ok(res) => Ok(res),
-                Err(LocalFail::InteriorGrazing) if arrangement => local_step(tool, true, false),
-                other => other,
-            },
-            Err(LocalFail::InteriorGrazing) => {
-                if arrangement {
-                    match local_step(tool, false, false) {
-                        Ok(res) => Ok(res),
-                        Err(LocalFail::BoundaryIssue) => local_step(tool, true, false),
-                        other => other,
+    let local_attempt =
+        |a_ref: &PolyMesh, tool: &PolyMesh| -> Result<(LocalPatch, PreparedSplice), LocalFail> {
+            let first = local_step(a_ref, tool, false, arrangement);
+            match first {
+                Ok(_) | Err(LocalFail::CannotLocalize) => first,
+                Err(LocalFail::BoundaryIssue) => match local_step(a_ref, tool, true, arrangement) {
+                    Ok(res) => Ok(res),
+                    Err(LocalFail::InteriorGrazing) if arrangement => {
+                        local_step(a_ref, tool, true, false)
                     }
-                } else {
-                    Err(LocalFail::InteriorGrazing)
+                    other => other,
+                },
+                Err(LocalFail::InteriorGrazing) => {
+                    if arrangement {
+                        match local_step(a_ref, tool, false, false) {
+                            Ok(res) => Ok(res),
+                            Err(LocalFail::BoundaryIssue) => local_step(a_ref, tool, true, false),
+                            other => other,
+                        }
+                    } else {
+                        Err(LocalFail::InteriorGrazing)
+                    }
                 }
             }
-        }
-    };
+        };
 
     let mut skip_global_exact = false;
     if try_local {
-        match local_attempt(b_ref) {
-            Ok(res) => return Ok(res),
+        let exact_local = local_attempt(a_op.as_ref(), b_ref);
+        match exact_local {
+            Ok((lp, ps)) => {
+                let kept = lp.keep.len();
+                return Ok(match a_op {
+                    OperandA::Owned(a_mut) => {
+                        let (r, old_sigs, saved) = lp.finish_splice_owned(a_mut, ps, op_id);
+                        (
+                            r,
+                            Provenance {
+                                kept_prefix: kept,
+                                rebuilt_from: lp.patch,
+                                old_sigs: Some(old_sigs),
+                                proof: Proof::GivenA,
+                            },
+                            Some(saved),
+                        )
+                    }
+                    OperandA::Borrowed(a_ref) => {
+                        let r = lp.finish_splice_borrowed(a_ref, ps, op_id);
+                        (
+                            r,
+                            Provenance {
+                                kept_prefix: kept,
+                                rebuilt_from: lp.patch,
+                                old_sigs: None,
+                                proof: Proof::GivenA,
+                            },
+                            None,
+                        )
+                    }
+                });
+            }
             Err(LocalFail::InteriorGrazing) => {
                 // Both `arrangement=true` and `arrangement=false` failed strictly inside the patch
                 // far from any frozen seam vertex, with complete parity-ray coverage: global_exact
@@ -5214,6 +5486,7 @@ fn boolean_op_unchecked(
         }
     }
 
+    let a = a_op.as_ref();
     let make_global_prep = |arr: bool| -> PreparedCsgA<'_> {
         let mut p = PreparedCsgA::with_faces(a, b_ref, &nf_frame, None);
         p.arrangement = arr;
@@ -5248,13 +5521,14 @@ fn boolean_op_unchecked(
                     proof: Proof::Whole,
                     ..Default::default()
                 },
+                None,
             ));
         }
         // A clean empty result is a real answer for cut/intersect (the tool swallows the part, or the
         // operands only touch). Perturbing the tool here would leave a zero-thickness skin behind.
         // `silent_noop_reason` separately rejects an empty result that the geometry contradicts.
         if b0 == 0 && r.faces.is_empty() && !matches!(op, BoolOp::Union) {
-            return Ok((r, Provenance::default()));
+            return Ok((r, Provenance::default(), None));
         }
         prep_a_opt = Some(prep_a);
         (r, b0)
@@ -5275,12 +5549,23 @@ fn boolean_op_unchecked(
     if try_local {
         for k in 0..TOOL_PERTURBATIONS.len() {
             perturb_tool(b_ref, k, &mut bp, norm);
-            if let Ok(sol) = local_attempt(&bp) {
+            if let Ok((lp, ps)) = local_attempt(a, &bp) {
+                let kept = lp.keep.len();
+                let r = lp.finish_splice_borrowed(a, ps, op_id);
+                let sol = (
+                    r,
+                    Provenance {
+                        kept_prefix: kept,
+                        rebuilt_from: lp.patch,
+                        old_sigs: None,
+                        proof: Proof::GivenA,
+                    },
+                );
                 if is_detached_union(&sol.0) {
                     detached_fallback.get_or_insert(sol);
                     continue;
                 }
-                return Ok(sol);
+                return Ok((sol.0, sol.1, None));
             }
         }
     }
@@ -5306,7 +5591,7 @@ fn boolean_op_unchecked(
                 let b_ext = bs.x.max(bs.y).max(bs.z);
                 let thickness = 2.0 * cand.signed_volume().abs() / area.max(1e-300);
                 if thickness < 5e-4 * b_ext + 1e-4 {
-                    return Ok((PolyMesh::new(), Provenance::default()));
+                    return Ok((PolyMesh::new(), Provenance::default(), None));
                 }
             }
             let out = (unnormalize(cand), Provenance { proof: Proof::Whole, ..Default::default() });
@@ -5314,7 +5599,7 @@ fn boolean_op_unchecked(
                 detached_fallback.get_or_insert(out);
                 continue;
             }
-            return Ok(out);
+            return Ok((out.0, out.1, None));
         }
         if bad < best_bad {
             best_bad = bad;
@@ -5322,7 +5607,7 @@ fn boolean_op_unchecked(
         }
     }
     if let Some(res) = detached_fallback {
-        return Ok(res);
+        return Ok((res.0, res.1, None));
     }
 
     // Reorient both operands only when the regular seam repair could not close a cut.
@@ -5336,12 +5621,12 @@ fn boolean_op_unchecked(
             let (mut retry, _) = boolean_op_unchecked(&reflected_a, &reflected_b, op, b_name, op_id, false, arrangement)?;
             if !retry.faces.is_empty() && count_bad_or_unoriented_edges(&retry, &NO_FROZEN) == 0 {
                 retry.scale(reflection);
-                return Ok((retry, Provenance::default()));
+                return Ok((retry, Provenance::default(), None));
             }
         }
     }
 
-    Ok((unnormalize(best), Provenance::default()))
+    Ok((unnormalize(best), Provenance::default(), None))
 }
 
 /// True when any bad or unoriented non-seam edge of `mesh` lies near a frozen seam vertex (`<= 5e-4`),
@@ -5450,10 +5735,10 @@ fn perturb_tool(b: &PolyMesh, k: usize, bp: &mut PolyMesh, to_world_scale: Optio
     }
 }
 
-/// Apply a pairwise-disjoint group of tools in one batch, automatically falling back to
-/// binary-split sub-batches (down to sequential cuts) if the combined batch yields any bad edges.
-fn apply_disjoint_group(
-    a: &PolyMesh,
+/// Apply a pairwise-disjoint group of tools in one batch, consuming owned `a` so localized splices
+/// move kept faces in place and falling back to binary-split sub-batches on any bad seam.
+fn apply_disjoint_group_owned(
+    a: PolyMesh,
     a_certs: (bool, bool),
     group: &[&PolyMesh],
     op: BoolOp,
@@ -5461,28 +5746,25 @@ fn apply_disjoint_group(
     op_id: u32,
 ) -> Result<(PolyMesh, (bool, bool)), String> {
     if group.is_empty() {
-        return Ok((a.clone(), a_certs));
+        return Ok((a, a_certs));
     }
     if group.len() == 1 {
-        return boolean_op_with_certs(a, Some(a_certs), group[0], op, b_name, op_id, false);
+        return boolean_op_owned_step(a, a_certs, group[0], op, b_name, op_id, false)
+            .map_err(|e| e.1);
     }
     let mut merged = group[0].clone();
     for t in &group[1..] {
         merged.append_mesh(t);
     }
-    if let Ok((cand, certs)) =
-        boolean_op_with_certs(a, Some(a_certs), &merged, op, b_name, op_id, false)
-    {
-        if (certs.1 || count_bad_or_unoriented_edges(&cand, &NO_FROZEN) == 0)
-            && !cand.faces.is_empty()
-        {
-            return Ok((cand, certs));
-        }
-    }
+    let a = match boolean_op_owned_step(a, a_certs, &merged, op, b_name, op_id, true) {
+        Ok(ok) => return Ok(ok),
+        Err(boxed) => boxed.0,
+    };
     // Automatic binary-split fallback so multi-hole batches never fail when sequential cuts pass!
     let mid = group.len() / 2;
-    let (left, left_certs) = apply_disjoint_group(a, a_certs, &group[..mid], op, b_name, op_id)?;
-    apply_disjoint_group(&left, left_certs, &group[mid..], op, b_name, op_id)
+    let (left, left_certs) =
+        apply_disjoint_group_owned(a, a_certs, &group[..mid], op, b_name, op_id)?;
+    apply_disjoint_group_owned(left, left_certs, &group[mid..], op, b_name, op_id)
 }
 
 /// Batch boolean of `a` with multiple tool meshes.
@@ -5496,30 +5778,67 @@ pub fn boolean_batch(
     b_name: Option<&str>,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
+    let (mut res, certs) = boolean_batch_certified(a, None, tools, op, b_name, op_id)?;
+    res.add_certificates(certs.0, certs.1);
+    Ok(res)
+}
+
+/// Like [`boolean_batch`], taking optional pre-verified certificates on `a` and returning
+/// `(result, (si_certified, manifold_certified))` without hashing `result` up front.
+#[doc(hidden)]
+pub fn boolean_batch_certified(
+    a: &PolyMesh,
+    known_a_certs: Option<(bool, bool)>,
+    tools: &[PolyMesh],
+    op: BoolOp,
+    b_name: Option<&str>,
+    op_id: u32,
+) -> Result<(PolyMesh, (bool, bool)), String> {
     if tools.is_empty() {
-        return Ok(a.clone());
+        let certs = known_a_certs.unwrap_or_else(|| a.certificates());
+        return Ok((a.clone(), certs));
     }
     if tools.len() == 1 {
-        return boolean_op(a, &tools[0], op, b_name, op_id);
+        return boolean_op_certified(a, known_a_certs, &tools[0], op, b_name, op_id);
+    }
+    let certs = known_a_certs.unwrap_or_else(|| a.certificates());
+    boolean_batch_owned_certified(a.clone(), Some(certs), tools, op, b_name, op_id)
+}
+
+/// Like [`boolean_batch_certified`], consuming uniquely owned `a` so every localized sub-batch
+/// moves kept faces in place without cloning `a`.
+#[doc(hidden)]
+pub fn boolean_batch_owned_certified(
+    mut acc: PolyMesh,
+    known_a_certs: Option<(bool, bool)>,
+    tools: &[PolyMesh],
+    op: BoolOp,
+    b_name: Option<&str>,
+    op_id: u32,
+) -> Result<(PolyMesh, (bool, bool)), String> {
+    let mut acc_certs = known_a_certs.unwrap_or_else(|| acc.certificates());
+    if tools.is_empty() {
+        return Ok((acc, acc_certs));
+    }
+    if tools.len() == 1 {
+        return boolean_op_owned_certified(acc, Some(acc_certs), &tools[0], op, b_name, op_id);
     }
     if op == BoolOp::Intersect {
-        let mut acc = a.clone();
         for t in tools {
-            acc = boolean_op(&acc, t, op, b_name, op_id)?;
+            (acc, acc_certs) =
+                boolean_op_owned_certified(acc, Some(acc_certs), t, op, b_name, op_id)?;
         }
-        return Ok(acc);
+        return Ok((acc, acc_certs));
     }
     // Partition tools into bounded, spatially compact pairwise-disjoint batches (keeps 4-hole
     // clusters tight for LocalPatch & root-AABB rejection instead of spanning opposite plate edges).
     const MAX_BATCH_TOOLS: usize = 4;
     const MAX_BATCH_FACES: usize = 256;
-    let target_scale = a.aabb().size().len().max(1e-6);
+    let target_scale = acc.aabb().size().len().max(1e-6);
     let disj_eps = (1e-4_f64).min(1e-4 * target_scale);
     let bbs: Vec<Aabb> = tools.iter().map(|t| t.aabb()).collect();
     let dims: Vec<f64> = bbs.iter().map(|bb| bb.size().len()).collect();
     let mut used = vec![false; tools.len()];
-    let mut acc = a.clone();
-    let mut acc_certs = acc.certificates();
     for i in 0..tools.len() {
         if used[i] {
             continue;
@@ -5562,10 +5881,9 @@ pub fn boolean_batch(
             min_tool_dim = next_min;
             used[j] = true;
         }
-        (acc, acc_certs) = apply_disjoint_group(&acc, acc_certs, &group, op, b_name, op_id)?;
+        (acc, acc_certs) = apply_disjoint_group_owned(acc, acc_certs, &group, op, b_name, op_id)?;
     }
-    acc.add_certificates(acc_certs.0, acc_certs.1);
-    Ok(acc)
+    Ok((acc, acc_certs))
 }
 
 #[inline]
@@ -6013,17 +6331,21 @@ fn overlap_pass(
         }
     };
 
-    // Shell id rides in `tag_idx`; `first_tri[c]` is the first triangle of shell c.
+    // Parallel `tri_comp` sidecar holds shell id (`4 B` per tri); `first_tri[c]` is the first triangle of shell c.
     let mut tris: Vec<Tri> = Vec::with_capacity(mesh.faces.len() * 2);
+    let mut tri_comp: Vec<u32> = Vec::with_capacity(mesh.faces.len() * 2);
     let mut first_tri: Vec<u32> = vec![u32::MAX; nc];
     for (cid, c_faces) in comp_faces.iter().enumerate() {
         for &fi in c_faces {
             for [a, b, c] in mesh.triangulate_face(fi) {
-                if let Some(t) = Tri::from_verts_rel(xf(mesh.verts[a]), xf(mesh.verts[b]), xf(mesh.verts[c]), cid as u32, 0, 0) {
+                if let Some(t) =
+                    Tri::from_verts_rel(xf(mesh.verts[a]), xf(mesh.verts[b]), xf(mesh.verts[c]))
+                {
                     if first_tri[cid] == u32::MAX {
                         first_tri[cid] = tris.len() as u32;
                     }
                     tris.push(t);
+                    tri_comp.push(cid as u32);
                 }
             }
         }
@@ -6036,13 +6358,13 @@ fn overlap_pass(
     for (i, ta) in tris.iter().enumerate() {
         bvh.query_aabb(&ta.aabb, aabb_eps, &mut hits);
         work += hits.len() as u64 + 1;
+        let ca = tri_comp[i];
         for &j in &hits {
             let j = j as usize;
             if j <= i {
                 continue;
             }
-            let tb = &tris[j];
-            if tb.tag_idx != ta.tag_idx && tris_overlap_3d(ta, tb, 1.0, false) {
+            if tri_comp[j] != ca && tris_overlap_3d(ta, &tris[j], 1.0, false) {
                 return Some(OverlapCheck::Overlap);
             }
         }
@@ -6064,12 +6386,18 @@ fn overlap_pass(
     }
     let mut crossings: Vec<u32> = vec![0; nc];
     let mut touched: Vec<u32> = Vec::new();
-    let mut stack: SmallVec<[u32; 64]> = SmallVec::new();
+    let max_ray_pad = if bvh.root_aabb.is_valid() {
+        1e-4_f64.max(1e-5 * bvh.root_aabb.size().len())
+    } else {
+        1e-4
+    };
     for ci in 0..nc {
         if comp_vols[ci] <= 1e-12 || first_tri[ci] == u32::MAX {
             continue;
         }
-        let p = tris[first_tri[ci] as usize].centroid;
+        let p = tris[first_tri[ci] as usize].centroid();
+        let p_lo = p + Vec3::splat(max_ray_pad);
+        let p_hi = p - Vec3::splat(max_ray_pad);
         let mut resolved = false;
         for ray_dir in &RAYS {
             let inv_dir = Vec3::new(1.0 / ray_dir.x, 1.0 / ray_dir.y, 1.0 / ray_dir.z);
@@ -6077,54 +6405,41 @@ fn overlap_pass(
                 crossings[t as usize] = 0;
             }
             touched.clear();
-            let mut grazing = false;
-            stack.clear();
-            if !bvh.nodes.is_empty() {
-                stack.push(0);
-            }
-            'walk: while let Some(ni) = stack.pop() {
+            let mut budget_exceeded = false;
+            let completed = bvh.bvh.traverse_pos_ray(p_lo, p_hi, inv_dir, |leaf| {
                 work += 1;
-                let node = &bvh.nodes[ni as usize];
-                let node_pad = 1e-4_f64.max(1e-5 * node.aabb.size().len());
-                if !ray_hits_aabb_padded(p, inv_dir, &node.aabb, node_pad) {
-                    continue;
+                if work > budget {
+                    budget_exceeded = true;
+                    return false;
                 }
-                if node.count > 0 {
-                    let s = node.left as usize;
-                    let e = s + node.count as usize;
-                    for &ti in &bvh.indices[s..e] {
-                        let t = &tris[ti as usize];
-                        let cj = t.tag_idx as usize;
-                        if cj == ci || comp_vols[cj] <= 1e-12 {
-                            continue;
-                        }
-                        let tri_pad = 1e-4_f64.max(1e-5 * t.aabb.size().len());
-                        if !ray_hits_aabb_padded(p, inv_dir, &t.aabb, tri_pad) {
-                            continue;
-                        }
-                        match ray_tri_intersect(p, *ray_dir, t.v[0], t.v[1], t.v[2]) {
-                            RayHit::Hit => {
-                                if crossings[cj] == 0 {
-                                    touched.push(cj as u32);
-                                }
-                                crossings[cj] += 1;
-                            }
-                            RayHit::Graze => {
-                                grazing = true;
-                                break 'walk;
-                            }
-                            RayHit::Miss => {}
-                        }
+                for &ti in leaf {
+                    let ti_usize = ti as usize;
+                    let cj = tri_comp[ti_usize] as usize;
+                    if cj == ci || comp_vols[cj] <= 1e-12 {
+                        continue;
                     }
-                } else {
-                    stack.push(node.left);
-                    stack.push(node.right);
+                    let t = &tris[ti_usize];
+                    let tri_pad = aabb_ray_pad(&t.aabb);
+                    if !ray_hits_aabb_padded(p, inv_dir, &t.aabb, tri_pad) {
+                        continue;
+                    }
+                    match ray_tri_intersect(p, *ray_dir, t.v[0], t.v[1], t.v[2]) {
+                        RayHit::Hit => {
+                            if crossings[cj] == 0 {
+                                touched.push(cj as u32);
+                            }
+                            crossings[cj] += 1;
+                        }
+                        RayHit::Graze => return false,
+                        RayHit::Miss => {}
+                    }
                 }
-            }
-            if work > budget {
+                true
+            });
+            if budget_exceeded || work > budget {
                 return None;
             }
-            if !grazing {
+            if completed {
                 resolved = true;
                 break;
             }
@@ -6140,8 +6455,8 @@ fn overlap_pass(
                 return None;
             }
             let mut wn: Vec<f64> = vec![0.0; nc];
-            for t in &tris {
-                let cj = t.tag_idx as usize;
+            for (ti, t) in tris.iter().enumerate() {
+                let cj = tri_comp[ti] as usize;
                 if cj == ci || comp_vols[cj] <= 1e-12 {
                     continue;
                 }
@@ -6278,6 +6593,8 @@ pub(crate) struct Provenance {
     kept_prefix: usize,
     /// With a known prefix: the faces of A the remaining faces were rebuilt from.
     rebuilt_from: Vec<usize>,
+    /// Optional precomputed geometry signatures of `rebuilt_from` when `prev` was consumed in place.
+    old_sigs: Option<Vec<u128>>,
     /// The result was proven a closed, oriented, pinch-free 2-manifold: outright (`Proof::Whole`)
     /// or given that operand A is one (`Proof::GivenA`, a localized splice).
     proof: Proof,
@@ -6331,7 +6648,9 @@ pub(crate) fn certify_from_operand(prev: &PolyMesh, prev_certified: bool, res: &
     // Faces of `res` past the verbatim prefix are old iff their exact geometry is one of the
     // candidate faces of `prev` (the rebuilt patch, or all of `prev` when unknown).
     let prefix = prov.kept_prefix.min(res.faces.len());
-    let mut old: Vec<u128> = if prefix > 0 {
+    let mut old: Vec<u128> = if let Some(ref sigs) = prov.old_sigs {
+        sigs.clone()
+    } else if prefix > 0 {
         prov.rebuilt_from
             .iter()
             .map(|&fi| face_geom_signature(prev, fi))
@@ -6382,14 +6701,9 @@ pub(crate) fn certify_from_operand(prev: &PolyMesh, prev_certified: bool, res: &
         if fv.len() == 3 {
             let (a, b, c) = (fv[0], fv[1], fv[2]);
             if a != b && b != c && c != a {
-                if let Some(t) = Tri::from_verts_rel(
-                    xf(res.verts[a]),
-                    xf(res.verts[b]),
-                    xf(res.verts[c]),
-                    0,
-                    0,
-                    0,
-                ) {
+                if let Some(t) =
+                    Tri::from_verts_rel(xf(res.verts[a]), xf(res.verts[b]), xf(res.verts[c]))
+                {
                     tris.push(t);
                     tri_v.push([a, b, c]);
                 }
@@ -6399,14 +6713,9 @@ pub(crate) fn certify_from_operand(prev: &PolyMesh, prev_certified: bool, res: &
                 if a == b || b == c || c == a {
                     continue;
                 }
-                if let Some(t) = Tri::from_verts_rel(
-                    xf(res.verts[a]),
-                    xf(res.verts[b]),
-                    xf(res.verts[c]),
-                    0,
-                    0,
-                    0,
-                ) {
+                if let Some(t) =
+                    Tri::from_verts_rel(xf(res.verts[a]), xf(res.verts[b]), xf(res.verts[c]))
+                {
                     tris.push(t);
                     tri_v.push([a, b, c]);
                 }
@@ -6476,7 +6785,7 @@ pub(crate) fn certify_from_operand(prev: &PolyMesh, prev_certified: bool, res: &
             if work > SELF_INTERSECTION_BUDGET {
                 return SiVerdict::Unknown;
             }
-            let Some(t) = Tri::from_verts_rel(xa, xb, xc, 0, 0, 0) else {
+            let Some(t) = Tri::from_verts_rel(xa, xb, xc) else {
                 continue;
             };
             for &j in &hits {
@@ -6506,7 +6815,9 @@ pub(crate) fn certify_from_operand(prev: &PolyMesh, prev_certified: bool, res: &
             if a == b || b == c || c == a {
                 continue;
             }
-            let Some(t) = Tri::from_verts_rel(xf(res.verts[a]), xf(res.verts[b]), xf(res.verts[c]), 0, 0, 0) else {
+            let Some(t) =
+                Tri::from_verts_rel(xf(res.verts[a]), xf(res.verts[b]), xf(res.verts[c]))
+            else {
                 continue;
             };
             bvh.query_aabb(&t.aabb, SI_AABB_EPS, &mut hits);
@@ -6561,7 +6872,9 @@ fn self_intersection_pass(mesh: &PolyMesh, frame: Option<[Vec3; 3]>, budget: u64
             if a == b || b == c || c == a {
                 continue;
             }
-            if let Some(t) = Tri::from_verts_rel(xf(mesh.verts[a]), xf(mesh.verts[b]), xf(mesh.verts[c]), 0, 0, 0) {
+            if let Some(t) =
+                Tri::from_verts_rel(xf(mesh.verts[a]), xf(mesh.verts[b]), xf(mesh.verts[c]))
+            {
                 tris.push(t);
                 tri_v.push([a, b, c]);
             }
@@ -6610,7 +6923,12 @@ mod tests {
     #[test]
     fn point_in_tri_tolerance_is_a_distance_even_past_a_short_edge() {
         // A long sliver whose short edge, 1e-4 long, closes it at x = 1.
-        let t = Tri::from_verts(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 1e-4, 0.0), 0, 0, 0, None).unwrap();
+        let t = Tri::from_verts(
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(1.0, 1e-4, 0.0),
+        )
+        .unwrap();
         assert!(point_in_tri_3d(Vec3::new(0.999, 0.5e-4, 0.0), &t));
         // 1e-4 past the short edge, within the wedge of the long ones: outside.
         assert!(!point_in_tri_3d(Vec3::new(1.0001, 0.5e-4, 0.0), &t));

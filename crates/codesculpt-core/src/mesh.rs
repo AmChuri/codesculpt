@@ -439,7 +439,8 @@ impl PolyMesh {
     /// Record the certificates just proven for the current geometry (one fingerprint pass); only
     /// the checks that prove them call this. A `false` leaves that certificate as it was: a stale
     /// one never matches the fingerprint.
-    pub(crate) fn add_certificates(&mut self, self_intersection_free: bool, manifold: bool) {
+    #[doc(hidden)]
+    pub fn add_certificates(&mut self, self_intersection_free: bool, manifold: bool) {
         if !self_intersection_free && !manifold {
             return;
         }

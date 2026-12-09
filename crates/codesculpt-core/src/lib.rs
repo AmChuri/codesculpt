@@ -13,6 +13,8 @@
 pub mod analytic;
 pub mod bambu;
 pub mod boolean;
+#[doc(hidden)]
+pub mod bvh4;
 mod cdt;
 pub mod curves;
 pub mod deform;

@@ -965,13 +965,21 @@ impl<'a> Parser<'a> {
     }
 
     /// Store `val` under `name`: meshes become scene parts (unless `_name`), numbers scene scalars.
-    fn assign(&mut self, name: String, val: Val, stmt_line: usize) -> Result<(), String> {
+    /// Store `name = val`; `val_certs` are the (self-intersection, manifold) certificates the
+    /// right-hand pipe proved for a mesh value, if any.
+    fn assign(
+        &mut self,
+        name: String,
+        val: Val,
+        val_certs: Option<(bool, bool)>,
+        stmt_line: usize,
+    ) -> Result<(), String> {
         let stored_val = match val {
-            Val::Mesh(m) => {
+            Val::Mesh(mut m) => {
                 if !name.starts_with('_') {
                     let ctx = format!("line {stmt_line}");
                     self.scene
-                        .set_part(name.clone(), Arc::unwrap_or_clone(m))
+                        .set_part_certified(name.clone(), Arc::unwrap_or_clone(m), val_certs)
                         .map_err(|e| self.map_scene_err(&ctx, e))?;
                     if let Some(grp) = self.pending_group.take() {
                         self.scene
@@ -991,6 +999,11 @@ impl<'a> Parser<'a> {
                             .map_err(|e| format!("line {stmt_line}: {e}"))?,
                     ))
                 } else {
+                    if let Some((si, mf)) = val_certs {
+                        if let Some(inner) = Arc::get_mut(&mut m) {
+                            inner.add_certificates(si, mf);
+                        }
+                    }
                     Val::Mesh(m)
                 }
             }
@@ -1054,7 +1067,7 @@ impl<'a> Parser<'a> {
                     _ => return Err(format!("line {stmt_line}: `{} = ...` needs a list on the right", names.join(", "))),
                 };
                 for (n, v) in names.into_iter().zip(items) {
-                    self.assign(n, v, stmt_line)?;
+                    self.assign(n, v, None, stmt_line)?;
                 }
                 return Ok(());
             }
@@ -1071,9 +1084,9 @@ impl<'a> Parser<'a> {
                 self.bump(); // '='
                 let prev_target = self.current_target.replace(name.clone());
                 let rhs_start = self.pos;
-                let parsed = self.parse_expr();
+                let parsed = self.parse_expr_certified();
                 self.current_target = prev_target;
-                let val = parsed?;
+                let (val, val_certs) = parsed?;
                 let rhs_end = self.pos;
                 if rhs_end == rhs_start + 1 {
                     if let Tok::Ident(ref rhs_id) = self.toks[rhs_start].0 {
@@ -1085,11 +1098,11 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
-                return self.assign(name, val, stmt_line);
+                return self.assign(name, val, val_certs, stmt_line);
             }
         }
         let expr_start = self.pos;
-        let val = self.parse_expr()?;
+        let (val, val_certs) = self.parse_expr_certified()?;
         let expr_end = self.pos;
         let is_bare_scene_part_ref = expr_end == expr_start + 1
             && matches!(
@@ -1103,7 +1116,7 @@ impl<'a> Parser<'a> {
             Val::Mesh(m) if self.scene.part_names().is_empty() => {
                 let ctx = format!("line {stmt_line}");
                 self.scene
-                    .set_part("result", Arc::unwrap_or_clone(m))
+                    .set_part_certified("result", Arc::unwrap_or_clone(m), val_certs)
                     .map_err(|e| self.map_scene_err(&ctx, e))?;
                 crate::bare_expr::mark_provenance(self.scene, "result", pending_consumed, pending_refined);
             }
@@ -1332,6 +1345,35 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// A full expression plus the certificates its pipe proved. Conditionals, logic and comparisons
+    /// at the top level go through [`Self::parse_expr`] (no certificates); a plain value or pipe,
+    /// which `parse_expr` would reach through the same chain, keeps them.
+    fn parse_expr_certified(&mut self) -> Result<(Val, Option<(bool, bool)>), String> {
+        let start = self.pos;
+        let end = self.expr_end(start);
+        let mut depth = 0i32;
+        let mut plain = true;
+        for (tok, _) in self.toks.iter().take(end).skip(start) {
+            match tok {
+                Tok::LParen | Tok::LBracket => depth += 1,
+                Tok::RParen | Tok::RBracket => depth -= 1,
+                Tok::Ident(w) if depth == 0 && matches!(w.as_str(), "if" | "else" | "and" | "or" | "not") => {
+                    plain = false;
+                }
+                Tok::Lt | Tok::Gt | Tok::Le | Tok::Ge | Tok::EqEq | Tok::Ne if depth == 0 => plain = false,
+                _ => {}
+            }
+            if !plain {
+                break;
+            }
+        }
+        if plain {
+            self.parse_pipe_certified()
+        } else {
+            Ok((self.parse_expr()?, None))
+        }
+    }
+
     fn parse_or(&mut self) -> Result<Val, String> {
         let mut v = self.parse_and()?;
         while matches!(self.peek(), Tok::Ident(w) if w == "or") {
@@ -1396,6 +1438,16 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_pipe(&mut self) -> Result<Val, String> {
+        let (mut val, certs) = self.parse_pipe_certified()?;
+        if let (Val::Mesh(ref mut m), Some((si, mf))) = (&mut val, certs) {
+            if let Some(inner) = Arc::get_mut(m) {
+                inner.add_certificates(si, mf);
+            }
+        }
+        Ok(val)
+    }
+
+    fn parse_pipe_certified(&mut self) -> Result<(Val, Option<(bool, bool)>), String> {
         self.enter()?;
         let res = (|| {
             let head_start = self.pos;
@@ -1411,6 +1463,8 @@ impl<'a> Parser<'a> {
             };
             let mut used_bool_op = false;
             let mut used_refine_op = false;
+            let mut pipe_certs: Option<(bool, bool)> = None;
+            let mut first_pipe = true;
             while matches!(self.peek(), Tok::Pipe) {
                 self.bump();
                 let line = self.line();
@@ -1432,7 +1486,17 @@ impl<'a> Parser<'a> {
                 }
                 let (pos_args, kw_args) = args_res?;
                 let base = self.mesh_or_union(cur, &format!("line {line}: pipe into '{op_name}'"))?;
-                let next_mesh = self.apply_pipe_op(base, &op_name, pos_args, kw_args, line)?;
+                let in_certs = if first_pipe {
+                    head_ident
+                        .as_deref()
+                        .and_then(|id| self.scene.part_certificates_for_arc(id, &base))
+                } else {
+                    pipe_certs
+                };
+                first_pipe = false;
+                let (next_mesh, next_certs) =
+                    self.apply_pipe_op_certified(base, in_certs, &op_name, pos_args, kw_args, line)?;
+                pipe_certs = next_certs;
                 cur = Val::Mesh(Arc::new(next_mesh));
             }
             if let Some(id) = head_ident {
@@ -1444,7 +1508,7 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
-            Ok(cur)
+            Ok((cur, pipe_certs))
         })();
         self.leave();
         res
@@ -3026,23 +3090,41 @@ impl<'a> Parser<'a> {
         kw: HashMap<String, Val>,
         line: usize,
     ) -> Result<PolyMesh, String> {
-        let res = if is_boolean_op(op_name) {
-            // Booleans only read their input: no copy of a part read from a variable.
-            self.apply_boolean_op(&mesh, op_name, pos, kw, line)
-        } else {
-            self.apply_pipe_op_inner(Arc::unwrap_or_clone(mesh), op_name, pos, kw, line)
-        };
-        res.map_err(|err| attach_topic_usage_hint(op_name, err))
+        let (mut out, certs) = self.apply_pipe_op_certified(mesh, None, op_name, pos, kw, line)?;
+        if let Some((si, mf)) = certs {
+            out.add_certificates(si, mf);
+        }
+        Ok(out)
     }
 
-    fn apply_boolean_op(
+    fn apply_pipe_op_certified(
         &mut self,
-        mesh: &PolyMesh,
+        mesh: Arc<PolyMesh>,
+        known_certs: Option<(bool, bool)>,
         op_name: &str,
         pos: Vec<Val>,
         kw: HashMap<String, Val>,
         line: usize,
-    ) -> Result<PolyMesh, String> {
+    ) -> Result<(PolyMesh, Option<(bool, bool)>), String> {
+        let res = if is_boolean_op(op_name) {
+            self.apply_boolean_op_certified(mesh, known_certs, op_name, pos, kw, line)
+                .map(|(m, certs)| (m, Some(certs)))
+        } else {
+            self.apply_pipe_op_inner(Arc::unwrap_or_clone(mesh), op_name, pos, kw, line)
+                .map(|m| (m, None))
+        };
+        res.map_err(|err| attach_topic_usage_hint(op_name, err))
+    }
+
+    fn apply_boolean_op_certified(
+        &mut self,
+        mesh: Arc<PolyMesh>,
+        known_certs: Option<(bool, bool)>,
+        op_name: &str,
+        pos: Vec<Val>,
+        kw: HashMap<String, Val>,
+        line: usize,
+    ) -> Result<(PolyMesh, (bool, bool)), String> {
         let ctx = format!("line {line}: | {op_name}()");
         if let Some(allowed) = allowed_pipe_kwargs(op_name) {
             check_allowed_kwargs(&kw, allowed, &ctx)?;
@@ -3063,8 +3145,15 @@ impl<'a> Parser<'a> {
         };
         if kind == BoolOp::Intersect && others.len() > 1 {
             let first = others.remove(0);
-            let u = codesculpt_core::boolean::boolean_batch(&first, &others, BoolOp::Union, None, op_id)
-                .map_err(|e| format!("{ctx}: {e}"))?;
+            let (u, _) = codesculpt_core::boolean::boolean_batch_owned_certified(
+                first,
+                None,
+                &others,
+                BoolOp::Union,
+                None,
+                op_id,
+            )
+            .map_err(|e| format!("{ctx}: {e}"))?;
             others = vec![u];
         }
         let placements = if let Some(at) = kw.get("at") {
@@ -3105,7 +3194,7 @@ impl<'a> Parser<'a> {
                 placements.len()
             ));
         }
-        let mut out = if placements.len() * others.len() > 1 {
+        let (mut out, mut certs) = if placements.len() * others.len() > 1 {
             let tools: Vec<PolyMesh> = placements
                 .iter()
                 .flat_map(|&p| {
@@ -3118,21 +3207,61 @@ impl<'a> Parser<'a> {
                     })
                 })
                 .collect();
-            codesculpt_core::boolean::boolean_batch(mesh, &tools, kind, None, op_id).map_err(|e| format!("{ctx}: {e}"))?
+            match Arc::try_unwrap(mesh) {
+                Ok(owned) => codesculpt_core::boolean::boolean_batch_owned_certified(
+                    owned,
+                    known_certs,
+                    &tools,
+                    kind,
+                    None,
+                    op_id,
+                )
+                .map_err(|e| format!("{ctx}: {e}"))?,
+                Err(shared) => codesculpt_core::boolean::boolean_batch_certified(
+                    &shared,
+                    known_certs,
+                    &tools,
+                    kind,
+                    None,
+                    op_id,
+                )
+                .map_err(|e| format!("{ctx}: {e}"))?,
+            }
         } else if let (Some(&p), Some(o)) = (placements.first(), others.pop()) {
             let mut inst = o;
             if p.len_sq() > 1e-12 {
                 inst.translate(p);
             }
-            codesculpt_core::boolean::boolean_op(mesh, &inst, kind, None, op_id).map_err(|e| format!("{ctx}: {e}"))?
+            match Arc::try_unwrap(mesh) {
+                Ok(owned) => codesculpt_core::boolean::boolean_op_owned_certified(
+                    owned,
+                    known_certs,
+                    &inst,
+                    kind,
+                    None,
+                    op_id,
+                )
+                .map_err(|e| format!("{ctx}: {e}"))?,
+                Err(shared) => codesculpt_core::boolean::boolean_op_certified(
+                    &shared,
+                    known_certs,
+                    &inst,
+                    kind,
+                    None,
+                    op_id,
+                )
+                .map_err(|e| format!("{ctx}: {e}"))?,
+            }
         } else {
-            mesh.clone()
+            (Arc::unwrap_or_clone(mesh), known_certs.unwrap_or((false, false)))
         };
         if let (Some(r), Some((base, tool))) = (fillet, before) {
             out = codesculpt_core::fillet::fillet_seam(&out, &base, &tool, r, fillet_segs, op_id)
                 .map_err(|e| format!("{ctx}: {e}"))?;
+            // The seam fillet adds new faces: nothing about the boolean's certificates carries over.
+            certs = (false, false);
         }
-        Ok(out)
+        Ok((out, certs))
     }
 
     fn apply_pipe_op_inner(
