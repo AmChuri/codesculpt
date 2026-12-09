@@ -13,6 +13,7 @@
 pub mod analytic;
 pub mod bambu;
 pub mod boolean;
+mod cdt;
 pub mod curves;
 pub mod deform;
 pub mod displace;
