@@ -3053,6 +3053,15 @@ pub fn decimate_mesh(
         out.faces[fi].tags = tags;
     }
     out.ensure_outward_winding();
+    // A valid edge link does not prevent independent shells from crossing.
+    // Keep the original when a simplification cannot preserve shell separation.
+    use crate::boolean::{check_overlapping_components, OverlapCheck};
+    let result_overlap = check_overlapping_components(&out);
+    if result_overlap != OverlapCheck::Clear
+        && check_overlapping_components(mesh) == OverlapCheck::Clear
+    {
+        return Ok(mesh.clone());
+    }
     Ok(out)
 }
 
