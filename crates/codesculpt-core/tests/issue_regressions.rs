@@ -835,6 +835,17 @@ fn bisect_preserves_the_open_boundary_of_a_missing_face() {
     assert!((inv.volume - 4.0).abs() < 1e-9, "{inv:?}");
 }
 
+fn stl_over_face_budget_says_too_many_triangles() {
+    // A valid binary STL one triangle over the import budget must name the budget,
+    // not claim the file is neither binary nor ASCII.
+    let n: usize = 200_001;
+    let mut bytes = vec![0u8; 84 + n * 50];
+    bytes[80..84].copy_from_slice(&(n as u32).to_le_bytes());
+    let err = forma_core::import::read_stl_bytes(&bytes).unwrap_err();
+    assert!(err.contains("max face budget") && err.contains("200001"), "{err}");
+}
+
+
 /// Two unit cubes as two GLB primitives: the first has no material, the second is red.
 fn mixed_material_glb() -> Vec<u8> {
     let faces: [[u16; 3]; 12] = [[0,2,1],[1,2,3],[4,5,6],[5,7,6],[0,1,4],[1,5,4],[2,6,3],[3,6,7],[0,4,2],[2,4,6],[1,3,5],[3,7,5]];
