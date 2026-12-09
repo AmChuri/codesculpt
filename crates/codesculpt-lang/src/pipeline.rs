@@ -697,7 +697,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
 
 fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
     Some(match op_name {
-        "add" | "union" | "cut" | "sub" | "diff" | "intersect" => &["other", "at"],
+        "add" | "union" | "cut" | "sub" | "diff" | "intersect" => &["other", "at", "fillet", "blend", "segs", "segments"],
         "bevel" => &["edges", "w", "width", "r", "radius", "segs", "segments"],
         "shell" => &["t", "thickness", "wall", "open_top"],
         "extrude" => &["faces", "dist", "d"],
@@ -2564,6 +2564,28 @@ impl<'a> Parser<'a> {
                 } else {
                     vec![Vec3::ZERO]
                 };
+                // `fillet=r` rounds the seam where the two solids meet (`segs` strips, 1 = chamfer)
+                let fillet = kw
+                    .get("fillet")
+                    .or_else(|| kw.get("blend"))
+                    .map(|v| v.as_num(&ctx))
+                    .transpose()?
+                    .filter(|r| *r > 0.0);
+                let fillet_segs = whole_count(
+                    kw.get("segs").or_else(|| kw.get("segments")).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(6.0),
+                    &ctx,
+                )?;
+                let before = fillet.map(|_| {
+                    let mut tool = PolyMesh::new();
+                    for p in &placements {
+                        for o in &others {
+                            let mut inst = o.clone();
+                            inst.translate(*p);
+                            tool.append_mesh(&inst);
+                        }
+                    }
+                    (mesh.clone(), tool)
+                });
                 if placements.len() * others.len() > MAX_BATCH_POINTS {
                     return Err(format!(
                         "{ctx}: {} tools x {} placements exceeds limit ({MAX_BATCH_POINTS})",
@@ -2592,6 +2614,10 @@ impl<'a> Parser<'a> {
                         inst.translate(p);
                     }
                     mesh = codesculpt_core::boolean::boolean_op(&mesh, &inst, kind, None, op_id)
+                        .map_err(|e| format!("{ctx}: {e}"))?;
+                }
+                if let (Some(r), Some((base, tool))) = (fillet, before) {
+                    mesh = codesculpt_core::fillet::fillet_seam(&mesh, &base, &tool, r, fillet_segs, op_id)
                         .map_err(|e| format!("{ctx}: {e}"))?;
                 }
                 Ok(mesh)

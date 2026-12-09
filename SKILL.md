@@ -100,6 +100,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
 
 ### Operations & Selectors
 - **Booleans:** `add(b, at=)`, `cut(b, at=)`, `intersect(b)` — `at=[...]` runs fast batch CSG.
+  - `fillet=r` on any boolean rounds the seam where the two solids meet: `plate | add(boss, fillet=0.1)` blends the boss into the plate, `| cut(cyl(0.5, 1), fillet=0.05)` rounds the rim of the hole. `segs=6` sets the smoothness (`segs=1` is a chamfer). The seam must be a simple closed loop, and an over-large radius is an error.
 - **Features:**
   - `bevel(edges, w, segs=1)` — semantic selectors: `vertical`, `top_rim`, `bottom_rim`, `outer_rim`, `sharp`, `all` (never guess integer edge indices).
   - `shell(t, open_top=true)` — hollow solid with wall thickness `t`.

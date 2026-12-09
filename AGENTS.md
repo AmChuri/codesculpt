@@ -119,6 +119,7 @@ codesculpt spec --gbnf > codesculpt_pipe.gbnf
 ## 5. Common Pitfalls & Best Practices
 
 - **Cutting through-holes cleanly:** Make cutting cylinders slightly taller than the target plate (e.g., `cyl(0.5, 1.0)` for a `0.4` thick plate) to avoid grazing coplanar caps.
+- **Blending one form into another:** Add `fillet=r` to the boolean that joins them (`plate | add(boss, fillet=0.1)`); it rounds exactly the seam between the two operands, concave for `add`, convex for `cut`/`intersect`. `bevel(...)` is for a single solid's own edges.
 - **Multi-hole patterns:** Pass `at=[(x1,y1,z1), ...]` or a list comprehension `at=[(r*cos(2*pi*i/n), r*sin(2*pi*i/n), 0) for i in range(n)]` in a single `| cut(...)` or `| add(...)` call—CodeSculpt automatically batches pairwise-disjoint booleans in one pass.
 - **Meshing spur gears:** `gear(z, module=m, h=h, bore=...)` places tooth 0 on `+X`; position a mating gear at center distance `m * (z1 + z2) / 2` and rotate it around Z by `180 / z2` degrees when `z2` is even (`0` degrees when `z2` is odd).
 - **Sharp revolved/mechanical subsurf:** Use `subsurf(1, crease=true)` if you want smooth curvature without shrinking sharp rims.
