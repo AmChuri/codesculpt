@@ -56,14 +56,6 @@ fn foreign_idioms_get_a_working_corrected_line() {
         ),
         ("p = cube(4,2,0.4)", "p = box(4,2,0.4)"),
         (
-            "p = box(4,2,0.4) | fillet(0.1)",
-            "p = box(4,2,0.4) | bevel(all, 0.1, segs=3)",
-        ),
-        (
-            "p = box(4,2,0.4) | chamfer(0.1)",
-            "p = box(4,2,0.4) | bevel(all, 0.1)",
-        ),
-        (
             "p = box(1,1,1) | rotate([0,0,45])",
             "p = box(1,1,1) | rotate(0,0,45)",
         ),
@@ -94,13 +86,10 @@ fn foreign_idioms_get_a_working_corrected_line() {
 
 #[test]
 fn fixes_continue_down_the_script_and_report_what_remains() {
+    // CodeSculpt: `fillet(r)` / `chamfer(w)` are real ops (all edges), so line 3 needs no fix
     let e = err("import cadquery as cq\np = cube(1,2,3)\nq = p | fillet(0.1)\nr = q | hole(0.2)");
     assert!(e.contains("; fix line 1: delete line 1"), "{e}");
     assert!(e.contains("; fix line 2: p = box(1,2,3)"), "{e}");
-    assert!(
-        e.contains("; fix line 3: q = p | bevel(all, 0.1, segs=3)"),
-        "{e}"
-    );
     assert!(
         e.contains("; next: line 4: | hole(): unknown pipeline op 'hole' (no hole op"),
         "{e}"
@@ -146,4 +135,11 @@ fn repair_does_not_touch_the_scene_or_working_scripts() {
     assert_eq!(before, after);
     assert_eq!(s.get_part("base").unwrap().faces.len(), 6);
     assert_eq!(s.get_scalar("w"), Some(3.0));
+}
+
+#[test]
+fn fillet_and_chamfer_without_edges_round_every_edge() {
+    let mut s = scene();
+    eval_script(&mut s, Dialect::Pipe, "p = box(4,2,0.4) | fillet(0.1)\nq = box(4,2,0.4) | chamfer(0.1)").unwrap();
+    assert!(s.get_invariants("p").unwrap().volume < 3.2 && s.get_invariants("q").unwrap().volume < 3.2);
 }

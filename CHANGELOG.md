@@ -59,4 +59,10 @@
 - String escapes `\n \t \\ \" \'` (other backslashes are kept, so Windows paths still work).
 - `fillet(edges, r)` (rounded, smoothness chosen from the radius) and `chamfer(edges, w)` pipe
   steps: the names models reach for, mapped onto `bevel`.
+- `| displace("knurl"|"weave"|"ribs"|"dots"|"brick"|"texture.png", depth=, map=cyl|xy|box,
+  where=sides|top|bottom|all, repeat=(u, v))`: surface texture without UV work. Even refinement
+  with shared midpoints (no cracks), outside-only on cylindrical maps, smoothed push directions and
+  curvature fading so tight turns do not fold, edges and the base stay put. Built-in seamless
+  patterns need no texture file.
+- `fillet(r)` / `chamfer(w)` with no edge selector round or chamfer every edge (the CadQuery habit).
 

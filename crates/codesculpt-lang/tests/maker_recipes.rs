@@ -69,3 +69,16 @@ fn fillet_and_chamfer_aliases() {
     assert!((a.volume - 3920.0).abs() < 1e-6, "{}", a.volume);
     assert!(b.volume > a.volume && (b.volume - (4000.0 - 4.0 * (4.0 - std::f64::consts::PI) * 10.0)).abs() < 3.0, "{}", b.volume);
 }
+
+#[test]
+fn displace_patterns_on_recipes() {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nb = pot(40, 45) | displace(\"weave\", depth=0.6, repeat=(12, 5))\nk = cyl(8, 10, z0=0) | displace(\"knurl\", depth=0.4, repeat=(20, 4)) | move(40, 0, 0)").unwrap();
+    for p in ["b", "k"] {
+        let inv = s.get_invariants(p).unwrap();
+        assert!(inv.watertight && inv.bbox_min[2].abs() < 1e-9, "{p}: {inv:?}");
+    }
+    let mut s = Scene::new();
+    assert!(eval_script(&mut s, Dialect::Pipe, "b = box(1,1,1) | displace(\"zebra\")").unwrap_err().to_string().contains("unknown pattern"));
+}
