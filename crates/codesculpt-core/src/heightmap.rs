@@ -100,10 +100,10 @@ pub fn heightmap_mesh(img: &Gray, o: &HeightmapOpts, op_id: u32) -> Result<PolyM
         .collect();
     // bottom: only the border (plus a centre point to fan from), not a full grid
     let mut bot = vec![usize::MAX; rows * cols];
-    for k in 0..rows * cols {
+    for (k, slot) in bot.iter_mut().enumerate() {
         let (r, c) = (k / cols, k % cols);
         if r == 0 || c == 0 || r == rows - 1 || c == cols - 1 {
-            bot[k] = m.add_vert(Vec3::new(x0 + c as f64 * dx, y0 - r as f64 * dy, 0.0));
+            *slot = m.add_vert(Vec3::new(x0 + c as f64 * dx, y0 - r as f64 * dy, 0.0));
         }
     }
     let centre = m.add_vert(Vec3::new(x0 + wd / 2.0, y0 - ht / 2.0, 0.0));
