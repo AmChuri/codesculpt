@@ -25,20 +25,20 @@ Run scripts directly from the repository root (e.g. `python3 bench/gate_verify.p
 
 ## CSG Booleans: Before / After
 
-Localized booleans, the exact (constrained-triangulation) split step, the incremental self-intersection and manifold certificates, and Delaunay re-triangulation of rebuilt planar regions (see [`docs/explanation/architecture.md`](../docs/explanation/architecture.md#localized-booleans-on-a-growing-part)), measured with `python3 bench/csg_bench.py --baseline <main build> --reps 7` on a 4-core Linux container; median wall time of `codesculpt eval --strict`. Raw numbers: [`results/csg_bench_localized.json`](results/csg_bench_localized.json).
+Localized booleans, the exact (constrained-triangulation) split step, the incremental self-intersection and manifold certificates, and Delaunay re-triangulation of rebuilt planar regions (see [`docs/explanation/architecture.md`](../docs/explanation/architecture.md#localized-booleans-on-a-growing-part)), measured with `python3 bench/csg_bench.py --baseline <main build> --reps 7` on an 8-core Apple Silicon host; median wall time of `codesculpt eval --strict`. Raw numbers: [`results/csg_bench_localized.json`](results/csg_bench_localized.json).
 
 | workload | faces | volume | this branch (ms) | main (ms) | speed-up |
 |---|---|---|---|---|---|
-| bracket_agent | 3258 | 71038.1 | 102.2 | 163.2 | 1.6x |
-| chain40_holes | 5578 | 91.006 | 74.9 | 353.3 | 4.7x |
-| flange72_batch | 10152 | 60.783 | 138.9 | 485.9 | 3.5x |
-| mill_slots_bores | 1688 | 103.503 | 19.7 | 105.5 | 5.4x |
-| plate100_batch | 13386 | 46.488 | 194.6 | 1499.8 | 7.7x |
-| plate20_batch | 2710 | 29.298 | 28.5 | 51.2 | 1.8x |
-| seq24_bosses_union | 3140 | 35.057 | 29.5 | 202.5 | 6.9x |
-| seq30_holes | 4192 | 29.326 | 56.3 | 623.5 | 11.1x |
+| bracket_agent | 3258 | 71038.1 | 134.6 | 200.3 | 1.5x |
+| chain40_holes | 5578 | 91.006 | 90.1 | 328.7 | 3.6x |
+| flange72_batch | 10152 | 60.783 | 139.9 | 417.6 | 3.0x |
+| mill_slots_bores | 1688 | 103.503 | 16.6 | 88.5 | 5.3x |
+| plate100_batch | 13386 | 46.488 | 184.8 | 1499.5 | 8.1x |
+| plate20_batch | 2710 | 29.298 | 27.3 | 50.1 | 1.8x |
+| seq24_bosses_union | 3140 | 35.057 | 27.7 | 190.0 | 6.9x |
+| seq30_holes | 4192 | 29.326 | 47.8 | 548.1 | 11.5x |
 
-**Total:** 3484.8 ms -> 644.6 ms (5.4x)
+**Total:** 3322.8 ms -> 668.9 ms (5.0x)
 
 Every workload gives the same genus and volume as `main`, and `bench/csg_parity.py` matches `main` on all 172 scripts in the repository. The batch workloads (`plate20`, `flange72`, `bracket`) start from a few-face primitive, so most of their time is the subdivision and cleanup pipeline itself rather than re-processing an already large part.
 

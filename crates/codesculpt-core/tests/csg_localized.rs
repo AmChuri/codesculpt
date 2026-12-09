@@ -180,3 +180,51 @@ fn batch_cut_matches_sequential_cuts() {
     assert_no_self_intersections(&batch, "batch");
     assert_no_self_intersections(&seq, "sequential");
 }
+
+#[test]
+fn sub_weld_crossing_on_thin_sliver_stays_clean() {
+    let (sx, sy, sz) = (830.688, 652.6974, 56.34138);
+    let mut part = make_box(sx, sy, sz, 0);
+    let cuts = [
+        (2.706063, 61.97552, 128usize, Vec3::new(107.2394, -296.0067, 0.0)),
+        (10.8339, 112.6828, 24, Vec3::new(-107.9024, 56.31935, 0.0)),
+        (13.62808, 169.0241, 6, Vec3::new(-289.4919, 163.5221, 0.0)),
+        (3.321988, 112.6828, 32, Vec3::new(-231.4849, 146.9853, 0.0)),
+    ];
+    let mut want = sx * sy * sz;
+    for (i, &(r, h, segs, at)) in cuts.iter().enumerate() {
+        part = boolean_op(&part, &rod(r, h, segs, at, 0.0), BoolOp::Difference, None, i as u32 + 1).expect("cut");
+        want -= ngon_area(r, segs) * sz;
+        let inv = assert_closed(&part, &format!("sliver cut {}", i + 1));
+        assert!((inv.volume - want).abs() <= 1e-6 * want, "cut {}: volume {} != {want}", i + 1, inv.volume);
+        assert_no_self_intersections(&part, &format!("sliver cut {}", i + 1));
+    }
+    assert_eq!(MeshInvariants::compute(&part).genus, 4);
+}
+
+#[test]
+fn flush_coplanar_boss_stays_single_component() {
+    let (sx, sy, sz) = (633.2606, 262.7649, 56.18095);
+    let mut part = make_box(sx, sy, sz, 0);
+    let holes = [
+        (2.365399, 168.5429, 32usize, Vec3::new(248.0442, -93.21506, 0.0)),
+        (1.484724, 63.69648, 128, Vec3::new(91.98012, -104.0782, 52.423187)),
+        (1.33633, 38.75946, 64, Vec3::new(149.0398, -126.2329, 22.755985)),
+    ];
+    for (i, &(r, h, segs, at)) in holes.iter().enumerate() {
+        part = boolean_op(&part, &rod(r, h, segs, at, 0.0), BoolOp::Difference, None, i as u32 + 1).expect("cut");
+        assert_closed(&part, &format!("hole {}", i + 1));
+    }
+    let before = MeshInvariants::compute(&part);
+    let (br, bh, bsegs) = (5.630271, 101.6347, 48usize);
+    let boss = rod(br, bh, bsegs, Vec3::new(121.424, -112.3138, 78.907825), 0.0);
+    part = boolean_op(&part, &boss, BoolOp::Union, None, 4).expect("flush boss union");
+    let inv = assert_closed(&part, "flush boss");
+    assert_eq!(inv.components, 1, "flush coplanar boss detached into {} components", inv.components);
+    let want_vol = before.volume + ngon_area(br, bsegs) * bh;
+    assert!((inv.volume - want_vol).abs() <= 1e-6 * want_vol, "volume {} != {want_vol}", inv.volume);
+    let perim = 2.0 * bsegs as f64 * br * (PI / bsegs as f64).sin();
+    let want_area = before.surface_area + perim * bh;
+    assert!((inv.surface_area - want_area).abs() <= 1e-5 * want_area, "area {} != {want_area}", inv.surface_area);
+    assert_no_self_intersections(&part, "flush boss");
+}

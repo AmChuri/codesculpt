@@ -1171,9 +1171,6 @@ fn long_edge_points(t: &Tri, split_len: f64, near: &Aabb, fz: &Frozen, out: &mut
     }
 }
 
-/// Thinnest triangle (height over its longest edge) the exact split may emit.
-const ARR_MIN_HEIGHT: f64 = 1e-6;
-
 /// Sine of the smallest angle between two crossing planes the exact split handles itself.
 const ARR_MIN_SIN: f64 = 0.05;
 
@@ -1184,9 +1181,17 @@ const ARR_GRADE: f64 = 4.0;
 const ARR_MAX_EDGE_PIECES: usize = 32;
 
 /// Intersection segments of `t` with the candidate triangles `cands` of the other operand, into
-/// `segs`. `false` when a candidate is coplanar with `t` and overlaps it (not handled here).
-fn arrangement_segments(t: &Tri, cands: &[u32], other_tris: &[Tri], segs: &mut Vec<(Vec3, Vec3)>) -> bool {
+/// `segs`, and overlapping coplanar candidate indices into `coplanar_cands`. `false` when a
+/// crossing is outside what the exact split proves (grazing planes, sub-weld segments).
+fn arrangement_segments(
+    t: &Tri,
+    cands: &[u32],
+    other_tris: &[Tri],
+    segs: &mut Vec<(Vec3, Vec3)>,
+    coplanar_cands: &mut Vec<u32>,
+) -> bool {
     segs.clear();
+    coplanar_cands.clear();
     for &ci in cands {
         let tb = &other_tris[ci as usize];
         let d = [tb.v[0], tb.v[1], tb.v[2]].map(|p| t.normal.dot(p) - t.w);
@@ -1194,8 +1199,11 @@ fn arrangement_segments(t: &Tri, cands: &[u32], other_tris: &[Tri], segs: &mut V
             continue;
         }
         if t.normal.dot(tb.normal).abs() > 1.0 - 1e-6 {
-            if coplanar_tris_overlap(t, tb) {
+            if d.iter().any(|&x| x.abs() > PLANE_EPS) {
                 return false;
+            }
+            if coplanar_tris_overlap(t, tb) {
+                coplanar_cands.push(ci);
             }
             continue;
         }
@@ -1215,13 +1223,16 @@ fn arrangement_segments(t: &Tri, cands: &[u32], other_tris: &[Tri], segs: &mut V
         // Overlap of the two extents; each end point is built from whichever triangle bounds it.
         let lo_t = alo.max(blo);
         let hi_t = ahi.min(bhi);
-        if hi_t - lo_t <= 0.5 * ARR_MERGE {
+        if hi_t - lo_t <= 1e-12 {
             continue;
+        }
+        if hi_t - lo_t <= 0.5 * ARR_MERGE {
+            return false;
         }
         let lo_p = if alo >= blo { plane_meet_point(&t.v, e, alr) } else { plane_meet_point(&tb.v, d, blr) };
         let hi_p = if ahi <= bhi { plane_meet_point(&t.v, e, ahr) } else { plane_meet_point(&tb.v, d, bhr) };
         if (hi_p - lo_p).len() <= ARR_MERGE {
-            continue;
+            return false;
         }
         segs.push((lo_p, hi_p));
     }
@@ -1259,8 +1270,8 @@ fn arrangement_cdt(t: &Tri, segs: &[(Vec3, Vec3)], steiner: &[Vec3]) -> Option<(
     let mut pts3: Vec<Vec3> = vec![t.v[0], t.v[1], t.v[2]];
     // Inserted points, merged within the weld distance, with the CDT index of each.
     let mut ends: SmallVec<[(Vec3, u32); 32]> = SmallVec::new();
-    for k in 0..3 {
-        ends.push((t.v[k], k as u32));
+    for (k, &v) in t.v.iter().enumerate() {
+        ends.push((v, k as u32));
     }
     let edge_dist = |p: Vec3| -> f64 {
         (0..3)
@@ -1313,14 +1324,6 @@ fn arrangement_cdt(t: &Tri, segs: &[(Vec3, Vec3)], steiner: &[Vec3]) -> Option<(
             return None;
         }
         area_sum += a2;
-        // No triangle thinner than the weld distance: welding, T-junction repair and later
-        // booleans cannot tell such a sliver from an edge.
-        let [a, b, c] = cdt.t[ti].map(|i| pts3[i as usize]);
-        let twice_area = (b - a).cross(c - a).len();
-        let longest = (b - a).len().max((c - b).len()).max((a - c).len());
-        if twice_area <= ARR_MIN_HEIGHT * longest || twice_area.is_nan() {
-            return None;
-        }
     }
     let total = cdt.area2_of_corners();
     let err = (area_sum - total).abs();
@@ -1385,12 +1388,21 @@ fn split_tri_arrangement(
     steiner: &[Vec3],
     out_tris: &mut Vec<OutTri>,
     segs: &mut Vec<(Vec3, Vec3)>,
+    coplanar_cands: &mut Vec<u32>,
 ) -> bool {
-    if !arrangement_segments(t, cands, other_tris, segs) {
+    if !arrangement_segments(t, cands, other_tris, segs, coplanar_cands) {
         return false;
     }
     if segs.is_empty() {
-        let loc = classify_point_vs_mesh(t.centroid, t.normal, other_tris, other_bvh, &[]);
+        let loc = classify_point_vs_mesh(t.centroid, t.normal, other_tris, other_bvh, coplanar_cands);
+        if !coplanar_cands.is_empty() {
+            for &v in &t.v {
+                let p = t.centroid.lerp(v, 0.9);
+                if classify_point_vs_mesh(p, t.normal, other_tris, other_bvh, coplanar_cands) != loc {
+                    return false;
+                }
+            }
+        }
         if let Some(flip) = keep_decision(op, is_a, loc) {
             emit_whole_tri(t, steiner, flip, out_tris);
         }
@@ -1413,7 +1425,7 @@ fn split_tri_arrangement(
         .map(|&(_, ti)| {
             let tri = cdt.t[ti];
             let c = (pts3[tri[0] as usize] + pts3[tri[1] as usize] + pts3[tri[2] as usize]) * (1.0 / 3.0);
-            keep_decision(op, is_a, classify_point_vs_mesh(c, t.normal, other_tris, other_bvh, &[]))
+            keep_decision(op, is_a, classify_point_vs_mesh(c, t.normal, other_tris, other_bvh, coplanar_cands))
         })
         .collect();
     for ti in 0..nt {
@@ -1469,7 +1481,18 @@ fn process_csg_side(
             continue;
         }
         if arrangement
-            && split_tri_arrangement(t, &cands, other_tris, other_bvh, op, is_a, &steiner, &mut out_tris, &mut segs)
+            && split_tri_arrangement(
+                t,
+                &cands,
+                other_tris,
+                other_bvh,
+                op,
+                is_a,
+                &steiner,
+                &mut out_tris,
+                &mut segs,
+                &mut coplanar_cands,
+            )
         {
             continue;
         }
@@ -4620,12 +4643,25 @@ fn boolean_op_unchecked(
         return Ok((res, Provenance::default()));
     }
 
-    // Deterministic perturbation retry on grazing curved seams (only reached when exact pass has bad/unoriented edges)
+    // Deterministic perturbation retry on grazing curved seams (only reached when exact pass has bad/unoriented edges).
+    // On a union whose operands touch, a nudge away from a flush face can detach the tool into a
+    // separate shell; prefer a nudge that merges at least one shell, keeping a detached clean
+    // result only as fallback if every nudge detaches.
+    let union_detached_limit = matches!(op, BoolOp::Union)
+        .then(|| connected_face_groups(a).len() + connected_face_groups(b).len());
+    let is_detached_union = |m: &PolyMesh| {
+        union_detached_limit.is_some_and(|lim| connected_face_groups(m).len() >= lim)
+    };
+    let mut detached_fallback: Option<(PolyMesh, Provenance)> = None;
     let mut bp = b_ref.clone();
     if try_local {
         for k in 0..TOOL_PERTURBATIONS.len() {
             perturb_tool(b_ref, k, &mut bp, norm);
             if let Some(res) = local_attempt(&bp) {
+                if is_detached_union(&res.0) {
+                    detached_fallback.get_or_insert(res);
+                    continue;
+                }
                 return Ok(res);
             }
         }
@@ -4651,12 +4687,20 @@ fn boolean_op_unchecked(
                     return Ok((PolyMesh::new(), Provenance::default()));
                 }
             }
-            return Ok((unnormalize(cand), Provenance { proof: Proof::Whole, ..Default::default() }));
+            let out = (unnormalize(cand), Provenance { proof: Proof::Whole, ..Default::default() });
+            if is_detached_union(&out.0) {
+                detached_fallback.get_or_insert(out);
+                continue;
+            }
+            return Ok(out);
         }
         if bad < best_bad {
             best_bad = bad;
             best = cand;
         }
+    }
+    if let Some(res) = detached_fallback {
+        return Ok(res);
     }
 
     // Reorient both operands only when the regular seam repair could not close a cut.
