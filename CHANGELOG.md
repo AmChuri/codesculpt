@@ -35,4 +35,7 @@
   libraries): orbit/pan/zoom/touch, parts list with show/hide and colour pickers, explode, standard
   views, feature edges, grid, spin, dark mode, screenshot, drag-and-drop of `.glb`/`.stl`, and URL
   options (`#view=top&theme=dark&edges=1&explode=0.5&model=2&panel=0`).
+- Language: `a if cond else b` (lazy: only the chosen branch is built, chains), comparisons
+  `< > <= >= == !=`, `and`/`or`/`not`, and `+` joins lists and strings. One parametric script can
+  now cover variants, which keeps LLM scripts short.
 

@@ -39,6 +39,12 @@ enum Tok {
     Star,
     Percent,
     Slash,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    EqEq,
+    Ne,
     Newline,
     Eof,
 }
@@ -58,6 +64,12 @@ impl Tok {
             Tok::Pipe => "'|'".into(),
             Tok::Plus => "'+'".into(),
             Tok::Minus => "'-'".into(),
+            Tok::Lt => "'<'".into(),
+            Tok::Gt => "'>'".into(),
+            Tok::Le => "'<='".into(),
+            Tok::Ge => "'>='".into(),
+            Tok::EqEq => "'=='".into(),
+            Tok::Ne => "'!='".into(),
             Tok::Star => "'*'".into(),
             Tok::Percent => "'%'".into(),
             Tok::Slash => "'/'".into(),
@@ -124,7 +136,13 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             '[' => { depth += 1; out.push((Tok::LBracket, line)); i += 1; }
             ']' => { depth -= 1; out.push((Tok::RBracket, line)); i += 1; }
             ',' => { out.push((Tok::Comma, line)); i += 1; }
+            '=' if chars.get(i + 1) == Some(&'=') => { out.push((Tok::EqEq, line)); i += 2; }
             '=' => { out.push((Tok::Eq, line)); i += 1; }
+            '!' if chars.get(i + 1) == Some(&'=') => { out.push((Tok::Ne, line)); i += 2; }
+            '<' if chars.get(i + 1) == Some(&'=') => { out.push((Tok::Le, line)); i += 2; }
+            '>' if chars.get(i + 1) == Some(&'=') => { out.push((Tok::Ge, line)); i += 2; }
+            '<' => { out.push((Tok::Lt, line)); i += 1; }
+            '>' => { out.push((Tok::Gt, line)); i += 1; }
             '|' => { out.push((Tok::Pipe, line)); i += 1; }
             '+' => { out.push((Tok::Plus, line)); i += 1; }
             '-' => { out.push((Tok::Minus, line)); i += 1; }
@@ -644,7 +662,7 @@ fn is_bare_selector_kw(id: &str) -> bool {
 fn is_builtin_name(name: &str) -> bool {
     CALL_NAMES.contains(&name)
         || PIPE_OP_NAMES.contains(&name)
-        || matches!(name, "def" | "for" | "in" | "range")
+        || matches!(name, "def" | "for" | "in" | "range" | "if" | "else" | "and" | "or" | "not")
         || is_reserved_constant(name)
 }
 
@@ -909,7 +927,7 @@ impl<'a> Parser<'a> {
                 self.bump(); // ident
                 self.bump(); // '='
                 let rhs_start = self.pos;
-                let val = self.parse_pipe()?;
+                let val = self.parse_expr()?;
                 let rhs_end = self.pos;
                 if rhs_end == rhs_start + 1 {
                     if let Tok::Ident(ref rhs_id) = self.toks[rhs_start].0 {
@@ -972,7 +990,7 @@ impl<'a> Parser<'a> {
                 return Ok(());
             }
         }
-        let val = self.parse_pipe()?;
+        let val = self.parse_expr()?;
         let pending_consumed = std::mem::take(&mut self.consumed_reads);
         let pending_refined = std::mem::take(&mut self.refined_reads);
         // If a standalone expression evaluates to a mesh and scene has no parts yet, keep it as "result"
@@ -1123,6 +1141,146 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// End of the expression starting at `from`: the first depth-0 newline, comma, closing
+    /// bracket, `for` (comprehension) or `else` (of an outer conditional).
+    fn expr_end(&self, from: usize) -> usize {
+        let mut depth = 0i32;
+        let mut k = from;
+        while k < self.toks.len() {
+            match &self.toks[k].0 {
+                Tok::LParen | Tok::LBracket => depth += 1,
+                Tok::RParen | Tok::RBracket => {
+                    if depth == 0 {
+                        return k;
+                    }
+                    depth -= 1;
+                }
+                Tok::Newline | Tok::Eof => return k,
+                Tok::Comma if depth == 0 => return k,
+                Tok::Ident(w) if depth == 0 && (w == "for" || w == "else") => return k,
+                _ => {}
+            }
+            k += 1;
+        }
+        k
+    }
+
+    /// `then if cond else other` (Python order), lazy: only the chosen branch is built.
+    fn parse_expr(&mut self) -> Result<Val, String> {
+        let start = self.pos;
+        let end = self.expr_end(start);
+        let mut depth = 0i32;
+        let mut if_at = None;
+        for (k, (tok, _)) in self.toks.iter().enumerate().take(end).skip(start) {
+            match tok {
+                Tok::LParen | Tok::LBracket => depth += 1,
+                Tok::RParen | Tok::RBracket => depth -= 1,
+                Tok::Ident(w) if depth == 0 && w == "if" => {
+                    if_at = Some(k);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let Some(if_at) = if_at else {
+            return self.parse_or();
+        };
+        let line = self.toks[if_at].1;
+        self.pos = if_at + 1;
+        let cond = self.parse_or()?.as_bool(&format!("line {line}: condition of 'if'"))?;
+        match self.peek() {
+            Tok::Ident(w) if w == "else" => {
+                self.bump();
+            }
+            other => return Err(format!("line {line}: expected 'else' after 'if' condition, got {} (write: a if cond else b)", other.describe())),
+        }
+        let else_at = self.pos;
+        if cond {
+            self.pos = start;
+            let v = self.parse_or()?;
+            if self.pos != if_at {
+                return Err(format!("line {line}: unexpected {} before 'if'", self.toks[self.pos].0.describe()));
+            }
+            // skip the else branch (and any chained conditionals in it) without building it
+            let mut k = else_at;
+            loop {
+                k = self.expr_end(k);
+                match self.toks.get(k).map(|t| &t.0) {
+                    Some(Tok::Ident(w)) if w == "else" => k += 1,
+                    _ => break,
+                }
+            }
+            self.pos = k;
+            Ok(v)
+        } else {
+            self.pos = else_at;
+            self.parse_expr()
+        }
+    }
+
+    fn parse_or(&mut self) -> Result<Val, String> {
+        let mut v = self.parse_and()?;
+        while matches!(self.peek(), Tok::Ident(w) if w == "or") {
+            let line = self.line();
+            self.bump();
+            let r = self.parse_and()?;
+            let ctx = format!("line {line}: 'or'");
+            v = Val::Bool(v.as_bool(&ctx)? || r.as_bool(&ctx)?);
+        }
+        Ok(v)
+    }
+
+    fn parse_and(&mut self) -> Result<Val, String> {
+        let mut v = self.parse_not()?;
+        while matches!(self.peek(), Tok::Ident(w) if w == "and") {
+            let line = self.line();
+            self.bump();
+            let r = self.parse_not()?;
+            let ctx = format!("line {line}: 'and'");
+            v = Val::Bool(v.as_bool(&ctx)? && r.as_bool(&ctx)?);
+        }
+        Ok(v)
+    }
+
+    fn parse_not(&mut self) -> Result<Val, String> {
+        if matches!(self.peek(), Tok::Ident(w) if w == "not") {
+            let line = self.line();
+            self.bump();
+            let v = self.parse_not()?;
+            return Ok(Val::Bool(!v.as_bool(&format!("line {line}: 'not'"))?));
+        }
+        self.parse_cmp()
+    }
+
+    fn parse_cmp(&mut self) -> Result<Val, String> {
+        let lhs = self.parse_pipe()?;
+        if !matches!(self.peek(), Tok::Lt | Tok::Gt | Tok::Le | Tok::Ge | Tok::EqEq | Tok::Ne) {
+            return Ok(lhs);
+        }
+        let line = self.line();
+        let op = self.bump();
+        let rhs = self.parse_pipe()?;
+        let ctx = format!("line {line}: comparison");
+        let r = match (&lhs, &rhs, &op) {
+            (Val::Str(a), Val::Str(b), Tok::EqEq) => a == b,
+            (Val::Str(a), Val::Str(b), Tok::Ne) => a != b,
+            (Val::Bool(a), Val::Bool(b), Tok::EqEq) => a == b,
+            (Val::Bool(a), Val::Bool(b), Tok::Ne) => a != b,
+            _ => {
+                let (a, b) = (lhs.as_num(&ctx)?, rhs.as_num(&ctx)?);
+                match op {
+                    Tok::Lt => a < b,
+                    Tok::Gt => a > b,
+                    Tok::Le => a <= b,
+                    Tok::Ge => a >= b,
+                    Tok::EqEq => a == b,
+                    _ => a != b,
+                }
+            }
+        };
+        Ok(Val::Bool(r))
+    }
+
     fn parse_pipe(&mut self) -> Result<Val, String> {
         self.enter()?;
         let res = (|| {
@@ -1185,9 +1343,29 @@ impl<'a> Parser<'a> {
             let op = self.bump();
             let rhs = self.parse_mul()?;
             let ctx = format!("line {line}: arithmetic");
+            // `+` joins lists ([a, b] + [c]) and strings ("ab" + "c")
+            if op == Tok::Plus {
+                match (lhs, rhs) {
+                    (Val::List(mut a), Val::List(b)) => {
+                        a.extend(b);
+                        lhs = Val::List(a);
+                        continue;
+                    }
+                    (Val::Str(mut a), Val::Str(b)) => {
+                        a.push_str(&b);
+                        lhs = Val::Str(a);
+                        continue;
+                    }
+                    (a, b) => {
+                        let r = a.as_num(&ctx)? + b.as_num(&ctx)?;
+                        lhs = Val::Num(check_finite(r, &ctx)?);
+                        continue;
+                    }
+                }
+            }
             let a = lhs.as_num(&ctx)?;
             let b = rhs.as_num(&ctx)?;
-            let r = if op == Tok::Plus { a + b } else { a - b };
+            let r = a - b;
             lhs = Val::Num(check_finite(r, &ctx)?);
         }
         Ok(lhs)
@@ -1239,7 +1417,7 @@ impl<'a> Parser<'a> {
                     self.bump();
                     return Ok(Val::List(Vec::new()));
                 }
-                let first = self.parse_pipe()?;
+                let first = self.parse_expr()?;
                 if matches!(self.peek(), Tok::Comma) {
                     let mut items = vec![first];
                     while matches!(self.peek(), Tok::Comma) {
@@ -1247,7 +1425,7 @@ impl<'a> Parser<'a> {
                         if matches!(self.peek(), Tok::RParen) {
                             break;
                         }
-                        items.push(self.parse_pipe()?);
+                        items.push(self.parse_expr()?);
                     }
                     self.expect(&Tok::RParen)?;
                     Ok(Val::List(items))
@@ -1262,7 +1440,7 @@ impl<'a> Parser<'a> {
                 }
                 let mut items = Vec::new();
                 while !matches!(self.peek(), Tok::RBracket | Tok::Eof) {
-                    items.push(self.parse_pipe()?);
+                    items.push(self.parse_expr()?);
                     if matches!(self.peek(), Tok::Comma) {
                         self.bump();
                     } else {
@@ -1438,7 +1616,7 @@ impl<'a> Parser<'a> {
                 let cur_val = start + (idx as i64) * step;
                 self.vars.insert(var_name.clone(), Val::Num(cur_val as f64));
                 self.pos = body_start;
-                let item = self.parse_pipe()?;
+                let item = self.parse_expr()?;
                 if self.pos != for_pos {
                     return Err(format!(
                         "line {}: unexpected {} before 'for' in list comprehension",
@@ -1509,7 +1687,7 @@ impl<'a> Parser<'a> {
                     v.clone()
                 } else if let Some((d_start, d_end)) = param.default_range {
                     self.pos = d_start;
-                    let v = self.parse_pipe()?;
+                    let v = self.parse_expr()?;
                     if self.pos != d_end {
                         return Err(format!(
                             "line {}: unexpected {} in default value for parameter '{}'",
@@ -1526,7 +1704,7 @@ impl<'a> Parser<'a> {
                 shadowed.push((param.name.clone(), old));
             }
             self.pos = mdef.body_start;
-            let val = self.parse_pipe()?;
+            let val = self.parse_expr()?;
             if self.pos != mdef.body_end {
                 return Err(format!(
                     "line {}: unexpected {} in body of macro '{name}'",
@@ -1574,7 +1752,7 @@ impl<'a> Parser<'a> {
                     self.bump();
                     self.bump();
                     let arg_start = self.pos;
-                    let v = self.parse_pipe()?;
+                    let v = self.parse_expr()?;
                     if self.pos == arg_start + 1 {
                         if let Tok::Ident(ref id) = self.toks[arg_start].0 {
                             names.kw.insert(k.clone(), id.clone());
@@ -1589,7 +1767,7 @@ impl<'a> Parser<'a> {
                     kw_args.insert(k, v);
                 } else {
                     let arg_start = self.pos;
-                    let v = self.parse_pipe()?;
+                    let v = self.parse_expr()?;
                     let arg_name = if self.pos == arg_start + 1 {
                         if let Tok::Ident(ref id) = self.toks[arg_start].0 {
                             Some(id.clone())
@@ -1604,7 +1782,7 @@ impl<'a> Parser<'a> {
                 }
             } else {
                 let arg_start = self.pos;
-                let v = self.parse_pipe()?;
+                let v = self.parse_expr()?;
                 let arg_name = if self.pos == arg_start + 1 {
                     if let Tok::Ident(ref id) = self.toks[arg_start].0 {
                         Some(id.clone())
