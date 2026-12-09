@@ -31,9 +31,9 @@ Add to your MCP client config (Claude Code, Cursor, Codex, Antigravity, etc.) �
 | Tool | Purpose |
 |---|---|
 | `eval` | Execute transactional `CodeSculpt-Pipe` code (`strict: true` auto-rolls back any non-manifold result); scalar variables persist across `eval` calls; delta-first `observe()` collapses unchanged healthy parts on >2-part incremental edits and emits `sync:` only when prior renders/exports go stale. Pass `out: ["preview.png", "part.glb", ...]` (with optional `scene`, `size`, `view`) to build, render, and export in **1 turn**. |
-| `inspect` | Inspect scene invariants without mutating state, drill into one part with compiled CAD facts (`part: "name"` — invariants, sync status, planes, cylindrical bores/bosses, symmetry, `min`/`p01`/`med` wall thickness), run deterministic Layer A craftsmanship lint + pairwise assembly contact graph (`lint: true`), or load a progressive spec (`topic`: `deform`, `curves`, `uv`, `remesh`, `scene`). |
+| `inspect` | Inspect scene invariants without mutating state, drill into one part with compiled CAD facts (`part: "name"` — invariants, sync status, planes, cylindrical bores/bosses, symmetry, `min`/`p01`/`med` wall thickness), run deterministic Layer A craftsmanship lint + pairwise assembly contact graph (`lint: true`), or load a progressive spec (`topic`: `maker`, `deform`, `curves`, `uv`, `remesh`, `scene`). |
 | `tx` | O(1) copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset` (rolls back both geometry and scalar variables). |
-| `export` | Export to `.glb` (glTF 2.0 Y-up, PBR + UVs via `unwrap()`), analytic B-Rep `.step` (AP214), `.3mf`, `.stl`, `.obj`, `.svg` blueprint, `.blend` (via Blender bridge), or render a zero-GPU studio `.png` preview (`~20–75 KB` in ~2.8 ms). Supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad\|front\|back\|right\|left\|top\|iso"`. |
+| `export` | Export to `.glb` (glTF 2.0 Y-up, PBR + UVs via `unwrap()`), analytic B-Rep `.step` (AP214), `.3mf`, `.bambu.3mf` (Bambu Studio project), `.html` (offline 3D viewer), `.studio.png` (path-traced still), `.stl`, `.obj`, `.svg` blueprint, `.blend` (via Blender bridge), or render a zero-GPU studio `.png` preview (`~20–75 KB` in ~2.8 ms). Supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad\|front\|back\|right\|left\|top\|iso"`. |
 
 ---
 
@@ -44,7 +44,7 @@ If your agent already has a shell tool, you don't even need MCP—pipe scripts d
 ```bash
 # 1. Read the compact zero-shot language spec (~485 o200k tokens) and optional topics
 codesculpt spec
-codesculpt spec --topic deform   # also: curves, uv, remesh, scene
+codesculpt spec --topic maker    # also: deform, curves, uv, remesh, scene
 
 # 2. Build, verify watertightness + zero-overhead critique, export CAD/mesh, and render a 4-view preview in ~15 ms
 #    (Add --scene for multi-part scripts so ALL named parts export/render together!)
@@ -96,16 +96,54 @@ Open `assembly.glb` in a glTF viewer. The scene tree should contain two independ
 
 ---
 
-## 3. Token-Efficient Agent Loop
+## 3. Maker Workflow (3D Printing)
 
-1. **Batch Into 1 Turn With Fused `eval(out=[...])`**: Write the complete part or assembly parametrically and pass `out: ["preview.png", "assembly.glb", "blueprint.svg"]` (with `scene: true`, `view: "iso"|"quad"`) directly to `eval` to build, render, and export in a single tool call (`6.0 -> 1.0` median turns). Use persistent scalars, `def name(p1, p2=default) = expr` macros, `[expr for i in range(n)]` list comprehensions, `gear(...)`, `tan`/`atan`/`atan2`, and `%`/`floor`/`min`/`max`/`clamp`/`pow`/`rand(i, seed)` for grids and repeatable scatters. Prefix temporary helpers with `_` (`_tmp = ...`); use `del("name")` to remove stale parts.
-2. **Verify Invariants, Contacts & Critique**: Check `WT=ok NM=0 B=0`, `size=[x,y,z]`, `vol`, and Euler genus `g` in the delta-first diff (on >2-part edits, unchanged healthy parts collapse to one line). Use `inspect({ part: "name" })` to drill into one part (-82% tokens) or `inspect({ lint: true })` / CLI `--critique` to detect floating shells, paper-thin walls, grazing gaps, and volumetric part interpenetration (0 extra tokens on clean builds).
-3. **Skip Routine Checkpoints & Watch `sync:` Staleness**: `eval(strict=true)` auto-rolls back on any error or non-manifold result. Only call `tx(action="checkpoint", tag="v1")` before genuinely exploratory edits. If `sync: rev=rN render=rM(stale) export=rM(stale)` appears after an edit, re-export before finishing.
-4. **Preview Multi-Part Assemblies Cleanly**: Render a `quad` (`Front / Right / Top / Iso`) or single (`iso`/`front`/`top`) studio preview via `eval(out=["preview.png"], scene=true, view="iso")` or `export(paths=["preview.png", "scene.glb"], scene=true)` in ~2.8 ms with zero GPU. `scene: true` renders all named scene parts together with their materials — do not boolean-merge a dummy assembly just to preview.
+For printable objects, start with `units("mm")` and the maker recipes. Each recipe builds a whole part on z=0, centred, in one call; `codesculpt spec --topic maker` (MCP `inspect({ topic: "maker" })`) lists them all.
+
+```bash
+codesculpt eval --strict --terse --scene --out tag.bambu.3mf --out tag.html --out tag.studio.png <<'EOF'
+units("mm")
+NAME = "Hello"
+W = 70 if len(NAME) < 8 else 90
+tag = plaque(W, 26, t=3, border=2) | cut(cyl(7.5 + fit("magnet"), 1.2, z0=-0.01)) | color(0.93, 0.9, 0.82)
+name = text3d(NAME, height=10, depth=1.2) | move(0, 0, 2.99) | color(0.83, 0.64, 0.22)
+EOF
+```
+
+```text
+OK [14.36ms] parts=2 unit=mm
+- name ok size=[33.48,10.03,1.2] at=[-16.47,-5.01,2.99] vol=158.618 g=2
+- tag ok size=[70,26,4] at=[-35,-13,0] vol=5585.514
+diff: +name (vol=158.618); +tag (vol=5585.514)
+```
+
+| Need | Call |
+|---|---|
+| Everyday objects | `pot(h, d, neck=, belly=, wall=2)` (`wall=0` solid), `tray(w, d, h)`, `base, lid = lidbox(w, d, h, fit="slip")`, `plaque(w, d, t=, border=)`, `star(r, h)`, `rrect(w, d, r)` |
+| Joints and fits | `pin, hole = peg(d, h)`, `tail, socket = dovetail(w, h, len)`, `snap_hook(w, t, len, bead)`, `magnet(d, h)` pocket, `teardrop(d, len)` support-free hole; `fit("press"\|"snug"\|"slip"\|"loose"\|"magnet"\|"hole")` = per-side clearance in mm from real FDM prints |
+| Text | `text3d("Line 1\nLine 2", height=8, depth=1.2)` built-in rounded outline font (capital H = `height`), `font="x.ttf"`, `font="pixel"`; shaped scripts such as Devanagari: SVG + `outline()` |
+| Drawings and photos | `outline("logo.svg", z0, z1, width=)`, `heightmap("photo.png", width=, depth=1, base=1)` |
+| Surface finish | `\| displace("knurl"\|"weave"\|"ribs"\|"dots"\|"brick"\|"tex.png", depth=, repeat=(u, v))` on the sides of round parts (`map=xy` for a flat top), `\| fillet(r)`, `\| fillet(top_rim, r)`, `\| chamfer(edges, w)` |
+| Imported meshes | `load("scan.stl") \| repair()`, `polyhedron(points, faces)` |
+| Multi-colour | `.bambu.3mf`: one filament slot per colour; `\| group("x")` joins parts into one multi-part object; `color_change(z, slot)` swaps filament at a height |
+| Show it | `.html` single-file 3D viewer, `codesculpt view a.sculpt b.stl -o gallery.html`, `.studio.png` path-traced still (5-20 s; `--spp 16` for a draft) |
+| Variants | `a if cond else b`, `< > <= >= == !=`, `and`/`or`/`not`, `xs[i]`, `a, b = [..]`, `len`, `sum` |
+
+Cutters from `peg`, `magnet` and `dovetail` hang below z=0: move them to the face they cut. Always give `text3d` a `height` in mm (the default is sized for metres).
 
 ---
 
-## 4. Zero-Syntax-Error Constrained Decoding (GBNF)
+## 4. Token-Efficient Agent Loop
+
+1. **Spend Few Tokens**: run with `--terse` (CLI) or start the server as `codesculpt-mcp --terse` (or `CODESCULPT_TERSE=1`) so each healthy part reports one short line; reach for a recipe (`pot`, `lidbox`, `plaque`, `peg` ...) before hand-built booleans; ask for every file in one eval (`--out a.bambu.3mf --out a.html --out a.studio.png`, or MCP `out: [...]`). One parametric script with `a if cond else b` covers size and option variants.
+2. **Batch Into 1 Turn With Fused `eval(out=[...])`**: Write the complete part or assembly parametrically and pass `out: ["preview.png", "assembly.glb", "blueprint.svg"]` (with `scene: true`, `view: "iso"|"quad"`) directly to `eval` to build, render, and export in a single tool call (`6.0 -> 1.0` median turns). Use persistent scalars, `def name(p1, p2=default) = expr` macros, `[expr for i in range(n)]` list comprehensions, `gear(...)`, `tan`/`atan`/`atan2`, and `%`/`floor`/`min`/`max`/`clamp`/`pow`/`rand(i, seed)` for grids and repeatable scatters. Prefix temporary helpers with `_` (`_tmp = ...`); use `del("name")` to remove stale parts.
+3. **Verify Invariants, Contacts & Critique**: Check `WT=ok NM=0 B=0`, `size=[x,y,z]`, `vol`, and Euler genus `g` in the delta-first diff (on >2-part edits, unchanged healthy parts collapse to one line). Use `inspect({ part: "name" })` to drill into one part (-82% tokens) or `inspect({ lint: true })` / CLI `--critique` to detect floating shells, paper-thin walls, grazing gaps, and volumetric part interpenetration (0 extra tokens on clean builds).
+4. **Skip Routine Checkpoints & Watch `sync:` Staleness**: `eval(strict=true)` auto-rolls back on any error or non-manifold result. Only call `tx(action="checkpoint", tag="v1")` before genuinely exploratory edits. If `sync: rev=rN render=rM(stale) export=rM(stale)` appears after an edit, re-export before finishing.
+5. **Preview Multi-Part Assemblies Cleanly**: Render a `quad` (`Front / Right / Top / Iso`) or single (`iso`/`front`/`top`) studio preview via `eval(out=["preview.png"], scene=true, view="iso")` or `export(paths=["preview.png", "scene.glb"], scene=true)` in ~2.8 ms with zero GPU. `scene: true` renders all named scene parts together with their materials — do not boolean-merge a dummy assembly just to preview.
+
+---
+
+## 5. Zero-Syntax-Error Constrained Decoding (GBNF)
 
 For local or self-hosted inference engines (`llama.cpp`, `vLLM`, `XGrammar`), export the formal GBNF grammar directly from the CLI or repo:
 
@@ -114,9 +152,11 @@ codesculpt spec --gbnf > codesculpt_pipe.gbnf
 # or use grammar/codesculpt_pipe.gbnf directly
 ```
 
+The grammar covers every call and pipe op (maker recipes, `fillet`, `chamfer`, `displace`, `repair` ...), `a if c else b`, comparisons, `and`/`or`/`not`, `xs[i]`, `a, b = ...` and string escapes.
+
 ---
 
-## 5. Common Pitfalls & Best Practices
+## 6. Common Pitfalls & Best Practices
 
 - **Cutting through-holes cleanly:** Make cutting cylinders slightly taller than the target plate (e.g., `cyl(0.5, 1.0)` for a `0.4` thick plate) to avoid grazing coplanar caps.
 - **Blending one form into another:** Add `fillet=r` to the boolean that joins them (`plate | add(boss, fillet=0.1)`); it rounds exactly the seam between the two operands, concave for `add`, convex for `cut`/`intersect`. `bevel(...)` is for a single solid's own edges.

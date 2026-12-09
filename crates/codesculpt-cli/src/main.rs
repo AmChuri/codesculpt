@@ -40,7 +40,7 @@ fn print_help() {
         "codesculpt {VERSION} — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\
          \n\
          USAGE:\n\
-           codesculpt eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n\
+           codesculpt eval [--scene] [--terse] [--out FILE]... [--render PNG] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n\
            codesculpt lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--min-wall LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]\n\
            codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] --out preview.png [file|-]\n\
            codesculpt view [-o viewer.html] [--title T] [--unit mm] [--open] FILE.(sculpt|glb|stl|obj)...\n\
@@ -53,7 +53,8 @@ fn print_help() {
          KEY OPTIONS:\n\
            --scene               Export/render/draw ALL named parts together\n\
                                  (default without --scene exports ONLY the last-modified part)\n\
-           --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend)\n\
+           --out, -o FILE        Export (.glb .obj .stl .3mf .step .blend, .bambu.3mf Bambu project,\n\
+                                 .html 3D viewer, .studio.png photo); repeat for several files\n\
            --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
            --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
            --size PX             Preview PNG size in pixels (default: 512)\n\
@@ -65,7 +66,8 @@ fn print_help() {
            --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n\
            --max-faces N         Per-part face budget; 0 disables it (default: 200000)\n\
            --terse               One short line per healthy part (fewer tokens); env CODESCULPT_TERSE=1\n\
-           --render x.studio.png Path-traced studio still (metal/rough materials, soft shadows); --spp N (default 64)\n\
+           --render x.studio.png Path-traced studio still (also --out x.studio.png); --spp N (default 64),\n\
+                                 --view iso|front|top..., --size W; env CODESCULPT_SPP, CODESCULPT_STUDIO_SIZE=WxH\n\
            --critique            Run deterministic craftsmanship lint & assembly contact checks\n\
            --contact-tolerance L Absolute NEAR_GAP window in model units (default: 5e-4 * scene diagonal)\n\
            --min-wall LEN       Absolute minimum measured wall p01 in model units (default: disabled;\n\
@@ -654,8 +656,32 @@ fn main() {
                 }
                 process::exit(1);
             };
+            // studio stills honour --spp / --view / --size, whether asked for with --out or --render
+            let studio_opts = {
+                let mut so = codesculpt_core::studio::StudioOpts::from_env();
+                if render_view != "quad" {
+                    so.view = render_view.clone();
+                }
+                if let Some(n) = studio_spp {
+                    so.spp = n;
+                }
+                if render_size != 512 {
+                    so.width = render_size;
+                    so.height = render_size * 7 / 9;
+                }
+                so
+            };
+            let write_studio = |png: &std::path::Path| {
+                scene
+                    .render_studio_png_bytes(export_scene, None, &studio_opts)
+                    .and_then(|b| std::fs::write(png, b).map_err(|e| codesculpt_core::SceneError::OpFailed(e.to_string())))
+            };
             for out in &out_paths {
-                if export_scene {
+                if out.to_string_lossy().to_lowercase().ends_with(".studio.png") {
+                    if let Err(e) = write_studio(out) {
+                        fail_output(format!("studio render failed: {e}"));
+                    }
+                } else if export_scene {
                     if let Err(e) = scene.export_scene_path(out) {
                         fail_output(format!("scene export failed: {e}"));
                     }
@@ -666,20 +692,7 @@ fn main() {
             if let Some(ref png) = render_path {
                 let res = if png.to_string_lossy().to_lowercase().ends_with(".studio.png") {
                     // path-traced studio still (spp from --spp or CODESCULPT_SPP)
-                    let mut so = codesculpt_core::studio::StudioOpts::from_env();
-                    if render_view != "quad" {
-                        so.view = std::mem::take(&mut render_view);
-                    }
-                    if let Some(n) = studio_spp {
-                        so.spp = n;
-                    }
-                    if render_size != 512 {
-                        so.width = render_size;
-                        so.height = render_size * 7 / 9;
-                    }
-                    scene
-                        .render_studio_png_bytes(export_scene, None, &so)
-                        .and_then(|b| std::fs::write(png, b).map_err(|e| codesculpt_core::SceneError::OpFailed(e.to_string())))
+                    write_studio(png)
                 } else if let Some(ref path) = camera_path {
                     camera::render(
                         &scene,

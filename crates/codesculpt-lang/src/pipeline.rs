@@ -521,7 +521,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "polyhedron" => 2,
         "peg" => 2,
         "dovetail" => 3,
-        "snap_hook" => 3,
+        "snap_hook" => 4,
         "magnet" => 2,
         "color_change" => 2,
         "bezier" => 2,
@@ -1866,6 +1866,20 @@ impl<'a> Parser<'a> {
                     self.bump();
                     self.bump();
                     let arg_start = self.pos;
+                    // option words may be written bare: displace(..., map=cyl, where=top)
+                    if matches!(k.as_str(), "map" | "where") {
+                        if let Tok::Ident(id) = self.peek().clone() {
+                            let ends = self.pos + 1 < self.toks.len() && matches!(self.toks[self.pos + 1].0, Tok::Comma | Tok::RParen);
+                            if ends && !self.vars.contains_key(&id) {
+                                self.bump();
+                                kw_args.insert(k, Val::Str(id));
+                                if matches!(self.peek(), Tok::Comma) {
+                                    self.bump();
+                                }
+                                continue;
+                            }
+                        }
+                    }
                     let v = self.parse_expr()?;
                     if self.pos == arg_start + 1 {
                         if let Tok::Ident(ref id) = self.toks[arg_start].0 {
@@ -2480,7 +2494,7 @@ impl<'a> Parser<'a> {
             }
             "snap_hook" => {
                 let w = get_num(0, "w", Some(6.0))?;
-                codesculpt_core::maker::snap_hook(w, get_num(1, "t", Some(1.2))?, get_num(2, "len", Some(8.0))?, get_num(99, "bead", Some(0.5))?, op_id)
+                codesculpt_core::maker::snap_hook(w, get_num(1, "t", Some(1.2))?, get_num(2, "len", Some(8.0))?, get_num(3, "bead", Some(0.5))?, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
             }
             "magnet" => {
@@ -2757,8 +2771,11 @@ impl<'a> Parser<'a> {
                     .or_else(|| pos.first())
                     .ok_or(format!("{ctx}: missing text string"))?
                     .as_str(&ctx)?;
-                let h = get_num_any(1, &["size", "h", "height"], Some(0.5))?;
-                let d = get_num_any(2, &["depth", "d", "t"], Some(0.1))?;
+                // defaults: 0.5 x 0.1 units in metres (upstream); 10 mm letters 1.2 mm deep in small units
+                let mpu = self.scene.unit.meters_per_unit();
+                let (dh, dd) = if mpu < 0.05 { (0.010 / mpu, 0.0012 / mpu) } else { (0.5, 0.1) };
+                let h = get_num_any(1, &["size", "h", "height"], Some(dh))?;
+                let d = get_num_any(2, &["depth", "d", "t"], Some(dd))?;
                 let font = kw.get("font").map(|f| f.as_str(&ctx)).transpose()?;
                 let tol = kw.get("tol").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(2e-5 / self.scene.unit.meters_per_unit());
                 if font == Some("pixel") {
@@ -3087,7 +3104,9 @@ impl<'a> Parser<'a> {
                     "box" | "tri" | "triplanar" => MapMode::Box,
                     other => return Err(format!("{ctx}: map must be cyl, xy or box (got '{other}')")),
                 };
-                let region = match kw.get("where").map(|v| v.as_str(&ctx)).transpose()?.unwrap_or("sides") {
+                // a flat (xy) map textures the top unless told otherwise; cyl and box maps texture the sides
+                let map_name = kw.get("map").map(|v| v.as_str(&ctx)).transpose()?.unwrap_or("cyl");
+                let region = match kw.get("where").map(|v| v.as_str(&ctx)).transpose()?.unwrap_or(if map_name == "xy" { "top" } else { "sides" }) {
                     "sides" | "side" => Region::Sides,
                     "top" => Region::Top,
                     "bottom" => Region::Bottom,
@@ -3133,6 +3152,38 @@ impl<'a> Parser<'a> {
                 let auto = if op_name == "chamfer" { 1.0 } else { ((r * unit_mm / 0.35).ceil()).clamp(3.0, 12.0) };
                 if !kw2.contains_key("segs") && !kw2.contains_key("segments") && pos.get(2).is_none() {
                     kw2.insert("segs".into(), Val::Num(auto));
+                }
+                let defaulted = matches!(pos.first(), Some(Val::Str(a)) if a == "all") && !kw.contains_key("edges");
+                if op_name == "fillet" && defaulted {
+                    // rounded bevels need a box or prism rims: when "all" can only chamfer (cylinders,
+                    // extruded outlines) round the vertical edges and both rims instead
+                    let segs = whole_count(kw2.get("segs").or_else(|| kw2.get("segments")).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(auto), &ctx)?;
+                    let bev = |m: &PolyMesh, sel: &str| {
+                        let sel = EdgeSelector::parse_simple(sel).ok()?;
+                        codesculpt_core::ops::bevel_edges_with_warning(m, &sel, r, segs, op_id).ok()
+                    };
+                    let fell_back = |w: &Option<String>| w.as_deref().is_some_and(|w| w.contains("fell back"));
+                    if let Some((out, warn)) = bev(&mesh, "all") {
+                        if !fell_back(&warn) {
+                            if let Some(msg) = warn {
+                                self.scene.push_warning(msg);
+                            }
+                            return Ok(out);
+                        }
+                    }
+                    let mut m = mesh.clone();
+                    let mut any = false;
+                    for sel in ["vertical", "top_rim", "bottom_rim"] {
+                        if let Some((out, warn)) = bev(&m, sel) {
+                            if !fell_back(&warn) {
+                                m = out;
+                                any = true;
+                            }
+                        }
+                    }
+                    if any {
+                        return Ok(m);
+                    }
                 }
                 let pos2: Vec<Val> = pos.into_iter().take(2).collect();
                 self.apply_pipe_op_inner(mesh, "bevel", pos2, kw2, line)

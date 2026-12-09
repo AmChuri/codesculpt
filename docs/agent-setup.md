@@ -1,6 +1,6 @@
 # Set up CodeSculpt for the person you work with
 
-You are a coding agent with a shell, and the person is in this chat. CodeSculpt is a pure-Rust (~1.7 MB native / ~0.8 MB WASM) headless 3D polyhedral modeling engine with strict watertightness verification, a minimal 4-tool MCP server (`< 800` tokens), and a zero-GPU studio preview renderer. Follow these steps in order, and run each **Check** before moving on.
+You are a coding agent with a shell, and the person is in this chat. CodeSculpt is a small pure-Rust headless 3D modeling engine for makers and LLM agents: strict watertightness checks, maker recipes for 3D printing, a minimal 4-tool MCP server, and zero-GPU previews, Bambu Studio projects, HTML viewers and studio stills. Follow these steps in order, and run each **Check** before moving on.
 
 **Check you have all of it.** This file has six numbered steps, and its last line is `End of setup file.` If you see fewer steps or no such line, you were given a summary or a truncated copy. Do not start. Fetch the exact file with `curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/docs/agent-setup.md` and read all of it.
 
@@ -19,8 +19,8 @@ You are a coding agent with a shell, and the person is in this chat. CodeSculpt 
 
 Ask these four questions together (some chat UIs cap multi-question prompts at four):
 
-1. **Install mode:** Zero-install npm WASM (`npx -y codesculpt`, ~0.8 MB, works immediately with Node 18+) or native Rust release build (~1.7 MB binary, ~4 ms studio renders, supports local filesystem `load()` and `codesculpt inspect`)?
-2. **Integration:** MCP server (`codesculpt-mcp` / `codesculpt-mcp`), shell CLI (`codesculpt` / `codesculpt`), or both?
+1. **Install mode:** Zero-install npm WASM (`npx -y codesculpt`, works immediately with Node 18+), Homebrew (`brew install AmChuri/codesculpt/codesculpt`, macOS/Linux, builds the native `codesculpt` and `codesculpt-mcp`), or a native Rust build from source? The native builds support local filesystem `load()` and `codesculpt inspect`.
+2. **Integration:** MCP server (`codesculpt-mcp`), shell CLI (`codesculpt`), or both?
 3. **Client configuration** (if using MCP or Agent Skills): Which client should be configured — Claude Code, Cursor, Codex, Antigravity, or print the config snippet only without editing files?
 4. **Default model unit:** `mm` (recommended for 3D printing and mechanical CAD) or `m` (default for glTF / web / game engines)?
 
@@ -32,6 +32,8 @@ Run a non-mutating check for existing CodeSculpt binaries and runtimes:
 
 ```sh
 command -v codesculpt && codesculpt --version || true
+command -v codesculpt-mcp || true
+command -v brew && brew --version | head -n 1 || true
 command -v node && node -v || true
 command -v cargo && cargo --version || true
 ```
@@ -39,7 +41,8 @@ command -v cargo && cargo --version || true
 **Check:**
 - If `codesculpt` is already installed, report its version and path and ask whether to keep it or rebuild.
 - For **npm WASM**, confirm Node.js is `v18.0.0` or newer. If Node is missing or too old, tell the person and ask before installing or switching to the native Rust build.
-- For **native Rust**, confirm `cargo` and `git` are installed. If Cargo is missing, offer the npm WASM path or ask before installing Rust (`rustup`).
+- For **Homebrew**, confirm `brew` is installed (the formula builds from source and pulls in Rust as a build dependency). If Homebrew is missing, offer the npm WASM or source path instead of installing it.
+- For **native Rust from source**, confirm `cargo` and `git` are installed. If Cargo is missing, offer the npm WASM path or ask before installing Rust (`rustup`).
 
 ---
 
@@ -53,11 +56,21 @@ No global install is required. Verify that `npx` can resolve and run `codesculpt
 npx -y codesculpt --version
 ```
 
-**Check:** Prints `codesculpt <version>` (for example `codesculpt 0.4.4`).
+**Check:** Prints `codesculpt <version>` (for example `codesculpt 0.5.0`).
 
 If the person wants a persistent local CLI without `npx` startup overhead, ask before running `npm install -g codesculpt`.
 
-### Path B — Native Rust release build (`codesculpt` + `codesculpt-mcp`)
+### Path B — Homebrew (`codesculpt` + `codesculpt-mcp`)
+
+Ask before running:
+
+```sh
+brew install AmChuri/codesculpt/codesculpt
+```
+
+**Check:** `codesculpt --version` prints `codesculpt <version>`, and `command -v codesculpt-mcp` prints a path. Use `codesculpt` for `<CODESCULPT_CMD>` and the `codesculpt-mcp` path as the MCP command in later steps.
+
+### Path C — Native Rust build from source (`codesculpt` + `codesculpt-mcp`)
 
 Ask the person where to clone the repo (suggest `~/src/codesculpt`). If that directory already exists, ask before touching or updating it.
 
@@ -85,9 +98,11 @@ CodeSculpt's MCP server exposes **4 tools** (`eval`, `inspect`, `tx`, `export`) 
 
 Choose the command matching Step 3:
 - **Path A (npm WASM):** command `"npx"`, args `["-y", "-p", "codesculpt", "codesculpt-mcp"]`
-- **Path B (native binary):** command `"/absolute/path/to/codesculpt-mcp"`, args `[]`
+- **Path B or C (native binary):** command `"/absolute/path/to/codesculpt-mcp"`, args `["--terse"]`
 
-Before editing any config file, show the exact snippet to the person and wait for approval:
+`--terse` (or env `CODESCULPT_TERSE=1`) makes the native server answer with one short line per healthy part, which saves tokens on every `eval`. Parts with problems keep the full diagnostic line.
+
+The snippets below show the npm command; for Path B or C put the native command and args in their place. Before editing any config file, show the exact snippet to the person and wait for approval:
 
 - **Generic MCP JSON** (Cursor `.cursor/mcp.json` or `~/.cursor/mcp.json`, Antigravity, Windsurf, Claude Desktop):
   ```json
@@ -103,15 +118,17 @@ Before editing any config file, show the exact snippet to the person and wait fo
 - **Claude Code CLI** (ask before running):
   ```sh
   claude mcp add codesculpt -- npx -y -p codesculpt codesculpt-mcp
+  # native (Path B or C):
+  claude mcp add codesculpt -- /absolute/path/to/codesculpt-mcp --terse
   ```
 - **Codex (`~/.codex/config.toml`)** (ask before editing):
   ```toml
-  [mcp_servers.sculpt]
+  [mcp_servers.codesculpt]
   command = "npx"
   args = ["-y", "-p", "codesculpt", "codesculpt-mcp"]
   ```
 
-**Check:** Probe the MCP stdio server directly without touching the person's IDE (replace `npx -y -p codesculpt codesculpt-mcp` with the native `codesculpt-mcp` path for Path B):
+**Check:** Probe the MCP stdio server directly without touching the person's IDE (replace `npx -y -p codesculpt codesculpt-mcp` with the native `codesculpt-mcp` path for Path B or C):
 
 ```sh
 printf '%s\n%s\n' \
@@ -138,7 +155,7 @@ mkdir -p .agents/skills/codesculpt
 curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/SKILL.md -o .agents/skills/codesculpt/SKILL.md
 ```
 
-(On Path B, you may copy `~/src/codesculpt/SKILL.md` instead of curling.)
+(On Path C, you may copy `~/src/codesculpt/SKILL.md` instead of curling.)
 
 **Check:** `head -n 5 .agents/skills/codesculpt/SKILL.md` shows `name: codesculpt`.
 
@@ -148,7 +165,7 @@ curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/SKILL.md -o
 
 Run a strict flanged-plate build, cross-section query, geometric feature compilation, GLB export, 4-view studio PNG render, and SVG blueprint into `/tmp/codesculpt-setup-check`.
 
-Substitute `<CODESCULPT_CMD>` with either `npx -y codesculpt` (Path A) or `~/src/codesculpt/target/release/codesculpt` (Path B). Use `units("mm")` if the person picked millimeters in Step 1 (scaling dimensions by 10x or keeping meters as below):
+Substitute `<CODESCULPT_CMD>` with `npx -y codesculpt` (Path A), `codesculpt` (Path B) or `~/src/codesculpt/target/release/codesculpt` (Path C). Use `units("mm")` if the person picked millimeters in Step 1 (scaling dimensions by 10x or keeping meters as below):
 
 ```sh
 mkdir -p /tmp/codesculpt-setup-check
@@ -165,15 +182,29 @@ features(flange)
 EOF
 ```
 
-If on Path B (native CLI), also verify direct mesh feature inspection on the exported `.glb`:
+If on Path B or C (native CLI), also verify direct mesh feature inspection on the exported `.glb`:
 
 ```sh
-~/src/codesculpt/target/release/codesculpt inspect /tmp/codesculpt-setup-check/flange.glb
+<CODESCULPT_CMD> inspect /tmp/codesculpt-setup-check/flange.glb
 ```
+
+If the person makes things to 3D print, also run the maker check (one eval, several outputs, one line per part; needs CodeSculpt 0.5.0 or newer):
+
+```sh
+<CODESCULPT_CMD> eval --strict --terse --scene \
+  --out /tmp/codesculpt-setup-check/tag.bambu.3mf \
+  --out /tmp/codesculpt-setup-check/tag.html <<'EOF'
+units("mm")
+tag = plaque(60, 20, t=3, border=2)
+name = text3d("OK", height=8, depth=1) | move(0, 0, 2.99) | color(0.83, 0.64, 0.22)
+EOF
+```
+
+It should print `OK`, one `- name ok ...` and one `- tag ok ...` line, and write both files. `tag.html` opens in any browser.
 
 **Check:**
 1. Exit code is `0` and stdout contains `WT=ok`, `NM=0`, `B=0`, `g=5`, `loops=6`, `planes(6):`, and `cylinders(5):`.
-2. `ls -lh /tmp/codesculpt-setup-check/flange.{glb,png,svg}` shows three non-empty files.
+2. `ls -lh /tmp/codesculpt-setup-check/flange.{glb,png,svg}` shows three non-empty files (plus `tag.bambu.3mf` and `tag.html` if you ran the maker check).
 3. Report to the person: installed mode/version, configured MCP/Skill paths, smoke-test verification results, and any remaining action waiting on them (such as reloading their IDE). Offer to delete `/tmp/codesculpt-setup-check` once they have inspected the preview.
 
 End of setup file.

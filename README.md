@@ -42,7 +42,7 @@ codesculpt eval --strict --terse --scene \
 
 ```text
 OK [10.87ms] parts=2 unit=mm
-- name ok size=[31.54,10.03,1.2] at=[-16.01,-5.01,2.99] vol=140.444 g=2
+- name ok size=[33.48,10.03,1.2] at=[-16.47,-5.01,2.99] vol=158.618 g=2
 - tag ok size=[70,26,4] at=[-35,-13,0] vol=5585.514
 ```
 

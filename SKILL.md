@@ -1,11 +1,39 @@
 ---
 name: codesculpt
-description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using CodeSculpt (a ~1.7 MB native / ~0.8 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/analytic B-Rep .step/.3mf/.stl/.obj/.blend export, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
+description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using CodeSculpt (a small pure-Rust headless 3D modeling engine). Use whenever a task involves 3D printing (pots, boxes with lids, trays, name plaques, joints, fits, magnets, text, SVG outlines, image reliefs, textures, multi-colour Bambu Studio .bambu.3mf), 3D mesh/CAD generation, mechanical parts, gears, enclosures, threads, lofts, booleans, mesh repair, .glb/.step/.3mf/.stl/.obj export, a one-file .html 3D viewer, .png previews, path-traced .studio.png stills, or .svg blueprints.
 ---
 
 # CodeSculpt — Headless 3D Modeling Skill
 
-CodeSculpt is a lightweight pure-Rust headless 3D modeling engine (~1.7 MB native / ~0.8 MB WASM) built for AI agents. It evaluates a compact declarative pipe language (`CodeSculpt-Pipe`) into strict, watertight polyhedral solid geometry in ~5–17 ms with zero GPU required.
+CodeSculpt is a lightweight pure-Rust headless 3D modeling engine built for AI agents. It evaluates a compact declarative pipe language (`CodeSculpt-Pipe`) into strict, watertight polyhedral solid geometry in milliseconds with zero GPU required.
+
+## Maker workflow (3D printing, mm)
+
+Recipes build whole printable parts in one call, resting on z=0 and centred. Full list: `codesculpt spec --topic maker` (MCP `inspect(topic="maker")`).
+
+```python
+units("mm")
+BIG = true
+W = 80 if BIG else 60                        # one script covers variants
+base, lid = lidbox(W, 50, 30, fit="slip")    # box + plug lid, laid out side by side
+tag = plaque(W, 24, t=3, border=2) | cut(magnet(15, 1) | rot(180, 0, 0)) | move(0, -60, 0) | color(0.93, 0.9, 0.82)
+name = text3d("Hello", height=9, depth=1) | move(0, -60, 2.99) | color(0.83, 0.64, 0.22)
+vase = pot(70, 50, neck=30) | displace("ribs", depth=0.7, repeat=(24, 1)) | move(-90, 0, 0)
+```
+```bash
+codesculpt eval --strict --terse --scene --out x.bambu.3mf --out x.html --out x.studio.png x.sculpt
+```
+One run checks every part, prints one line per healthy part (`--terse`), and writes a Bambu Studio project (one filament per colour), a self-contained 3D viewer page and a path-traced still (5-20 s; `--spp 16` for a quick draft). Leave out `.studio.png` while iterating. MCP: `eval(code, scene=true, out=["x.bambu.3mf", "x.html"])`, with the server started as `codesculpt-mcp --terse`.
+
+- **Parts:** `pot(h, d, neck=, belly=, wall=2)` (`wall=0` solid), `tray(w, d, h, wall=2, r=4)`, `base, lid = lidbox(w, d, h, fit=)`, `plaque(w, d, t=2.4, border=0)`, `star(r, h, points=5)`, `rrect(w, d, r)` (points for `extrude2d`), `polyhedron(points, faces)`.
+- **Joints:** `pin, hole = peg(d, h)`, `tail, socket = dovetail(w, h, len)`, `snap_hook(6, 1.2, 8, 0.5)` (w, t, len, bead), `magnet(d, h)` pocket, `teardrop(d, len)` support-free horizontal hole. Cutters hang below z=0: move them to the face they cut (`rot(180, 0, 0)` for a pocket under the part).
+- **Fits:** `fit("press"|"snug"|"slip"|"loose"|"magnet"|"hole")` = per-side clearance in mm measured on FDM prints; add it to a radius: `cyl(7.5 + fit("magnet"), 1.2)`.
+- **Text:** `text3d("Line 1\nLine 2", height=8, depth=1.2)` uses a built-in rounded outline font (capital H = height; default 10 mm in mm scenes). `font="x.ttf"` for any TrueType font, `font="pixel"` for the old block font. Devanagari and other shaped scripts: export SVG, use `outline()`.
+- **Drawings and photos:** `outline("logo.svg", z0, z1, width=)` extrudes SVG shapes; `heightmap("img.png", width=, depth=1, base=1)` makes a relief (bright = high).
+- **Finish:** `| displace("knurl"|"weave"|"ribs"|"dots"|"brick"|"tex.png", depth=, repeat=(u, v))` textures the sides of round parts; `map=xy` textures the top face instead. `| fillet(r)` rounds every edge (boxes) or the vertical edges and both rims (cylinders, extruded outlines); `fillet(top_rim, r)` picks edges; `| chamfer(w)`.
+- **Imported meshes:** `load("scan.stl") | repair()` welds, fixes winding, fills holes and reports what it changed.
+- **Colour printing:** each colour gets a filament slot; parts in the same `| group("x")` become one multi-part object (inlays); `color_change(z, slot)` swaps filament at that height.
+- **Gallery:** `codesculpt view a.sculpt b.stl -o gallery.html`.
 
 ## Cross-engine goal planner
 
@@ -27,9 +55,9 @@ Connect `codesculpt-mcp` (native binary) or `npx -y -p codesculpt codesculpt-mcp
 ```
 Exposed tools (4 tools, 900 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
 - `eval` — Run transactional `CodeSculpt-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
-- `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "deform"|"curves"|"uv"|"remesh"|"scene"`).
+- `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "maker"|"deform"|"curves"|"uv"|"remesh"|"scene"`).
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.
-- `export` — Export to `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png` (~2.8 ms studio render), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`.
+- `export` — Export to `.glb`, `.step`, `.3mf`, `.bambu.3mf`, `.stl`, `.obj`, `.html` viewer, `.svg`, `.png` (~2.8 ms preview), `.studio.png` (path-traced still), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`.
 
 ### Viewers (one file, no server)
 - `codesculpt eval --scene --out model.html script.sculpt` (or MCP `export(path="model.html", scene=true)`) writes a self-contained 3D viewer page.
@@ -40,16 +68,17 @@ Exposed tools (4 tools, 900 `o200k` tokens total, Native = WASM parity; optional
 Use either the compiled native binary (`codesculpt`) or the cross-platform npm CLI (`npx -y codesculpt`):
 ```bash
 codesculpt spec                                       # Print ~485-token core language reference
-codesculpt spec --topic deform                        # Load advanced topic: deform | curves | uv | remesh | scene
+codesculpt spec --topic maker                         # Load a topic: maker | deform | curves | uv | remesh | scene
 codesculpt spec --gbnf                                # Print GBNF grammar for constrained decoding
 codesculpt lint --json script.sculpt                   # Deterministic Layer A lint + contact graph
 
 # Multi-part export/render: ALWAYS pass --scene to include ALL named parts!
 # (Omitting --scene exports ONLY the last-modified part.)
-# --out: .glb, .blend, .obj, .3mf, .stl, or .step
+# --out (repeatable, one path each): .glb .blend .obj .3mf .bambu.3mf .stl .step .html .studio.png
+# --terse: one short line per healthy part
 # --render: --view quad|front|back|right|left|top|iso
-codesculpt eval --strict --critique --scene \
-  --out scene.glb \
+codesculpt eval --strict --terse --critique --scene \
+  --out scene.glb --out scene.html \
   --render preview.png \
   --draw blueprint.svg <<'EOF'
 ...CodeSculpt-Pipe script...
@@ -80,6 +109,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - A list of meshes acts as its boolean union wherever a mesh is expected: `[cyl(0.1, 1, at=(i, 0, 0)) for i in range(5)] | flat()`, `union([a, b, c])`, `plate | cut(_holes)` with `_holes` a list of different cutters.
   - Local mesh helpers: `_tmp = ...` stays local to the script and is excluded from `scene.parts` and `scene: true` exports.
   - Delete named part: `del("name")`.
+  - Variants and lists: `a if cond else b` (only the chosen branch is built; chains), `< > <= >= == !=`, `and`/`or`/`not`, `xs[i]` (`xs[-1]` is the last), `a, b = [x, y]` or `a, b = lidbox(...)`, `[..] + [..]` and `"a" + "b"` join, `len(xs)`, `sum(xs)`, string escapes `\n \t`.
 - **Math:** `+ - * / % sqrt sin cos tan asin acos atan atan2 abs pi floor ceil round min max clamp pow rand(i, seed=0)`; `%` is floored as in Python (`-1 % 3` is `2`) and `rand` is a seeded hash in `[0, 1)` of whole numbers (loop index, literal seed), so `at=[(i % 3, floor(i / 3), 0) for i in range(12)]` is a grid and `at=[(rand(i, 1), rand(i, 2), 0) for i in range(n)]` a repeatable scatter.
 - **Common primitive kwargs:** `at=(x,y,z)` or `at=[(x,y,z), ...]` (batch), `z0=Z`, `rot=(rx,ry,rz)`.
 
@@ -99,7 +129,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
 | `thread(r0, r1, pitch, turns)` | Watertight helical screw thread |
 | `arc_tube(center=(x,y,z), rx=, rz=, start=-90, end=90, r=0.08)` | Curved handle / arc sweep |
 | `tube([(x,y,z), ...], r=0.08)` | Polyline pipe sweep |
-| `text3d("TEXT", height=0.3, depth=0.08)` | Watertight 3D extruded vector text |
+| `text3d("TEXT", height=, depth=, font=)` | Built-in rounded outline font (`\n` for lines, capital H = `height`); `font="x.ttf"` any TrueType, `font="pixel"` block font |
 | `load("path.glb\|obj\|stl")` | Import existing `.glb`, `.obj`, or `.stl` mesh (or uploaded asset key in `codesculpt-server`) |
 | `outline("file.svg", z0, z1, scale=1, width=, height=, center=true, tol=)` | Extrude the filled shapes of an SVG (`path` incl. curves/arcs, `polygon`, `rect`, `circle`, `ellipse`, `transform=`); holes from winding or nesting; overlapping shapes are unioned; y flipped so it reads as drawn. `width=`/`height=` fit the drawing; `tol` = curve flattening (default 0.02 mm). Good for traced outlines and shaped text (any script) exported as SVG |
 
@@ -107,7 +137,8 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
 - **Booleans:** `add(b, at=)`, `cut(b, at=)`, `intersect(b)` — `at=[...]` runs fast batch CSG.
   - `fillet=r` on any boolean rounds the seam where the two solids meet: `plate | add(boss, fillet=0.1)` blends the boss into the plate, `| cut(cyl(0.5, 1), fillet=0.05)` rounds the rim of the hole. `segs=6` sets the smoothness (`segs=1` is a chamfer). The seam must be a simple closed loop, and an over-large radius is an error.
 - **Features:**
-  - `bevel(edges, w, segs=1)` — semantic selectors: `vertical`, `top_rim`, `bottom_rim`, `outer_rim`, `sharp`, `all` (never guess integer edge indices).
+  - `bevel(edges, w, segs=1)` — semantic selectors: `vertical`, `top_rim`, `bottom_rim`, `outer_rim`, `sharp`, `all` (never guess integer edge indices). `fillet(edges, r)` / `chamfer(edges, w)` are the rounded and flat forms; with no selector they take every edge.
+  - `displace("knurl"|"weave"|"ribs"|"dots"|"brick"|"tex.png", depth=, repeat=(u, v), map=cyl|xy|box, where=sides|top|bottom|all)` — surface texture (xy defaults to the top). `repair()` — fix an imported mesh.
   - `shell(t, open_top=true)` — hollow solid with wall thickness `t`.
   - `subsurf(levels=1, crease=false)` — Catmull-Clark subdivision (`crease=true` preserves sharp rims).
   - `extrude(faces, d)` | `inset(faces, amt, depth=0)` — face selectors: `top`, `bottom`, `sides`, `all`.
@@ -123,6 +154,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - `section(part, z)` — returns 2D cross-section loop count & area at plane `Z`.
   - `clearance(a, b)` — returns exact minimum 3D distance between parts `a` and `b`.
 - **Advanced Topics (load via `codesculpt spec --topic <name>` or MCP `inspect({ topic })`):**
+  - `maker`: `pot`, `tray`, `lidbox`, `plaque`, `star`, `rrect`, `teardrop`, `peg`, `dovetail`, `snap_hook`, `magnet`, `fit`, `outline`, `heightmap`, `polyhedron`, `displace`, `.bambu.3mf`, `.html`, `.studio.png`
   - `deform`: `solidify(t, offset=-1.0, open_top=false)`, `deform("bend"|"twist"|"taper"|"curve"|"lattice", ...)`
   - `curves`: `bezier([...])`, `nurbs([...])`, `sweep(profile2d, path3d, scale_end=, twist=)`
   - `uv`: `smooth(angle=35)`, `flat()`, `unwrap()`, `decimate(ratio=)`

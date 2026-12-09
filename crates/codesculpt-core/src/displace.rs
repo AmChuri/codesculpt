@@ -219,9 +219,15 @@ pub fn displace(mesh: &PolyMesh, img: &Gray, o: &DisplaceOpts, op_id: u32) -> Re
         if o.invert {
             val = 1.0 - val;
         }
-        let mut q = *p + sn[i] * (o.depth * val * fade(bend[i]));
-        // never push below the base or above the top: the part keeps standing on the bed
-        q.z = q.z.clamp(bb.min.z, bb.max.z);
+        // flat regions push straight along their normal (smoothing would tilt rim vertices sideways)
+        let dir = if matches!(o.region, Region::Top | Region::Bottom) { n } else { sn[i] };
+        let mut q = *p + dir * (o.depth * val * fade(bend[i]));
+        // never push below the base (the part keeps standing on the bed); side textures also stay
+        // under the top so rims stay level, a textured top may rise above it
+        q.z = q.z.max(bb.min.z);
+        if o.region == Region::Sides {
+            q.z = q.z.min(bb.max.z);
+        }
         newv[i] = q;
         moved += 1;
     }
@@ -275,6 +281,18 @@ mod tests {
     use super::*;
     use crate::primitives::make_cylinder;
     use crate::MeshInvariants;
+
+    #[test]
+    fn dots_on_a_flat_top_rise_above_it() {
+        let b = crate::primitives::make_box(30.0, 30.0, 3.0, 1);
+        let o = DisplaceOpts { depth: 0.4, map: MapMode::Xy, region: Region::Top, repeat: (6.0, 6.0), edge: 0.0, invert: false, max_faces: 400_000 };
+        let m = displace(&b, &pattern("dots").unwrap(), &o, 2).unwrap();
+        let inv = crate::MeshInvariants::compute(&m);
+        assert!(inv.watertight && inv.non_manifold_edges == 0, "{inv:?}");
+        assert!(!crate::boolean::has_self_intersections(&m));
+        assert!(inv.volume > 2700.0 + 1.0, "vol {}", inv.volume);
+        assert!((inv.size[2] - 3.4).abs() < 0.05, "height {}", inv.size[2]);
+    }
 
     #[test]
     fn knurled_cylinder_stays_watertight_and_grows() {
