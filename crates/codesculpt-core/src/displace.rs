@@ -54,39 +54,78 @@ fn sample(img: &Gray, u: f64, v: f64) -> f64 {
     a * (1.0 - ty) + b * ty
 }
 
-/// Split every triangle into four (shared midpoints) until edges are under `edge` or the face
-/// budget would be exceeded.
-fn refine(m: &PolyMesh, edge: f64, max_faces: usize) -> PolyMesh {
+/// Split edges of the faces that `keep` accepts (by face normal) until they are under `edge` or
+/// the face budget would be exceeded. Neighbouring faces split along the shared edges too (shared
+/// midpoints, so no cracks); faces away from the textured region stay coarse.
+fn refine(m: &PolyMesh, edge: f64, max_faces: usize, keep: &dyn Fn(Vec3) -> bool) -> PolyMesh {
     let t = m.triangulated();
     let mut verts = t.verts.clone();
     let mut tris: Vec<[usize; 3]> = t.faces.iter().map(|f| [f.verts[0], f.verts[1], f.verts[2]]).collect();
+    let mut region: Vec<bool> = tris
+        .iter()
+        .map(|tr| keep((verts[tr[1]] - verts[tr[0]]).cross(verts[tr[2]] - verts[tr[0]])))
+        .collect();
     loop {
-        let longest = tris
-            .iter()
-            .flat_map(|tr| (0..3).map(move |k| (tr[k], tr[(k + 1) % 3])))
-            .map(|(a, b)| (verts[a] - verts[b]).len())
-            .fold(0.0f64, f64::max);
-        if longest <= edge || tris.len() * 4 > max_faces {
-            break;
-        }
-        let mut mid: HashMap<(usize, usize), usize> = HashMap::with_capacity(tris.len() * 2);
-        let mut next = Vec::with_capacity(tris.len() * 4);
-        for tr in &tris {
-            let mut m3 = [0usize; 3];
+        // edges to split: long edges of region faces
+        let mut split: HashMap<(usize, usize), usize> = HashMap::new();
+        for (tr, &r) in tris.iter().zip(&region) {
+            if !r {
+                continue;
+            }
             for k in 0..3 {
                 let (a, b) = (tr[k], tr[(k + 1) % 3]);
-                let key = (a.min(b), a.max(b));
-                m3[k] = *mid.entry(key).or_insert_with(|| {
-                    verts.push((verts[a] + verts[b]) * 0.5);
-                    verts.len() - 1
-                });
+                if (verts[a] - verts[b]).len() > edge {
+                    split.entry((a.min(b), a.max(b))).or_insert(usize::MAX);
+                }
             }
-            next.push([tr[0], m3[0], m3[2]]);
-            next.push([m3[0], tr[1], m3[1]]);
-            next.push([m3[2], m3[1], tr[2]]);
-            next.push([m3[0], m3[1], m3[2]]);
+        }
+        if split.is_empty() || tris.len() + 3 * split.len() > max_faces {
+            break;
+        }
+        for (&(a, b), v) in split.iter_mut() {
+            verts.push((verts[a] + verts[b]) * 0.5);
+            *v = verts.len() - 1;
+        }
+        let mid = |a: usize, b: usize| split.get(&(a.min(b), a.max(b))).copied();
+        let mut next = Vec::with_capacity(tris.len() * 2);
+        let mut next_r = Vec::with_capacity(tris.len() * 2);
+        for (tr, &r) in tris.iter().zip(&region) {
+            let ms: [Option<usize>; 3] = [mid(tr[0], tr[1]), mid(tr[1], tr[2]), mid(tr[2], tr[0])];
+            let n = ms.iter().filter(|m| m.is_some()).count();
+            let mut push = |t: [usize; 3]| {
+                next.push(t);
+                next_r.push(r);
+            };
+            match n {
+                0 => push(*tr),
+                3 => {
+                    let (m0, m1, m2) = (ms[0].unwrap_or(0), ms[1].unwrap_or(0), ms[2].unwrap_or(0));
+                    push([tr[0], m0, m2]);
+                    push([m0, tr[1], m1]);
+                    push([m2, m1, tr[2]]);
+                    push([m0, m1, m2]);
+                }
+                1 => {
+                    // rotate so the split edge is v0-v1
+                    let k = (0..3).find(|&k| ms[k].is_some()).unwrap_or(0);
+                    let (v0, v1, v2) = (tr[k], tr[(k + 1) % 3], tr[(k + 2) % 3]);
+                    let m = ms[k].unwrap_or(0);
+                    push([v0, m, v2]);
+                    push([m, v1, v2]);
+                }
+                _ => {
+                    // rotate so the unsplit edge is v2-v0
+                    let k = (0..3).find(|&k| ms[(k + 2) % 3].is_none()).unwrap_or(0);
+                    let (v0, v1, v2) = (tr[k], tr[(k + 1) % 3], tr[(k + 2) % 3]);
+                    let (m0, m1) = (ms[k].unwrap_or(0), ms[(k + 1) % 3].unwrap_or(0));
+                    push([m0, v1, m1]);
+                    push([v0, m0, m1]);
+                    push([v0, m1, v2]);
+                }
+            }
         }
         tris = next;
+        region = next_r;
     }
     let mut out = PolyMesh::new();
     out.verts = verts;
@@ -107,10 +146,6 @@ pub fn displace(mesh: &PolyMesh, img: &Gray, o: &DisplaceOpts, op_id: u32) -> Re
     }
     let size = bb.size();
     let edge = if o.edge > 0.0 { o.edge } else { (size.x.max(size.y).max(size.z) / 150.0).max(o.depth.abs() * 0.75) };
-    let mut m = refine(mesh, edge, o.max_faces.max(1000));
-    for f in &mut m.faces {
-        f.op_id = op_id;
-    }
     // faces in the region decide which vertices move: a vertex moves only when every face around
     // it is in the region (rims and creases stay put, so edges stay crisp and the top stays flat)
     let in_region = |n: Vec3| -> bool {
@@ -126,6 +161,10 @@ pub fn displace(mesh: &PolyMesh, img: &Gray, o: &DisplaceOpts, op_id: u32) -> Re
             Region::Bottom => nz <= -0.7,
         }
     };
+    let mut m = refine(mesh, edge, o.max_faces.max(1000), &in_region);
+    for f in &mut m.faces {
+        f.op_id = op_id;
+    }
     let mut nrm = vec![Vec3::ZERO; m.verts.len()];
     let mut blocked = vec![false; m.verts.len()];
     // per-vertex bend: how far the surrounding face normals turn (used to fade the texture where

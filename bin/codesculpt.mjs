@@ -18,7 +18,7 @@ function printHelp() {
   process.stdout.write(
     `codesculpt ${VERSION} (WASM) — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\n` +
       `USAGE:\n` +
-      `  codesculpt eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--critique] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n` +
+      `  codesculpt eval [--scene] [--out FILE]... [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--terse] [--spp N] [--critique] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  codesculpt lint [--unit UNIT] [--strict|--no-strict] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  codesculpt render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n` +
       `  codesculpt draw [--scene] --out blueprint.svg [file|-]\n` +
@@ -28,8 +28,11 @@ function printHelp() {
       `KEY OPTIONS:\n` +
       `  --scene               Export/render/draw ALL named parts together\n` +
       `                        (default without --scene exports ONLY the last-modified part)\n` +
-      `  --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend)\n` +
-      `  --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n` +
+      `  --out, -o FILE        Export (.glb, .obj, .stl, .3mf, .step, .html, .bambu.3mf, .studio.png, .blend);\n` +
+      `                        repeat for several files: --out a.3mf --out a.html --out a.studio.png\n` +
+      `  --render PNG          Render preview PNG (*.studio.png = path-traced still; --scene for full assembly)\n` +
+      `  --spp N               Samples per pixel for *.studio.png (default 64; WASM renders on one core)\n` +
+      `  --terse               Token-lean observation: healthy parts print one short line\n` +
       `  --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n` +
       `  --size PX             Preview PNG size in pixels (default: 512)\n` +
       `  --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n` +
@@ -49,6 +52,19 @@ function printHelp() {
 }
 
 class UsageError extends Error {}
+
+/** Export format from a path: `a.bambu.3mf` -> `bambu.3mf`, `a.studio.png` -> `studio.png`, else the extension. */
+function outFormat(p) {
+  const low = p.toLowerCase();
+  if (low.endsWith(".bambu.3mf")) return "bambu.3mf";
+  if (low.endsWith(".studio.png")) return "studio.png";
+  return extname(p).replace(/^\./, "").toLowerCase();
+}
+
+function setOnce(current, flag, value) {
+  if (current !== null) usageErr(`${flag} given more than once`);
+  return value;
+}
 
 function usageErr(msg) {
   throw new UsageError(msg);
@@ -132,7 +148,9 @@ async function main() {
   let exportScene = false;
   let pivot = null;
   let smoothDeg = null;
-  let outPath = null;
+  const outPaths = [];
+  let terse = false;
+  let spp = 0;
   let renderPath = null;
   let drawPath = null;
   let renderSize = 512;
@@ -147,13 +165,17 @@ async function main() {
       unit = requireVal(args, i++, a, "value (m|cm|mm|um|in|ft)");
     } else if (a === "--out" || a === "-o") {
       const p = requireVal(args, i++, a, "output path");
-      if (cmd === "render") renderPath = p;
-      else if (cmd === "draw") drawPath = p;
-      else outPath = p;
+      if (cmd === "render") renderPath = setOnce(renderPath, a, p);
+      else if (cmd === "draw") drawPath = setOnce(drawPath, a, p);
+      else {
+        // eval: one --out per file (a.3mf, a.html, a.studio.png ...); the same path twice is an error
+        if (outPaths.includes(p)) usageErr(`--out '${p}' given more than once`);
+        outPaths.push(p);
+      }
     } else if (a === "--render") {
-      renderPath = requireVal(args, i++, a, "PNG path");
+      renderPath = setOnce(renderPath, a, requireVal(args, i++, a, "PNG path"));
     } else if (a === "--draw") {
-      drawPath = requireVal(args, i++, a, "SVG path");
+      drawPath = setOnce(drawPath, a, requireVal(args, i++, a, "SVG path"));
     } else if (a === "--size") {
       const raw = requireVal(args, i++, a, "positive pixel integer");
       const parsed = Number.parseInt(raw, 10);
@@ -167,6 +189,16 @@ async function main() {
       strict = true;
     } else if (a === "--no-strict") {
       strict = false;
+    } else if (a === "--terse") {
+      terse = true;
+    } else if (a === "--no-fs") {
+      // WASM never reads the filesystem; accepted for parity with the native CLI.
+    } else if (a === "--spp") {
+      const raw = requireVal(args, i++, a, "samples per pixel (positive integer)");
+      spp = Number.parseInt(raw, 10);
+      if (!Number.isFinite(spp) || spp <= 0 || String(spp) !== raw.trim()) {
+        usageErr(`invalid --spp '${raw}': expected positive integer`);
+      }
     } else if (a === "--critique") {
       critique = true;
     } else if (a === "--raw-box") {
@@ -212,6 +244,7 @@ async function main() {
   try {
     const src = !inFile || inFile === "-" ? await readStdin() : await readFile(inFile, "utf-8");
     session = engine.createSession();
+    if (terse) session.setTerse(true);
     if (unit !== null) {
       try {
         session.setUnit(unit);
@@ -229,7 +262,7 @@ async function main() {
     const partCount = Object.keys(obs.parts ?? {}).length;
     const instMatch = /\binsts=(\d+)/.exec(obs.text ?? "");
     const totalObjs = partCount + (instMatch ? Number.parseInt(instMatch[1], 10) : 0);
-    const wroteAny = Boolean(outPath || renderPath || drawPath);
+    const wroteAny = Boolean(outPaths.length > 0 || renderPath || drawPath);
     if (!exportScene && wroteAny && totalObjs > 1) {
       process.stderr.write(
         `NOTE: scene has ${totalObjs} objects, but exported/rendered only the last part because --scene was not set. Pass --scene to export/render all ${totalObjs} objects together.\n`
@@ -244,9 +277,18 @@ async function main() {
       }
     }
 
-    if (outPath) {
-      const ext = extname(outPath).replace(/^\./, "").toLowerCase();
-      if (exportScene) {
+    const studio = (scene) =>
+      session.exportStudioPngBytes({
+        scene,
+        size: renderSize === 512 ? 0 : renderSize,
+        view: renderView === "quad" ? "iso" : renderView,
+        spp,
+      });
+    for (const outPath of outPaths) {
+      const ext = outFormat(outPath);
+      if (ext === "studio.png") {
+        await writeFile(outPath, studio(exportScene));
+      } else if (exportScene) {
         if (ext === "blend") {
           await writeBlendFromGlbBytes(session.exportSceneBytes("glb"), outPath);
         } else {
@@ -259,9 +301,11 @@ async function main() {
       }
     }
     if (renderPath) {
-      const pngBytes = exportScene
-        ? session.exportScenePngBytes(renderSize, renderView)
-        : session.exportBytes("png", { size: renderSize, view: renderView });
+      const pngBytes = outFormat(renderPath) === "studio.png"
+        ? studio(exportScene)
+        : exportScene
+          ? session.exportScenePngBytes(renderSize, renderView)
+          : session.exportBytes("png", { size: renderSize, view: renderView });
       await writeFile(renderPath, pngBytes);
     }
     if (drawPath) {

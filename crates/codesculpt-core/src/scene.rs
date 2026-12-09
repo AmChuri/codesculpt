@@ -830,9 +830,6 @@ impl Scene {
         }
     }
 
-    /// Export all named scene parts as a multi-part scene file
-    /// (`.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.stp`, `.png`, `.svg`).
-    #[cfg(not(target_arch = "wasm32"))]
     /// Path-traced studio render of the scene (`all`) or one part (`*.studio.png`).
     pub fn render_studio_png_bytes(&self, all: bool, part: Option<&str>, opts: &crate::studio::StudioOpts) -> Result<Vec<u8>, SceneError> {
         let meshes: Vec<(String, std::borrow::Cow<'_, PolyMesh>)> = if all {
@@ -846,6 +843,10 @@ impl Scene {
         crate::studio::render_png(&refs, opts).map_err(SceneError::OpFailed)
     }
 
+    /// Export all named scene parts as a multi-part scene file
+    /// (`.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.stp`, `.png`, `.svg`, `.html`,
+    /// `.bambu.3mf`, `.studio.png`).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn export_scene_path(&self, path: &Path) -> Result<usize, SceneError> {
         if path.to_string_lossy().to_lowercase().ends_with(".studio.png") {
             let bytes = self.render_studio_png_bytes(true, None, &crate::studio::StudioOpts::from_env())?;

@@ -100,7 +100,7 @@ section(flange, 0.0)
   assert.throws(() => s.exportSceneBytes("blend"), (error) => {
     const [message, supported] = error.message.split("(supported: ");
     assert.match(message, /unsupported scene export extension '\.blend'/);
-    assert.equal(supported, ".glb, .obj, .stl, .3mf, .step, .stp, .png, .svg)");
+    assert.equal(supported, ".glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .html)");
     return true;
   });
   assert.ok(s.tx("rollback", "v1").includes("parts=1"));
@@ -127,7 +127,70 @@ section(flange, 0.0)
   s.tx("undo");
   assert.doesNotMatch(s.inspect().text, /unit=mm/);
   s.free();
-  console.log("PASS 1/5: JS/WASM ESM API (GLB/STEP/3MF/STL/OBJ/PNG/SVG + stateful tx)");
+
+  // 0.5.0 maker features through WASM: built-in text3d font, maker recipes, .html / .bambu.3mf / .studio.png
+  const makerCode = `
+plate = plaque(60, 30, t=2.4, r=3) | color(1, 1, 1)
+label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
+`;
+  const makerOpts = { strict: true, unit: "mm" };
+  const makerObs = await evalPipe(makerCode, makerOpts);
+  assert.equal(makerObs.ok, true, makerObs.text);
+  assert.equal(makerObs.parts.label.watertight, true, makerObs.text);
+  assert.ok(makerObs.parts.label.genus === 0 && makerObs.parts.label.volume > 10, makerObs.text);
+  const isZip = (b) => b[0] === 0x50 && b[1] === 0x4b; // "PK"
+  const zipNames = (b) => Buffer.from(b).toString("latin1").match(/(?:3D|Metadata)\/[\w./]+/g) ?? [];
+  const bambuScene = await exportMesh(makerCode, "bambu.3mf", { ...makerOpts, scene: true });
+  assert.ok(isZip(bambuScene), "scene .bambu.3mf is a zip");
+  assert.ok(zipNames(bambuScene).includes("Metadata/model_settings.config"), "Bambu project metadata present");
+  const bambuPart = await exportMesh(makerCode, ".bambu.3mf", { ...makerOpts, part: "plate" });
+  assert.ok(isZip(bambuPart) && bambuPart.length < bambuScene.length, "single-part .bambu.3mf");
+  const plain3mf = await exportMesh(makerCode, "3mf", makerOpts);
+  assert.ok(!zipNames(plain3mf).includes("Metadata/model_settings.config"), "plain .3mf stays a plain 3MF");
+  for (const scene of [false, true]) {
+    const html = Buffer.from(await exportMesh(makerCode, "html", { ...makerOpts, scene })).toString("utf8");
+    assert.match(html, /^<!doctype html>/i, "html viewer page");
+    assert.ok(html.length > 2000 && html.includes("CodeSculpt"), "html viewer embeds the model");
+  }
+  const pngSize = (b) => [Buffer.from(b).readUInt32BE(16), Buffer.from(b).readUInt32BE(20)];
+  const studioPart = await exportMesh(makerCode, "studio.png", { ...makerOpts, size: 90, spp: 2 });
+  assert.equal(studioPart[0], 0x89, "studio.png is a PNG");
+  assert.deepEqual(pngSize(studioPart), [90, 70], "studio size = width, height 7/9");
+  const studioScene = await exportMesh(makerCode, "x.studio.png", { ...makerOpts, scene: true, size: 90, spp: 2, view: "top" });
+  assert.deepEqual(pngSize(studioScene), [90, 70]);
+  assert.ok(!Buffer.from(studioScene).equals(Buffer.from(studioPart)), "scene studio render differs from part render");
+  const ms = engine.createSession();
+  ms.eval(makerCode, makerOpts);
+  assert.match(ms.syncStatus().text, /render=none/);
+  assert.deepEqual(pngSize(ms.exportStudioPngBytes({ scene: true, size: 60, spp: 1 })), [60, 46]);
+  assert.match(ms.syncStatus().text, /render=r\d+/, "studio render marks the scene rendered");
+  assert.ok(isZip(ms.exportSceneBytes("bambu.3mf")));
+  assert.match(ms.syncStatus().text, /export=r\d+/, "bambu export marks the scene exported");
+  assert.throws(() => ms.exportStudioPngBytes({ part: "nope", size: 40, spp: 1 }), /nope/);
+  // terse observations (CLI --terse parity) stay terse across tx reset
+  ms.setTerse(true);
+  const terseText = ms.eval("t = box(10, 10, 10)", { strict: true }).text;
+  assert.doesNotMatch(terseText, /tags:/, terseText);
+  ms.tx("reset");
+  assert.doesNotMatch(ms.eval("t = box(10, 10, 10)", { strict: true }).text, /tags:/);
+  ms.setTerse(false);
+  assert.match(ms.eval("t = box(10, 10, 10)", { strict: true }).text, /tags:/);
+  // file-based assets: clear error without a filesystem (no trap), and work once attached in memory
+  for (const code of [
+    'o = outline("logo.svg", 0, 2)',
+    'h = heightmap("photo.png", width=20)',
+    't = text3d("A", height=8, depth=1, font="Some.ttf")',
+    'k = box(10, 10, 10) | displace("tex.png", depth=0.5)',
+  ]) {
+    assert.throws(() => ms.eval(code, makerOpts), /filesystem import disabled|upload/, code);
+    assert.ok(ms.inspect().text, "engine still healthy after asset error");
+  }
+  ms.insertAsset("logo.svg", new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><rect x="0" y="0" width="20" height="10"/></svg>'));
+  const svgObs = ms.eval('o = outline("logo.svg", 0, 2, width=20)', makerOpts);
+  assert.equal(svgObs.ok, true, svgObs.text);
+  assert.ok(Math.abs(svgObs.parts.o.size[0] - 20) < 0.01, svgObs.text);
+  ms.free();
+  console.log("PASS 1/5: JS/WASM ESM API (GLB/STEP/3MF/STL/OBJ/PNG/SVG/HTML/.bambu.3mf/.studio.png + text3d/maker + stateful tx)");
 
   // 1b. Cloudflare Workers / Edge / Browser compatibility (zero node:* imports + WebAssembly.Module + Response + trap recovery)
   const edgeSrc = readFileSync(join(ROOT, "lib", "edge.mjs"), "utf-8");
@@ -232,6 +295,30 @@ section(flange, 0.0)
   assert.ok(cliOut.includes("WT=ok") && cliOut.includes("NM=0"), cliOut);
   assert.ok(statSync(cliGlb).size > 500 && statSync(cliPng).size > 1000 && statSync(cliSvg).size > 500);
 
+  // CLI: several distinct --out files per eval (native parity), duplicate --out rejected, --terse
+  const multiOut = ["multi.stl", "multi.3mf", "multi.html", "multi.bambu.3mf", "multi.studio.png"].map((f) => join(tmp, f));
+  const multiRun = execFileSync(
+    process.execPath,
+    [cli, "eval", "--strict", "--terse", "--unit", "mm", "--size", "64", "--spp", "1",
+      ...multiOut.flatMap((p) => ["--out", p])],
+    { input: makerCode, encoding: "utf-8" }
+  );
+  assert.doesNotMatch(multiRun, /tags:/, "--terse observation");
+  for (const p of multiOut) assert.ok(statSync(p).size > 100, `--out ${p}`);
+  assert.ok(isZip(readFileSync(join(tmp, "multi.bambu.3mf"))));
+  assert.deepEqual(pngSize(readFileSync(join(tmp, "multi.studio.png"))), [64, 49]);
+  assert.match(readFileSync(join(tmp, "multi.html"), "utf8"), /^<!doctype html>/i);
+  const dupOut = spawnSync(process.execPath, [cli, "eval", "--out", multiOut[0], "--out", multiOut[0]], {
+    input: "p = box(1,1,1)\n", encoding: "utf-8",
+  });
+  assert.equal(dupOut.status, 2, dupOut.stderr);
+  assert.match(dupOut.stderr, /given more than once/);
+  const studioRender = join(tmp, "render.studio.png");
+  execFileSync(process.execPath, [cli, "eval", "--scene", "--size", "48", "--spp", "1", "--render", studioRender], {
+    input: makerCode, encoding: "utf-8",
+  });
+  assert.deepEqual(pngSize(readFileSync(studioRender)), [48, 37]);
+
   // CLI --unit flag and unit-labeled SVG blueprints
   const mmSvg = join(tmp, "mm.svg");
   const mmOut = execFileSync(
@@ -318,14 +405,14 @@ section(flange, 0.0)
     assert.equal(missingJson.stderr, "");
     const failure = JSON.parse(missingJson.stdout);
     assert.equal(failure.ok, false);
-    assert.match(failure.error, /ENOENT.*missing\.codesculpt/u);
+    assert.match(failure.error, /ENOENT.*missing\.sculpt/u);
   }
   const missingText = spawnSync(process.execPath, [cli, "eval", missingScript], {
     encoding: "utf-8",
   });
   assert.equal(missingText.status, 1);
   assert.equal(missingText.stdout, "");
-  assert.match(missingText.stderr, /^ERR: ENOENT.*missing\.codesculpt/mu);
+  assert.match(missingText.stderr, /^ERR: ENOENT.*missing\.sculpt/mu);
 
   // Issue #306: docs/agent-setup.md smoke test (including features(flange)) works on WASM CLI
   const setupSmoke = spawnSync(process.execPath, [cli, "eval", "--strict", "-"], {

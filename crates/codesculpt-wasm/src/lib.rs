@@ -87,6 +87,60 @@ unsafe fn read_bytes(ptr: *const u8, len: usize) -> Result<Vec<u8>, String> {
     Ok(unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec())
 }
 
+/// Compound export formats that are not plain mesh files: `bambu.3mf` (Bambu Studio project)
+/// and `studio.png` (path-traced studio still). Accepts `x.bambu.3mf` style names too.
+fn compound_format(ext: &str) -> Option<&'static str> {
+    let e = ext.trim().trim_start_matches('.').to_lowercase();
+    if e == "bambu.3mf" || e.ends_with(".bambu.3mf") {
+        Some("bambu.3mf")
+    } else if e == "studio.png" || e.ends_with(".studio.png") {
+        Some("studio.png")
+    } else {
+        None
+    }
+}
+
+/// Studio render options for WASM: defaults (no env vars on wasm32), optional width
+/// (`size`, height 7/9 of it), view (`quad`/empty keeps the default `iso`) and samples per pixel.
+fn studio_opts(size: u32, view: &str, spp: u32) -> codesculpt_core::studio::StudioOpts {
+    let mut o = codesculpt_core::studio::StudioOpts::default();
+    if size > 0 {
+        o.set_size(&size.to_string());
+    }
+    let v = view.trim();
+    if !v.is_empty() && !v.eq_ignore_ascii_case("quad") {
+        o.view = v.to_lowercase();
+    }
+    if spp > 0 {
+        o.spp = spp as usize;
+    }
+    o
+}
+
+/// Export a compound format (see [`compound_format`]) for the whole scene (`all`) or one part.
+fn export_compound(
+    scene: &mut Scene,
+    fmt: &str,
+    all: bool,
+    part: Option<&str>,
+    size: u32,
+    view: &str,
+    spp: u32,
+) -> Result<Vec<u8>, String> {
+    let res = if fmt == "bambu.3mf" {
+        scene.export_bambu_3mf_bytes(all, part)
+    } else {
+        scene.render_studio_png_bytes(all, part, &studio_opts(size, view, spp))
+    };
+    let bytes = res.map_err(|e| e.to_string())?;
+    if fmt == "studio.png" {
+        scene.mark_rendered();
+    } else {
+        scene.mark_exported();
+    }
+    Ok(bytes)
+}
+
 /// Allocates a buffer of at least `len.max(1)` bytes in WASM linear memory.
 #[no_mangle]
 pub extern "C" fn codesculpt_alloc(len: usize) -> *mut u8 {
@@ -470,8 +524,10 @@ pub unsafe extern "C" fn codesculpt_session_tx(
                 .map(|_| format!("OK undo\n{}", scene.observe(0.0, None).text))
                 .map_err(|e| e.to_string()),
             "reset" => {
+                let terse = scene.terse;
                 *scene = Scene::new();
                 scene.allow_fs_import = false;
+                scene.terse = terse;
                 Ok("OK scene reset".into())
             }
             other => Err(format!(
@@ -485,7 +541,8 @@ pub unsafe extern "C" fn codesculpt_session_tx(
     })
 }
 
-/// Export mesh bytes for format (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`, `svg`, `png`).
+/// Export mesh bytes for format (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`, `svg`, `png`, `html`,
+/// `bambu.3mf`, `studio.png`).
 /// `part_len == 0` exports the default merged/latest part.
 ///
 /// # Safety
@@ -517,6 +574,13 @@ pub unsafe extern "C" fn codesculpt_session_export(
         let Some(scene) = s.sessions.get_mut(&id) else {
             return s.set_err(format!("invalid session id {id}"));
         };
+        if let Some(fmt) = compound_format(&ext) {
+            // `size` is the studio image width here (0 = default 900).
+            return match export_compound(scene, fmt, false, part_opt.as_deref(), size, "", 0) {
+                Ok(bytes) => s.set_ok_bytes(bytes),
+                Err(e) => s.set_err(e),
+            };
+        }
         if ext == "glb" {
             return match scene.export_part_glb_bytes(part_opt.as_deref()) {
                 Ok(bytes) => {
@@ -575,7 +639,8 @@ pub extern "C" fn codesculpt_session_export_scene(id: u32) -> u32 {
     })
 }
 
-/// Export all named scene parts in the requested format (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`, `png`, `svg`).
+/// Export all named scene parts in the requested format (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`, `png`,
+/// `svg`, `html`, `bambu.3mf`, `studio.png`).
 ///
 /// # Safety
 ///
@@ -596,6 +661,12 @@ pub unsafe extern "C" fn codesculpt_session_export_scene_format(
         let Some(scene) = s.sessions.get_mut(&id) else {
             return s.set_err(format!("invalid session id {id}"));
         };
+        if let Some(fmt) = compound_format(&ext) {
+            return match export_compound(scene, fmt, true, None, 0, "", 0) {
+                Ok(bytes) => s.set_ok_bytes(bytes),
+                Err(e) => s.set_err(e),
+            };
+        }
         let is_png = ext == "png";
         match scene.export_scene_bytes(&ext) {
             Ok(bytes) => {
@@ -754,6 +825,61 @@ pub unsafe extern "C" fn codesculpt_session_export_scene_png_view(
     })
 }
 
+/// Path-traced studio render (`*.studio.png`) of one part or the whole scene (`is_scene != 0`).
+/// `size` = image width (height 7/9 of it; 0 = 900), `view` = `iso|front|back|left|right|top`
+/// (empty = iso), `spp` = samples per pixel (0 = 64). Runs on one core under WASM.
+///
+/// # Safety
+///
+/// When non-zero, `part_ptr`/`part_len` and `view_ptr`/`view_len` must be valid for reads of
+/// their respective byte lengths.
+#[no_mangle]
+pub unsafe extern "C" fn codesculpt_session_export_studio_png(
+    id: u32,
+    part_ptr: *const u8,
+    part_len: usize,
+    is_scene: u32,
+    size: u32,
+    view_ptr: *const u8,
+    view_len: usize,
+    spp: u32,
+) -> u32 {
+    // SAFETY: Caller upholds the `# Safety` contract for `part_ptr`/`part_len`.
+    let part_opt = match unsafe { read_utf8(part_ptr, part_len) } {
+        Ok(s) if !s.is_empty() => Some(s),
+        Ok(_) => None,
+        Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    // SAFETY: Caller upholds the `# Safety` contract for `view_ptr`/`view_len`.
+    let view = match unsafe { read_utf8(view_ptr, view_len) } {
+        Ok(s) => s,
+        Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    STATE.with(|st| {
+        let mut s = st.borrow_mut();
+        let Some(scene) = s.sessions.get_mut(&id) else {
+            return s.set_err(format!("invalid session id {id}"));
+        };
+        match export_compound(scene, "studio.png", is_scene != 0, part_opt.as_deref(), size, &view, spp) {
+            Ok(bytes) => s.set_ok_bytes(bytes),
+            Err(e) => s.set_err(e),
+        }
+    })
+}
+
+/// Token-lean observations (`on != 0`): healthy parts print one short line, like CLI `--terse`.
+#[no_mangle]
+pub extern "C" fn codesculpt_session_set_terse(id: u32, on: u32) -> u32 {
+    STATE.with(|st| {
+        let mut s = st.borrow_mut();
+        let Some(scene) = s.sessions.get_mut(&id) else {
+            return s.set_err(format!("invalid session id {id}"));
+        };
+        scene.terse = on != 0;
+        s.set_ok_str("OK")
+    })
+}
+
 /// Record that the current scene revision has been visually rendered (e.g. after writing a PNG to disk).
 #[no_mangle]
 pub extern "C" fn codesculpt_session_mark_rendered(id: u32) -> u32 {
@@ -866,6 +992,17 @@ mod tests {
         // SAFETY: Passing a null pointer is explicitly handled by `read_utf8`'s null check.
         let err = unsafe { read_utf8(std::ptr::null(), 4) }.unwrap_err();
         assert!(err.contains("null pointer"), "{err}");
+    }
+
+    #[test]
+    fn compound_formats_are_recognised() {
+        assert_eq!(compound_format("bambu.3mf"), Some("bambu.3mf"));
+        assert_eq!(compound_format(".Studio.PNG"), Some("studio.png"));
+        assert_eq!(compound_format("plate.bambu.3mf"), Some("bambu.3mf"));
+        assert_eq!(compound_format("3mf"), None);
+        assert_eq!(compound_format("png"), None);
+        let o = studio_opts(120, "quad", 4);
+        assert_eq!((o.width, o.height, o.spp, o.view.as_str()), (120, 93, 4, "iso"));
     }
 
     #[test]

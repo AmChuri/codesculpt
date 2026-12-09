@@ -74,7 +74,7 @@ function buildToolsSchema(specPipe) {
     },
     {
       name: "export",
-      description: "Export .glb/.step/.3mf/.stl/.obj/.svg/.blend/.png (PNGs return inline).",
+      description: "Export .glb/.step/.3mf/.stl/.obj/.svg/.html/.bambu.3mf/.blend/.png/.studio.png (PNGs return inline).",
       inputSchema: {
         type: "object",
         properties: {
@@ -267,7 +267,22 @@ async function exportSinglePath(session, p, { part, isScene, size, view }) {
   if (parent && parent !== ".") {
     await mkdir(parent, { recursive: true });
   }
-  const ext = extname(p).replace(/^\./, "").toLowerCase();
+  const low = p.toLowerCase();
+  const ext = low.endsWith(".bambu.3mf")
+    ? "bambu.3mf"
+    : low.endsWith(".studio.png")
+      ? "studio.png"
+      : extname(p).replace(/^\./, "").toLowerCase();
+  if (ext === "studio.png") {
+    // Path-traced still; `size` is its width (512 = keep the studio default of 900).
+    const t0 = performance.now();
+    const studioView = view && view.toLowerCase() !== "quad" ? view : "iso";
+    const bytes = session.exportStudioPngBytes({ part, scene: isScene, size: size === 512 ? 0 : size, view: studioView });
+    await writeFile(p, bytes);
+    const [w, h] = pngDimensions(bytes, size);
+    const ms = performance.now() - t0;
+    return [`OK rendered ${w}x${h} studio ${studioView} '${p}'${isScene ? " (scene)" : ""} [${ms.toFixed(2)}ms]`, bytes];
+  }
   if (isScene) {
     const partsCount = Object.keys(session.inspect().parts ?? {}).length;
     if (ext === "png") {

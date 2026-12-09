@@ -20,7 +20,9 @@ export type WasmSource =
 
 export type CodeSculptDialect = "pipe" | "codesculpt-pipe" | "a" | "default" | "compact" | "dsl" | "codesculpt-dsl" | "b";
 export type CodeSculptUnit = "m" | "cm" | "mm" | "um" | "in" | "ft";
-export type CodeSculptExportFormat = "glb" | "step" | "stp" | "3mf" | "stl" | "obj" | "svg" | "png";
+/** `html` = self-contained viewer page, `bambu.3mf` = Bambu Studio project, `studio.png` = path-traced still. */
+export type CodeSculptExportFormat =
+  | "glb" | "step" | "stp" | "3mf" | "stl" | "obj" | "svg" | "png" | "html" | "htm" | "bambu.3mf" | "studio.png";
 export type CodeSculptView = "quad" | "front" | "back" | "right" | "left" | "top" | "iso";
 export type CodeSculptRenderView = CodeSculptView;
 
@@ -149,6 +151,8 @@ export interface SessionEvalOptions {
   strict?: boolean;
   /** Model unit (`m|cm|mm|um|in|ft`; defaults to current scene unit / `"m"`). */
   unit?: CodeSculptUnit | string;
+  /** Token-lean observations: healthy parts print one short line (like CLI `--terse`). Sticky per session. */
+  terse?: boolean;
 }
 
 export interface EvalOptions extends SessionEvalOptions {
@@ -161,10 +165,25 @@ export interface ExportOptions extends EvalOptions {
   part?: string;
   /** Combine/export all named scene parts instead of only the last part (`.glb`, `.png`, `.svg`). */
   scene?: boolean;
-  /** Render resolution in pixels for PNG exports (default `512`). */
+  /** Render resolution in pixels for PNG exports (default `512`; `.studio.png`: width, default `900`). */
   size?: number;
-  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`). */
+  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`; `.studio.png` default `iso`). */
   view?: CodeSculptRenderView | string;
+  /** Samples per pixel for `.studio.png` (default `64`; WASM renders on one core). */
+  spp?: number;
+}
+
+export interface StudioPngOptions {
+  /** Part to render (defaults to the last assigned part); ignored with `scene: true`. */
+  part?: string;
+  /** Render all named scene parts together. */
+  scene?: boolean;
+  /** Image width in pixels (height is 7/9 of it; default `900`). */
+  size?: number;
+  /** `iso|front|back|left|right|top` (default `iso`). */
+  view?: CodeSculptView | string;
+  /** Samples per pixel (default `64`). */
+  spp?: number;
 }
 
 export interface EngineSpecOptions {
@@ -186,7 +205,12 @@ export interface TopicOptions {
 export class CodeSculptSession {
   /** Set the session model unit (`m`, `cm`, `mm`, `um`, `in`, `ft`). */
   setUnit(unit: CodeSculptUnit | string): string;
-  /** Attach an in-memory binary asset (`.glb`, `.obj`, `.stl`) for `load("name")` calls in WASM. */
+  /** Token-lean observations (like CLI `--terse`). */
+  setTerse(on?: boolean): string;
+  /**
+   * Attach an in-memory asset by name (WASM has no filesystem): meshes for `load("name")`
+   * (`.glb`, `.obj`, `.stl`) and files for `outline("x.svg")`, heightmaps and `text3d(font="x.ttf")`.
+   */
   insertAsset(name: string, bytes: Uint8Array): string;
   /** Evaluate a modeling script transactionally and return invariants + diff. */
   eval(code: string, opts?: SessionEvalOptions): CodeSculptObservation;
@@ -200,10 +224,15 @@ export class CodeSculptSession {
   lint(opts?: { includeRawBox?: boolean }): CodeSculptLintReport;
   /** Copy-on-write snapshot control: `checkpoint`, `rollback`, `undo`, or `reset`. */
   tx(action: "checkpoint" | "rollback" | "undo" | "reset", tag?: string): string;
-  /** Export a part to `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, or `.png` bytes. */
-  exportBytes(format: CodeSculptExportFormat, opts?: { part?: string; size?: number; view?: CodeSculptRenderView | string }): Uint8Array;
-  /** Export all named scene parts as bytes (`.glb` default; also `.obj`, `.3mf`, `.stl`, `.step`, `.svg`, `.png`). */
-  exportSceneBytes(format?: CodeSculptExportFormat): Uint8Array;
+  /** Export a part to `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, `.html`, `.bambu.3mf` or `.studio.png` bytes. */
+  exportBytes(
+    format: CodeSculptExportFormat,
+    opts?: { part?: string; size?: number; view?: CodeSculptRenderView | string; spp?: number }
+  ): Uint8Array;
+  /** Export all named scene parts as bytes (`.glb` default; also `.obj`, `.3mf`, `.stl`, `.step`, `.svg`, `.png`, `.html`, `.bambu.3mf`, `.studio.png`). */
+  exportSceneBytes(format?: CodeSculptExportFormat, opts?: { size?: number; view?: CodeSculptView | string; spp?: number }): Uint8Array;
+  /** Path-traced studio still (`.studio.png`) of a part or the whole scene. */
+  exportStudioPngBytes(opts?: StudioPngOptions): Uint8Array;
   /** Render a studio PNG preview (`quad|front|back|right|left|top|iso`) of all named scene parts combined. */
   exportScenePngBytes(size?: number, view?: CodeSculptView | string): Uint8Array;
   /** Render a named view (`quad|front|back|right|left|top|iso`) PNG for a part or the full scene. */

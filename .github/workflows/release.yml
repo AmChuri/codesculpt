@@ -1,0 +1,67 @@
+name: Release macOS Binaries
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    # Both architectures build on the Apple Silicon runner: x86_64 is cross-compiled with the
+    # same Xcode SDK (the Intel macos-13 image is retired), and the native arm64 build is smoke-tested.
+    runs-on: macos-14
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            arch: aarch64
+          - target: x86_64-apple-darwin
+            arch: x86_64
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build codesculpt & codesculpt-mcp (${{ matrix.target }})
+        env:
+          RUSTFLAGS: "--remap-path-prefix=/Users/runner=/home"
+        run: |
+          cargo build --locked --profile static-release --target ${{ matrix.target }} -p codesculpt-cli -p codesculpt-mcp
+          out="target/${{ matrix.target }}/static-release"
+          ls -lh "$out/codesculpt" "$out/codesculpt-mcp"
+          file "$out/codesculpt" "$out/codesculpt-mcp"
+          tar -czf "codesculpt-macos-${{ matrix.arch }}.tar.gz" -C "$out" codesculpt codesculpt-mcp
+          shasum -a 256 "codesculpt-macos-${{ matrix.arch }}.tar.gz" > "codesculpt-macos-${{ matrix.arch }}.tar.gz.sha256"
+          cat "codesculpt-macos-${{ matrix.arch }}.tar.gz.sha256"
+
+      - name: Smoke test native arm64 binaries
+        if: matrix.arch == 'aarch64'
+        run: |
+          out="target/${{ matrix.target }}/static-release"
+          "$out/codesculpt" --version
+          printf 'flange = box(4,2,0.4) | cut(cyl(0.5,1))\n' | "$out/codesculpt" eval --strict --out "$RUNNER_TEMP/ci_flange.glb" --out "$RUNNER_TEMP/ci_flange.stl"
+          test -s "$RUNNER_TEMP/ci_flange.glb" && test -s "$RUNNER_TEMP/ci_flange.stl"
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}\n' \
+            | "$out/codesculpt-mcp" | grep -q '"result"'
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: codesculpt-macos-${{ matrix.arch }}
+          path: |
+            codesculpt-macos-${{ matrix.arch }}.tar.gz
+            codesculpt-macos-${{ matrix.arch }}.tar.gz.sha256
+
+      - name: Attach macOS binaries to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            codesculpt-macos-${{ matrix.arch }}.tar.gz
+            codesculpt-macos-${{ matrix.arch }}.tar.gz.sha256

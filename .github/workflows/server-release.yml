@@ -31,16 +31,16 @@ jobs:
       - name: Install musl & zip tools
         run: sudo apt-get update && sudo apt-get install -y musl-tools zip
 
-      - name: Build static codesculpt CLI & codesculpt-server (${{ matrix.target }})
+      - name: Build static codesculpt CLI, codesculpt-mcp & codesculpt-server (${{ matrix.target }})
         env:
           RUSTFLAGS: "--remap-path-prefix=/home/runner=/home -C target-feature=+crt-static ${{ matrix.extra_rustflags }}"
         run: |
-          cargo build --locked --profile static-release --target ${{ matrix.target }} -p codesculpt-cli -p codesculpt-server
+          cargo build --locked --profile static-release --target ${{ matrix.target }} -p codesculpt-cli -p codesculpt-mcp -p codesculpt-server
           out="target/${{ matrix.target }}/static-release"
-          ls -lh "$out/codesculpt" "$out/codesculpt-server"
-          file "$out/codesculpt" "$out/codesculpt-server"
+          ls -lh "$out/codesculpt" "$out/codesculpt-mcp" "$out/codesculpt-server"
+          file "$out/codesculpt" "$out/codesculpt-mcp" "$out/codesculpt-server"
 
-          tar -czf "codesculpt-linux-${{ matrix.arch }}-musl.tar.gz" -C "$out" codesculpt
+          tar -czf "codesculpt-linux-${{ matrix.arch }}-musl.tar.gz" -C "$out" codesculpt codesculpt-mcp
           tar -czf "codesculpt-server-linux-${{ matrix.arch }}-musl.tar.gz" -C "$out" codesculpt-server
 
           # Single-file offline sandbox kit (ChatGPT VM, AWS Lambda Python, air-gapped containers)
@@ -57,6 +57,7 @@ jobs:
           out="target/${{ matrix.target }}/static-release"
           ldd "$out/codesculpt" 2>&1 | grep -qiE "not a dynamic executable|statically linked"
           ldd "$out/codesculpt-server" 2>&1 | grep -qiE "not a dynamic executable|statically linked"
+          ldd "$out/codesculpt-mcp" 2>&1 | grep -qiE "not a dynamic executable|statically linked"
           printf 'flange = box(4,2,0.4) | cut(cyl(0.5,1))\n' | "$out/codesculpt" eval --strict --out /tmp/ci_flange.glb --render /tmp/ci_flange.png
           python3 - <<'PY'
           import sys, zipfile

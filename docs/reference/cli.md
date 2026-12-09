@@ -5,6 +5,8 @@ CodeSculpt ships two command-line executables backed by the same `codesculpt-lan
 - `codesculpt`: native Rust binary compiled from `crates/codesculpt-cli/src/main.rs`.
 - `codesculpt` (alias `codesculpt` inside the npm package): Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/codesculpt.mjs`.
 
+For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.studio.png`, `view`, `--terse`), see [How to print and share](../how-to/print-and-share.md).
+
 ## Subcommands
 
 | Subcommand | Native `codesculpt` | WASM `codesculpt` | Description |
@@ -14,6 +16,7 @@ CodeSculpt ships two command-line executables backed by the same `codesculpt-lan
 | `render` | Yes | Yes | Evaluate a script and render a software PNG preview (`--out preview.png` required; pass `--scene` for all parts). |
 | `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic SVG blueprint (`--out blueprint.svg` required; pass `--scene` for all parts). |
 | `spec` | Yes | Yes | Print the compiled `CodeSculpt-Pipe` or `CodeSculpt-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
+| `view` | Yes | No | Build one self-contained HTML 3D viewer page from `.sculpt`, `.glb`, `.stl` and `.obj` files (see [`view`](#view)). |
 | `mcp` | Separate binary (`codesculpt-mcp`) | Yes (`codesculpt mcp` / `codesculpt-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
 | `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`codesculpt 0.5.0`). |
 | `help` / `--help` / `-h` | Yes | Yes | Print usage summary. |
@@ -28,13 +31,15 @@ CodeSculpt ships two command-line executables backed by the same `codesculpt-lan
 | `--no-strict` | Disabled | Yes | Yes | Disable strict invariant rejection and exit code `3`. |
 | `--critique` | Disabled | Yes | Yes | Append deterministic craftsmanship lint & assembly contact diagnostics. |
 | `--json` | Disabled | Yes | Yes | Print full `Observation` JSON to stdout instead of compact text. |
+| `--terse` | Disabled | Yes | Yes | One short line per healthy part (`- base ok size=[..] at=[..] vol=..`); parts with problems keep the full diagnostic line. Also `CODESCULPT_TERSE=1`. |
 | `--pivot <origin\|center\|base>` | `origin` | Yes | Yes | Default glTF node origin for every part (`.glb`/`.blend`): geometry is written relative to the pivot and the node is translated to it, so world placement is unchanged. `base` is the bottom centre engines expect. A script `pivot(...)` statement or `part \| pivot(...)` overrides it. A scene that uses pivots is exported without mesh deduplication. |
 | `--smooth <deg>` | `35` | Yes | Yes | Auto-smooth angle for parts that never call `smooth()` / `flat()` (`0` = flat). A script `smooth(...)` / `flat()` statement overrides it. |
 | `--scene` | Disabled | Yes | Yes | Export/render/draw ALL named parts together (`.glb`/`.blend` nodes, multi-object `.obj`/`.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg`). Without `--scene`, only the last-modified part exports (a stderr `NOTE:` warns when `parts > 1`). |
-| `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge). |
-| `--render <path.png>` | None | Yes | Yes | Render PNG preview alongside `eval`. |
-| `--view <view>` | `quad` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. |
-| `--size <px>` | `512` | Yes | Yes | Output PNG dimension in pixels (`quad` renders 4-view preview at `size`). |
+| `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge), a Bambu Studio project (`.bambu.3mf`), a self-contained HTML viewer (`.html`) or a path-traced studio photo (`.studio.png`). Repeat `--out` to write several files in one run; the same path twice is an error (exit `2`). |
+| `--render <path.png>` | None | Yes | Yes | Render PNG preview alongside `eval`. A path ending in `.studio.png` renders a path-traced studio still instead. Give `--render` once. |
+| `--spp <N>` | `64` | Yes | Yes | Samples per pixel for `.studio.png` renders (from `--render` or `--out`). Also `CODESCULPT_SPP`. |
+| `--view <view>` | `quad` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. For `.studio.png` the camera is `iso`, `front`, `back`, `left`, `right` or `top` (other names, including `quad`, give `iso`). |
+| `--size <px>` | `512` | Yes | Yes | Output PNG dimension in pixels (`quad` renders 4-view preview at `size`). For `.studio.png` it sets the width; the height is 7/9 of it (default 900 x 700). |
 | `--mode <section\|wire\|scale>` | None | Yes | No | Native PNG critique mode. `section` cuts at the view bounding-box mid-plane, `wire` renders clay plus hidden-line edges with a density guard, and `scale` draws an orthographic ruler with model-unit labels. |
 | `--draw <path.svg>` | None | Yes | Yes | Emit 3-view orthographic SVG engineering drawing. |
 | `[file\|-]` | stdin | Yes | Yes | Script file path; reads stdin when omitted or `-`. |
@@ -65,7 +70,20 @@ CodeSculpt ships two command-line executables backed by the same `codesculpt-lan
 
 ### `spec`
 
-- Both CLIs: `spec [--dialect pipe|compact] [--topic <deform|curves|uv|normals|remesh|scene>] [--gbnf]` (also accepts topic as a positional argument, e.g. `codesculpt spec deform`).
+- Both CLIs: `spec [--dialect pipe|compact] [--topic <maker|deform|curves|uv|normals|remesh|scene>] [--gbnf]` (also accepts topic as a positional argument, e.g. `codesculpt spec deform`).
+- `codesculpt spec maker` lists the maker recipes, joints, fits, text, SVG and picture input, textures, and the Bambu, viewer and studio outputs. See [Reference: Maker toolkit](maker.md).
+
+### `view`
+
+- Native only: `codesculpt view [-o page.html] [--title T] [--unit mm] [--open] FILE...`
+- `FILE` can be any mix of `.sculpt` scripts (every named part is shown), `.glb`, `.stl` and `.obj` files. Several files make a gallery with a model list.
+- `-o`, `--out`: output page. Default: `<name>.html` for one file, `viewer.html` for several.
+- `--title`: page title. Default: the file name, or `CodeSculpt gallery`.
+- `--unit`: unit for scripts that do not call `units()`, and for the size readout (default `mm`). `.stl` and `.obj` files are read as millimetres.
+- `--open`: open the page in the default browser after writing it.
+- Each script is evaluated from its own folder, so relative asset paths resolve next to the script.
+- Prints `OK view: <file> (<n> models, <size> KB)`.
+- The page supports URL options after `#`, such as `#view=top&theme=dark&edges=1&explode=0.5&model=1&panel=0`. See [How to print and share](../how-to/print-and-share.md#share-an-offline-3d-viewer).
 
 ## Exit codes
 
@@ -82,6 +100,10 @@ CodeSculpt ships two command-line executables backed by the same `codesculpt-lan
 | --- | --- | --- | --- |
 | `BLENDER_BIN` | Native `codesculpt`/`codesculpt-mcp` and Node `codesculpt`/`codesculpt-mcp` | `blender` on `PATH` (or macOS `/Applications/Blender.app/Contents/MacOS/Blender`) | Path to local Blender binary invoked when exporting `.blend`. |
 | `CODESCULPT_BIN` | `sandbox/codesculpt.py` | Auto-discovered | Explicit path to static `codesculpt` binary in air-gapped Python sandboxes. |
+| `CODESCULPT_TERSE` | Native and WASM `eval`, `codesculpt-mcp` | Unset | `1` turns on `--terse` output. |
+| `CODESCULPT_SPP` | `.studio.png` renders | `64` | Samples per pixel. `--spp` wins. |
+| `CODESCULPT_STUDIO_SIZE` | `.studio.png` renders | `900x700` | Image size as `WxH`, or `W` (height 7/9 of it). `--size` wins. |
+| `CODESCULPT_STUDIO_VIEW` | `.studio.png` renders | `iso` | Camera: `iso`, `front`, `back`, `left`, `right`, `top`. `--view` wins. |
 
 ## Native vs WASM parity matrix
 
@@ -93,5 +115,8 @@ CodeSculpt ships two command-line executables backed by the same `codesculpt-lan
 | CLI `--view` single-angle PNG flag | Yes | Yes | Both CLIs support `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. |
 | CLI `--mode section\|wire\|scale` PNG critique modes | Yes | No | Native CLI only; MCP, WASM, and server APIs remain unchanged. |
 | `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.png`, `.svg` | Yes | Yes | Identical exporters and software rasterizer. |
+| `.bambu.3mf`, `.html`, `.studio.png` outputs | Yes | Yes | Same exporters. The WASM studio render runs on one core, so it is slower. |
+| Several `--out` files, `--terse`, `--spp` | Yes | Yes | |
+| `view` subcommand | Yes | No | Native CLI only. |
 | `.blend` stock-Blender bridge export | Yes | Yes (Node CLI/MCP) | Uses local Blender (`BLENDER_BIN` or `blender` on `PATH`). |
 | Built-in `mcp` subcommand | Separate binary (`codesculpt-mcp`) | Yes (`codesculpt mcp`) | Native builds separate `codesculpt` and `codesculpt-mcp` binaries. |

@@ -1,0 +1,932 @@
+# Maker toolkit reference
+
+This page lists every maker call that CodeSculpt adds on top of the Sculta kernel: the print recipes,
+joints and fits, text, SVG and picture input, multi-colour helpers, mesh repair, edge rounding,
+surface textures, and the language additions that let one script cover several variants.
+
+All examples use millimetres (`units("mm")`) and were run with:
+
+```bash
+codesculpt eval --strict --terse --scene example.sculpt
+```
+
+The output shown under an example is the real output of that command. In `--terse` mode a healthy
+part reports one line: `size` is the bounding-box size, `at` is the bounding-box minimum corner,
+`vol` is the volume, and `g` (when present) is the genus, the number of through-holes.
+
+The same list is available from the binary at any time:
+
+```bash
+codesculpt spec maker        # maker recipes, joints, text, SVG, Bambu, viewer, studio
+codesculpt spec remesh       # repair(), remesh(), bisect(), load()
+codesculpt spec              # the whole CodeSculpt-Pipe cheat sheet, including the language rules
+```
+
+## Conventions
+
+- Recipes return watertight solids sitting on `z = 0` and centred on the Z axis, unless the entry
+  says otherwise. Place them afterwards with `| move(x, y, z)`.
+- Recipes that return two parts (`lidbox`, `peg`, `dovetail`) return a list; unpack it with
+  `a, b = ...`.
+- Most recipes also accept the placement keywords `rot=(rx, ry, rz)`, `at=(x, y, z)` and `z0=`
+  (shift so the bottom sits at that height). Each entry lists exactly which keywords it takes.
+  An unknown keyword is an error that names the valid ones.
+- Cutters (`peg` hole, `dovetail` socket, `magnet`, `teardrop`) are ordinary meshes. If you give
+  a cutter a name without a leading underscore, it becomes a part and is exported with `--scene`.
+  Name helpers `_hole`, `_socket` and so on to keep them local.
+- Defaults are the numbers in the signatures, in millimetres.
+- Relative file paths (in `outline`, `heightmap`, `displace`, `text3d(font=)` and `load`) are read
+  from the directory you run `codesculpt eval` in, not from the script's folder. `codesculpt view`
+  is different: it runs each script from the script's own folder.
+
+## Fits
+
+### `fit(kind)`
+
+Returns a per-side clearance in millimetres, measured on FDM prints (Bambu Lab A1, PLA).
+
+| `kind` | Aliases | Value (mm per side) | Use |
+| --- | --- | --- | --- |
+| `"press"` | `"tight"` | 0.10 | Pressed in, holds without glue |
+| `"snug"` | | 0.15 | Firm by hand |
+| `"slip"` | `"sliding"` | 0.25 | Slides in and out by hand (lids, drawers) |
+| `"loose"` | `"free"` | 0.40 | Moves freely (hinges, lids that lift off) |
+| `"magnet"` | | 0.05 | Disc magnet pressed into a pocket |
+| `"hole"` | | 0.15 | Vertical round hole around a pin |
+
+Returns: a number.
+
+```python
+units("mm")
+gap = fit("slip")
+pocket = cyl(7.5 + fit("magnet"), 1.2, z0=0)
+```
+
+```text
+OK [0.34ms] parts=1 unit=mm
+- pocket ok size=[15.1,15.1,1.2] at=[-7.55,-7.55,0] vol=213.516
+diff: +pocket (vol=213.516)
+```
+
+Gotchas:
+
+- The value is per side. A 15 mm magnet needs a pocket of diameter `15 + 2 * fit("magnet")`, which
+  is the same as radius `7.5 + fit("magnet")`.
+- Horizontal holes print about 0.3 mm small; use `teardrop()` with `d + 0.3` instead of `fit("hole")`.
+- An unknown kind is an error: `fit("wobbly")` gives
+  `fit: unknown kind 'wobbly' (press, snug, slip, loose, magnet, hole)`.
+- Every recipe that takes `fit=` (`lidbox`, `peg`, `dovetail`, `magnet`) accepts either a kind
+  name or a number in millimetres, for example `fit=0.3`.
+
+## Everyday objects
+
+### `pot(h, d, base=0.6*d, neck=0.65*d, lip=max(wall, 1.5), belly=0.45, wall=2, segs=96)`
+
+A smooth pot, matki or vase made by revolving a curved profile. `h` is the height and `d` the
+widest diameter, reached at `belly` (a share of the height). The profile closes from the `base`
+diameter at the bottom to the `neck` diameter, then flares out by `lip` at the top.
+
+- `wall > 0`: hollow, open at the top, floor `wall` thick.
+- `wall = 0`: a solid body, for vase-mode printing or as a blank to texture.
+
+Keywords: `h, d, base, neck, lip, belly, wall, segs, rot, at, z0`. Positional: `h, d`.
+
+Returns: one solid on `z = 0`.
+
+```python
+units("mm")
+matki = pot(60, 70)
+vase = pot(120, 60, base=40, neck=25, lip=3, belly=0.35, wall=0) | move(80, 0, 0)
+```
+
+```text
+OK [122.82ms] parts=2 unit=mm
+- matki ok size=[70,70,60] at=[-35,-35,0] vol=25812.350
+- vase ok size=[60,60,120] at=[50,-30,0] vol=212563.910
+diff: +matki (vol=25812.350); +vase (vol=212563.910)
+```
+
+Gotchas:
+
+- `belly` is clamped to 0.15 - 0.85 and `segs` to 16 - 128.
+- The wall must be well under the narrowest width: `wall * 2.5` has to be less than both `neck`
+  and `base`. `pot(60, 20, wall=5)` fails with
+  `pot: wall must be >= 0 and well under the neck and base widths`.
+- Only two positional arguments are accepted; pass `wall=` and the rest by name.
+
+### `tray(w, d=w, h, wall=2, r=4, floor=wall)`
+
+An open box or dish with a rounded-rectangle footprint `w` x `d`, height `h`, side walls `wall`
+and a floor `floor` thick. `r` is the outer corner radius.
+
+Keywords: `w, d, h, wall, r, floor, rot, at, z0`. Positional: `w, d, h`.
+
+Returns: one solid on `z = 0`.
+
+```python
+units("mm")
+dish = tray(80, 50, 15)
+deep = tray(80, 50, 15, wall=1.6, r=10, floor=2) | move(0, 60, 0)
+square = tray(60, h=12) | move(90, 0, 0)
+```
+
+```text
+OK [10.95ms] parts=3 unit=mm
+- deep ok size=[80,50,15] at=[-40,35,0] vol=12762.929
+- dish ok size=[80,50,15] at=[-40,-25,0] vol=14386.832
+- square ok size=[60,60,12] at=[60,-30,0] vol=11706.460
+diff: +deep (vol=12762.929); +dish (vol=14386.832); +square (vol=11706.460)
+```
+
+Gotchas:
+
+- Needs `h > floor > 0` and `0 < 2 * wall < min(w, d)`.
+- The inner corner radius is `r - wall`, so with `r <= wall` the inside corners are sharp.
+
+### `lidbox(w, d=w, h, wall=2, r=4, lid=6, fit="slip", print=true)`
+
+A box (a `tray` with floor `max(wall, 1.2)`) and a matching plug lid. The lid is a plate
+`max(wall, 1.6)` thick with a ring that fits inside the box walls with `fit` clearance per side.
+`lid` is the total lid height (plate plus ring).
+
+- `print=true` (default): the lid lies plate-down next to the box (`w + 6` mm along +X), ready
+  for the print bed.
+- `print=false`: the lid sits closed on the box, for checking the fit.
+
+Keywords: `w, d, h, wall, r, lid, fit, print`. Positional: `w, d, h`.
+
+Returns: a list `[box, lid]`.
+
+```python
+units("mm")
+base, lid = lidbox(60, 40, 30, fit="slip")
+```
+
+```text
+OK [7.77ms] parts=2 unit=mm
+- base ok size=[60,40,30] at=[-30,-20,0] vol=15228.692
+- lid ok size=[60,40,6] at=[36,-20,0] vol=6153.124
+diff: +base (vol=15228.692); +lid (vol=6153.124)
+```
+
+Check the closed box with a section render:
+
+```python
+units("mm")
+base, lid = lidbox(60, 40, 30, fit="slip", print=false)
+clearance(base, lid)
+```
+
+```bash
+codesculpt eval --strict --terse --scene --render box-check.png --view front --mode section box-check.sculpt
+```
+
+```text
+OK [9.86ms] parts=2 unit=mm
+- base ok size=[60,40,30] at=[-30,-20,0] vol=15228.692
+- lid ok size=[60,40,6] at=[-30,-20,26] vol=6153.124
+diff: +base (vol=15228.692); +lid (vol=6153.124)
+query: clearance(base, lid): CONTACT (min_dist=0.0000, aabb_gap=[-60.000,-40.000,-4.000])
+```
+
+`CONTACT` is expected: the lid plate rests on the rim. The gap that matters is between the ring
+and the inner walls, which the section image shows.
+
+Gotchas:
+
+- `lidbox` does not take `rot=`, `at=` or `z0=`. Move both parts afterwards:
+  `base = base | move(0, 50, 0)` and `lid = lid | move(0, 50, 0)`.
+- The ring is at least 2 mm tall: with a small `lid`, the ring height is `max(lid - plate, 2)`.
+
+### `plaque(w, d, t=2.4, r=3, border=0, border_h=1)`
+
+A flat tag or sign: a rounded rectangle `w` x `d`, `t` thick, corner radius `r`. A `border`
+greater than 0 adds a raised rim that wide and `border_h` high, so the total height becomes
+`t + border_h`.
+
+Keywords: `w, d, t, r, border, border_h, rot, at, z0`. Positional: `w, d, t`.
+
+Returns: one solid on `z = 0`. The face inside the border is at `z = t`.
+
+```python
+units("mm")
+sign = plaque(100, 40)
+framed = plaque(100, 40, t=3, r=5, border=3, border_h=1.5) | move(0, 50, 0)
+```
+
+```text
+OK [4.11ms] parts=2 unit=mm
+- framed ok size=[100,40,4.5] at=[-50,30,0] vol=13112.434
+- sign ok size=[100,40,2.4] at=[-50,-20,0] vol=9581.023
+diff: +framed (vol=13112.434); +sign (vol=9581.023)
+```
+
+Gotchas:
+
+- To put raised letters on the face, move them to `t - 0.01` so they overlap the plate slightly
+  (see the [maker quickstart](../tutorials/maker-quickstart.md)).
+
+### `star(r, h, points=5, inner=0.382)`
+
+A star prism with outer radius `r`, inner radius `r * inner` and height `h`. One point faces +Y.
+
+Keywords: `r, h, points, inner, rot, at, z0`. Positional: `r, h`.
+
+Returns: one solid on `z = 0`.
+
+```python
+units("mm")
+s = star(15, 4)
+s6 = star(15, 4, points=6, inner=0.55) | fillet(vertical, 1) | move(40, 0, 0)
+```
+
+```text
+OK [0.78ms] parts=2 unit=mm
+- s ok size=[28.53,27.14,4] at=[-14.27,-12.14,0] vol=1010.403
+- s6 ok size=[25.06,28.72,4] at=[27.47,-14.36,0] vol=1483.879
+diff: +s (vol=1010.403); +s6 (vol=1483.879)
+```
+
+Gotchas:
+
+- `points` is clamped to 3 - 64. Sharp star tips print slightly long; a small vertical fillet
+  helps.
+
+### `rrect(w, d=w, r=0, segs=8)`
+
+Rounded-rectangle outline points, centred on the origin and counter-clockwise, for `extrude2d`,
+`loft` or `holes=`. `segs` is the number of segments per corner.
+
+Keywords: `w, d, r, segs`. Positional: `w, d, r, segs`.
+
+Returns: a list of `(x, y)` points (not a mesh).
+
+```python
+units("mm")
+outer = rrect(40, 20, 4)
+inner = rrect(36, 16, 2)
+frame = extrude2d(outer, 0, 3, holes=[inner])
+```
+
+```text
+OK [0.73ms] parts=1 unit=mm
+- frame ok size=[40,20,3] at=[-20,-10,0] vol=640.372 g=1
+diff: +frame (vol=640.372)
+```
+
+Gotchas:
+
+- `r` is clamped to just under `min(w, d) / 2`. With `r = 0` you get the four corners only.
+
+## Joints and cutters
+
+### `teardrop(d, len)`
+
+A horizontal hole cutter that prints without support: a circle of diameter `d` with a 45 degree
+roof whose point faces +Z. It runs along +Y from `y = 0` to `y = len`, with the circle centre
+on `z = 0`.
+
+Keywords: `d, len, rot, at, z0`. Positional: `d, len`.
+
+Returns: one solid (use it as a cutter).
+
+```python
+units("mm")
+block = box(30, 20, 15, z0=0) | cut(teardrop(5 + 0.3, 30) | move(0, -15, 7.5))
+```
+
+```text
+OK [3.65ms] parts=1 unit=mm
+- block ok size=[30,20,15] at=[-15,-10,0] vol=8529.154 g=1
+diff: +block (vol=8529.154)
+```
+
+Gotchas:
+
+- Horizontal holes print about 0.3 mm small; add 0.3 to `d` for a pin to slide through.
+- Make `len` longer than the wall and start it outside the part, as above, so the cut goes all
+  the way through.
+
+### `pin, hole = peg(d, h, fit="hole")`
+
+A peg and the matching hole cutter. The peg (diameter `d`, `h` tall, with a small chamfer at the
+tip) stands on `z = 0`. The hole cutter is `d + 2 * fit` wide, reaches from `z = +0.01` down to
+`z = -(h + 0.4)` and has an entry chamfer, so you place it at the top face of the part you drill.
+
+Keywords: `d, h, fit`. Positional: `d, h`.
+
+Returns: a list `[peg, hole_cutter]`.
+
+```python
+units("mm")
+pin, _hole = peg(5, 8)
+block = box(20, 20, 10, z0=0) | cut(_hole | move(0, 0, 10))
+pin = pin | move(20, 0, 0)
+```
+
+```text
+OK [3.60ms] parts=2 unit=mm
+- block ok size=[20,20,10] at=[-10,-10,0] vol=3813.850
+- pin ok size=[5,5,8] at=[17.5,-2.5,0] vol=155.445
+diff: +block (vol=3813.850); +pin (vol=155.445)
+```
+
+Gotchas:
+
+- Needs `h > 0.6`.
+- `fit` must be given by name: `peg(5, 8, fit="snug")` or `peg(5, 8, fit=0.2)`. A third
+  positional argument is an error.
+- The default `"hole"` fit (0.15) is for vertical holes. For pins printed lying down, use a
+  `teardrop` instead.
+
+### `tail, socket = dovetail(w, h=w/2, len, angle=15, fit="slip")`
+
+A dovetail key and its socket cutter. The tail is a trapezoid `w` wide at its root (`z = 0`),
+widening by `angle` degrees on each side up to height `h`, running along +Y from `y = 0` to
+`len`. The socket is the same outline grown by `fit` per side, 0.2 mm longer at each end.
+
+Stand the tail on the top face of one part, and cut the socket into the bottom face of the part
+that slides onto it.
+
+Keywords: `w, h, len, angle, fit`. Positional: `w, h, len`.
+
+Returns: a list `[tail, socket_cutter]`.
+
+```python
+units("mm")
+tail, _socket = dovetail(10, 5, 20)
+tail = tail | move(0, -40, 0)
+lid = box(30, 24, 8, z0=0) | cut(_socket | move(0, -12, 0))
+```
+
+```text
+OK [0.45ms] parts=2 unit=mm
+- lid ok size=[30,24,8] at=[-15,-12,0] vol=4504.125
+- tail ok size=[12.68,20,5] at=[-6.34,-40,0] vol=1133.975
+diff: +lid (vol=4504.125); +tail (vol=1133.975)
+```
+
+Gotchas:
+
+- Needs `w, h, len > 0` and `0 <= angle < 60`.
+- `angle` and `fit` must be given by name; at most three positional arguments are accepted.
+- To skip `h`, name `len`: `dovetail(10, len=20)`.
+
+### `snap_hook(w=6, t=1.2, len=8, bead=0.5)`
+
+A cantilever snap hook standing on `z = 0`: a beam `w` wide (along X, centred), `t` thick (along
+Y, from `y = 0`) and `len` tall, with a bead of height `bead` on its +Y face near the tip. The
+bead has a 30 degree lead-in on top, so it pushes in easily, and a 45 degree catch underneath,
+so it holds and still prints without support.
+
+Keywords: `w, t, len, bead, rot, at, z0`. Positional: `w, t, len, bead`.
+
+Returns: one solid.
+
+```python
+units("mm")
+wall = box(20, 3, 15, z0=0)
+hook = snap_hook(6, 1.2, 10, 0.5) | move(0, 1.5, 15)
+```
+
+```text
+OK [0.14ms] parts=2 unit=mm
+- hook ok size=[6,1.7,10] at=[-3,1.5,15] vol=74.049
+- wall ok size=[20,3,15] at=[-10,-1.5,0] vol=900.000
+diff: +hook (vol=74.049); +wall (vol=900.000)
+```
+
+Gotchas:
+
+- Needs `len > 4 * bead`.
+- The mating part needs a ledge `bead` deep, with `fit("slip")` of clearance below the catch.
+- The hook is returned on its own. Join it to its part with `add()` or place it so it overlaps.
+
+### `magnet(d=15, h=1, fit="magnet")`
+
+A pocket cutter for a disc magnet: a cylinder of diameter `d + 2 * fit`, reaching from
+`z = +0.01` down to `z = -(h + 0.05)`. Place it at the top face you want to pocket.
+
+Keywords: `d, h, fit, rot, at`. Positional: `d, h`.
+
+Returns: one solid (use it as a cutter).
+
+```python
+units("mm")
+disc = cyl(10, 3, z0=0) | cut(magnet(10, 2) | move(0, 0, 3))
+tag = plaque(70, 26, t=3) | cut(magnet(15, 1.2) | rot(180, 0, 0)) | move(0, 40, 0)
+```
+
+```text
+OK [15.08ms] parts=2 unit=mm
+- disc ok size=[20,20,3] at=[-10,-10,0] vol=772.308
+- tag ok size=[70,26,3] at=[-35,27,0] vol=5212.591
+diff: +disc (vol=772.308); +tag (vol=5212.591)
+```
+
+Gotchas:
+
+- To pocket the bottom face (the usual place on a tag or a fridge magnet), flip the cutter with
+  `| rot(180, 0, 0)`: it then reaches from `z = -0.01` up to `h + 0.05`.
+- `magnet` does not take `z0=`; use `move()`.
+
+## Text
+
+### `text3d(text, height=10 mm, depth=1.2 mm, font=, index=0, tol=0.02 mm)`
+
+Extruded text, centred on the origin in X and Y, from `z = 0` up to `depth`.
+
+- Without `font=`, the built-in outline font (Nunito Bold) is used. It covers Latin text with
+  Latin-1 accents and `₹ € – “ ” …`. The capital H is `height` tall.
+- `font="pixel"` uses the old 5 x 7 block font.
+- `font="path/to/Font.ttf"` uses any TrueType font (`.ttf`, or `.ttc` with `index=` choosing the
+  face in the collection). The capital H is `height` tall.
+- `\n` starts a new line; lines are centred.
+- `tol` is the curve flattening tolerance, 0.02 mm by default.
+
+Keywords: `text, height` (aliases `size`, `h`), `depth` (aliases `d`, `t`), `font, index, tol,
+rot, at, center, z0`. Positional: `text, height, depth`.
+
+Returns: one solid (several letters are one part).
+
+```python
+units("mm")
+hello = text3d("Hello", height=10, depth=1.2)
+block = text3d("Hello", height=10, depth=1.2, font="pixel") | move(0, 20, 0)
+two = text3d("Asha\nRavi", height=8, depth=1) | move(0, 50, 0)
+money = text3d("₹ 250 – “Café”…", height=8, depth=1) | move(0, 80, 0)
+```
+
+```text
+OK [21.95ms] parts=4 unit=mm
+- block ok size=[41.37,9.94,1.2] at=[-20.69,15.03,0] vol=167.299
+- hello ok size=[33.48,10.03,1.2] at=[-16.47,-5.01,0] vol=158.618 g=2
+- money ok size=[82.27,8.71,1] at=[-41.34,75.65,0] vol=187.159 g=3
+- two ok size=[25.23,21.89,1] at=[-12.8,39.05,0] vol=142.229 g=4
+diff: +block (vol=167.299); +hello (vol=158.618); +money (vol=187.159); +two (vol=142.229)
+```
+
+A TrueType font, here one that ships with macOS:
+
+```python
+units("mm")
+t = text3d("Hello", height=10, depth=1.2, font="/System/Library/Fonts/Supplemental/Arial.ttf")
+```
+
+```text
+OK [5.50ms] parts=1 unit=mm
+- t ok size=[30.2,10.16,1.2] at=[-14.8,-5.08,0] vol=125.784 g=2
+diff: +t (vol=125.784)
+```
+
+Gotchas:
+
+- The default size depends on the scene unit. In `mm`, `cm` and `in` scenes, `text3d("Hi")` is
+  10 mm high and 1.2 mm deep (a size that prints well). In a metre scene (no `units()` call) the
+  upstream defaults stay: 0.5 x 0.1 units.
+- A character the font does not have is an error, for example
+  `font has no glyph for 'न' (U+0928): the built-in font covers Latin text; pass font="file.ttf", or for Devanagari etc. make an SVG and use outline()`.
+- `text3d` does not shape text. Scripts that need shaping (Devanagari, Arabic and similar) should
+  be laid out in a drawing program, exported as SVG paths and extruded with `outline()`.
+
+## Drawings and pictures
+
+### `outline(path, z0=0, z1=1, scale=1, width=, height=, center=true, tol=0.02 mm)`
+
+Extrudes the filled shapes of an SVG file from `z0` to `z1`. Supported elements: `<path>`
+(M L H V C S Q T A Z, absolute and relative), `<polygon>`, `<polyline>`, `<rect>`, `<circle>`,
+`<ellipse>`, and `transform=` on any element or `<g>`. Shapes inside `<defs>`, `<clipPath>`,
+`<mask>`, `<symbol>`, `<marker>` and `<pattern>`, and shapes with `fill="none"`, are skipped.
+Holes come from nesting or opposite winding, and overlapping shapes are unioned. SVG Y points
+down, so the drawing is flipped to read correctly from above.
+
+- `scale`: model units per SVG unit.
+- `width=` or `height=`: fit the drawing to that size instead (`width` wins if both are given).
+- `center=true`: centre the drawing on the origin. With `false`, SVG coordinates are kept
+  (Y flipped).
+
+Keywords: `path` (alias `file`), `z0, z1, scale, width, height, center, tol, rot, at`.
+Positional: `path, z0, z1`.
+
+Returns: one solid.
+
+Example `logo.svg`:
+
+```xml
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60">
+  <rect x="0" y="0" width="100" height="60" rx="8"/>
+  <circle cx="30" cy="30" r="15" fill="white"/>
+  <path d="M60 15 L85 30 L60 45 Z"/>
+</svg>
+```
+
+```python
+units("mm")
+logo = outline("logo.svg", 0, 2, width=50)
+```
+
+```text
+OK [0.66ms] parts=1 unit=mm
+- logo ok size=[50,30,2] at=[-25,-15,0] vol=2460.271 g=2
+diff: +logo (vol=2460.271)
+```
+
+The circle and the triangle sit inside the rounded rectangle, so they become two through-holes
+(`g=2`). The `fill="white"` is ignored: only `fill="none"` skips a shape.
+
+Gotchas:
+
+- `<text>` elements are not read. Convert text to paths in your drawing program first
+  (in Inkscape: Path > Object to Path).
+- Use the positional `z0, z1` for the extrusion range. Do not also pass `z0=`: it replaces the
+  positional bottom instead of moving the part.
+- Known limitation: `width=` and `height=` measure the drawing from the end points of its curve
+  segments, not from the curves themselves. When the outermost point of a drawing lies in the
+  middle of a curve (for example a circle drawn with two arcs), the result comes out at the wrong
+  size. Check `size=` in the output; if it is off, use `scale=` instead.
+- Known limitation: a shape drawn only with one or two curve segments (for example a closed
+  `C` curve, or a circle made of two `A` arcs with nothing else in the file) is reported as
+  `svg: no filled shapes found`. Shapes that also contain straight segments, and `<circle>`,
+  `<ellipse>` and `<rect>` elements, are not affected.
+
+### `heightmap(path, width= | height=, depth=1, base=1, invert=false, res=200, smooth=0, center=true)`
+
+A relief solid from a picture: bright pixels are high. The bottom is flat at `z = 0`, the
+relief top is at `base + depth * brightness`, and the sides are vertical. Reads PNG (8 and 16
+bit grey, RGB, RGBA, palette) and PGM/PPM.
+
+- Give `width=` or `height=`; the other side follows the picture's aspect ratio. Giving both
+  stretches the picture.
+- `res`: at most this many samples along the longer side (the picture is never upsampled).
+- `smooth`: number of box-blur passes (up to 32).
+- `invert=true`: dark pixels are high (for a stamp or a lithophane).
+
+Keywords: `path` (alias `file`), `width, height, depth, base, invert, res, smooth, center, rot,
+at, z0`. Positional: `path`.
+
+Returns: one solid.
+
+Example `sq.pgm` (a 4 x 4 grey image with a bright square in the middle):
+
+```text
+P2
+4 4
+255
+0 0 0 0
+0 255 255 0
+0 255 255 0
+0 0 0 0
+```
+
+```python
+units("mm")
+r = heightmap("sq.pgm", width=20, depth=2)
+```
+
+```text
+OK [0.85ms] parts=1 unit=mm
+- r ok size=[20,20,3] at=[-10,-10,0] vol=725.926
+diff: +r (vol=725.926)
+```
+
+Gotchas:
+
+- `width=` or `height=` is required; without either the call fails with
+  `heightmap: give width= or height= (model units)`.
+- `base` must be greater than 0, and so must `base + depth`.
+- JPEG is not supported: convert the picture to PNG first.
+
+### `polyhedron(points, faces)`
+
+Builds a part from raw lists, like OpenSCAD: `points` is a list of `(x, y, z)` and `faces` a
+list of index lists (triangles or larger polygons). Face winding is made consistent and outward
+automatically, so you do not need to get the order right.
+
+Keywords: `points, faces, rot, at, z0`. Positional: `points, faces`.
+
+Returns: one solid.
+
+```python
+units("mm")
+pts = [(0,0,0), (20,0,0), (20,20,0), (0,20,0), (10,10,15)]
+faces = [(0,1,2,3), (0,1,4), (1,2,4), (2,3,4), (3,0,4)]
+pyramid = polyhedron(points=pts, faces=faces)
+```
+
+```text
+OK [0.14ms] parts=1 unit=mm
+- pyramid ok size=[20,20,15] at=[0,0,0] vol=2000.000
+diff: +pyramid (vol=2000.000)
+```
+
+Gotchas:
+
+- `polyhedron` does not fill gaps. If a face is missing, `--strict` rejects the part; add
+  `| repair()` to close it.
+- An index outside the point list is an error, for example `face 0 has index 1 (points: 1)`.
+
+## Multi-colour helpers
+
+### `color_change(z, slot)`
+
+Statement for `.bambu.3mf` export: from height `z` (model units) upward, print with filament
+`slot` (1-based). At export, every part that crosses that height is split there into stacked
+pieces (`base`, `base_1`, ...), and each piece is assigned its filament. Because the change is
+geometry, not a slicer setting, any slicer swaps colour at that layer.
+
+Returns: nothing useful; write it as a statement.
+
+```python
+units("mm")
+base, lid = lidbox(60, 40, 30)
+base = base | color(0.71, 0.33, 0.16)
+lid = lid | color(0.93, 0.9, 0.82)
+color_change(26, 3)
+```
+
+```text
+OK [10.44ms] parts=2 unit=mm
+- base ok size=[60,40,30] at=[-30,-20,0] vol=15228.692
+- lid ok size=[60,40,6] at=[36,-20,0] vol=6153.124
+diff: +base (vol=15228.692); +lid (vol=6153.124)
+```
+
+Exported with `--out box.bambu.3mf`, the box becomes `base` on filament 1 and `base_1` (above
+26 mm) on filament 3. The lid is only 6 mm tall as laid out for printing, so it is not split.
+
+Gotchas:
+
+- It only affects `.bambu.3mf` output. Other formats and the viewer ignore it.
+- It applies to every exported part that crosses `z`, measured in the exported layout.
+- `slot` starts at 1; `color_change(5, 0)` fails with `slot is 1-based`.
+- If `slot` is higher than the number of colours in the scene, the export adds placeholder slots
+  up to it. You pick the real filament for each slot in Bambu Studio.
+
+### `group(path)`
+
+Two forms:
+
+- Pipe step: `part = ... | group("name")`.
+- Statement: `group("name", ["a", "b"])`.
+
+Parts that share a group become one multi-part object in `.bambu.3mf` (so colour inlays and raised
+letters stay registered to their base), and one parent node in `.glb`. Nested paths such as
+`"shelf/box"` build a hierarchy in `.glb`.
+
+```python
+units("mm")
+_star = star(25, 1, z0=3)
+coaster = cyl(45, 4, z0=0, segs=96) | cut(_star) | color(0.1, 0.3, 0.6) | group("coaster")
+inlay = _star | color(0.95, 0.75, 0.2) | group("coaster")
+```
+
+```text
+OK [5.07ms] parts=2 unit=mm
+- coaster ok size=[90,90,4] at=[-45,-45,0] vol=24727.068
+- inlay ok size=[47.55,45.23,1] at=[-23.78,-20.23,3] vol=701.669
+diff: +coaster (vol=24727.068); +inlay (vol=701.669)
+```
+
+See [How to print and share](../how-to/print-and-share.md) for what the Bambu project contains.
+
+## Mesh repair
+
+### `| repair(tol=, holes=true, max_hole=500, min_part=0)`
+
+Pipe step for imported or hand-built meshes. In order, it:
+
+1. welds vertices closer than `tol` (default: one millionth of the bounding-box diagonal),
+2. drops degenerate and duplicated faces (both copies when they face opposite ways, which is a
+   zero-thickness double wall),
+3. orients every shell consistently and outward,
+4. fills holes of up to `max_hole` boundary edges (planar ear clipping, with a fan as fallback)
+   when `holes=true`,
+5. drops loose shells whose volume is below `min_part` times the largest shell (0 keeps all).
+
+It prints a `WARN: repair: ...` line saying what it changed.
+
+Keywords: `tol, holes, max_hole, min_part`. No positional arguments.
+
+Returns: the repaired mesh.
+
+```python
+units("mm")
+fixed = polyhedron([(0,0,0),(10,0,0),(0,10,0),(0,0,10)], [(0,1,2),(0,1,3),(1,2,3)]) | repair()
+```
+
+```text
+OK [0.25ms] parts=1 unit=mm
+- fixed ok size=[10,10,10] at=[0,0,0] vol=166.667
+diff: +fixed (vol=166.667)
+WARN: repair: welded 0 verts, removed 0 bad faces, flipped 0 faces, filled 1 holes
+```
+
+Gotchas:
+
+- `repair()` does not fix self-intersections. For those, use `| remesh()`.
+- Holes larger than `max_hole` edges are left open and reported as `(N too large, left open)`.
+- `min_part` is a share of the largest shell, not a volume: `min_part=0.01` drops shells smaller
+  than 1% of the main body.
+
+A step-by-step guide is in [How to print and share](../how-to/print-and-share.md#fix-a-broken-stl-with-repair).
+
+## Edges
+
+### `| fillet(edges, r)` and `| chamfer(edges, w)`
+
+Names for `bevel` that models reach for first. `fillet` gives a rounded edge with the number of
+segments picked from the radius (about one segment per 0.35 mm, at least 3); `chamfer` gives one
+flat face. Pass `segs=` to choose the segment count yourself.
+
+`edges` is a selector: `vertical`, `top_rim`, `bottom_rim`, `outer_rim`, `sharp` or `all`.
+
+Without a selector, `fillet(r)` and `chamfer(w)` work on every edge, the way CadQuery does. For
+`fillet(r)`: a box gets every edge rounded; a cylinder or an extruded outline (`star`, `plaque`,
+`extrude2d`) gets its vertical edges and both rims rounded.
+
+Keywords: `edges, r` (aliases `radius`, `w`, `width`), `segs` (alias `segments`). Positional:
+`edges, r, segs`.
+
+Returns: the modified mesh.
+
+```python
+units("mm")
+a = box(20, 20, 10) | fillet(vertical, 2)
+b = box(20, 20, 10) | chamfer(top_rim, 1.5) | move(30, 0, 0)
+c = box(20, 20, 10) | fillet(2) | move(60, 0, 0)
+d = box(20, 20, 10) | chamfer(1) | move(90, 0, 0)
+coin = cyl(14, 3, z0=0, segs=96) | fillet(top_rim, 0.8) | move(0, 40, 0)
+puck = cyl(10, 5, z0=0) | fillet(1) | move(40, 40, 0)
+```
+
+```text
+OK [14.10ms] parts=6 unit=mm
+- a ok size=[20,20,10] at=[-10,-10,-5] vol=3964.233
+- b ok size=[20,20,10] at=[20,-10,-5] vol=3914.500
+- c ok size=[20,20,10] at=[50,-10,-5] vol=3831.622
+- coin ok size=[28,28,3] at=[-14,26,0] vol=1832.062
+- d ok size=[20,20,10] at=[80,-10,-5] vol=3905.333
+- puck ok size=[20,20,5] at=[30,30,0] vol=1530.126
+diff: +a (vol=3964.233); +b (vol=3914.500); +c (vol=3831.622); +coin (vol=1832.062); +d (vol=3905.333); +puck (vol=1530.126)
+```
+
+Gotchas:
+
+- Bevel supports at most 8 segments. The automatic count for a fillet above about 2.8 mm asks
+  for more, so you get a warning such as `WARN: bevel: segs=9 clamped to 8 (supported range 1..=8)`.
+  The part is still built; pass `segs=8` to silence it.
+- The no-selector form is for boxes, cylinders and extruded outlines. On other shapes, such as a
+  `tray` (a box with a pocket), bevel falls back to a tiny chamfer and says so in a `WARN:` line.
+  Use a selector there, or read the warnings.
+
+## Surface texture
+
+### `| displace(pattern_or_image, depth=0.5, map=cyl, where=sides, repeat=(12, 6), edge=, invert=false)`
+
+Embosses a repeating pattern or a picture into the surface, without any UV work. The mesh is
+split evenly (shared midpoints, so no cracks) until its edges are shorter than `edge`, then the
+selected vertices move along their smoothed normal by `depth * brightness`. Only vertices move,
+so a watertight solid stays watertight.
+
+- Pattern: `"knurl"`, `"weave"`, `"ribs"`, `"dots"` or `"brick"` (built-in and seamless), or a
+  picture file (`.png`, `.pgm`, `.ppm`). A name that contains a dot is treated as a file.
+  Keyword forms: `pattern="weave"` or `image="tile.png"`.
+- `depth`: height of the brightest part of the pattern. Negative values press the pattern in.
+- `map`: how the pattern wraps. Write it bare (`map=xy`) or quoted (`map="xy"`).
+  - `cyl` (default): around the Z axis, `u` = angle, `v` = height. For pots, cups, knobs.
+  - `xy`: straight down over the footprint. For flat tops (coasters, plaques, lids).
+  - `box`: each face uses the axis it faces most. For boxes.
+- `where`: which faces move, bare or quoted. `sides` (faces steeper than about 45 degrees),
+  `top`, `bottom` or `all`. The default is `top` with `map=xy` and `sides` otherwise. A vertex
+  moves only when every face around it is selected, so rims and creases stay crisp.
+- `repeat`: tiles across `(u, v)`. A single number repeats the same in both directions.
+- `edge`: target edge length after refinement. By default the longest side divided by 150, or
+  `0.75 * |depth|` if that is larger.
+- `invert=true`: swap high and low.
+
+Keywords: `image, pattern, depth, map, where, repeat, edge, invert`. Positional:
+`pattern_or_image, depth`.
+
+Returns: the textured mesh.
+
+```python
+units("mm")
+knob = cyl(12, 15, z0=0) | displace("knurl", depth=0.6, repeat=(24, 6))
+basket = pot(60, 70, belly=0.5, wall=2.4) | displace("weave", depth=0.8, repeat=(18, 8)) | move(80, 0, 0)
+vase = pot(70, 50, neck=30) | displace("ribs", depth=0.7, repeat=(24, 1)) | move(160, 0, 0)
+cup = cyl(20, 30, z0=0) | displace("dots", depth=0.5, repeat=(20, 8)) | move(0, 80, 0)
+planter = cyl(25, 40, z0=0) | displace("brick", depth=0.6, repeat=(10, 8)) | move(80, 80, 0)
+```
+
+```text
+OK [15669.88ms] parts=5 unit=mm
+- basket ok size=[71.21,71.21,60] at=[44.39,-35.61,0] vol=36081.440
+- cup ok size=[40.48,40.48,30] at=[-20.24,59.76,0] vol=38019.992
+- knob ok size=[25.12,25.12,15] at=[-12.56,-12.56,0] vol=6965.406
+- planter ok size=[51.18,51.18,40] at=[54.41,54.41,0] vol=80602.120
+- vase ok size=[51.39,51.39,70] at=[134.3,-25.69,0] vol=22384.335
+diff: +basket (vol=36081.440); +cup (vol=38019.992); +knob (vol=6965.406); +planter (vol=80602.120); +vase (vol=22384.335)
+```
+
+Flat tops, pressed-in patterns, box mapping and a picture:
+
+```python
+units("mm")
+plate = box(30, 30, 3, z0=0) | displace("dots", depth=0.4, map=xy, repeat=(6, 6))
+coaster = cyl(45, 4, z0=0, segs=96) | displace("dots", depth=0.6, map=xy, repeat=12) | move(0, -80, 0)
+grooves = cyl(20, 30, z0=0) | displace("ribs", depth=-0.6, repeat=(24, 1)) | move(0, 60, 0)
+cube = box(30, 30, 30, z0=0) | displace("brick", depth=0.6, map=box, repeat=(3, 3)) | move(60, 0, 0)
+lid = box(30, 30, 5, z0=0) | displace("dots", depth=-0.5, map=xy, repeat=6) | move(120, 0, 0)
+logo = cyl(20, 30, z0=0) | displace("badge.png", depth=0.8, repeat=(6, 2)) | move(60, 60, 0)
+```
+
+```text
+OK [20421.15ms] parts=6 unit=mm
+- coaster ok size=[90,90,4.6] at=[-45,-125,0] vol=26582.686
+- cube ok size=[31.2,31.2,30] at=[44.4,-15.6,0] vol=28678.444
+- grooves ok size=[40,40,30] at=[-20,40,0] vol=36367.664
+- lid ok size=[30,30,5] at=[105,-15,0] vol=4363.915
+- logo ok size=[40.25,41.59,30] at=[39.88,39.21,0] vol=38357.817
+- plate ok size=[30,30,3.4] at=[-15,-15,0] vol=2808.868
+diff: +coaster (vol=26582.686); +cube (vol=28678.444); +grooves (vol=36367.664); +lid (vol=4363.915); +logo (vol=38357.817); +plate (vol=2808.868)
+```
+
+Here `badge.png` is any grey picture (bright = raised). Notice that `plate` rises from 3 to
+3.4 mm (the dots stand up from the top face), `grooves` keeps its 40 mm diameter (the ribs are
+pressed in), and `cube` grows to 31.2 mm (the bricks stand out).
+
+Gotchas:
+
+- The texture never pushes a vertex below the part's original bottom, so the part keeps standing
+  flat on the bed. A bottom texture therefore needs a negative `depth` (pressed in); with a
+  positive depth it is clipped flat and nothing changes.
+- Side textures stay under the original top, so rims stay level. A top texture (`map=xy`) may
+  rise above it by up to `depth`.
+- On a hollow pot, `map="cyl"` with `where="sides"` textures the outside only; the inner wall is
+  left smooth.
+- Textures fade out where the surface turns sharply (for example the neck of a pot) so
+  neighbouring bumps cannot fold into each other.
+- Refinement is limited by the face budget (`--max-faces`, default 200000). A large part may stop
+  refining before it reaches `edge`, which makes the pattern coarser. Raise `--max-faces` or
+  lower `repeat`.
+- Some combinations fold the surface and are rejected under `--strict` as self-intersecting, for
+  example `where=all` with `map=box` on a box. Texture the sides and the top in separate steps or
+  parts instead, and keep `depth` small compared with the pattern size.
+- Texturing takes noticeably longer than other steps because of the refinement: in our runs about
+  2 seconds for a 40 mm cup and 3 seconds for a 30 mm flat top.
+
+## Language additions
+
+These make one parametric script cover several variants.
+
+| Feature | Example | Notes |
+| --- | --- | --- |
+| Conditional expression | `W = 80 if SIZE == "large" else 60` | Lazy: only the chosen branch is built. Chains: `a if c1 else b if c2 else c`. `else` is required. |
+| Comparisons | `<  >  <=  >=  ==  !=` | Work on numbers and strings. |
+| Logic | `and`, `or`, `not` | `true` and `false` are literals. |
+| List join | `[10, 20] + [30]` | `+` on two lists makes one list. |
+| String join | `"Size " + SIZE` | `+` on two strings. |
+| Indexing | `xs[0]`, `xs[-1]` | Negative counts from the end. Out of range is an error. |
+| Destructuring | `a, b = [x, y]` | The counts must match. Recipes that return pairs use this. |
+| `len(xs)` | `len([1, 2, 3])`, `len("abc")` | Lists and strings. |
+| `sum(xs)` | `sum([10, 20, 30])` | Lists of numbers. |
+| String escapes | `"Line 1\nLine 2"` | `\n \t \\ \" \'`. Other backslashes are kept, so `"C:\Users\me\logo.svg"` works. |
+
+```python
+units("mm")
+W = 70
+SIZE = "small"
+BIG = W >= 60 and SIZE != "small"
+H = 30 if BIG else 20
+FITS = ["press", "slip"]
+KIND = FITS[-1]
+x, y = [W / 2, 0]
+LAYOUT = [10, 20] + [30]
+tag = plaque(W, 26, border=2 if not BIG else 3) | move(x, y, 0)
+label = text3d("Size " + SIZE, height=6, depth=1) | move(x, y, 3.39)
+box_w = sum(LAYOUT) + len(FITS)
+base, lid = lidbox(box_w, 40, H, fit=KIND)
+```
+
+```text
+OK [17.71ms] parts=4 unit=mm
+- base ok size=[62,40,20] at=[-31,-20,0] vol=11798.118
+- label ok size=[38.88,6.08,1] at=[15.76,-3.04,3.39] vol=80.837 g=2
+- lid ok size=[62,40,6] at=[37,-20,0] vol=6345.124
+- tag ok size=[70,26,3.4] at=[0,-13,0] vol=4709.995
+diff: +base (vol=11798.118); +label (vol=80.837); +lid (vol=6345.124); +tag (vol=4709.995)
+```
+
+Gotchas:
+
+- A list of meshes is not a part by itself. `tiles = [box(...) for i in range(4)]` creates no
+  part; pipe it (`[...] | flat()`) or wrap it (`union([...])`) to make one.
+- `a if cond` without `else` is an error: `expected 'else' after 'if' condition`.
+- `a, b = [box(1,1,1)]` is an error: `2 names but the right side has 1 values`.
+
+## Related pages
+
+- [Tutorial: Maker quickstart](../tutorials/maker-quickstart.md)
+- [How to print and share (Bambu Studio, viewer, studio renders, repair)](../how-to/print-and-share.md)
+- [Reference: CLI](cli.md)
+- [Reference: Language, units, and formats](language-and-formats.md)
