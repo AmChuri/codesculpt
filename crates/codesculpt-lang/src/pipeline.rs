@@ -2759,16 +2759,20 @@ impl<'a> Parser<'a> {
                     .as_str(&ctx)?;
                 let h = get_num_any(1, &["size", "h", "height"], Some(0.5))?;
                 let d = get_num_any(2, &["depth", "d", "t"], Some(0.1))?;
-                if let Some(font) = kw.get("font") {
-                    // TrueType font: capital H = height; multi-line with '\n'; shaping scripts -> SVG + outline()
-                    let path = font.as_str(&ctx)?;
-                    let bytes = self.scene.load_asset_bytes(path).map_err(|e| format!("{ctx}: {e}"))?;
-                    let index = whole_count(kw.get("index").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0), &ctx)?;
-                    let tol = kw.get("tol").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(2e-5 / self.scene.unit.meters_per_unit());
-                    codesculpt_core::ttf::text_mesh(&bytes, index, txt, h, d, tol, op_id).map_err(|e| format!("{ctx}: {e}"))?
-                } else {
+                let font = kw.get("font").map(|f| f.as_str(&ctx)).transpose()?;
+                let tol = kw.get("tol").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(2e-5 / self.scene.unit.meters_per_unit());
+                if font == Some("pixel") {
+                    // the old 5x7 block font
                     codesculpt_core::primitives::make_text_3d(txt, h, d, op_id)
                         .map_err(|e| format!("{ctx}: {e}"))?
+                } else if let Some(path) = font {
+                    // TrueType font: capital H = height; multi-line with '\n'; shaping scripts -> SVG + outline()
+                    let bytes = self.scene.load_asset_bytes(path).map_err(|e| format!("{ctx}: {e}"))?;
+                    let index = whole_count(kw.get("index").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0), &ctx)?;
+                    codesculpt_core::ttf::text_mesh(&bytes, index, txt, h, d, tol, op_id).map_err(|e| format!("{ctx}: {e}"))?
+                } else {
+                    // built-in outline font (Nunito Bold), capital H = height
+                    codesculpt_core::ttf::builtin_text_mesh(txt, h, d, tol, op_id).map_err(|e| format!("{ctx}: {e}"))?
                 }
             }
             "gear" => {

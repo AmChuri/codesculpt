@@ -7,6 +7,8 @@ use crate::mesh::PolyMesh;
 use crate::svg_outline::extrude_nested;
 
 type Pt = (f64, f64);
+/// Advance width and raw contours (on/off-curve points) of one glyph.
+type Glyph = (f64, Vec<Vec<(Pt, bool)>>);
 
 struct Font<'a> {
     d: &'a [u8],
@@ -130,8 +132,8 @@ impl<'a> Font<'a> {
         };
         Ok(if b > a { Some((glyf + a, glyf + b)) } else { None })
     }
-    /// Contours of glyph `g` in font units, quadratic curves flattened to `tol` font units.
-    fn contours(&self, g: u16, tol: f64, depth: usize) -> Result<Vec<Vec<Pt>>, String> {
+    /// Contours of glyph `g` in font units: on/off-curve points, composites resolved.
+    fn raw_contours(&self, g: u16, depth: usize) -> Result<Vec<Vec<(Pt, bool)>>, String> {
         if depth > 8 {
             return Err("font: composite glyph nesting too deep".into());
         }
@@ -172,8 +174,8 @@ impl<'a> Font<'a> {
                     dd = f2(p + 6)?;
                     p += 8;
                 }
-                for ring in self.contours(gi, tol, depth + 1)? {
-                    out.push(ring.into_iter().map(|(x, y)| (a * x + c * y + dx, b * x + dd * y + dy)).collect());
+                for ring in self.raw_contours(gi, depth + 1)? {
+                    out.push(ring.into_iter().map(|((x, y), on)| ((a * x + c * y + dx, b * x + dd * y + dy), on)).collect());
                 }
                 if flags & 0x20 == 0 {
                     break;
@@ -225,14 +227,115 @@ impl<'a> Font<'a> {
         for &e in &ends {
             let pts: Vec<(Pt, bool)> = (s..=e).map(|i| ((xs[i], ys[i]), flags[i] & 1 != 0)).collect();
             s = e + 1;
-            if pts.len() < 2 {
-                continue;
+            if pts.len() >= 2 {
+                out.push(pts);
             }
-            out.push(flatten_quad(&pts, tol));
         }
         Ok(out)
     }
 }
+
+/// Glyph source for [`text_rings_from`]: a TrueType file or the packed built-in font.
+trait Glyphs {
+    fn upm(&self) -> Result<f64, String>;
+    /// Advance and raw contours; `None` when the font has no glyph for `ch`.
+    fn glyph(&self, ch: char) -> Result<Option<Glyph>, String>;
+}
+
+impl Glyphs for Font<'_> {
+    fn upm(&self) -> Result<f64, String> {
+        self.units_per_em()
+    }
+    fn glyph(&self, ch: char) -> Result<Option<Glyph>, String> {
+        let g = self.glyph_index(ch)?;
+        if g == 0 && !ch.is_whitespace() {
+            return Ok(None);
+        }
+        Ok(Some((self.advance(g)?, self.raw_contours(g, 0)?)))
+    }
+}
+
+/// Packed outline font: `CSF1`, u16 units-per-em, u16 glyph count, then per glyph u32 code
+/// point, u16 advance, u16 contour count, per contour u16 point count and per point i16 x,
+/// i16 y, u8 on-curve (all big-endian).
+struct Packed {
+    upm: f64,
+    glyphs: std::collections::HashMap<char, Glyph>,
+}
+
+impl Packed {
+    fn parse(d: &[u8]) -> Result<Packed, String> {
+        if d.get(0..4) != Some(b"CSF1") {
+            return Err("font: not a packed font".into());
+        }
+        let upm = f64::from(u16_at(d, 4)?);
+        let n = u16_at(d, 6)? as usize;
+        let mut p = 8;
+        let mut glyphs = std::collections::HashMap::with_capacity(n);
+        for _ in 0..n {
+            let cp = u32_at(d, p)?;
+            let adv = f64::from(u16_at(d, p + 4)?);
+            let nc = u16_at(d, p + 6)? as usize;
+            p += 8;
+            let mut cs = Vec::with_capacity(nc);
+            for _ in 0..nc {
+                let np = u16_at(d, p)? as usize;
+                p += 2;
+                let mut c = Vec::with_capacity(np);
+                for _ in 0..np {
+                    let on = *d.get(p + 4).ok_or("font: truncated")? != 0;
+                    c.push(((f64::from(i16_at(d, p)?), f64::from(i16_at(d, p + 2)?)), on));
+                    p += 5;
+                }
+                cs.push(c);
+            }
+            if let Some(ch) = char::from_u32(cp) {
+                glyphs.insert(ch, (adv, cs));
+            }
+        }
+        Ok(Packed { upm, glyphs })
+    }
+}
+
+impl Glyphs for Packed {
+    fn upm(&self) -> Result<f64, String> {
+        Ok(self.upm)
+    }
+    fn glyph(&self, ch: char) -> Result<Option<Glyph>, String> {
+        Ok(self.glyphs.get(&ch).cloned())
+    }
+}
+
+/// Pack the glyphs of `chars` from a TrueType font into the built-in format (see [`Packed`]).
+pub fn pack_font(font_bytes: &[u8], chars: impl IntoIterator<Item = char>) -> Result<Vec<u8>, String> {
+    let f = Font::parse(font_bytes, 0)?;
+    let mut body = Vec::new();
+    let mut n = 0u16;
+    for ch in chars {
+        let Some((adv, cs)) = f.glyph(ch)? else { continue };
+        body.extend((ch as u32).to_be_bytes());
+        body.extend((adv as u16).to_be_bytes());
+        body.extend((cs.len() as u16).to_be_bytes());
+        for c in &cs {
+            body.extend((c.len() as u16).to_be_bytes());
+            for &((x, y), on) in c {
+                body.extend((x.round() as i16).to_be_bytes());
+                body.extend((y.round() as i16).to_be_bytes());
+                body.push(u8::from(on));
+            }
+        }
+        n += 1;
+    }
+    let mut out = b"CSF1".to_vec();
+    out.extend((f.units_per_em()? as u16).to_be_bytes());
+    out.extend(n.to_be_bytes());
+    out.extend(body);
+    Ok(out)
+}
+
+/// Built-in font for `text3d` without `font=`: Nunito Bold (SIL Open Font License 1.1, see
+/// `fonts/OFL.txt`), Latin letters, digits and common symbols.
+static BUILTIN: &[u8] = include_bytes!("../fonts/nunito-bold.csf");
 
 /// TrueType contour (on/off-curve points, implied midpoints) to a polyline.
 fn flatten_quad(pts: &[(Pt, bool)], tol: f64) -> Vec<Pt> {
@@ -293,16 +396,18 @@ fn flatten_quad(pts: &[(Pt, bool)], tol: f64) -> Vec<Pt> {
 /// Text outline rings in model units: capital-H height = `height`, lines split on '\n',
 /// centred on the origin (y up).
 pub fn text_rings(font_bytes: &[u8], index: usize, text: &str, height: f64, tol: f64) -> Result<Vec<Vec<Pt>>, String> {
-    let f = Font::parse(font_bytes, index)?;
-    let upm = f.units_per_em()?;
+    text_rings_from(&Font::parse(font_bytes, index)?, text, height, tol)
+}
+
+fn text_rings_from(f: &dyn Glyphs, text: &str, height: f64, tol: f64) -> Result<Vec<Vec<Pt>>, String> {
+    let upm = f.upm()?;
     // scale so the capital H is `height` tall (fallback 0.7 em)
     let cap = f
-        .glyph_index('H')
+        .glyph('H')
         .ok()
-        .filter(|&g| g != 0)
-        .and_then(|g| f.contours(g, upm / 50.0, 0).ok())
-        .and_then(|rs| {
-            let ys: Vec<f64> = rs.iter().flatten().map(|p| p.1).collect();
+        .flatten()
+        .and_then(|(_, rs)| {
+            let ys: Vec<f64> = rs.iter().flatten().map(|p| p.0 .1).collect();
             let (lo, hi) = ys.iter().fold((f64::MAX, f64::MIN), |a, &y| (a.0.min(y), a.1.max(y)));
             (hi > lo).then_some(hi - lo)
         })
@@ -316,14 +421,15 @@ pub fn text_rings(font_bytes: &[u8], index: usize, text: &str, height: f64, tol:
         let y0 = -(li as f64) * line_h;
         let mut line_rings = Vec::new();
         for ch in line.chars() {
-            let g = f.glyph_index(ch)?;
-            if g == 0 && !ch.is_whitespace() {
+            let Some((adv, raw)) = f.glyph(ch)? else {
                 return Err(format!("font has no glyph for '{ch}' (U+{:04X})", ch as u32));
-            }
-            for r in f.contours(g, tol_f, 0)? {
+            };
+            // overlapping strokes (fonts exported from variable sources) -> simple rings
+            let flat: Vec<Vec<Pt>> = raw.iter().map(|c| flatten_quad(c, tol_f)).collect();
+            for r in crate::polyfill::nonzero_union(&flat) {
                 line_rings.push(r.into_iter().map(|(px, py)| (px + x, py + y0)).collect::<Vec<Pt>>());
             }
-            x += f.advance(g)?;
+            x += adv;
         }
         // centre each line horizontally
         for r in line_rings {
@@ -339,18 +445,60 @@ pub fn text_rings(font_bytes: &[u8], index: usize, text: &str, height: f64, tol:
     Ok(rings.into_iter().map(|r| r.into_iter().map(|(x, y)| (x, y - cy)).collect()).collect())
 }
 
+/// `text3d(text, height=, depth=)` with the built-in outline font: one watertight solid, z 0..depth.
+pub fn builtin_text_mesh(text: &str, height: f64, depth: f64, tol: f64, op_id: u32) -> Result<PolyMesh, String> {
+    if !(height > 0.0 && depth > 0.0) {
+        return Err("text3d: height and depth must be > 0".into());
+    }
+    let rings = text_rings_from(&Packed::parse(BUILTIN)?, text, height, tol).map_err(|e| {
+        if e.starts_with("font has no glyph") {
+            format!("{e}: the built-in font covers Latin text; pass font=\"file.ttf\", or for Devanagari etc. make an SVG and use outline()")
+        } else {
+            e
+        }
+    })?;
+    let mut m = extrude_nested(&rings, 0.0, depth, op_id)?;
+    m.tag_all_faces("text");
+    Ok(m)
+}
+
 /// `text3d(text, height=, depth=, font=)` with a TrueType font: one watertight solid, z 0..depth.
 pub fn text_mesh(font_bytes: &[u8], index: usize, text: &str, height: f64, depth: f64, tol: f64, op_id: u32) -> Result<PolyMesh, String> {
     if !(height > 0.0 && depth > 0.0) {
         return Err("text3d: height and depth must be > 0".into());
     }
     let rings = text_rings(font_bytes, index, text, height, tol)?;
-    extrude_nested(&rings, 0.0, depth, op_id)
+    let mut m = extrude_nested(&rings, 0.0, depth, op_id)?;
+    // separate letters are expected shells, not floating parts
+    m.tag_all_faces("text");
+    Ok(m)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rebuild `fonts/nunito-bold.csf`:
+    /// `CODESCULPT_PACK_FONT=/path/Nunito-Bold.ttf cargo test -p codesculpt-core pack_builtin -- --ignored`
+    #[test]
+    #[ignore]
+    fn pack_builtin() {
+        let src = std::env::var("CODESCULPT_PACK_FONT").expect("CODESCULPT_PACK_FONT=font.ttf");
+        let chars = (' '..='~').chain('\u{a0}'..='\u{ff}').chain("–—‘’“”•…€₹™←→↑↓✓★♥".chars());
+        let b = pack_font(&std::fs::read(src).unwrap(), chars).unwrap();
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/nunito-bold.csf"), b).unwrap();
+    }
+
+    #[test]
+    fn builtin_font_text() {
+        let m = builtin_text_mesh("Hello 8B, é ₹?", 10.0, 2.0, 0.02, 1).unwrap();
+        let inv = crate::MeshInvariants::compute(&m);
+        assert!(inv.watertight && inv.non_manifold_edges == 0 && !crate::boolean::has_self_intersections(&m), "{inv:?}");
+        assert!(inv.genus >= 3, "holes in e, o, 8, B: g={}", inv.genus);
+        let h = builtin_text_mesh("H", 10.0, 1.0, 0.02, 1).unwrap();
+        assert!((crate::MeshInvariants::compute(&h).size[1] - 10.0).abs() < 0.05);
+        assert!(builtin_text_mesh("नमस्ते", 10.0, 1.0, 0.02, 1).unwrap_err().contains("outline()"));
+    }
 
     #[test]
     fn flatten_handles_implied_points() {

@@ -248,7 +248,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - joints (pairs fit by measured clearance): `pin, hole = peg(d, h, fit=\"hole\")`, `tail, socket = dovetail(w, h, len, angle=15, fit=\"slip\")` (socket: cut into the part that sits on the tail, at the shared face), `snap_hook(w=6, t=1.2, len=8, bead=0.5)`, `magnet(d=15, h=1)` pocket cutter; cutters reach down from z=0: `part | cut(hole | move(x, y, top))`\n\
              - `| displace(\"knurl\"|\"weave\"|\"ribs\"|\"dots\"|\"brick\"|\"img.png\", depth=0.5, map=cyl|xy|box, where=sides|top|bottom|all, repeat=(12,6))` — surface texture, edges stay crisp\n\
              - `polyhedron(points=[(x,y,z)...], faces=[(i,j,k)...])` — raw mesh from lists (winding fixed automatically)\n\
-             - `text3d(\"Name\\nLine 2\", height=8, depth=1.2, font=\"/path/Font.ttf\")` — TrueType text, capital H = height; Devanagari etc.: make an SVG and use outline()\n\
+             - `text3d(\"Name\\nLine 2\", height=8, depth=1.2)` — built-in rounded outline font (Latin, ₹ €), capital H = height; `font=\"/path/Font.ttf\"` for others; Devanagari etc.: make an SVG and use outline()\n\
              - `fit(\"press\"|\"snug\"|\"slip\"|\"loose\"|\"magnet\"|\"hole\")` -> per-side clearance in mm (measured FDM prints)\n\
              - `outline(\"f.svg\", z0, z1, width=)` — SVG shapes/text; `heightmap(\"img.png\", width=, depth=1, base=1)` — picture relief\n\
              - Bambu: `--out name.bambu.3mf` -> one filament slot per part colour (order of first use), parts in the same `group(\"x\")` become one multi-part object; `color_change(z, slot)` adds a layer colour swap\n\

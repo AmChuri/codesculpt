@@ -661,10 +661,11 @@ fn main() {
             if let Some(ref png) = render_path {
                 let res = if png.to_string_lossy().to_lowercase().ends_with(".studio.png") {
                     // path-traced studio still (spp from --spp or CODESCULPT_SPP)
-                    let mut so = codesculpt_core::studio::StudioOpts { view: (if render_view == "quad" { "iso" } else { render_view.as_str() }).to_string(), ..Default::default() };
+                    let mut so = codesculpt_core::studio::StudioOpts::from_env();
+                    if render_view != "quad" {
+                        so.view = std::mem::take(&mut render_view);
+                    }
                     if let Some(n) = studio_spp {
-                        so.spp = n;
-                    } else if let Some(n) = std::env::var("CODESCULPT_SPP").ok().and_then(|v| v.parse().ok()) {
                         so.spp = n;
                     }
                     if render_size != 512 {

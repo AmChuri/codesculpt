@@ -1,0 +1,11 @@
+units("mm")
+# README hero: textured pots, a lidded box, a name plaque and a joint pair
+basket = pot(60, 70, belly=0.5, wall=2.4) | displace("weave", depth=0.8, repeat=(18, 8)) | mat("cane", color=(0.72, 0.55, 0.32), roughness=0.7)
+vase = pot(70, 50, neck=30) | displace("ribs", depth=0.7, repeat=(24, 1)) | move(-85, 15, 0) | mat("teal", color=(0.0, 0.5, 0.52), roughness=0.35)
+base, lid = lidbox(46, 46, 18, fit="slip")
+base = base | move(30, 30, 0) | mat("clay", color=(0.71, 0.33, 0.16), roughness=0.6)
+lid = lid | move(30, 30, 0) | mat("clay", color=(0.71, 0.33, 0.16), roughness=0.6)
+tag = plaque(70, 24, border=2) | move(0, -70, 0) | mat("cream", color=(0.93, 0.9, 0.82), roughness=0.6)
+name = text3d("MAKER", height=9, depth=1) | move(0, -70, 3.0) | mat("gold", color=(0.95, 0.74, 0.32), metallic=1, roughness=0.3)
+coin = cyl(14, 3, z0=0, segs=96) | fillet(top_rim, 0.8) | move(-70, -55, 0) | mat("gold", color=(0.95, 0.74, 0.32), metallic=1, roughness=0.25)
+s = star(10, 6) | move(55, -45, 0) | mat("red", color=(0.8, 0.12, 0.1), roughness=0.45)

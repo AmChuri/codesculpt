@@ -40,6 +40,7 @@ pub mod spatial;
 pub mod step_brep;
 pub mod studio;
 pub mod svg_outline;
+pub mod polyfill;
 pub mod ttf;
 pub mod units;
 pub mod uv;

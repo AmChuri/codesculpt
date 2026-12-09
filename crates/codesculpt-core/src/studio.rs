@@ -18,6 +18,33 @@ pub struct StudioOpts {
     pub seed: u64,
 }
 
+impl StudioOpts {
+    /// Defaults overridden by CODESCULPT_SPP, CODESCULPT_STUDIO_SIZE (`W` or `WxH`) and CODESCULPT_STUDIO_VIEW.
+    pub fn from_env() -> Self {
+        let mut o = Self::default();
+        if let Some(n) = std::env::var("CODESCULPT_SPP").ok().and_then(|v| v.parse().ok()) {
+            o.spp = n;
+        }
+        if let Ok(v) = std::env::var("CODESCULPT_STUDIO_SIZE") {
+            o.set_size(&v);
+        }
+        if let Ok(v) = std::env::var("CODESCULPT_STUDIO_VIEW") {
+            o.view = v;
+        }
+        o
+    }
+
+    /// `"900"` (height 7/9 of width) or `"1400x700"`; bad input leaves the size unchanged.
+    pub fn set_size(&mut self, v: &str) {
+        let mut it = v.trim().split(['x', 'X']).map(|t| t.trim().parse::<usize>().ok());
+        match (it.next().flatten(), it.next().flatten()) {
+            (Some(w), Some(h)) if w > 0 && h > 0 => (self.width, self.height) = (w, h),
+            (Some(w), None) if w > 0 => (self.width, self.height) = (w, w * 7 / 9),
+            _ => {}
+        }
+    }
+}
+
 impl Default for StudioOpts {
     fn default() -> Self {
         StudioOpts { width: 900, height: 700, spp: 64, bounces: 4, view: "iso".into(), floor: true, seed: 1 }
@@ -392,13 +419,32 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
     .normalized();
     let fov = 28f64.to_radians();
     let aspect = o.width as f64 / o.height as f64;
-    let dist = radius / (fov * 0.5).sin() * if aspect < 1.0 { 1.0 / aspect } else { 1.0 } * 1.02;
-    let eye = center + dir * dist;
-    let fwd = (center - eye).normalized();
+    let fwd = dir * -1.0;
     let up0 = if fwd.z.abs() > 0.99 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(0.0, 0.0, 1.0) };
     let right = fwd.cross(up0).normalized();
     let up = right.cross(fwd);
     let th = (fov * 0.5).tan();
+    // re-aim at the middle of the parts as seen from this side, then take the closest distance
+    // at which every vertex stays inside the frame (8% margin)
+    let (mut rx, mut ry) = ((f64::MAX, f64::MIN), (f64::MAX, f64::MIN));
+    for t in &tris {
+        for p in t.p {
+            let q = p - center;
+            let (x, y) = (q.dot(right), q.dot(up));
+            rx = (rx.0.min(x), rx.1.max(x));
+            ry = (ry.0.min(y), ry.1.max(y));
+        }
+    }
+    let center = center + right * ((rx.0 + rx.1) * 0.5) + up * ((ry.0 + ry.1) * 0.5);
+    let mut dist = radius * 0.5;
+    for t in &tris {
+        for p in t.p {
+            let q = p - center;
+            let (x, y, z) = (q.dot(right).abs(), q.dot(up).abs(), q.dot(fwd));
+            dist = dist.max(x / (th * aspect * 0.92) - z).max(y / (th * 0.92) - z);
+        }
+    }
+    let eye = center + dir * dist;
     let floor_z = lo.z;
     let size = (hi - lo).len();
     let key = Light {
@@ -413,7 +459,7 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
     let (w, h) = (o.width, o.height);
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get).min(32);
     // per pixel: HDR colour, first-hit normal and depth (guides for the denoiser)
-    type Px = (Vec3, Vec3, f64);
+    type Px = (Vec3, Vec3, f64, Vec3);
     let rows: Vec<Vec<Px>> = std::thread::scope(|sc| {
         let mut handles = Vec::new();
         for tid in 0..threads {
@@ -425,7 +471,7 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                     let mut row = Vec::with_capacity(w);
                     for x in 0..w {
                         let mut acc = Vec3::ZERO;
-                        let (mut gn, mut gd) = (Vec3::ZERO, 0.0f64);
+                        let (mut gn, mut gd, mut ga) = (Vec3::ZERO, 0.0f64, Vec3::ZERO);
                         let backdrop = Vec3::new(0.93, 0.93, 0.95);
                         for si in 0..o.spp.max(1) {
                             let mut floor_fade = 0.0f64;
@@ -471,6 +517,7 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                                 if depth == 0 && si == 0 {
                                     gn = n;
                                     gd = (p - eye).len();
+                                    ga = m.albedo;
                                 }
                                 // next-event estimation: key disk light
                                 let (t1, b1) = onb(key.n);
@@ -512,7 +559,7 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                                 acc = acc0 + sample * (1.0 - floor_fade) + backdrop * floor_fade;
                             }
                         }
-                        row.push((acc * (1.0 / o.spp.max(1) as f64), gn, gd));
+                        row.push((acc * (1.0 / o.spp.max(1) as f64), gn, gd, ga));
                     }
                     out.push((y, row));
                 }
@@ -527,16 +574,16 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                 }
             }
         }
-        all.into_iter().map(|r| r.unwrap_or_else(|| vec![(Vec3::ZERO, Vec3::ZERO, 0.0); w])).collect()
+        all.into_iter().map(|r| r.unwrap_or_else(|| vec![(Vec3::ZERO, Vec3::ZERO, 0.0, Vec3::ZERO); w])).collect()
     });
     let px: Vec<Px> = rows.into_iter().flatten().collect();
     let col = if o.spp < 256 { denoise(&px, w, h) } else { px.iter().map(|p| p.0).collect() };
     Ok(col.into_iter().flat_map(tonemap).collect())
 }
 
-/// Edge-aware a-trous filter (steps 1, 2, 4, 8) guided by first-hit normals and depth: smooths
+/// Edge-aware a-trous filter (steps 1, 2, 4, 8) guided by first-hit normals, depth and colour: smooths
 /// Monte-Carlo grain on surfaces without blurring across silhouettes, creases or into the floor.
-fn denoise(px: &[(Vec3, Vec3, f64)], w: usize, h: usize) -> Vec<Vec3> {
+fn denoise(px: &[(Vec3, Vec3, f64, Vec3)], w: usize, h: usize) -> Vec<Vec3> {
     let mut c: Vec<Vec3> = px.iter().map(|p| p.0).collect();
     let k = [1.0 / 16.0, 1.0 / 4.0, 3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0];
     let lum = |v: Vec3| 0.2126 * v.x + 0.7152 * v.y + 0.0722 * v.z;
@@ -546,7 +593,7 @@ fn denoise(px: &[(Vec3, Vec3, f64)], w: usize, h: usize) -> Vec<Vec3> {
         for y in 0..h as i64 {
             for x in 0..w as i64 {
                 let i = (y as usize) * w + x as usize;
-                let (n0, d0) = (px[i].1, px[i].2);
+                let (n0, d0, a0) = (px[i].1, px[i].2, px[i].3);
                 let l0 = lum(c[i]);
                 let (mut sum, mut wsum) = (Vec3::ZERO, 0.0);
                 for (dy, ky) in k.iter().enumerate() {
@@ -560,7 +607,10 @@ fn denoise(px: &[(Vec3, Vec3, f64)], w: usize, h: usize) -> Vec<Vec3> {
                         let wn = if n0.len_sq() == 0.0 || n1.len_sq() == 0.0 { if n0.len_sq() == n1.len_sq() { 1.0 } else { 0.0 } } else { n0.dot(n1).max(0.0).powi(64) };
                         let wd = if d0 > 0.0 { (-((d0 - d1).abs() / (0.01 * d0 * step as f64 + 1e-9))).exp() } else { 1.0 };
                         let wl = (-((lum(c[j]) - l0).abs() / (sigma_c * (l0 + 0.05)))).exp();
-                        let wgt = ky * kx * wn * wd * wl;
+                        // different first-hit colour = different part (text on a plaque, inlays)
+                        let da = px[j].3 - a0;
+                        let wa = (-(da.x.abs() + da.y.abs() + da.z.abs()) / 0.06).exp();
+                        let wgt = ky * kx * wn * wd * wl * wa;
                         sum += c[j] * wgt;
                         wsum += wgt;
                     }

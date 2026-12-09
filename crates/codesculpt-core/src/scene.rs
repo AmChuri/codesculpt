@@ -846,24 +846,9 @@ impl Scene {
         crate::studio::render_png(&refs, opts).map_err(SceneError::OpFailed)
     }
 
-    fn studio_opts_from_env() -> crate::studio::StudioOpts {
-        let mut o = crate::studio::StudioOpts::default();
-        if let Some(n) = std::env::var("CODESCULPT_SPP").ok().and_then(|v| v.parse().ok()) {
-            o.spp = n;
-        }
-        if let Some(n) = std::env::var("CODESCULPT_STUDIO_SIZE").ok().and_then(|v| v.parse::<usize>().ok()) {
-            o.width = n;
-            o.height = n * 7 / 9;
-        }
-        if let Ok(v) = std::env::var("CODESCULPT_STUDIO_VIEW") {
-            o.view = v;
-        }
-        o
-    }
-
     pub fn export_scene_path(&self, path: &Path) -> Result<usize, SceneError> {
         if path.to_string_lossy().to_lowercase().ends_with(".studio.png") {
-            let bytes = self.render_studio_png_bytes(true, None, &Self::studio_opts_from_env())?;
+            let bytes = self.render_studio_png_bytes(true, None, &crate::studio::StudioOpts::from_env())?;
             std::fs::write(path, &bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
             return Ok(bytes.len());
         }
@@ -1668,7 +1653,7 @@ impl Scene {
 
     pub fn export(&self, path: &Path, part_opt: Option<&str>) -> Result<MeshInvariants, SceneError> {
         if path.to_string_lossy().to_lowercase().ends_with(".studio.png") {
-            let bytes = self.render_studio_png_bytes(false, part_opt, &Self::studio_opts_from_env())?;
+            let bytes = self.render_studio_png_bytes(false, part_opt, &crate::studio::StudioOpts::from_env())?;
             std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
             let p = part_opt.or_else(|| self.last_part_name()).unwrap_or_default().to_string();
             return Ok(self.parts.get(&p).map(|e| e.inv.clone()).unwrap_or_else(|| MeshInvariants::compute(&PolyMesh::new())));

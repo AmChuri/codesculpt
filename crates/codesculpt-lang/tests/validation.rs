@@ -272,7 +272,9 @@ fn pipe_unknown_names_get_a_suggestion_and_a_verified_fix() {
 
 #[test]
 fn pipe_surfaces_kernel_refusals_by_operation_name() {
-    assert!(pipe_err("p = text3d(\"A\u{e7}\", height=0.5, depth=0.1)").contains("text3d: unsupported character"));
+    // the built-in outline font covers Latin (ç is fine); other scripts point to font= / outline()
+    assert!(pipe_err("p = text3d(\"A\u{928}\", height=0.5, depth=0.1)").contains("outline()"));
+    assert!(pipe_err("p = text3d(\"A\u{e7}\", height=0.5, depth=0.1, font=\"pixel\")").contains("text3d: unsupported character"));
     assert!(pipe_err("p = revolve([(0,0),(1,0),(-0.5,1),(0,1)])").contains("negative radius"));
     assert!(pipe_err("p = box(2,2,1) | inset(top, 5)").contains("does not fit"));
     assert!(pipe_err("p = box(2,2,1) | inset(top, 0)").contains("inset: amount"));

@@ -74,6 +74,11 @@
   inlays), the layout is centred on the bed in mm. `color_change(z, slot)` splits parts at that
   height into stacked pieces on different filaments, so every slicer swaps colour at that layer.
   No printer settings are embedded: Bambu Studio applies your own printer and filaments.
+- `text3d()` without `font=` now uses a built-in outline font (Nunito Bold, SIL OFL 1.1, packed to
+  46 KB): smooth letters that print cleanly, Latin-1 accents, `₹ € – “ ” …`, capital H = height.
+  `font="pixel"` keeps the old 5x7 block font. Fonts whose glyphs overlap themselves (most
+  statics exported from variable fonts) are cleaned to simple outlines, so any `.ttf` now
+  gives a watertight solid. Outline-font letters count as text in lint (no floating-shell warning).
 - Studio renders: `--render shot.studio.png` (or `--out shot.studio.png`, also from MCP export) path
   traces a product-style still: soft key light and softboxes, glossy part colours, a seamless floor
   that fades into the backdrop, an edge-aware denoiser and filmic tone mapping. About 3-10 s on a
