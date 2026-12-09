@@ -623,9 +623,12 @@ fn loft_rejects_duplicate_section_elevations() {
     let err = make_loft(&[(2.0, sq()), (0.0, sq()), (2.0, sq())], 24, 2).unwrap_err();
     assert!(err.contains("z=2 is repeated"), "{err}");
     assert!(make_loft(&[(0.0, sq()), (2.0, sq())], 24, 3).is_ok());
+}
+
+#[test]
 fn text3d_punctuation_glyphs_are_watertight() {
-    use forma_core::MeshInvariants;
-    use forma_core::primitives::make_text_3d;
+    use codesculpt_core::MeshInvariants;
+    use codesculpt_core::primitives::make_text_3d;
     let symbols = "/,'!?()[]+=%#&;<>*$";
     for c in symbols.chars() {
         let m = make_text_3d(&c.to_string(), 0.7, 0.1, 1).unwrap_or_else(|e| panic!("{c}: {e}"));
@@ -803,9 +806,10 @@ fn seeded_plates_with_many_holes_stay_watertight() {
 }
 
 
+#[test]
 fn bisect_preserves_the_open_boundary_of_a_missing_face() {
-    use forma_core::primitives::make_box;
-    use forma_core::remesh::bisect_mesh;
+    use codesculpt_core::primitives::make_box;
+    use codesculpt_core::remesh::bisect_mesh;
 
     let solid = make_box(2.0, 2.0, 2.0, 1);
     let mut open = solid.clone();
@@ -849,13 +853,14 @@ fn bisect_preserves_the_open_boundary_of_a_missing_face() {
     assert!((inv.volume - 4.0).abs() < 1e-9, "{inv:?}");
 }
 
+#[test]
 fn stl_over_face_budget_says_too_many_triangles() {
     // A valid binary STL one triangle over the import budget must name the budget,
     // not claim the file is neither binary nor ASCII.
     let n: usize = 200_001;
     let mut bytes = vec![0u8; 84 + n * 50];
     bytes[80..84].copy_from_slice(&(n as u32).to_le_bytes());
-    let err = forma_core::import::read_stl_bytes(&bytes).unwrap_err();
+    let err = codesculpt_core::import::read_stl_bytes(&bytes).unwrap_err();
     assert!(err.contains("max face budget") && err.contains("200001"), "{err}");
 }
 
@@ -1079,11 +1084,13 @@ fn issue_281_gear_shell_top_tear() {
         }
     }
 
+}
+
 #[test]
 fn decimate_preserves_a_closed_cavity() {
-    use forma_core::boolean::{check_overlapping_components, OverlapCheck};
-    use forma_core::ops::{decimate_mesh, shell_solid};
-    use forma_core::primitives::make_box;
+    use codesculpt_core::boolean::{check_overlapping_components, OverlapCheck};
+    use codesculpt_core::ops::{decimate_mesh, shell_solid};
+    use codesculpt_core::primitives::make_box;
 
     let cube = make_box(2.0, 2.0, 2.0, 1);
     let hollow = shell_solid(&cube, 0.2, false, 2).unwrap();
@@ -1094,10 +1101,13 @@ fn decimate_preserves_a_closed_cavity() {
     assert!((inv.volume - MeshInvariants::compute(&hollow).volume).abs() < 1e-9);
     let simple = decimate_mesh(&cube, 0.5, None, 3).unwrap();
     assert!(MeshInvariants::compute(&simple).tris < 12);
+}
+
+#[test]
 fn subdivided_spur_gear_accepts_a_hub_cut() {
-    use forma_core::boolean::{boolean_op, BoolOp};
-    use forma_core::ops::subsurf_catmull_clark;
-    use forma_core::primitives::{make_box, make_gear};
+    use codesculpt_core::boolean::{boolean_op, BoolOp};
+    use codesculpt_core::ops::subsurf_catmull_clark;
+    use codesculpt_core::primitives::{make_box, make_gear};
 
     let gear = make_gear(21, 0.55, 0.5, 20.0, 0.0, 1).unwrap();
     let smoothed = subsurf_catmull_clark(&gear, 1, 2);
@@ -1107,10 +1117,13 @@ fn subdivided_spur_gear_accepts_a_hub_cut() {
     assert!(inv.watertight && inv.consistent_winding, "{inv:?}");
     assert_eq!(inv.genus, 1);
     assert!(inv.volume < MeshInvariants::compute(&smoothed).volume);
+}
+
+#[test]
 fn box_all_edge_bevel_uses_the_requested_number_of_segments() {
-    use forma_core::ops::bevel_edges_with_warning;
-    use forma_core::primitives::make_box;
-    use forma_core::selector::EdgeSelector;
+    use codesculpt_core::ops::bevel_edges_with_warning;
+    use codesculpt_core::primitives::make_box;
+    use codesculpt_core::selector::EdgeSelector;
 
     let mesh = make_box(2.0, 3.0, 4.0, 1);
     let (chamfer, _) = bevel_edges_with_warning(&mesh, &EdgeSelector::All, 0.25, 1, 2).unwrap();
@@ -1121,11 +1134,13 @@ fn box_all_edge_bevel_uses_the_requested_number_of_segments() {
     assert_eq!(inv.faces, 6 + 12 * 3 + 8 * 9);
     assert!(inv.volume > MeshInvariants::compute(&chamfer).volume);
     assert_eq!(inv.size, [2.0, 3.0, 4.0]);
+}
+
 #[test]
 fn revolve_does_not_cap_hollow_bowl_or_same_z_annular_profiles() {
-    use forma_core::boolean::has_self_intersections;
-    use forma_core::primitives::make_revolve;
-    use forma_core::spatial::section_z;
+    use codesculpt_core::boolean::has_self_intersections;
+    use codesculpt_core::primitives::make_revolve;
+    use codesculpt_core::spatial::section_z;
 
     let check_matches_closed = |label: &str, open_prof: &[(f64, f64)], sample_z: f64, max_axis_z: Option<f64>| {
         let mut closed_prof = open_prof.to_vec();

@@ -1030,9 +1030,9 @@ fn test_bevel_vertical_after_hole_cut_and_curved_wall_guard() {
     let b = codesculpt_core::primitives::make_box(2.0, 2.0, 2.0, 1);
     let (res, warn) = codesculpt_core::ops::bevel_edges_with_warning(&b, &EdgeSelector::All, 0.3, 4, 2).unwrap();
     // 3. A rotated box still uses the general polyhedron fallback for multiple segments.
-    let mut b = forma_core::primitives::make_box(2.0, 2.0, 2.0, 1);
+    let mut b = codesculpt_core::primitives::make_box(2.0, 2.0, 2.0, 1);
     b.rotate_deg(0.0, 0.0, 17.0);
-    let (res, warn) = forma_core::ops::bevel_edges_with_warning(&b, &EdgeSelector::All, 0.3, 4, 2).unwrap();
+    let (res, warn) = codesculpt_core::ops::bevel_edges_with_warning(&b, &EdgeSelector::All, 0.3, 4, 2).unwrap();
     assert!(MeshInvariants::compute(&res).is_valid_solid());
     assert!(warn.is_some_and(|w| w.contains("fell back to 1-segment chamfer")));
 }

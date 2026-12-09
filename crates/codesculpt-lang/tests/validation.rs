@@ -589,10 +589,11 @@ fn pipe_vcolor_and_bake_color_export_glb_color0() {
     assert!(err.contains("both low= and high="), "{err}");
     let err = pipe_err("p = box(1,1,1) | vcolor(steps=1)");
     assert!(err.contains("steps must be 0"), "{err}");
+}
 
 #[test]
 fn loft_cut_is_manifold_in_both_reflection_directions() {
-    let mut scene = forma_core::Scene::new();
+    let mut scene = codesculpt_core::Scene::new();
     scene.strict_manifold = true;
     let script = r#"
 units("mm")
@@ -609,7 +610,7 @@ right = box(192.96, 70, 126, at=(0, 35, 63)) | cut(_scoop | scale(-1, 1, 1))
 right2 = box(192.96, 70, 126, at=(0, 35, 63)) | scale(-1, 1, 1) | cut(_scoop) | scale(-1, 1, 1)
 
 "#;
-    let result = forma_lang::eval_script(&mut scene, forma_lang::Dialect::Pipe, script).unwrap();
+    let result = codesculpt_lang::eval_script(&mut scene, codesculpt_lang::Dialect::Pipe, script).unwrap();
     let left = &result.parts["left"];
     for name in ["left", "right", "right2"] {
         let part = &result.parts[name];
