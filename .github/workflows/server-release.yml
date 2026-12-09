@@ -31,60 +31,60 @@ jobs:
       - name: Install musl & zip tools
         run: sudo apt-get update && sudo apt-get install -y musl-tools zip
 
-      - name: Build static sculta CLI & sculta-server (${{ matrix.target }})
+      - name: Build static codesculpt CLI & codesculpt-server (${{ matrix.target }})
         env:
           RUSTFLAGS: "--remap-path-prefix=/home/runner=/home -C target-feature=+crt-static ${{ matrix.extra_rustflags }}"
         run: |
-          cargo build --locked --profile static-release --target ${{ matrix.target }} -p sculta-cli -p sculta-server
+          cargo build --locked --profile static-release --target ${{ matrix.target }} -p codesculpt-cli -p codesculpt-server
           out="target/${{ matrix.target }}/static-release"
-          ls -lh "$out/sculta" "$out/sculta-server"
-          file "$out/sculta" "$out/sculta-server"
+          ls -lh "$out/codesculpt" "$out/codesculpt-server"
+          file "$out/codesculpt" "$out/codesculpt-server"
 
-          tar -czf "sculta-linux-${{ matrix.arch }}-musl.tar.gz" -C "$out" sculta
-          tar -czf "sculta-server-linux-${{ matrix.arch }}-musl.tar.gz" -C "$out" sculta-server
+          tar -czf "codesculpt-linux-${{ matrix.arch }}-musl.tar.gz" -C "$out" codesculpt
+          tar -czf "codesculpt-server-linux-${{ matrix.arch }}-musl.tar.gz" -C "$out" codesculpt-server
 
           # Single-file offline sandbox kit (ChatGPT VM, AWS Lambda Python, air-gapped containers)
           mkdir -p dist/sandbox
-          cp "$out/sculta" dist/sandbox/sculta
-          cp sandbox/sculta.py dist/sandbox/sculta.py
+          cp "$out/codesculpt" dist/sandbox/codesculpt
+          cp sandbox/codesculpt.py dist/sandbox/codesculpt.py
           cp SKILL.md dist/sandbox/SKILL.md
-          chmod +x dist/sandbox/sculta
-          (cd dist/sandbox && zip -9 "../../sculta-sandbox-linux-${{ matrix.arch }}.zip" sculta sculta.py SKILL.md)
+          chmod +x dist/sandbox/codesculpt
+          (cd dist/sandbox && zip -9 "../../codesculpt-sandbox-linux-${{ matrix.arch }}.zip" codesculpt codesculpt.py SKILL.md)
 
       - name: Smoke test x86_64 static binary & offline sandbox kit
         if: matrix.arch == 'x86_64'
         run: |
           out="target/${{ matrix.target }}/static-release"
-          ldd "$out/sculta" 2>&1 | grep -qiE "not a dynamic executable|statically linked"
-          ldd "$out/sculta-server" 2>&1 | grep -qiE "not a dynamic executable|statically linked"
-          printf 'flange = box(4,2,0.4) | cut(cyl(0.5,1))\n' | "$out/sculta" eval --strict --out /tmp/ci_flange.glb --render /tmp/ci_flange.png
+          ldd "$out/codesculpt" 2>&1 | grep -qiE "not a dynamic executable|statically linked"
+          ldd "$out/codesculpt-server" 2>&1 | grep -qiE "not a dynamic executable|statically linked"
+          printf 'flange = box(4,2,0.4) | cut(cyl(0.5,1))\n' | "$out/codesculpt" eval --strict --out /tmp/ci_flange.glb --render /tmp/ci_flange.png
           python3 - <<'PY'
           import sys, zipfile
-          zipfile.ZipFile("sculta-sandbox-linux-x86_64.zip").extractall("/tmp/ci_sandbox")
+          zipfile.ZipFile("codesculpt-sandbox-linux-x86_64.zip").extractall("/tmp/ci_sandbox")
           sys.path.insert(0, "/tmp/ci_sandbox")
-          import sculta
-          obs = sculta.eval_pipe("flange = box(4,2,0.4) | cut(cyl(0.5,1))", strict=True)
+          import codesculpt
+          obs = codesculpt.eval_pipe("flange = box(4,2,0.4) | cut(cyl(0.5,1))", strict=True)
           assert "WT=ok" in obs and "NM=0" in obs, obs
-          assert len(sculta.export_mesh("a = box(1,1,1)", "glb")) > 200
-          assert sculta.render_png("a = box(1,1,1)", 128)[:2] == b"\x89P"
-          assert "<svg" in sculta.draw_svg("a = box(1,1,1)")
+          assert len(codesculpt.export_mesh("a = box(1,1,1)", "glb")) > 200
+          assert codesculpt.render_png("a = box(1,1,1)", 128)[:2] == b"\x89P"
+          assert "<svg" in codesculpt.draw_svg("a = box(1,1,1)")
           print("OK sandbox zip verified")
           PY
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: sculta-static-linux-${{ matrix.arch }}
+          name: codesculpt-static-linux-${{ matrix.arch }}
           path: |
-            sculta-linux-${{ matrix.arch }}-musl.tar.gz
-            sculta-server-linux-${{ matrix.arch }}-musl.tar.gz
-            sculta-sandbox-linux-*.zip
+            codesculpt-linux-${{ matrix.arch }}-musl.tar.gz
+            codesculpt-server-linux-${{ matrix.arch }}-musl.tar.gz
+            codesculpt-sandbox-linux-*.zip
 
       - name: Attach static binaries to GitHub Release
         if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/server-v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            sculta-linux-${{ matrix.arch }}-musl.tar.gz
-            sculta-server-linux-${{ matrix.arch }}-musl.tar.gz
-            sculta-sandbox-linux-*.zip
+            codesculpt-linux-${{ matrix.arch }}-musl.tar.gz
+            codesculpt-server-linux-${{ matrix.arch }}-musl.tar.gz
+            codesculpt-sandbox-linux-*.zip

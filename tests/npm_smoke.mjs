@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, statSy
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadSculta, evalPipe, exportMesh, renderPng, drawSvg, getSpec, getSpecTopic } from "../lib/index.mjs";
+import { loadCodeSculpt, evalPipe, exportMesh, renderPng, drawSvg, getSpec, getSpecTopic } from "../lib/index.mjs";
 import {
-  loadSculta as loadEdgeSculta,
+  loadCodeSculpt as loadEdgeCodeSculpt,
   evalPipe as evalEdgePipe,
   exportMesh as exportEdgeMesh,
   renderPng as renderEdgePng,
@@ -17,7 +17,7 @@ import {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
-const tmp = mkdtempSync(join(tmpdir(), "sculta-npm-test-"));
+const tmp = mkdtempSync(join(tmpdir(), "codesculpt-npm-test-"));
 
 function sceneNodeNames(path) {
   const glb = readFileSync(path);
@@ -30,7 +30,7 @@ try {
 
   // 1. JS / WASM ESM Library API
   const specPipe = await getSpec();
-  assert.ok(specPipe.includes("Sculta-Pipe"), "specPipe contains Sculta-Pipe");
+  assert.ok(specPipe.includes("CodeSculpt-Pipe"), "specPipe contains CodeSculpt-Pipe");
   const gbnf = await getSpec({ gbnf: true });
   assert.ok(/root\s+::=/.test(gbnf), "gbnf contains root rule");
   const deformTopic = await getSpecTopic("deform");
@@ -66,7 +66,7 @@ section(flange, 0.0)
     await exportMesh(weldedPlate, "glb", { strict: true }),
     "welded boolean exports must remain deterministic"
   );
-  const nativeWeldCli = join(ROOT, "target", "release", process.platform === "win32" ? "sculta.exe" : "sculta");
+  const nativeWeldCli = join(ROOT, "target", "release", process.platform === "win32" ? "codesculpt.exe" : "codesculpt");
   if (existsSync(nativeWeldCli)) {
     const native = JSON.parse(execFileSync(nativeWeldCli, ["eval", "--strict", "--json"], {
       input: weldedPlate, encoding: "utf8",
@@ -82,10 +82,10 @@ section(flange, 0.0)
   assert.equal(png[0], 0x89);
   assert.equal(png[1], 0x50); // PNG signature
   const svg = await drawSvg(flangeCode, { strict: true });
-  assert.ok(svg.includes("<svg") && svg.includes("SCULTA"), "valid SVG blueprint");
+  assert.ok(svg.includes("<svg") && svg.includes("CODESCULPT"), "valid SVG blueprint");
 
   // Stateful session + tx checkpoint/rollback
-  const engine = await loadSculta();
+  const engine = await loadCodeSculpt();
   const s = engine.createSession();
   s.eval("a = box(2, 2, 2)", { strict: true });
   assert.ok(s.tx("checkpoint", "v1").includes("OK checkpoint"));
@@ -136,20 +136,20 @@ section(flange, 0.0)
   assert.ok(!edgeSrc.includes("node:"), "lib/edge.mjs must contain zero node:* references");
   assert.ok(!workerdSrc.includes("node:"), "lib/workerd.mjs must contain zero node:* references");
   assert.ok(
-    workerdSrc.includes("../wasm/sculta.wasm"),
-    "lib/workerd.mjs must statically import ../wasm/sculta.wasm (ending in .wasm for Wrangler)"
+    workerdSrc.includes("../wasm/codesculpt.wasm"),
+    "lib/workerd.mjs must statically import ../wasm/codesculpt.wasm (ending in .wasm for Wrangler)"
   );
   assert.ok(
     !/^\s*import\s+.*["']node:/m.test(indexSrc),
     "lib/index.mjs must have zero top-level node:* imports"
   );
 
-  const wasmBytes = readFileSync(join(ROOT, "wasm", "sculta.wasm"));
+  const wasmBytes = readFileSync(join(ROOT, "wasm", "codesculpt.wasm"));
   const wasmModule = new WebAssembly.Module(wasmBytes);
-  const edgeEngine1 = await loadEdgeSculta(wasmModule);
-  const edgeEngine2 = await loadEdgeSculta(wasmModule);
+  const edgeEngine1 = await loadEdgeCodeSculpt(wasmModule);
+  const edgeEngine2 = await loadEdgeCodeSculpt(wasmModule);
   assert.equal(edgeEngine1, edgeEngine2, "WebAssembly.Module engine is cached");
-  const edgeFresh = await loadEdgeSculta(wasmModule, { fresh: true });
+  const edgeFresh = await loadEdgeCodeSculpt(wasmModule, { fresh: true });
   assert.notEqual(edgeFresh, edgeEngine1, "{ fresh: true } allocates a distinct WASM instance");
 
   const edgeObs = await evalEdgePipe(flangeCode, { wasm: wasmModule, strict: true });
@@ -162,7 +162,7 @@ section(flange, 0.0)
   assert.equal(edgePng[1], 0x50);
   const edgeSvg = await drawEdgeSvg(flangeCode, { wasm: wasmModule, strict: true });
   assert.ok(edgeSvg.includes("<svg"));
-  assert.ok((await getEdgeSpec({ wasm: wasmModule })).includes("Sculta-Pipe"));
+  assert.ok((await getEdgeSpec({ wasm: wasmModule })).includes("CodeSculpt-Pipe"));
   assert.ok((await getEdgeSpecTopic("deform", { wasm: wasmModule })).includes("solidify"));
 
   const es = edgeEngine1.createSession();
@@ -182,38 +182,38 @@ section(flange, 0.0)
   // Browser Response + WebAssembly.Instance loading paths
   for (const contentType of ["application/wasm", "application/wasm; charset=utf-8", "Application/Wasm"]) {
     const response = new Response(wasmBytes, { headers: { "content-type": contentType } });
-    const resEngine = await loadEdgeSculta(response, { fresh: true });
+    const resEngine = await loadEdgeCodeSculpt(response, { fresh: true });
     const rs = resEngine.createSession();
     assert.equal(rs.eval("a = box(1,1,1)", { strict: true }).ok, true, contentType);
     rs.free();
   }
 
   const rawInstance = new WebAssembly.Instance(wasmModule, {});
-  const instEngine = await loadSculta(rawInstance, { fresh: true });
+  const instEngine = await loadCodeSculpt(rawInstance, { fresh: true });
   const is = instEngine.createSession();
   assert.equal(is.eval("a = cyl(0.5, 2)", { strict: true }).ok, true);
   is.free();
 
   // Trap recovery: WebAssembly.RuntimeError evicts cached engine cleanly
   const trapMod = new WebAssembly.Module(wasmBytes);
-  const cachedBeforeTrap = await loadEdgeSculta(trapMod);
+  const cachedBeforeTrap = await loadEdgeCodeSculpt(trapMod);
   cachedBeforeTrap.exports = {
     ...cachedBeforeTrap.exports,
-    sculta_spec() {
+    codesculpt_spec() {
       throw new WebAssembly.RuntimeError("unreachable");
     },
   };
   assert.throws(() => cachedBeforeTrap.spec(), WebAssembly.RuntimeError);
-  const recoveredEngine = await loadEdgeSculta(trapMod);
+  const recoveredEngine = await loadEdgeCodeSculpt(trapMod);
   assert.notEqual(recoveredEngine, cachedBeforeTrap, "trapped WASM engine is evicted from cache");
-  assert.ok(recoveredEngine.spec().includes("Sculta-Pipe"));
+  assert.ok(recoveredEngine.spec().includes("CodeSculpt-Pipe"));
   console.log("PASS 2/5: Edge / Cloudflare Workers / Browser API (WebAssembly.Module, Response, trap recovery, zero node:*)");
 
-  // 2. CLI bin/sculta.mjs
+  // 2. CLI bin/codesculpt.mjs
   const pkgVersion = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8")).version;
-  const cli = join(ROOT, "bin", "sculta.mjs");
+  const cli = join(ROOT, "bin", "codesculpt.mjs");
   const ver = execFileSync(process.execPath, [cli, "--version"], { encoding: "utf-8" }).trim();
-  assert.equal(ver, `sculta ${pkgVersion}`, ver);
+  assert.equal(ver, `codesculpt ${pkgVersion}`, ver);
 
   const boxInput = { input: "p = box(1,1,1)\n", encoding: "utf-8" };
   const critique = execFileSync(process.execPath, [cli, "eval", "--critique", "--raw-box"], boxInput);
@@ -309,7 +309,7 @@ section(flange, 0.0)
   assert.equal(invalidUnit.stdout, "", "usage errors are diagnostics on stderr even with --json");
 
   // Input I/O failures are operational errors, just like export I/O failures.
-  const missingScript = join(tmp, "missing.sculta");
+  const missingScript = join(tmp, "missing.sculpt");
   for (const command of ["eval", "lint"]) {
     const missingJson = spawnSync(process.execPath, [cli, command, "--json", missingScript], {
       encoding: "utf-8",
@@ -318,14 +318,14 @@ section(flange, 0.0)
     assert.equal(missingJson.stderr, "");
     const failure = JSON.parse(missingJson.stdout);
     assert.equal(failure.ok, false);
-    assert.match(failure.error, /ENOENT.*missing\.sculta/u);
+    assert.match(failure.error, /ENOENT.*missing\.codesculpt/u);
   }
   const missingText = spawnSync(process.execPath, [cli, "eval", missingScript], {
     encoding: "utf-8",
   });
   assert.equal(missingText.status, 1);
   assert.equal(missingText.stdout, "");
-  assert.match(missingText.stderr, /^ERR: ENOENT.*missing\.sculta/mu);
+  assert.match(missingText.stderr, /^ERR: ENOENT.*missing\.codesculpt/mu);
 
   // Issue #306: docs/agent-setup.md smoke test (including features(flange)) works on WASM CLI
   const setupSmoke = spawnSync(process.execPath, [cli, "eval", "--strict", "-"], {
@@ -377,7 +377,7 @@ section(flange, 0.0)
 
   // pow's last bit can differ between native and WASM, so rand rejects such a value instead of moving
   // the part: 2^1.5 is not whole, and 3^33.2 is whole on both targets but a different number and beyond 2^32.
-  // crates/sculta-lang/tests/expression_maths.rs pins the same text on native.
+  // crates/codesculpt-lang/tests/expression_maths.rs pins the same text on native.
   for (const expr of ["pow(2,1.5)", "pow(3,33.2)"]) {
     let randErr = "";
     try {
@@ -450,14 +450,14 @@ section(flange, 0.0)
   const topViewBytes = await renderPng(twoPartCode, 128, { scene: true, view: "top", strict: true });
   assert.equal(topViewBytes[0], 0x89);
   assert.equal(topViewBytes[1], 0x50);
-  console.log("PASS 3/5: CLI bin/sculta.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg)");
+  console.log("PASS 3/5: CLI bin/codesculpt.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg)");
 
   // 3. Test every recipe inside SKILL.md via npm WASM CLI + verify packaged docs/llms.txt links (#102, #103)
   const skillMd = readFileSync(join(ROOT, "SKILL.md"), "utf-8");
-  const recipes = [...skillMd.matchAll(/```sculta\r?\n([\s\S]*?)\r?\n```/g)].map((m) => m[1]);
+  const recipes = [...skillMd.matchAll(/```codesculpt\r?\n([\s\S]*?)\r?\n```/g)].map((m) => m[1]);
   assert.equal(recipes.length, 5, "SKILL.md has 5 recipes");
   const docsReadme = readFileSync(join(ROOT, "docs", "README.md"), "utf-8");
-  assert.ok(docsReadme.includes("five smoke-tested `Sculta-Pipe` recipes"), "docs/README.md recipe count matches SKILL.md");
+  assert.ok(docsReadme.includes("five smoke-tested `CodeSculpt-Pipe` recipes"), "docs/README.md recipe count matches SKILL.md");
   const pkgJson = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8"));
   assert.ok(pkgJson.files.includes("docs/"), "package.json files must include docs/ so llms.txt links resolve");
   const llmsTxt = readFileSync(join(ROOT, "llms.txt"), "utf-8");
@@ -475,7 +475,7 @@ section(flange, 0.0)
   }
   console.log(`PASS 4/5: SKILL.md (${recipes.length}/${recipes.length} recipes verified on WASM CLI)`);
 
-  // 4. MCP stdio server bin/sculta-mcp.mjs (full native parity: fused eval+out, batch paths[], view, inspect(part), delta-first, staleness, --log)
+  // 4. MCP stdio server bin/codesculpt-mcp.mjs (full native parity: fused eval+out, batch paths[], view, inspect(part), delta-first, staleness, --log)
   const mcpGlb = join(tmp, "mcp.glb");
   const mcpSceneGlb = join(tmp, "mcp-scene.glb");
   const mcpPng = join(tmp, "nested", "mcp.png");
@@ -513,7 +513,7 @@ section(flange, 0.0)
     { jsonrpc: "2.0", id: 13, method: "tools/call", params: { name: "eval", arguments: { code: "tiny = box(0.012,0.01,0.008)", out: [join(tmp, "tiny.glb")] } } },
   ];
   const mcpResponses = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [join(ROOT, "bin", "sculta-mcp.mjs"), "--log", mcpLog], {
+    const child = spawn(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs"), "--log", mcpLog], {
       stdio: ["pipe", "pipe", "pipe"],
     });
     let out = "";
@@ -619,14 +619,14 @@ section(flange, 0.0)
       child.stdin.end();
     });
 
-  const wasmParity = await runMcpServer(process.execPath, [join(ROOT, "bin", "sculta-mcp.mjs")]);
+  const wasmParity = await runMcpServer(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs")]);
   const w1 = wasmParity[1].result.content[0].text;
   assert.ok(!w1.includes("lint["), `expected 0 auto-lint warnings on clean DAG+text3d scene, got:\n${w1}`);
   assert.ok(w1.includes("note: scene includes") && w1.includes("consumed helper"), `expected --scene helper note, got:\n${w1}`);
   const w2 = wasmParity[2].result.content[0].text;
   assert.ok(w2.includes("lint[WARN|PART_INTERSECTION]"), `expected auto-lint clash, got:\n${w2}`);
 
-  const nativeMcp = join(ROOT, "target", "release", "sculta-mcp");
+  const nativeMcp = join(ROOT, "target", "release", "codesculpt-mcp");
   if (existsSync(nativeMcp)) {
     const nativeParity = await runMcpServer(nativeMcp, []);
     const n1 = nativeParity[1].result.content[0].text;
@@ -662,7 +662,7 @@ section(flange, 0.0)
     { jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "tx", arguments: { action: "rollback" } } },
   ];
   const regResps = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [join(ROOT, "bin", "sculta-mcp.mjs")], {
+    const child = spawn(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs")], {
       stdio: ["pipe", "pipe", "pipe"],
     });
     let out = "";
@@ -708,7 +708,7 @@ section(flange, 0.0)
       regResps[9].result.content[0].text.includes("parts=1"),
     regResps[9].result.content[0].text
   );
-  console.log("PASS 5/5: MCP stdio server bin/sculta-mcp.mjs (fused eval+out, auto-lint, DAG provenance, inline hints, batch paths[], view, inspect(part+features), delta-first, staleness, --log, native parity, #144/#168/#171)");
+  console.log("PASS 5/5: MCP stdio server bin/codesculpt-mcp.mjs (fused eval+out, auto-lint, DAG provenance, inline hints, batch paths[], view, inspect(part+features), delta-first, staleness, --log, native parity, #144/#168/#171)");
 
   // 6. Opt-in --root confinement: refuse writes/loads outside the root (all-or-nothing), follow symlinks (including dangling)
   const rootDir = join(tmp, "root");
@@ -726,7 +726,7 @@ section(flange, 0.0)
     { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "export", arguments: { paths: [join(rootDir, "nested", "ok.glb")] } } },
   ];
   const rootResponses = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [join(ROOT, "bin", "sculta-mcp.mjs"), "--root", rootDir], {
+    const child = spawn(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs"), "--root", rootDir], {
       stdio: ["pipe", "pipe", "pipe"],
     });
     let out = "";
@@ -767,7 +767,7 @@ section(flange, 0.0)
     // root/link/.. is tmp on disk, though it reads as root on paper.
     { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "export", arguments: { path: rootDir + "/link/../escape.stl" } } },
   ];
-  const blendRun = spawnSync(process.execPath, [join(ROOT, "bin", "sculta-mcp.mjs"), "--root", rootDir], {
+  const blendRun = spawnSync(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs"), "--root", rootDir], {
     input: blendReqs.map((r) => JSON.stringify(r)).join("\n") + "\n",
     env: { ...process.env, BLENDER_BIN: fakeBlender },
     encoding: "utf-8",

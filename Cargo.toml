@@ -1,20 +1,20 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/sculta-core",
-    "crates/sculta-lang",
-    "crates/sculta-cli",
-    "crates/sculta-mcp",
-    "crates/sculta-server",
-    "crates/sculta-wasm",
-    "crates/sculta-print",
-    "crates/sculta-cad",
+    "crates/codesculpt-core",
+    "crates/codesculpt-lang",
+    "crates/codesculpt-cli",
+    "crates/codesculpt-mcp",
+    "crates/codesculpt-server",
+    "crates/codesculpt-wasm",
+    "crates/codesculpt-print",
+    "crates/codesculpt-cad",
 ]
 default-members = [
-    "crates/sculta-core",
-    "crates/sculta-lang",
-    "crates/sculta-cli",
-    "crates/sculta-mcp",
+    "crates/codesculpt-core",
+    "crates/codesculpt-lang",
+    "crates/codesculpt-cli",
+    "crates/codesculpt-mcp",
 ]
 
 [workspace.package]

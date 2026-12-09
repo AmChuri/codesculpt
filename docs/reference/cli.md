@@ -1,28 +1,28 @@
-# CLI reference (sculta and sculta)
+# CLI reference (codesculpt and codesculpt)
 
-Sculta ships two command-line executables backed by the same `sculta-lang` and `sculta-core` crates (`v0.4.6`):
+CodeSculpt ships two command-line executables backed by the same `codesculpt-lang` and `codesculpt-core` crates (`v0.4.6`):
 
-- `sculta`: native Rust binary compiled from `crates/sculta-cli/src/main.rs`.
-- `sculta` (alias `sculta` inside the npm package): Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/sculta.mjs`.
+- `codesculpt`: native Rust binary compiled from `crates/codesculpt-cli/src/main.rs`.
+- `codesculpt` (alias `codesculpt` inside the npm package): Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/codesculpt.mjs`.
 
 ## Subcommands
 
-| Subcommand | Native `sculta` | WASM `sculta` | Description |
+| Subcommand | Native `codesculpt` | WASM `codesculpt` | Description |
 | --- | --- | --- | --- |
 | `eval` | Yes | Yes | Evaluate a script from a file path or stdin (`-` or omitted), print observation, and optionally export mesh, PNG, or SVG. |
 | `lint` | Yes | Yes | Evaluate a script and run deterministic Layer A craftsmanship lint + pairwise assembly contact graph. |
 | `render` | Yes | Yes | Evaluate a script and render a software PNG preview (`--out preview.png` required; pass `--scene` for all parts). |
 | `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic SVG blueprint (`--out blueprint.svg` required; pass `--scene` for all parts). |
-| `spec` | Yes | Yes | Print the compiled `Sculta-Pipe` or `Sculta-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
-| `mcp` | Separate binary (`sculta-mcp`) | Yes (`sculta mcp` / `sculta-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
-| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`sculta 0.4.6`). |
+| `spec` | Yes | Yes | Print the compiled `CodeSculpt-Pipe` or `CodeSculpt-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
+| `mcp` | Separate binary (`codesculpt-mcp`) | Yes (`codesculpt mcp` / `codesculpt-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
+| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`codesculpt 0.4.6`). |
 | `help` / `--help` / `-h` | Yes | Yes | Print usage summary. |
 
 ## `eval` options
 
-| Flag | Default | Native `sculta` | WASM `sculta` | Behavior |
+| Flag | Default | Native `codesculpt` | WASM `codesculpt` | Behavior |
 | --- | --- | --- | --- | --- |
-| `--dialect`, `-d <pipe\|compact>` | `pipe` | Yes | Yes | Select `Sculta-Pipe` (`pipe`) or `Sculta-DSL` (`compact`). |
+| `--dialect`, `-d <pipe\|compact>` | `pipe` | Yes | Yes | Select `CodeSculpt-Pipe` (`pipe`) or `CodeSculpt-DSL` (`compact`). |
 | `--unit`, `-u <m\|cm\|mm\|um\|in\|ft>` | `m` | Yes | Yes | Set initial scene model unit before evaluating script. |
 | `--strict` | Enabled | Yes | Yes | Enforce watertightness, zero non-manifold edges, finite vertices, and non-degenerate volume. |
 | `--no-strict` | Disabled | Yes | Yes | Disable strict invariant rejection and exit code `3`. |
@@ -42,24 +42,24 @@ Sculta ships two command-line executables backed by the same `sculta-lang` and `
 
 ### `render`
 
-- Native: `sculta render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
-- Native explicit camera: `sculta render --camera frame.json --out preview.png scene.sculta`.
+- Native: `codesculpt render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
+- Native explicit camera: `codesculpt render --camera frame.json --out preview.png scene.sculpt`.
   One file describes one frame, e.g.
   `{"eye":[3,-4,2],"target":[0,0,0],"up":[0,0,1],"width":800,"height":600,"ortho_height":4}`.
-  Vectors use Sculta scene units and axes (Z up). Supply exactly one vertical projection
+  Vectors use CodeSculpt scene units and axes (Z up). Supply exactly one vertical projection
   parameter: `ortho_height` in scene units or `fov_y_degrees` between 0 and 180.
   Each image dimension accepts 1 through 2048 pixels. The near plane is 0.0001 times
   the eye-to-target distance. These frames can be stored in a list for a camera path.
-- WASM: `sculta render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
+- WASM: `codesculpt render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
 
 ### `draw`
 
-- Native: `sculta draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
-- WASM: `sculta draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
+- Native: `codesculpt draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
+- WASM: `codesculpt draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
 
 ### `spec`
 
-- Both CLIs: `spec [--dialect pipe|compact] [--topic <deform|curves|uv|normals|remesh|scene>] [--gbnf]` (also accepts topic as a positional argument, e.g. `sculta spec deform`).
+- Both CLIs: `spec [--dialect pipe|compact] [--topic <deform|curves|uv|normals|remesh|scene>] [--gbnf]` (also accepts topic as a positional argument, e.g. `codesculpt spec deform`).
 
 ## Exit codes
 
@@ -74,17 +74,17 @@ Sculta ships two command-line executables backed by the same `sculta-lang` and `
 
 | Variable | Surface | Default | Effect |
 | --- | --- | --- | --- |
-| `BLENDER_BIN` | Native `sculta`/`sculta-mcp` and Node `sculta`/`sculta-mcp` | `blender` on `PATH` (or macOS `/Applications/Blender.app/Contents/MacOS/Blender`) | Path to local Blender binary invoked when exporting `.blend`. |
-| `SCULTA_BIN` | `sandbox/sculta.py` | Auto-discovered | Explicit path to static `sculta` binary in air-gapped Python sandboxes. |
+| `BLENDER_BIN` | Native `codesculpt`/`codesculpt-mcp` and Node `codesculpt`/`codesculpt-mcp` | `blender` on `PATH` (or macOS `/Applications/Blender.app/Contents/MacOS/Blender`) | Path to local Blender binary invoked when exporting `.blend`. |
+| `CODESCULPT_BIN` | `sandbox/codesculpt.py` | Auto-discovered | Explicit path to static `codesculpt` binary in air-gapped Python sandboxes. |
 
 ## Native vs WASM parity matrix
 
-| Capability | Native `sculta` | WASM `sculta` | Notes |
+| Capability | Native `codesculpt` | WASM `codesculpt` | Notes |
 | --- | --- | --- | --- |
-| `Sculta-Pipe` and `Sculta-DSL` evaluation | Yes | Yes | Identical `sculta-lang` and `sculta-core` code. |
+| `CodeSculpt-Pipe` and `CodeSculpt-DSL` evaluation | Yes | Yes | Identical `codesculpt-lang` and `codesculpt-core` code. |
 | In-script `units("mm")` declaration | Yes | Yes | Portable across every runtime surface. |
 | CLI `--unit` / `-u` flag | Yes | Yes | Sets initial unit before evaluating the script. |
 | CLI `--view` single-angle PNG flag | Yes | Yes | Both CLIs support `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. |
 | `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.png`, `.svg` | Yes | Yes | Identical exporters and software rasterizer. |
 | `.blend` stock-Blender bridge export | Yes | Yes (Node CLI/MCP) | Uses local Blender (`BLENDER_BIN` or `blender` on `PATH`). |
-| Built-in `mcp` subcommand | Separate binary (`sculta-mcp`) | Yes (`sculta mcp`) | Native builds separate `sculta` and `sculta-mcp` binaries. |
+| Built-in `mcp` subcommand | Separate binary (`codesculpt-mcp`) | Yes (`codesculpt mcp`) | Native builds separate `codesculpt` and `codesculpt-mcp` binaries. |

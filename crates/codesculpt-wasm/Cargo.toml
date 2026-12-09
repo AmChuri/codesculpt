@@ -1,0 +1,18 @@
+[package]
+name = "codesculpt-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Zero-dependency WebAssembly core for CodeSculpt (Node.js, Deno, Bun, and browsers)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+codesculpt-core = { path = "../codesculpt-core" }
+codesculpt-lang = { path = "../codesculpt-lang" }
+serde_json = "1"
+
+[lints]
+workspace = true

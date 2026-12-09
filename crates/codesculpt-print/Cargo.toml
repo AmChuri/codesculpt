@@ -1,0 +1,21 @@
+[package]
+name = "codesculpt-print"
+version = "0.4.2"
+edition = "2021"
+rust-version.workspace = true
+license = "GPL-3.0-or-later"
+description = "Opt-in 3D printing DFM audit, orientation, heatmap, and slicer-ready .3mf/.step addon for CodeSculpt"
+
+[[bin]]
+name = "codesculpt-print"
+path = "src/main.rs"
+
+[dependencies]
+codesculpt-core = { path = "../codesculpt-core" }
+codesculpt-lang = { path = "../codesculpt-lang" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+[lints]
+workspace = true
