@@ -51,4 +51,6 @@
   near-coincident vertices, drops degenerate and duplicated faces (opposite-facing duplicates both
   go), orients every shell consistently outward, fills holes (planar ear clipping, fan fallback),
   drops tiny loose shells, and reports what it changed.
+- `polyhedron(points, faces)` (OpenSCAD-style) builds a part from raw lists; face winding is made
+  consistent and outward automatically.
 

@@ -508,6 +508,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "plaque" => 3,
         "star" => 2,
         "teardrop" => 2,
+        "polyhedron" => 2,
         "bezier" => 2,
         "nurbs" | "bspline" => 3,
         "clearance" | "section" => 2,
@@ -594,7 +595,7 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
 
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
-    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "load_scene", "load_solid", "bezier", "nurbs",
+    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
 ];
@@ -692,6 +693,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "plaque" => &["w", "d", "t", "r", "border", "border_h", "rot", "rotate", "at", "z0"],
         "star" => &["r", "h", "points", "inner", "rot", "rotate", "at", "z0"],
         "teardrop" => &["d", "len", "rot", "rotate", "at", "z0"],
+        "polyhedron" => &["points", "faces", "rot", "rotate", "at", "z0"],
         "bezier" => &["points", "pts", "segs", "segments"],
         "nurbs" | "bspline" => &["points", "pts", "degree", "deg", "segs", "segments", "weights"],
         "clearance" => &["a", "b"],
@@ -2397,6 +2399,34 @@ impl<'a> Parser<'a> {
                 let h = get_num(1, "h", None)?;
                 let points = whole_count(get_num(99, "points", Some(5.0))?, &ctx)?;
                 codesculpt_core::maker::star(points, r, get_num(99, "inner", Some(0.382))?, h, op_id).map_err(|e| format!("{ctx}: {e}"))?
+            }
+            "polyhedron" => {
+                // OpenSCAD-style: points [(x,y,z)...], faces [(i,j,k[,l...])...] (any winding; made consistent + outward)
+                let pts = kw.get("points").or_else(|| pos.first()).ok_or(format!("{ctx}: missing points"))?.as_vec3_list(&ctx)?;
+                let faces_v = kw.get("faces").or_else(|| pos.get(1)).ok_or(format!("{ctx}: missing faces"))?;
+                let Val::List(items) = faces_v else { return Err(format!("{ctx}: faces must be a list of index lists")) };
+                let mut m = PolyMesh::new();
+                for p in &pts {
+                    m.add_vert(*p);
+                }
+                for (fi, f) in items.iter().enumerate() {
+                    let Val::List(ix) = f else { return Err(format!("{ctx}: face {fi} must be a list of indices")) };
+                    let mut vs: Vec<usize> = Vec::with_capacity(ix.len());
+                    for v in ix {
+                        let k = v.as_num(&ctx)?;
+                        if k < 0.0 || k.fract() != 0.0 || k as usize >= pts.len() {
+                            return Err(format!("{ctx}: face {fi} has index {k} (points: {})", pts.len()));
+                        }
+                        vs.push(k as usize);
+                    }
+                    if vs.len() < 3 {
+                        return Err(format!("{ctx}: face {fi} needs at least 3 indices"));
+                    }
+                    m.add_face(vs, op_id, Some("poly"));
+                }
+                // fix winding the way repair() does, but keep it otherwise untouched
+                let o = codesculpt_core::repair::RepairOpts { tol: 0.0, fill_holes: false, max_hole: 0, min_part: 0.0 };
+                codesculpt_core::repair::repair(&m, &o, op_id).map_err(|e| format!("{ctx}: {e}"))?.0
             }
             "teardrop" => {
                 let d = get_num(0, "d", None)?;

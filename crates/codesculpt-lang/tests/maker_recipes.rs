@@ -32,3 +32,14 @@ fn repair_closes_a_box_with_a_missing_face() {
     let inv = s.get_invariants("b").unwrap();
     assert!(inv.watertight && inv.volume > 0.0, "{inv:?}");
 }
+
+#[test]
+fn polyhedron_from_lists_with_mixed_winding() {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    eval_script(&mut s, Dialect::Pipe, "p = polyhedron([(0,0,0),(10,0,0),(0,10,0),(0,0,10)], [(0,1,2),(0,1,3),(1,2,3),(0,2,3)])").unwrap();
+    let inv = s.get_invariants("p").unwrap();
+    assert!(inv.watertight && (inv.volume - 1000.0 / 6.0).abs() < 1e-6, "{inv:?}");
+    let mut s = Scene::new();
+    assert!(eval_script(&mut s, Dialect::Pipe, "p = polyhedron([(0,0,0)], [(0,1,2)])").unwrap_err().to_string().contains("index"));
+}

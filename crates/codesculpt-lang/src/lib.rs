@@ -245,6 +245,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `star(r, h, points=5, inner=0.382)` — star prism, point up\n\
              - `teardrop(d, len)` — horizontal hole cutter along +y, point up (prints without support); add 0.3 to d for a pin\n\
              - `rrect(w, d, r=0)` -> rounded-rect points for extrude2d/loft\n\
+             - `polyhedron(points=[(x,y,z)...], faces=[(i,j,k)...])` — raw mesh from lists (winding fixed automatically)\n\
              - `fit(\"press\"|\"snug\"|\"slip\"|\"loose\"|\"magnet\"|\"hole\")` -> per-side clearance in mm (measured FDM prints)\n\
              - `outline(\"f.svg\", z0, z1, width=)` — SVG shapes/text; `heightmap(\"img.png\", width=, depth=1, base=1)` — picture relief\n\
              - viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`"
