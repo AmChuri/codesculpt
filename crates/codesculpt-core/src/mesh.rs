@@ -482,18 +482,30 @@ impl PolyMesh {
         }
     }
 
-    /// Compute per-face-corner shading normals respecting `smooth_angle_deg` and `weighted_normals`.
-    /// When `smooth_angle_deg` is `None`, returns flat face normals with guaranteed unit-length
-    /// fallback from incident non-degenerate faces on collinear/micro-sliver faces.
-    pub fn compute_corner_normals(&self) -> Vec<Vec<Vec3>> {
+    /// Compute per-face-corner shading normals in flat contiguous buffers `(normals, face_offsets)`
+    /// where face `fi`'s corner normals occupy `&normals[face_offsets[fi]..face_offsets[fi + 1]]`.
+    pub fn compute_corner_normals_flat(&self) -> (Vec<Vec3>, Vec<usize>) {
         let nf = self.faces.len();
+        let mut face_offsets: Vec<usize> = Vec::with_capacity(nf + 1);
+        let mut total_corners = 0usize;
+        face_offsets.push(0);
+        for f in &self.faces {
+            total_corners += f.verts.len();
+            face_offsets.push(total_corners);
+        }
+
         let face_n: Vec<Vec3> = (0..nf).map(|fi| self.face_normal(fi)).collect();
         let any_degen = face_n.iter().any(|n| n.len_sq() <= 1e-18);
 
         if self.smooth_angle_deg.is_none() && !any_degen {
-            return (0..nf)
-                .map(|fi| vec![face_n[fi]; self.faces[fi].verts.len()])
-                .collect();
+            let mut flat = Vec::with_capacity(total_corners);
+            for (fi, f) in self.faces.iter().enumerate() {
+                let n = face_n[fi];
+                for _ in 0..f.verts.len() {
+                    flat.push(n);
+                }
+            }
+            return (flat, face_offsets);
         }
 
         let cos_thresh = self
@@ -505,54 +517,93 @@ impl PolyMesh {
             vec![1.0; nf]
         };
 
-        let mut v_faces: Vec<Vec<(usize, usize)>> = vec![Vec::new(); self.verts.len()];
+        // Flat CSR vertex -> incident `(face_idx, global_corner_idx)` table (2 allocations vs V Vecs).
+        let nv = self.verts.len();
+        let mut v_ptr = vec![0u32; nv + 1];
+        for f in &self.faces {
+            for &vi in &f.verts {
+                if vi < nv {
+                    v_ptr[vi + 1] += 1;
+                }
+            }
+        }
+        for i in 0..nv {
+            v_ptr[i + 1] += v_ptr[i];
+        }
+        let mut v_fill = v_ptr.clone();
+        let mut v_inc: Vec<(u32, u32)> = vec![(0, 0); v_ptr[nv] as usize];
         for (fi, f) in self.faces.iter().enumerate() {
+            let base = face_offsets[fi];
             for (ci, &vi) in f.verts.iter().enumerate() {
-                if vi < v_faces.len() {
-                    v_faces[vi].push((fi, ci));
+                if vi < nv {
+                    let slot = v_fill[vi] as usize;
+                    v_inc[slot] = (fi as u32, (base + ci) as u32);
+                    v_fill[vi] += 1;
+                }
+            }
+        }
+
+        // Precompute `(area * opening_angle) * face_n` once per corner instead of `valence` times!
+        let mut corner_weighted_n = vec![Vec3::ZERO; total_corners];
+        let mut fn_valid = vec![false; nf];
+        for (fi, f) in self.faces.iter().enumerate() {
+            let fn0 = face_n[fi];
+            if fn0.len_sq() <= 1e-18 {
+                continue;
+            }
+            fn_valid[fi] = true;
+            if cos_thresh.is_some() {
+                let base = face_offsets[fi];
+                let k = f.verts.len();
+                let w_base = if self.weighted_normals {
+                    face_area[fi]
+                } else {
+                    1.0
+                };
+                for ci in 0..k {
+                    let mut w = w_base;
+                    if k >= 3 {
+                        let p = self.verts[f.verts[ci]];
+                        let prev = self.verts[f.verts[(ci + k - 1) % k]];
+                        let next = self.verts[f.verts[(ci + 1) % k]];
+                        let e1 = (prev - p).normalized();
+                        let e2 = (next - p).normalized();
+                        let ang = e1.dot(e2).clamp(-1.0, 1.0).acos().max(1e-4);
+                        w *= ang;
+                    }
+                    corner_weighted_n[base + ci] = fn0 * w;
                 }
             }
         }
 
         let incident_fallback = |vi: usize| -> Vec3 {
             let mut acc = Vec3::ZERO;
-            if vi < v_faces.len() {
-                for &(nfi, _) in &v_faces[vi] {
-                    let fn1 = face_n[nfi];
-                    if fn1.len_sq() > 1e-18 {
-                        acc += fn1 * face_area[nfi];
+            if vi < nv {
+                for &(nfi_u32, _) in &v_inc[v_ptr[vi] as usize..v_ptr[vi + 1] as usize] {
+                    let nfi = nfi_u32 as usize;
+                    if fn_valid[nfi] {
+                        acc += face_n[nfi] * face_area[nfi];
                     }
                 }
             }
             acc
         };
 
-        let mut out = Vec::with_capacity(nf);
+        let mut flat = Vec::with_capacity(total_corners);
         for (fi, f) in self.faces.iter().enumerate() {
             let fn0 = face_n[fi];
-            let fn0_valid = fn0.len_sq() > 1e-18;
-            let mut cn = Vec::with_capacity(f.verts.len());
+            let fn0_valid = fn_valid[fi];
             for &vi in &f.verts {
                 let mut acc = Vec3::ZERO;
                 if let Some(ct) = cos_thresh {
-                    if fn0_valid && vi < v_faces.len() {
-                        for &(nfi, nci) in &v_faces[vi] {
-                            let fn1 = face_n[nfi];
-                            if fn1.len_sq() > 1e-18 && fn0.dot(fn1) >= ct - 1e-6 {
-                                let mut w = if self.weighted_normals { face_area[nfi] } else { 1.0 };
-                                // Multiply by corner opening angle at vertex vi for exact angle+area weighting
-                                let nf_verts = &self.faces[nfi].verts;
-                                let k = nf_verts.len();
-                                if k >= 3 {
-                                    let p = self.verts[nf_verts[nci]];
-                                    let prev = self.verts[nf_verts[(nci + k - 1) % k]];
-                                    let next = self.verts[nf_verts[(nci + 1) % k]];
-                                    let e1 = (prev - p).normalized();
-                                    let e2 = (next - p).normalized();
-                                    let ang = e1.dot(e2).clamp(-1.0, 1.0).acos().max(1e-4);
-                                    w *= ang;
-                                }
-                                acc += fn1 * w;
+                    let thresh = ct - 1e-6;
+                    if fn0_valid && vi < nv {
+                        for &(nfi_u32, ngci_u32) in
+                            &v_inc[v_ptr[vi] as usize..v_ptr[vi + 1] as usize]
+                        {
+                            let nfi = nfi_u32 as usize;
+                            if fn_valid[nfi] && fn0.dot(face_n[nfi]) >= thresh {
+                                acc += corner_weighted_n[ngci_u32 as usize];
                             }
                         }
                     }
@@ -581,33 +632,124 @@ impl PolyMesh {
                         }
                     }
                 };
-                cn.push(n);
+                flat.push(n);
             }
-            out.push(cn);
         }
-        out
+        (flat, face_offsets)
     }
 
-    /// Triangulate face `fi` returning local corner index triples `[ci0, ci1, ci2]` into `faces[fi].verts`.
-    pub fn triangulate_face_corners(&self, fi: usize) -> Vec<[usize; 3]> {
-        let f = &self.faces[fi];
-        let n = f.verts.len();
+    /// Compute per-face-corner shading normals respecting `smooth_angle_deg` and `weighted_normals`.
+    /// When `smooth_angle_deg` is `None`, returns flat face normals with guaranteed unit-length
+    /// fallback from incident non-degenerate faces on collinear/micro-sliver faces.
+    pub fn compute_corner_normals(&self) -> Vec<Vec<Vec3>> {
+        let (flat, offsets) = self.compute_corner_normals_flat();
+        (0..self.faces.len())
+            .map(|fi| flat[offsets[fi]..offsets[fi + 1]].to_vec())
+            .collect()
+    }
+
+    /// Triangulate face `fi` returning local corner index triples `[ci0, ci1, ci2]` into `faces[fi].verts`
+    /// with zero heap allocations for triangles and quads and zero HashMaps for n-gons.
+    pub fn triangulate_face_corners(&self, fi: usize) -> SmallVec<[[usize; 3]; 2]> {
+        let fv = &self.faces[fi].verts;
+        let n = fv.len();
+        let mut out = SmallVec::new();
         if n < 3 {
-            return Vec::new();
+            return out;
         }
         if n == 3 {
-            return vec![[0, 1, 2]];
+            out.push([0, 1, 2]);
+            return out;
         }
-        let mut idx_map: HashMap<usize, usize> = HashMap::with_capacity(n);
-        for (ci, &vi) in f.verts.iter().enumerate() {
-            idx_map.entry(vi).or_insert(ci);
+        if n == 4 {
+            let v0 = self.verts[fv[0]];
+            let v1 = self.verts[fv[1]];
+            let v2 = self.verts[fv[2]];
+            let v3 = self.verts[fv[3]];
+            let normal = self.face_normal(fi);
+            let split02_ok = (v1 - v0).cross(v2 - v0).dot(normal) >= 0.0
+                && (v2 - v0).cross(v3 - v0).dot(normal) >= 0.0;
+            let split13_ok = (v2 - v1).cross(v3 - v1).dot(normal) >= 0.0
+                && (v3 - v1).cross(v0 - v1).dot(normal) >= 0.0;
+            let use_02 = match (split02_ok, split13_ok) {
+                (true, false) => true,
+                (false, true) => false,
+                _ => (v0 - v2).len_sq() <= (v1 - v3).len_sq(),
+            };
+            if use_02 {
+                out.push([0, 1, 2]);
+                out.push([0, 2, 3]);
+            } else {
+                out.push([1, 2, 3]);
+                out.push([1, 3, 0]);
+            }
+            return out;
         }
-        self.triangulate_face(fi)
-            .into_iter()
-            .filter_map(|[a, b, c]| {
-                Some([*idx_map.get(&a)?, *idx_map.get(&b)?, *idx_map.get(&c)?])
-            })
-            .collect()
+
+        let normal = self.face_normal(fi);
+        if normal.len_sq() < 1e-18 {
+            return out;
+        }
+        let u_axis = if normal.x.abs() < 0.9 {
+            normal.cross(Vec3::X).normalized()
+        } else {
+            normal.cross(Vec3::Y).normalized()
+        };
+        let v_axis = normal.cross(u_axis).normalized();
+        let origin = self.verts[fv[0]];
+        let mut pts2d: SmallVec<[(f64, f64); 16]> = SmallVec::with_capacity(n);
+        for &vi in fv {
+            let d = self.verts[vi] - origin;
+            pts2d.push((d.dot(u_axis), d.dot(v_axis)));
+        }
+        let mut poly: SmallVec<[usize; 16]> = (0..n).collect();
+        let mut guard = n * n + 10;
+        while poly.len() > 3 && guard > 0 {
+            guard -= 1;
+            let m = poly.len();
+            let mut clipped = false;
+            for i in 0..m {
+                let prev = poly[(i + m - 1) % m];
+                let curr = poly[i];
+                let next = poly[(i + 1) % m];
+                let a = pts2d[prev];
+                let b = pts2d[curr];
+                let c = pts2d[next];
+                let cross = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+                if cross <= 1e-12 {
+                    continue;
+                }
+                let (v_prev, v_curr, v_next) = (fv[prev], fv[curr], fv[next]);
+                let mut any_inside = false;
+                for &cj in &poly[..m] {
+                    let vj = fv[cj];
+                    if vj == v_prev || vj == v_curr || vj == v_next {
+                        continue;
+                    }
+                    if point_in_tri_2d(pts2d[cj], a, b, c) {
+                        any_inside = true;
+                        break;
+                    }
+                }
+                if !any_inside {
+                    out.push([prev, curr, next]);
+                    poly.remove(i);
+                    clipped = true;
+                    break;
+                }
+            }
+            if !clipped {
+                for i in 1..(poly.len() - 1) {
+                    out.push([poly[0], poly[i], poly[i + 1]]);
+                }
+                poly.clear();
+                break;
+            }
+        }
+        if poly.len() == 3 {
+            out.push([poly[0], poly[1], poly[2]]);
+        }
+        out
     }
 
     /// Register a PBR material on this mesh (deduplicating by name/params) and return its material slot index.
@@ -941,11 +1083,15 @@ impl PolyMesh {
     }
 
     pub fn translate(&mut self, delta: Vec3) {
+        let had_mf = self.manifold_certified();
         for v in &mut self.verts {
             *v += delta;
         }
         for s in &mut self.surfaces {
             *s = s.translated(delta);
+        }
+        if had_mf && self.verts.iter().all(|v| v.is_finite()) {
+            self.add_certificates(false, true);
         }
     }
 
@@ -992,12 +1138,16 @@ impl PolyMesh {
     }
 
     pub fn rotate_deg(&mut self, rx: f64, ry: f64, rz: f64) {
+        let had_mf = self.manifold_certified();
         let m = Vec3::euler_xyz_deg_matrix(rx, ry, rz);
         for v in &mut self.verts {
             *v = v.mul_mat3(&m);
         }
         for s in &mut self.surfaces {
             *s = s.rotated_mat3(&m);
+        }
+        if had_mf && self.verts.iter().all(|v| v.is_finite()) {
+            self.add_certificates(false, true);
         }
     }
 
@@ -1111,6 +1261,9 @@ impl PolyMesh {
                     used[vi] = true;
                 }
             }
+        }
+        if used.iter().all(|&u| u) {
+            return;
         }
         let mut remap = vec![usize::MAX; self.verts.len()];
         let mut new_verts = Vec::with_capacity(self.verts.len());

@@ -55,7 +55,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build:wasm": "RUSTFLAGS=\"--remap-path-prefix=$HOME=/home\" cargo build --locked --profile wasm-release --target wasm32-unknown-unknown -p codesculpt-wasm && mkdir -p wasm && cp target/wasm32-unknown-unknown/wasm-release/codesculpt_wasm.wasm wasm/codesculpt.wasm && (command -v wasm-opt >/dev/null 2>&1 && wasm-opt -Oz --enable-bulk-memory --enable-sign-ext --enable-mutable-globals --enable-nontrapping-float-to-int wasm/codesculpt.wasm -o wasm/codesculpt.wasm || true)",
+    "build:wasm": "RUSTFLAGS=\"--remap-path-prefix=$HOME=/home -C target-feature=+simd128\" cargo build --locked --profile wasm-release --target wasm32-unknown-unknown -p codesculpt-wasm && mkdir -p wasm && cp target/wasm32-unknown-unknown/wasm-release/codesculpt_wasm.wasm wasm/codesculpt.wasm && (command -v wasm-opt >/dev/null 2>&1 && wasm-opt -Oz --enable-simd --enable-bulk-memory --enable-sign-ext --enable-mutable-globals --enable-nontrapping-float-to-int wasm/codesculpt.wasm -o wasm/codesculpt.wasm || true)",
     "test": "node tests/npm_smoke.mjs"
   },
   "keywords": [

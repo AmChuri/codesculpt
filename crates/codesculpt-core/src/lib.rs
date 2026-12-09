@@ -39,6 +39,7 @@ pub mod repair;
 pub mod render;
 pub mod scene;
 pub mod selector;
+pub(crate) mod simd;
 pub mod spatial;
 pub mod step_brep;
 pub mod studio;
