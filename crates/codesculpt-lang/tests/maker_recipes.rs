@@ -82,3 +82,21 @@ fn displace_patterns_on_recipes() {
     let mut s = Scene::new();
     assert!(eval_script(&mut s, Dialect::Pipe, "b = box(1,1,1) | displace(\"zebra\")").unwrap_err().to_string().contains("unknown pattern"));
 }
+
+#[test]
+fn joints_come_in_matching_pairs() {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let src = "units(\"mm\")\n\
+        pin, _hole = peg(5, 8)\n\
+        block = box(20, 20, 10, z0=0) | cut(_hole | move(0, 0, 10)) | cut(magnet(15, 1) | rot(180, 0, 0))\n\
+        tail, _socket = dovetail(10, 5, 20)\n\
+        lid = box(30, 24, 8, z0=0) | cut(_socket | move(0, -12, 0)) | move(0, 40, 0)\n\
+        hook = snap_hook(6, 1.2, 10) | move(-30, 0, 0)";
+    eval_script(&mut s, Dialect::Pipe, src).unwrap();
+    for p in ["pin", "block", "tail", "lid", "hook"] {
+        assert!(s.get_invariants(p).unwrap().watertight, "{p}");
+    }
+    // the hole is the peg plus clearance
+    assert!(s.get_invariants("block").unwrap().volume < 4000.0 - std::f64::consts::PI * 2.5 * 2.5 * 8.0);
+}

@@ -65,4 +65,8 @@
   curvature fading so tight turns do not fold, edges and the base stay put. Built-in seamless
   patterns need no texture file.
 - `fillet(r)` / `chamfer(w)` with no edge selector round or chamfer every edge (the CadQuery habit).
+- Joints in matching pairs, fitted with the measured clearances: `pin, hole = peg(d, h)` (entry
+  chamfer, cutter reaches down from z = 0), `tail, socket = dovetail(w, h, len, angle=15)`,
+  `snap_hook(w, t, len, bead)` (30 deg lead-in, 45 deg catch, prints without support) and the
+  `magnet(d, h)` pocket cutter.
 

@@ -519,6 +519,10 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "star" => 2,
         "teardrop" => 2,
         "polyhedron" => 2,
+        "peg" => 2,
+        "dovetail" => 3,
+        "snap_hook" => 3,
+        "magnet" => 2,
         "bezier" => 2,
         "nurbs" | "bspline" => 3,
         "clearance" | "section" => 2,
@@ -607,7 +611,7 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
 
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
-    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "load_scene", "load_solid", "bezier", "nurbs",
+    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
 ];
@@ -706,6 +710,10 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "star" => &["r", "h", "points", "inner", "rot", "rotate", "at", "z0"],
         "teardrop" => &["d", "len", "rot", "rotate", "at", "z0"],
         "polyhedron" => &["points", "faces", "rot", "rotate", "at", "z0"],
+        "peg" => &["d", "h", "fit"],
+        "dovetail" => &["w", "h", "len", "angle", "fit"],
+        "snap_hook" => &["w", "t", "len", "bead", "rot", "rotate", "at", "z0"],
+        "magnet" => &["d", "h", "fit", "rot", "rotate", "at"],
         "bezier" => &["points", "pts", "segs", "segments"],
         "nurbs" | "bspline" => &["points", "pts", "degree", "deg", "segs", "segments", "weights"],
         "clearance" => &["a", "b"],
@@ -2024,6 +2032,22 @@ impl<'a> Parser<'a> {
                 let pts = codesculpt_core::maker::rrect(w, d, r, segs).map_err(|e| format!("{ctx}: {e}"))?;
                 return Ok(Val::List(pts.into_iter().map(|(x, y)| Val::List(vec![Val::Num(x), Val::Num(y)])).collect()));
             }
+            "peg" | "dovetail" => {
+                let fitc = match kw.get("fit") {
+                    Some(Val::Str(k)) => codesculpt_core::maker::fit(k).map_err(|e| format!("{ctx}: {e}"))?,
+                    Some(v) => v.as_num(&ctx)?,
+                    None => codesculpt_core::maker::fit(if name == "peg" { "hole" } else { "slip" }).unwrap_or(0.2),
+                };
+                let op_id = self.scene.next_op();
+                let (a, b) = if name == "peg" {
+                    codesculpt_core::maker::peg(get_num(0, "d", None)?, get_num(1, "h", None)?, fitc, op_id)
+                } else {
+                    let w = get_num(0, "w", None)?;
+                    codesculpt_core::maker::dovetail(w, get_num(1, "h", Some(w / 2.0))?, get_num(2, "len", None)?, get_num(99, "angle", Some(15.0))?, fitc, op_id)
+                }
+                .map_err(|e| format!("{ctx}: {e}"))?;
+                return Ok(Val::List(vec![Val::Mesh(a), Val::Mesh(b)]));
+            }
             "lidbox" => {
                 let w = get_num(0, "w", None)?;
                 let d = get_num(1, "d", Some(w))?;
@@ -2441,6 +2465,25 @@ impl<'a> Parser<'a> {
                 // fix winding the way repair() does, but keep it otherwise untouched
                 let o = codesculpt_core::repair::RepairOpts { tol: 0.0, fill_holes: false, max_hole: 0, min_part: 0.0 };
                 codesculpt_core::repair::repair(&m, &o, op_id).map_err(|e| format!("{ctx}: {e}"))?.0
+            }
+            "snap_hook" => {
+                let w = get_num(0, "w", Some(6.0))?;
+                codesculpt_core::maker::snap_hook(w, get_num(1, "t", Some(1.2))?, get_num(2, "len", Some(8.0))?, get_num(99, "bead", Some(0.5))?, op_id)
+                    .map_err(|e| format!("{ctx}: {e}"))?
+            }
+            "magnet" => {
+                // pocket cutter for a disc magnet, from z = 0.01 down to -(h + 0.05)
+                let d = get_num(0, "d", Some(15.0))?;
+                let h = get_num(1, "h", Some(1.0))?;
+                let fitc = match kw.get("fit") {
+                    Some(Val::Str(k)) => codesculpt_core::maker::fit(k).map_err(|e| format!("{ctx}: {e}"))?,
+                    Some(v) => v.as_num(&ctx)?,
+                    None => codesculpt_core::maker::fit("magnet").unwrap_or(0.05),
+                };
+                let mut m = codesculpt_core::primitives::make_cylinder(d / 2.0 + fitc, h + 0.06, 96, op_id);
+                let bb = m.aabb();
+                m.translate(codesculpt_core::math::Vec3::new(0.0, 0.0, 0.01 - bb.max.z));
+                m
             }
             "teardrop" => {
                 let d = get_num(0, "d", None)?;

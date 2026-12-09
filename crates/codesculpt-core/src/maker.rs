@@ -219,6 +219,72 @@ pub fn teardrop(d: f64, len: f64, op_id: u32) -> Result<PolyMesh, String> {
     Ok(m)
 }
 
+/// Peg and its hole: returns `(peg, hole_cutter)`. The peg (diameter `d`, `h` tall, 0.4 chamfer at
+/// the tip) stands on z = 0; the cutter is `d + 2*fit` wide and reaches from z = 0.01 down to
+/// -(h + 0.4) with a 0.4 entry chamfer, so `part | cut(hole | move(x, y, top))` drills it.
+pub fn peg(d: f64, h: f64, fitc: f64, op_id: u32) -> Result<(PolyMesh, PolyMesh), String> {
+    if !(d > 0.0 && h > 0.6) {
+        return Err("peg: need d > 0 and h > 0.6".into());
+    }
+    let (r, ch) = (d / 2.0, 0.4f64.min(d / 4.0));
+    let peg = make_revolve(&[(0.0, 0.0), (r, 0.0), (r, h - ch), (r - ch, h), (0.0, h)], 48, op_id)?;
+    let rc = r + fitc;
+    let hole = make_revolve(&[(0.0, -(h + 0.4)), (rc, -(h + 0.4)), (rc, -ch), (rc + ch, 0.01), (0.0, 0.01)], 48, op_id)?;
+    Ok((peg, hole))
+}
+
+/// Dovetail key and socket: returns `(tail, socket_cutter)`. Trapezoid `w` wide at the root
+/// (z = 0), widening by `angle` degrees each side up to `h`, running `len` along +y from y = 0.
+/// The socket cutter is the same outline grown by `fit` per side, a little longer and deeper.
+pub fn dovetail(w: f64, h: f64, len: f64, angle: f64, fitc: f64, op_id: u32) -> Result<(PolyMesh, PolyMesh), String> {
+    if !(w > 0.0 && h > 0.0 && len > 0.0) || !(0.0..60.0).contains(&angle) {
+        return Err("dovetail: need w, h, len > 0 and 0 <= angle < 60".into());
+    }
+    let s = h * angle.to_radians().tan();
+    let prof = |g: f64, z0: f64, z1: f64| -> Vec<Pt> {
+        vec![(-w / 2.0 - g, z0), (w / 2.0 + g, z0), (w / 2.0 + s + g, z1), (-w / 2.0 - s - g, z1)]
+    };
+    let place = |m: &mut PolyMesh, y0: f64| {
+        // profile drawn in x-z: extruded along z, turned so the extrusion runs along +y
+        m.rotate_deg(-90.0, 0.0, 0.0);
+        m.translate(crate::math::Vec3::new(0.0, y0, 0.0));
+    };
+    // rot(-90) about x maps 2D y to -z: mirror the profile so z grows upward
+    let flip = |v: Vec<Pt>| -> Vec<Pt> { v.into_iter().map(|(x, z)| (x, -z)).collect() };
+    let mut tail = make_extrude_2d(&flip(prof(0.0, 0.0, h)), 0.0, len, op_id)?;
+    place(&mut tail, 0.0);
+    let mut sock = make_extrude_2d(&flip(prof(fitc, -0.01, h + fitc)), 0.0, len + 0.4, op_id)?;
+    place(&mut sock, -0.2);
+    Ok((tail, sock))
+}
+
+/// Cantilever snap hook standing on z = 0: a beam `w` wide (x), `t` thick (y), `len` tall, with a
+/// bead of height `bead` on its +y face near the tip: 30 deg lead-in on top (easy to push in),
+/// 45 deg catch underneath (holds, still prints without support). The matching ledge is a
+/// `bead` deep step in the mating wall, `fit("slip")` below the bead's catch.
+pub fn snap_hook(w: f64, t: f64, len: f64, bead: f64, op_id: u32) -> Result<PolyMesh, String> {
+    if !(w > 0.0 && t > 0.0 && len > bead * 4.0 && bead > 0.0) {
+        return Err("snap_hook: need w, t, bead > 0 and len > 4 * bead".into());
+    }
+    let lead = bead / 30f64.to_radians().tan();
+    let catch = bead; // 45 deg
+    let top = len - 0.3;
+    // profile in y-z (beam thickness y, height z), extruded along x
+    let pts: Vec<Pt> = vec![
+        (0.0, 0.0),
+        (t, 0.0),
+        (t, top - lead - catch),
+        (t + bead, top - lead),
+        (t, top),
+        (t, len),
+        (0.0, len),
+    ];
+    let mut m = make_extrude_2d(&pts, -w / 2.0, w / 2.0, op_id)?;
+    // extruded along z: turn so x(2D) = y, y(2D) = z, extrusion = x
+    m.rotate_deg(90.0, 0.0, 90.0);
+    Ok(m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,5 +321,14 @@ mod tests {
         assert!((bb.max.z - 2.15 * std::f64::consts::SQRT_2).abs() < 1e-6 && (bb.min.z + 2.15).abs() < 1e-3, "{bb:?}");
         assert!(bb.min.y.abs() < 1e-9 && (bb.max.y - 10.0).abs() < 1e-9);
         assert!(fit("slip").unwrap() > fit("press").unwrap());
+        let (p, h) = peg(5.0, 8.0, 0.15, 1).unwrap();
+        ok(&p);
+        ok(&h);
+        let (t, s) = dovetail(10.0, 5.0, 20.0, 15.0, 0.2, 1).unwrap();
+        let (ti, si) = (ok(&t), ok(&s));
+        assert!(si.volume > ti.volume && t.aabb().min.z.abs() < 1e-9 && (t.aabb().max.z - 5.0).abs() < 1e-9);
+        let hk = snap_hook(6.0, 1.2, 8.0, 0.5, 1).unwrap();
+        let hi = ok(&hk);
+        assert!((hi.size[2] - 8.0).abs() < 1e-9 && (hi.size[0] - 6.0).abs() < 1e-9, "{hi:?}");
     }
 }

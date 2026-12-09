@@ -245,6 +245,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `star(r, h, points=5, inner=0.382)` — star prism, point up\n\
              - `teardrop(d, len)` — horizontal hole cutter along +y, point up (prints without support); add 0.3 to d for a pin\n\
              - `rrect(w, d, r=0)` -> rounded-rect points for extrude2d/loft\n\
+             - joints (pairs fit by measured clearance): `pin, hole = peg(d, h, fit=\"hole\")`, `tail, socket = dovetail(w, h, len, angle=15, fit=\"slip\")` (socket: cut into the part that sits on the tail, at the shared face), `snap_hook(w=6, t=1.2, len=8, bead=0.5)`, `magnet(d=15, h=1)` pocket cutter; cutters reach down from z=0: `part | cut(hole | move(x, y, top))`\n\
              - `| displace(\"knurl\"|\"weave\"|\"ribs\"|\"dots\"|\"brick\"|\"img.png\", depth=0.5, map=cyl|xy|box, where=sides|top|bottom|all, repeat=(12,6))` — surface texture, edges stay crisp\n\
              - `polyhedron(points=[(x,y,z)...], faces=[(i,j,k)...])` — raw mesh from lists (winding fixed automatically)\n\
              - `text3d(\"Name\\nLine 2\", height=8, depth=1.2, font=\"/path/Font.ttf\")` — TrueType text, capital H = height; Devanagari etc.: make an SVG and use outline()\n\
