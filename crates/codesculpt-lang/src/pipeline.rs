@@ -3104,9 +3104,9 @@ impl<'a> Parser<'a> {
                     "box" | "tri" | "triplanar" => MapMode::Box,
                     other => return Err(format!("{ctx}: map must be cyl, xy or box (got '{other}')")),
                 };
-                // a flat (xy) map textures the top unless told otherwise; cyl and box maps texture the sides
-                let map_name = kw.get("map").map(|v| v.as_str(&ctx)).transpose()?.unwrap_or("cyl");
-                let region = match kw.get("where").map(|v| v.as_str(&ctx)).transpose()?.unwrap_or(if map_name == "xy" { "top" } else { "sides" }) {
+                // a flat (xy / top / planar) map textures the top unless told otherwise; cyl and box maps
+                // texture the sides
+                let region = match kw.get("where").map(|v| v.as_str(&ctx)).transpose()?.unwrap_or(if map == MapMode::Xy { "top" } else { "sides" }) {
                     "sides" | "side" => Region::Sides,
                     "top" => Region::Top,
                     "bottom" => Region::Bottom,
@@ -3149,7 +3149,8 @@ impl<'a> Parser<'a> {
                     .ok_or(format!("{ctx}: missing radius"))?
                     .as_num(&ctx)?;
                 let unit_mm = self.scene.unit.meters_per_unit() * 1000.0;
-                let auto = if op_name == "chamfer" { 1.0 } else { ((r * unit_mm / 0.35).ceil()).clamp(3.0, 12.0) };
+                // bevel rounds with at most 8 segments
+                let auto = if op_name == "chamfer" { 1.0 } else { ((r * unit_mm / 0.35).ceil()).clamp(3.0, 8.0) };
                 if !kw2.contains_key("segs") && !kw2.contains_key("segments") && pos.get(2).is_none() {
                     kw2.insert("segs".into(), Val::Num(auto));
                 }
@@ -3163,26 +3164,56 @@ impl<'a> Parser<'a> {
                         codesculpt_core::ops::bevel_edges_with_warning(m, &sel, r, segs, op_id).ok()
                     };
                     let fell_back = |w: &Option<String>| w.as_deref().is_some_and(|w| w.contains("fell back"));
+                    // the width bevel actually used when it had to shrink it ("clamped to 0.0002")
+                    let used_width = |w: &Option<String>| -> Option<f64> {
+                        let w = w.as_deref()?;
+                        let i = w.find("width=")?;
+                        let rest = &w[i..];
+                        let j = rest.find("clamped to ")? + "clamped to ".len();
+                        rest[j..].split(|c: char| !(c.is_ascii_digit() || c == '.')).next()?.parse().ok()
+                    };
+                    // a rounding squeezed to a sliver of the asked radius is no rounding at all
+                    let tiny = |w: &Option<String>| used_width(w).is_some_and(|u| u < r * 0.5);
+                    let mut best_all: Option<f64> = None;
                     if let Some((out, warn)) = bev(&mesh, "all") {
-                        if !fell_back(&warn) {
+                        if !fell_back(&warn) && !tiny(&warn) {
                             if let Some(msg) = warn {
                                 self.scene.push_warning(msg);
                             }
                             return Ok(out);
                         }
+                        best_all = Some(used_width(&warn).unwrap_or(r));
                     }
+                    // fall back to the outer vertical edges and the rims, each only where it rounds
                     let mut m = mesh.clone();
-                    let mut any = false;
+                    let mut done: Vec<&str> = Vec::new();
+                    let mut warns: Vec<String> = Vec::new();
                     for sel in ["vertical", "top_rim", "bottom_rim"] {
                         if let Some((out, warn)) = bev(&m, sel) {
-                            if !fell_back(&warn) {
+                            if !fell_back(&warn) && !tiny(&warn) {
                                 m = out;
-                                any = true;
+                                done.push(sel);
+                                warns.extend(warn);
                             }
                         }
                     }
-                    if any {
+                    if !done.is_empty() {
+                        for msg in warns {
+                            self.scene.push_warning(msg);
+                        }
                         return Ok(m);
+                    }
+                    // nothing rounds and "all" only chamfers a sliver: leave the part as it is and say
+                    // why, instead of a useless 0.0002 chamfer
+                    if best_all.is_none_or(|u| u < r * 0.5) {
+                        let squeezed = best_all.map(|u| format!(" (the edges leave room for only {u:.4})")).unwrap_or_default();
+                        self.scene.push_warning(format!(
+                            "fillet({r}): no edges of this part can be rounded by {r}{squeezed}, so it was left unchanged; \
+                             thin walls and hollow parts (tray, pot, lidbox) cannot take an all-edge fillet. Name the edges, \
+                             e.g. fillet(top_rim, r) or fillet(vertical, r), with r under half the wall, round the solid before \
+                             hollowing or cutting it, or use the shape's own corner radius (tray(..., r=), rrect)"
+                        ));
+                        return Ok(mesh);
                     }
                 }
                 let pos2: Vec<Val> = pos.into_iter().take(2).collect();

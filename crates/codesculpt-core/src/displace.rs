@@ -194,12 +194,17 @@ pub fn displace(mesh: &PolyMesh, img: &Gray, o: &DisplaceOpts, op_id: u32) -> Re
         }
     }
     let mut sn: Vec<Vec3> = nrm.iter().map(|n| { let l = n.len(); if l > 1e-18 { *n * (1.0 / l) } else { Vec3::ZERO } }).collect();
+    // smoothing never reaches across a sharp crease (a box edge): a vertex next to the edge keeps
+    // its own face's normal instead of tilting over the edge into the neighbouring face
+    let un = sn.clone();
     for _ in 0..6 {
         let prev = sn.clone();
         for (i, list) in nb.iter().enumerate() {
             let mut acc = prev[i] * 2.0;
             for &j in list {
-                acc += prev[j];
+                if un[j].dot(un[i]) >= CREASE_COS {
+                    acc += prev[j];
+                }
             }
             let l = acc.len();
             if l > 1e-18 {
@@ -218,9 +223,16 @@ pub fn displace(mesh: &PolyMesh, img: &Gray, o: &DisplaceOpts, op_id: u32) -> Re
     }
     // fade: full depth on gentle surfaces, none where neighbouring faces turn by more than ~25 deg
     let fade = |b: f64| (1.0 - b / 0.09).clamp(0.0, 1.0);
+    // Sharp creases (box edges) stay put. Next to one, a vertex pushed towards the far side of the
+    // crease (engraving next to a convex edge, raising next to a concave one) would pass through the
+    // faces pushed from that side, so it may move at most 0.9 x its distance to the crease.
+    let crease: Vec<bool> = (0..m.verts.len()).map(|i| !blocked[i] && nrm[i].len() > 1e-18 && fade(bend[i]) <= 1e-9).collect();
+    let cap = crease_caps(&m.verts, &nb, &nrm, &crease, o.depth);
     let c = bb.center();
     let (ru, rv) = o.repeat;
-    let mut moved = 0usize;
+    // why nothing moved, when nothing did (a silent no-op is worse than an error)
+    let (mut n_region, mut n_inner, mut n_faded, mut n_black, mut n_clamped, mut moved) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+    let eps = o.depth.abs() * 1e-3;
     let mut newv = m.verts.clone();
     for (i, p) in m.verts.iter().enumerate() {
         let l = nrm[i].len();
@@ -231,11 +243,13 @@ pub fn displace(mesh: &PolyMesh, img: &Gray, o: &DisplaceOpts, op_id: u32) -> Re
         if blocked[i] {
             continue;
         }
+        n_region += 1;
         if o.map == MapMode::Cyl && o.region == Region::Sides {
             // only the outside: the inner wall of a hollow pot faces the axis
             let (rx, ry) = (p.x - c.x, p.y - c.y);
             let rl = rx.hypot(ry);
             if rl < 1e-12 || (n.x * rx + n.y * ry) / rl < 0.2 {
+                n_inner += 1;
                 continue;
             }
         }
@@ -260,21 +274,170 @@ pub fn displace(mesh: &PolyMesh, img: &Gray, o: &DisplaceOpts, op_id: u32) -> Re
         }
         // flat regions push straight along their normal (smoothing would tilt rim vertices sideways)
         let dir = if matches!(o.region, Region::Top | Region::Bottom) { n } else { sn[i] };
-        let mut q = *p + dir * (o.depth * val * fade(bend[i]));
+        let mut amount = o.depth * val * fade(bend[i]);
+        if cap[i] < amount.abs() {
+            amount = amount.signum() * cap[i];
+        }
+        if amount.abs() <= eps {
+            if fade(bend[i]) <= 1e-9 {
+                n_faded += 1;
+            } else {
+                n_black += 1;
+            }
+            continue;
+        }
+        let mut q = *p + dir * amount;
         // never push below the base (the part keeps standing on the bed); side textures also stay
         // under the top so rims stay level, a textured top may rise above it
         q.z = q.z.max(bb.min.z);
         if o.region == Region::Sides {
             q.z = q.z.min(bb.max.z);
         }
+        if (q - *p).len() <= eps {
+            n_clamped += 1;
+            continue;
+        }
         newv[i] = q;
         moved += 1;
     }
     if moved == 0 {
-        return Err("displace: no vertices in the selected region (where=)".into());
+        return Err(no_op_reason(o, n_region, n_inner, n_faded, n_black, n_clamped, bb.min.z));
     }
     m.verts = newv;
     Ok(m)
+}
+
+/// How far each vertex may move before it reaches the far side of a nearby crease: 0.9 x its
+/// distance to the crease line (crease edges and crease vertices), counted only where the push
+/// heads across the crease; infinity elsewhere. Only creases closer than |depth| / 0.9 matter.
+fn crease_caps(verts: &[Vec3], nb: &[Vec<usize>], nrm: &[Vec3], crease: &[bool], depth: f64) -> Vec<f64> {
+    let mut cap = vec![f64::INFINITY; verts.len()];
+    let reach = depth.abs() / 0.9 * 1.01;
+    if reach <= 0.0 || !reach.is_finite() {
+        return cap;
+    }
+    // crease segments (a lone crease vertex is a zero-length one), bucketed on a grid of `reach`
+    let mut segs: Vec<(usize, usize)> = Vec::new();
+    for a in 0..verts.len() {
+        if !crease[a] {
+            continue;
+        }
+        segs.push((a, a));
+        for &b in &nb[a] {
+            if b > a && crease[b] {
+                segs.push((a, b));
+            }
+        }
+    }
+    segs.sort_unstable();
+    segs.dedup();
+    // a segment is filed under the cells of points every reach/2 along it, so every point within
+    // `reach` of it is within 1.25 x reach (one cell) of a filed point
+    let size = reach * 1.25;
+    let cell = |p: Vec3| ((p.x / size).floor() as i64, (p.y / size).floor() as i64, (p.z / size).floor() as i64);
+    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    for (si, &(a, b)) in segs.iter().enumerate() {
+        let n = ((verts[b] - verts[a]).len() / (reach * 0.5)).ceil().clamp(1.0, 1e6) as usize;
+        let mut last = None;
+        for k in 0..=n {
+            let c = cell(verts[a] + (verts[b] - verts[a]) * (k as f64 / n as f64));
+            if last != Some(c) {
+                let list = grid.entry(c).or_default();
+                if list.last() != Some(&si) {
+                    list.push(si);
+                }
+                last = Some(c);
+            }
+        }
+    }
+    for (j, &p) in verts.iter().enumerate() {
+        if crease[j] {
+            continue;
+        }
+        let c = cell(p);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(list) = grid.get(&(c.0 + dx, c.1 + dy, c.2 + dz)) else { continue };
+                    for &si in list {
+                        let (a, b) = segs[si];
+                        let (pa, ab) = (verts[a], verts[b] - verts[a]);
+                        let l2 = ab.dot(ab);
+                        let s = if l2 > 1e-24 { ((p - pa).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                        let t = pa + ab * s - p;
+                        if depth * t.dot(nrm[a] + nrm[b]) < 0.0 {
+                            cap[j] = cap[j].min(0.9 * t.len());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    cap
+}
+
+/// Faces that turn by more than ~20 deg from their neighbour count as a crease (box edge).
+const CREASE_COS: f64 = 0.94;
+
+fn region_name(r: Region) -> &'static str {
+    match r {
+        Region::Sides => "sides",
+        Region::Top => "top",
+        Region::Bottom => "bottom",
+        Region::All => "all",
+    }
+}
+
+fn map_name(m: MapMode) -> &'static str {
+    match m {
+        MapMode::Cyl => "cyl",
+        MapMode::Xy => "xy",
+        MapMode::Box => "box",
+    }
+}
+
+/// Explain why `displace` would leave the part unchanged, and what to change.
+fn no_op_reason(o: &DisplaceOpts, n_region: usize, n_inner: usize, n_faded: usize, n_black: usize, n_clamped: usize, zmin: f64) -> String {
+    let (w, mp) = (region_name(o.region), map_name(o.map));
+    if n_region == 0 {
+        let need = match o.region {
+            Region::Top => "upward-facing faces (normal z >= 0.7)",
+            Region::Bottom => "downward-facing faces (normal z <= -0.7)",
+            Region::Sides => "steep side faces (|normal z| < 0.7)",
+            Region::All => "faces",
+        };
+        return format!("displace: nothing changed: where={w} found no {need} to texture; pick another where= (sides, top, bottom, all)");
+    }
+    if n_inner == n_region {
+        return "displace: nothing changed: map=cyl with where=sides only textures faces that look away from the Z axis \
+                through the part's centre, and none do here; use map=box (or map=xy, where=top for a flat top)"
+            .into();
+    }
+    // nothing moved, so a vertex with a non-zero push was clamped: that is the reason to report
+    if n_clamped > 0 {
+        if o.depth > 0.0 && matches!(o.region, Region::Bottom) {
+            return format!(
+                "displace: nothing changed: where=bottom with depth={} pushes the bottom down into the bed (below z={zmin:.3}), \
+                 so every vertex is clamped back; use a negative depth to engrave the bottom, or where=top / where=sides",
+                o.depth
+            );
+        }
+        return format!(
+            "displace: nothing changed: every textured vertex (map={mp}, where={w}, depth={}) is clamped at the part's \
+             bottom (bed) or top; flip the depth sign, or texture another region with where=",
+            o.depth
+        );
+    }
+    if n_black >= n_faded {
+        return format!(
+            "displace: nothing changed: the image/pattern is 0 (black) at every textured vertex (map={mp}, where={w}); \
+             try invert=true, another repeat=, or a brighter image"
+        );
+    }
+    format!(
+        "displace: nothing changed: every textured vertex (where={w}) sits on a sharp crease, where the texture fades \
+         to 0 so neighbours cannot fold; texture a flatter or smoother region, or use a finer base mesh"
+    )
 }
 
 /// Built-in seamless patterns (one tile, 0..1 height): knurl, weave, ribs, dots, brick.
@@ -331,6 +494,43 @@ mod tests {
         assert!(!crate::boolean::has_self_intersections(&m));
         assert!(inv.volume > 2700.0 + 1.0, "vol {}", inv.volume);
         assert!((inv.size[2] - 3.4).abs() < 0.05, "height {}", inv.size[2]);
+    }
+
+    #[test]
+    fn box_map_on_every_face_of_a_box_stays_clean() {
+        // raised and engraved bricks on all six faces: the box edges stay put and the faces next
+        // to them never fold through each other
+        let b = crate::primitives::make_box(30.0, 30.0, 30.0, 1);
+        let v0 = MeshInvariants::compute(&b).volume;
+        for depth in [0.6, -0.6] {
+            let o = DisplaceOpts { depth, map: MapMode::Box, region: Region::All, repeat: (3.0, 3.0), edge: 0.0, invert: false, max_faces: 400_000 };
+            let m = displace(&b, &pattern("brick").unwrap(), &o, 2).unwrap();
+            let inv = MeshInvariants::compute(&m);
+            assert!(inv.watertight && inv.non_manifold_edges == 0, "{depth}: {inv:?}");
+            assert!(!crate::boolean::has_self_intersections(&m), "{depth}: self-intersecting");
+            assert!(if depth > 0.0 { inv.volume > v0 + 500.0 } else { inv.volume < v0 - 500.0 }, "{depth}: vol {}", inv.volume);
+        }
+        // engraving every face of a cylinder (round rims) stays clean too
+        let c = make_cylinder(8.0, 10.0, 64, 1);
+        let o = DisplaceOpts { depth: -0.4, map: MapMode::Box, region: Region::All, repeat: (4.0, 4.0), edge: 0.0, invert: false, max_faces: 400_000 };
+        let m = displace(&c, &pattern("ribs").unwrap(), &o, 2).unwrap();
+        assert!(MeshInvariants::compute(&m).watertight && !crate::boolean::has_self_intersections(&m));
+    }
+
+    #[test]
+    fn a_displace_that_changes_nothing_says_why() {
+        let b = crate::primitives::make_box(30.0, 30.0, 3.0, 1);
+        let o = |depth: f64, region: Region| DisplaceOpts { depth, map: MapMode::Xy, region, repeat: (6.0, 6.0), edge: 0.0, invert: false, max_faces: 400_000 };
+        // a raised bottom would sink into the bed: clamped, so nothing moves
+        let e = displace(&b, &pattern("dots").unwrap(), &o(0.4, Region::Bottom), 2).unwrap_err();
+        assert!(e.contains("nothing changed") && e.contains("bed") && e.contains("negative depth"), "{e}");
+        // engraving the bottom works
+        let m = displace(&b, &pattern("dots").unwrap(), &o(-0.4, Region::Bottom), 2).unwrap();
+        assert!(MeshInvariants::compute(&m).volume < 2700.0 - 1.0);
+        // an all-black image moves nothing either
+        let black = Gray { w: 2, h: 2, v: vec![0.0; 4], alpha: None };
+        let e = displace(&b, &black, &o(0.4, Region::Top), 2).unwrap_err();
+        assert!(e.contains("black") && e.contains("invert"), "{e}");
     }
 
     #[test]

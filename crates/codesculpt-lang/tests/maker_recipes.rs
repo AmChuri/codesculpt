@@ -84,6 +84,59 @@ fn displace_patterns_on_recipes() {
 }
 
 #[test]
+fn displace_flat_maps_and_box_edges() {
+    // map=planar / map=top are the flat map, so they texture the top by default (not the sides)
+    for map in ["planar", "top", "xy"] {
+        let mut s = Scene::new();
+        s.strict_manifold = true;
+        eval_script(&mut s, Dialect::Pipe, &format!("units(\"mm\")\nb = box(30,30,3,z0=0) | displace(\"dots\", depth=0.4, map={map}, repeat=6)")).unwrap();
+        let inv = s.get_invariants("b").unwrap();
+        assert!(inv.watertight && (inv.size[2] - 3.4).abs() < 0.05 && inv.volume > 2701.0, "{map}: {inv:?}");
+    }
+    // a displace that moves nothing is an error that says what to change
+    let mut s = Scene::new();
+    let e = eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nb = box(30,30,3,z0=0) | displace(\"dots\", depth=0.4, map=xy, where=bottom, repeat=6)").unwrap_err();
+    assert!(e.contains("bed") && e.contains("negative depth"), "{e}");
+    // box map on every face of a box: raised and engraved, watertight and not self-intersecting
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let src = "units(\"mm\")\n\
+        a = box(30,30,30,z0=0) | displace(\"brick\", depth=0.6, map=box, where=all, repeat=(3,3))\n\
+        b = box(30,30,30,z0=0) | displace(\"brick\", depth=-0.6, map=box, where=all, repeat=(3,3)) | move(40,0,0)";
+    eval_script(&mut s, Dialect::Pipe, src).unwrap();
+    let (a, b) = (s.get_invariants("a").unwrap(), s.get_invariants("b").unwrap());
+    assert!(a.watertight && a.volume > 27500.0 && a.bbox_min[2].abs() < 1e-9, "{a:?}");
+    assert!(b.watertight && b.volume < 26500.0, "{b:?}");
+}
+
+#[test]
+fn fillet_auto_segments_and_hollow_parts() {
+    // auto segments stay inside bevel's 1..=8, so a 3 mm fillet does not warn about clamping
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nb = box(20,20,10) | fillet(vertical, 3)").unwrap();
+    let w = s.take_warnings();
+    assert!(!w.iter().any(|w| w.contains("clamped")), "{w:?}");
+    let v = s.get_invariants("b").unwrap().volume;
+    assert!((v - (4000.0 - 4.0 * (9.0 - 9.0 * std::f64::consts::PI / 4.0) * 10.0)).abs() < 3.0, "{v}");
+    // a thin-walled tray cannot take an all-edge fillet: no sliver chamfer, a warning that says
+    // which fillet to use instead, and the tray left as it was
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nt = tray(60,40,20)\nf = tray(60,40,20) | fillet(2)").unwrap();
+    let w = s.take_warnings().join("\n");
+    assert!(w.contains("fillet(top_rim, r)") && w.contains("fillet(vertical, r)") && !w.contains("0.0002 to fit"), "{w}");
+    let (t, f) = (s.get_invariants("t").unwrap(), s.get_invariants("f").unwrap());
+    assert!(f.watertight && (f.volume - t.volume).abs() < 1e-6, "{} vs {}", f.volume, t.volume);
+    // a plain box still rounds every edge
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nb = box(20,20,10) | fillet(2)").unwrap();
+    assert!(s.take_warnings().is_empty());
+    assert!(s.get_invariants("b").unwrap().volume < 3900.0);
+}
+
+#[test]
 fn joints_come_in_matching_pairs() {
     let mut s = Scene::new();
     s.strict_manifold = true;
