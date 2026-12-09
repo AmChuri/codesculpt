@@ -55,12 +55,17 @@ def poly_area(r: float, segs: int) -> float:
     return 0.5 * s * r * r * math.sin(2 * math.pi / s)
 
 
+def poly_perim(r: float, segs: int) -> float:
+    s = max(3, min(128, segs))
+    return 2 * s * r * math.sin(math.pi / s)
+
+
 # ---------------------------------------------------------------------------------------------
 # Tier: analytic (exact expected volume)
 # ---------------------------------------------------------------------------------------------
 
 
-def gen_analytic(rng: random.Random) -> tuple[str, float | None, str]:
+def gen_analytic(rng: random.Random) -> tuple[str, dict | None, str]:
     scale = q(10 ** rng.uniform(-1.5, 2.5), 3)
     disc = rng.random() < 0.25
     t = q(scale * rng.uniform(0.05, 0.6))
@@ -70,6 +75,7 @@ def gen_analytic(rng: random.Random) -> tuple[str, float | None, str]:
         segs = rng.choice([24, 32, 48, 64, 96, 128])
         lines.append(f"p = cyl({f(rad)}, {f(t)}, segs={segs})")
         vol = poly_area(rad, segs) * t
+        area = 2 * poly_area(rad, segs) + poly_perim(rad, segs) * t
         inr = rad * math.cos(math.pi / segs)
 
         def inside(x, y, rb, margin):
@@ -80,6 +86,7 @@ def gen_analytic(rng: random.Random) -> tuple[str, float | None, str]:
         w, d = q(scale * rng.uniform(1.0, 4.0)), q(scale * rng.uniform(1.0, 4.0))
         lines.append(f"p = box({f(w)}, {f(d)}, {f(t)})")
         vol = w * d * t
+        area = 2 * w * d + 2 * (w + d) * t
 
         def inside(x, y, rb, margin):
             return abs(x) + rb <= w / 2 - margin and abs(y) + rb <= d / 2 - margin
@@ -119,22 +126,26 @@ def gen_analytic(rng: random.Random) -> tuple[str, float | None, str]:
             h = q(t + 2 * ext)
             ops.append(("cut", f"cyl({f(r)}, {f(h)}, segs={segs})", (x, y, 0.0)))
             vol -= poly_area(r, segs) * t
+            area += poly_perim(r, segs) * t - 2 * poly_area(r, segs)
         elif kind == "slot":
             h = q(t + 2 * ext)
             ops.append(("cut", f"box({f(a)}, {f(b)}, {f(h)}, rot=(0, 0, {f(ang)}))", (x, y, 0.0)))
             vol -= a * b * t
+            area += 2 * (a + b) * t - 2 * a * b
         elif kind == "pocket":
             dep = q(t * rng.uniform(0.1, 0.9))
             h = q(dep + ext)
             zc = t / 2 - dep + h / 2
             ops.append(("cut", f"box({f(a)}, {f(b)}, {f(h)}, rot=(0, 0, {f(ang)}))", (x, y, zc)))
             vol -= a * b * dep
+            area += 2 * (a + b) * dep
         elif kind == "rpocket":
             dep = q(t * rng.uniform(0.1, 0.9))
             h = q(dep + ext)
             zc = t / 2 - dep + h / 2
             ops.append(("cut", f"cyl({f(r)}, {f(h)}, segs={segs})", (x, y, zc)))
             vol -= poly_area(r, segs) * dep
+            area += poly_perim(r, segs) * dep
         else:
             h = q(t * rng.uniform(0.2, 2.0))
             # 0: the boss's end cap is coplanar with the plate face it stands on.
@@ -143,8 +154,10 @@ def gen_analytic(rng: random.Random) -> tuple[str, float | None, str]:
             zc = (t / 2 - sink + h / 2) if top else (-t / 2 + sink - h / 2)
             ops.append(("add", f"cyl({f(r)}, {f(h)}, segs={segs})", (x, y, zc)))
             vol += poly_area(r, segs) * (h - sink)
+            area += poly_perim(r, segs) * (h - sink)
+    oracle = {"volume": vol, "area": area}
     if not ops:
-        return "\n".join(lines), vol, "analytic"
+        return "\n".join(lines), oracle, "analytic"
     mode = rng.choice(["seq", "batch", "mixed"])
     rng.shuffle(ops)
 
@@ -161,7 +174,7 @@ def gen_analytic(rng: random.Random) -> tuple[str, float | None, str]:
         # Cuts first, then bosses (batches of disjoint tools are order independent).
         for (kind, tool), cs in sorted(groups.items(), key=lambda kv: kv[0][0] != "cut"):
             lines.append(f"p = p | {kind}({tool}, at=[{', '.join(place(c) for c in cs)}])")
-    return "\n".join(lines), vol, f"analytic-{mode}"
+    return "\n".join(lines), oracle, f"analytic-{mode}"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -210,7 +223,7 @@ def with_place(prim: str, at: str, rot: str) -> str:
     return prim[:-1] + f", at={at}{rot})"
 
 
-def gen_random(rng: random.Random) -> tuple[str, float | None, str]:
+def gen_random(rng: random.Random) -> tuple[str, dict | None, str]:
     s = q(10 ** rng.uniform(-1, 2), 3)
     lines = [f"p = {rand_prim(rng, s * 2)}"]
     n = rng.choice([1, 2, 3, 5, 8, 12, 20])
@@ -232,7 +245,7 @@ def gen_random(rng: random.Random) -> tuple[str, float | None, str]:
 # ---------------------------------------------------------------------------------------------
 
 
-def gen_adversarial(rng: random.Random) -> tuple[str, float | None, str]:
+def gen_adversarial(rng: random.Random) -> tuple[str, dict | None, str]:
     s = q(10 ** rng.choice([-3, -1, 0, 0, 0, 1, 2, 4]) * rng.uniform(1, 9), 3)
     w, d, t = q(s * rng.uniform(2, 4)), q(s * rng.uniform(2, 4)), q(s * rng.uniform(0.2, 1))
     base = f"p = box({f(w)}, {f(d)}, {f(t)})"
@@ -319,7 +332,7 @@ def gen_adversarial(rng: random.Random) -> tuple[str, float | None, str]:
             lines.append(f"p = p | cut(cyl({f(r)}, {f(q(t * 2))}, segs={segs}))")
             lines.append(f"p = p | cut(cyl({f(r2)}, {f(q(dep * 2))}, segs={segs}, at=(0.0, 0.0, {f(q(t / 2, 15))})))")
             vol = V - poly_area(r, segs) * (t - dep) - poly_area(r2, segs) * dep
-    return "\n".join(lines), vol, f"adv-{kind}"
+    return "\n".join(lines), None if vol is None else {"volume": vol}, f"adv-{kind}"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -327,7 +340,7 @@ def gen_adversarial(rng: random.Random) -> tuple[str, float | None, str]:
 # ---------------------------------------------------------------------------------------------
 
 
-def gen_chain(rng: random.Random) -> tuple[str, float | None, str]:
+def gen_chain(rng: random.Random) -> tuple[str, dict | None, str]:
     s = q(10 ** rng.uniform(-1, 2), 3)
     w, d, t = q(s * rng.uniform(4, 10)), q(s * rng.uniform(3, 6)), q(s * rng.uniform(0.3, 1.5))
     lines = [f"p = box({f(w)}, {f(d)}, {f(t)})"]
@@ -358,15 +371,15 @@ def gen_chain(rng: random.Random) -> tuple[str, float | None, str]:
 TIERS = [("analytic", gen_analytic, 0.35), ("random", gen_random, 0.30), ("adversarial", gen_adversarial, 0.20), ("chain", gen_chain, 0.15)]
 
 
-def generate(seed: int, i: int) -> tuple[str, str, float | None, str]:
+def generate(seed: int, i: int) -> tuple[str, str, dict | None, str]:
     rng = random.Random(seed * 1_000_003 + i)
     u = rng.random()
     acc = 0.0
     for name, fn, w in TIERS:
         acc += w
         if u < acc or name == TIERS[-1][0]:
-            code, vol, sub = fn(rng)
-            return name, code, vol, sub
+            code, oracle, sub = fn(rng)
+            return name, code, oracle, sub
     raise AssertionError
 
 
@@ -431,17 +444,17 @@ def compare(b: dict, c: dict) -> list[str]:
     return out
 
 
-def oracle_ok(res: dict, vol: float | None) -> bool | None:
-    if vol is None or not res.get("ok"):
+def oracle_ok(res: dict, oracle: dict | None, key: str) -> bool | None:
+    if oracle is None or key not in oracle or not res.get("ok"):
         return None
     p = res.get("parts", {}).get("p")
     if p is None:
         return False
-    return close(p["volume"], vol, 1e-6, 0.0)
+    return close(p["volume" if key == "volume" else "surface_area"], oracle[key], 1e-6, 0.0)
 
 
 def one(args, i: int) -> dict:
-    tier, code, vol, sub = generate(args.seed, i)
+    tier, code, oracle, sub = generate(args.seed, i)
     b = run(args.baseline, code)
     c = run(args.candidate, code)
     rec = {"i": i, "tier": tier, "sub": sub, "base_ok": bool(b.get("ok")), "new_ok": bool(c.get("ok")),
@@ -472,14 +485,20 @@ def one(args, i: int) -> dict:
         for name, p in c.get("parts", {}).items():
             if not (p["watertight"] and p["non_manifold_edges"] == 0 and p["boundary_edges"] == 0):
                 rec.setdefault("invalid", []).append(name)
-    if vol is not None:
-        rec["oracle"] = vol
-        rec["oracle_base"] = oracle_ok(b, vol)
-        rec["oracle_new"] = oracle_ok(c, vol)
+    if oracle is not None:
+        rec["oracle"] = oracle["volume"]
+        rec["oracle_base"] = oracle_ok(b, oracle, "volume")
+        rec["oracle_new"] = oracle_ok(c, oracle, "volume")
+        if "area" in oracle:
+            rec["oracle_area"] = oracle["area"]
+            rec["area_oracle_base"] = oracle_ok(b, oracle, "area")
+            rec["area_oracle_new"] = oracle_ok(c, oracle, "area")
         if rec["new_ok"]:
             rec["vol_new"] = c["parts"]["p"]["volume"]
+            rec["area_new"] = c["parts"]["p"]["surface_area"]
         if rec["base_ok"]:
             rec["vol_base"] = b["parts"]["p"]["volume"]
+            rec["area_base"] = b["parts"]["p"]["surface_area"]
     if args.det_every and rec["new_ok"] and i % args.det_every == 0:
         with tempfile.TemporaryDirectory() as td:
             g1, g2 = Path(td) / "a.glb", Path(td) / "b.glb"
@@ -507,8 +526,8 @@ def main() -> int:
     ap.add_argument("--dump", type=int, help="print the script of model N and exit")
     args = ap.parse_args()
     if args.dump is not None:
-        tier, code, vol, sub = generate(args.seed, args.dump)
-        print(f"# {tier} {sub} oracle_volume={vol}\n{code}")
+        tier, code, oracle, sub = generate(args.seed, args.dump)
+        print(f"# {tier} {sub} oracle={oracle}\n{code}")
         return 0
     args.out.mkdir(parents=True, exist_ok=True)
     res_path = args.out / "results.jsonl"
@@ -543,6 +562,11 @@ def summarize(path: Path) -> None:
         ok = sum(1 for r in orc if r.get(f"oracle_{side}") is True)
         bad = sum(1 for r in orc if r.get(f"oracle_{side}") is False)
         print(f"  oracle volume ({side}): {ok} exact, {bad} wrong, {len(orc) - ok - bad} not built")
+    orc = [r for r in recs if "oracle_area" in r]
+    for side in ("base", "new"):
+        ok = sum(1 for r in orc if r.get(f"area_oracle_{side}") is True)
+        bad = sum(1 for r in orc if r.get(f"area_oracle_{side}") is False)
+        print(f"  oracle area ({side}): {ok} exact, {bad} wrong, {len(orc) - ok - bad} not built")
     for side in ("base", "new"):
         n = sum(1 for r in recs if r.get(f"{side}_pert"))
         print(f"  models where {side} needed a tool-nudge retry: {n}")

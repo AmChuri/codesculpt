@@ -1171,6 +1171,9 @@ fn long_edge_points(t: &Tri, split_len: f64, near: &Aabb, fz: &Frozen, out: &mut
     }
 }
 
+/// Thinnest triangle (height over its longest edge) the exact split may emit.
+const ARR_MIN_HEIGHT: f64 = 1e-6;
+
 /// Sine of the smallest angle between two crossing planes the exact split handles itself.
 const ARR_MIN_SIN: f64 = 0.05;
 
@@ -1310,6 +1313,14 @@ fn arrangement_cdt(t: &Tri, segs: &[(Vec3, Vec3)], steiner: &[Vec3]) -> Option<(
             return None;
         }
         area_sum += a2;
+        // No triangle thinner than the weld distance: welding, T-junction repair and later
+        // booleans cannot tell such a sliver from an edge.
+        let [a, b, c] = cdt.t[ti].map(|i| pts3[i as usize]);
+        let twice_area = (b - a).cross(c - a).len();
+        let longest = (b - a).len().max((c - b).len()).max((a - c).len());
+        if twice_area <= ARR_MIN_HEIGHT * longest || twice_area.is_nan() {
+            return None;
+        }
     }
     let total = cdt.area2_of_corners();
     let err = (area_sum - total).abs();
@@ -4171,12 +4182,26 @@ pub fn boolean_op(
     b_name: Option<&str>,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
-    let (mut res, prov) = boolean_op_unchecked(a, b, op, b_name, op_id, true)?;
+    let (mut res, mut prov) = boolean_op_unchecked(a, b, op, b_name, op_id, true, true)?;
     if let Some(msg) = silent_noop_reason(a, b, op, &res) {
         return Err(msg);
     }
     let (a_si, a_manifold) = a.certificates();
-    let si = certify_from_operand(a, a_si, &res, &prov);
+    let mut si = certify_from_operand(a, a_si, &res, &prov);
+    if si == SiVerdict::Overlap {
+        // The exact split left faces passing through each other (it proves its own triangles,
+        // but cleanup of what it handed to the plane splitter can still fold): redo the boolean
+        // with the plane splitter alone, and keep that unless it is proven bad as well.
+        if let Ok((alt, alt_prov)) = boolean_op_unchecked(a, b, op, b_name, op_id, true, false) {
+            if silent_noop_reason(a, b, op, &alt).is_none() {
+                let alt_si = certify_from_operand(a, a_si, &alt, &alt_prov);
+                if alt_si != SiVerdict::Overlap {
+                    (res, prov, si) = (alt, alt_prov, alt_si);
+                }
+            }
+        }
+    }
+    let si = si == SiVerdict::Clear;
     let manifold = match prov.proof {
         Proof::Whole => true,
         Proof::GivenA => a_manifold,
@@ -4447,6 +4472,7 @@ fn boolean_op_unchecked(
     b_name: Option<&str>,
     op_id: u32,
     retry_reflected: bool,
+    arrangement: bool,
 ) -> Result<(PolyMesh, Provenance), String> {
     let bb_a = a.aabb();
     let bb_b = b.aabb();
@@ -4548,6 +4574,7 @@ fn boolean_op_unchecked(
     let local_attempt_with = |tool: &PolyMesh, wide: bool| -> Option<(PolyMesh, Provenance)> {
         let lp = LocalPatch::select(a_ref, tool, wide)?;
         let mut prep = PreparedCsgA::with_faces(a_ref, tool, Some(&lp));
+        prep.arrangement = arrangement;
         let (m, bad) = prep.run(tool, op, tag_str.as_deref(), op_id);
         if bad != 0 || prep.bvh_a.needed_fallback.load(std::sync::atomic::Ordering::Relaxed) {
             return None;
@@ -4566,6 +4593,7 @@ fn boolean_op_unchecked(
     }
 
     let mut prep_a = PreparedCsgA::new(a_ref, b_ref);
+    prep_a.arrangement = arrangement;
     let global_exact = |prep_a: &mut PreparedCsgA| {
         let (res, mut bad) = prep_a.run(b_ref, op, tag_str.as_deref(), op_id);
         if bad == 0 && !res.faces.is_empty() {
@@ -4639,7 +4667,7 @@ fn boolean_op_unchecked(
             let mut reflected_b = b.clone();
             reflected_a.scale(reflection);
             reflected_b.scale(reflection);
-            let (mut retry, _) = boolean_op_unchecked(&reflected_a, &reflected_b, op, b_name, op_id, false)?;
+            let (mut retry, _) = boolean_op_unchecked(&reflected_a, &reflected_b, op, b_name, op_id, false, arrangement)?;
             if !retry.faces.is_empty() && count_bad_or_unoriented_edges(&retry, &NO_FROZEN) == 0 {
                 retry.scale(reflection);
                 return Ok((retry, Provenance::default()));
@@ -5423,6 +5451,17 @@ pub fn check_self_intersections_with_witness(mesh: &PolyMesh, budget: u64) -> (O
     self_intersection_pass(mesh, Some(dom), budget)
 }
 
+/// Verdict of [`certify_from_operand`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SiVerdict {
+    /// Proven free of self-intersections.
+    Clear,
+    /// A pair of faces passes through each other.
+    Overlap,
+    /// Not proven either way (budget, or no certified operand to start from).
+    Unknown,
+}
+
 /// AABB padding (in the unit-extent frame) of the self-intersection candidate search.
 const SI_AABB_EPS: f64 = 1e-6;
 
@@ -5517,15 +5556,21 @@ const SI_CERTIFY_SMALL_FACES: usize = 1024;
 ///
 /// `prov` says which faces of `res` may be verbatim faces of `prev` (see [`Provenance`]).
 /// True if `res` is proven free of self-intersections; `prev_certified` says `prev` is.
-pub(crate) fn certify_from_operand(prev: &PolyMesh, prev_certified: bool, res: &PolyMesh, prov: &Provenance) -> bool {
+pub(crate) fn certify_from_operand(prev: &PolyMesh, prev_certified: bool, res: &PolyMesh, prov: &Provenance) -> SiVerdict {
     if res.faces.len() < 2 {
-        return false;
+        return SiVerdict::Unknown;
     }
     // A small result is cheaper to prove from scratch, which also starts certification for
     // chains whose first operands were never checked.
     let prove_small = |m: &PolyMesh| {
-        m.faces.len() <= SI_CERTIFY_SMALL_FACES
-            && self_intersection_pass(m, None, OVERLAP_WORLD_BUDGET).0 == OverlapCheck::Clear
+        if m.faces.len() > SI_CERTIFY_SMALL_FACES {
+            return SiVerdict::Unknown;
+        }
+        match self_intersection_pass(m, None, OVERLAP_WORLD_BUDGET).0 {
+            OverlapCheck::Clear => SiVerdict::Clear,
+            OverlapCheck::Overlap => SiVerdict::Overlap,
+            OverlapCheck::Unverified => SiVerdict::Unknown,
+        }
     };
     let prev_ok = prev_certified
         || (prev.faces.len() <= SI_CERTIFY_SMALL_FACES
@@ -5547,18 +5592,18 @@ pub(crate) fn certify_from_operand(prev: &PolyMesh, prev_certified: bool, res: &
         .collect();
     let n_new = is_new.iter().filter(|&&n| n).count();
     if n_new == 0 {
-        return true;
+        return SiVerdict::Clear;
     }
     // The incremental check below never tests more pairs than the full check it replaces.
 
     // Same unit-extent frame as `self_intersection_pass(res, None, ..)`.
     let bb = res.aabb();
     if !bb.is_valid() {
-        return false;
+        return SiVerdict::Unknown;
     }
     let extent = bb.size().x.max(bb.size().y).max(bb.size().z);
     if !extent.is_finite() || extent <= 0.0 {
-        return false;
+        return SiVerdict::Unknown;
     }
     let center = (bb.min + bb.max) * 0.5;
     let shift = if center.x.abs().max(center.y.abs()).max(center.z.abs()) > 2.0 * extent {
@@ -5591,12 +5636,12 @@ pub(crate) fn certify_from_operand(prev: &PolyMesh, prev_certified: bool, res: &
         bvh.query_aabb(&tris[i].aabb, SI_AABB_EPS, &mut hits);
         work = work.saturating_add(hits.len() as u64 + 1);
         if work > SELF_INTERSECTION_BUDGET {
-            return false;
+            return SiVerdict::Unknown;
         }
         for &j in &hits {
             let j = j as usize;
             if j > i && si_pair_overlaps(tri_v[i], &tris[i], tri_v[j], &tris[j]) {
-                return false;
+                return SiVerdict::Overlap;
             }
         }
     }
@@ -5619,17 +5664,17 @@ pub(crate) fn certify_from_operand(prev: &PolyMesh, prev_certified: bool, res: &
             bvh.query_aabb(&t.aabb, SI_AABB_EPS, &mut hits);
             work = work.saturating_add(hits.len() as u64 + 1);
             if work > SELF_INTERSECTION_BUDGET {
-                return false;
+                return SiVerdict::Unknown;
             }
             for &j in &hits {
                 let j = j as usize;
                 if si_pair_overlaps([a, b, c], &t, tri_v[j], &tris[j]) {
-                    return false;
+                    return SiVerdict::Overlap;
                 }
             }
         }
     }
-    true
+    SiVerdict::Clear
 }
 
 fn self_intersection_pass(mesh: &PolyMesh, frame: Option<[Vec3; 3]>, budget: u64) -> (OverlapCheck, Option<Vec3>) {
