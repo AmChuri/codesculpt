@@ -31,6 +31,7 @@ pub mod scene;
 pub mod selector;
 pub mod spatial;
 pub mod step_brep;
+pub mod svg_outline;
 pub mod units;
 pub mod uv;
 pub mod uv_policy;

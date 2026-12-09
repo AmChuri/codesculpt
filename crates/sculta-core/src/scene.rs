@@ -365,6 +365,16 @@ impl Scene {
         Ok(mesh)
     }
 
+    /// Raw bytes of an attached asset or (if `allow_fs_import`, inside the allowed roots) a file,
+    /// for importers that parse their own format (e.g. `outline("x.svg")`).
+    pub fn load_asset_bytes(&self, path_or_key: &str) -> Result<Vec<u8>, String> {
+        if let Some(bytes) = self.assets.get(path_or_key) {
+            return Ok(bytes.clone());
+        }
+        let p = self.resolve_import_path(path_or_key)?;
+        std::fs::read(&p).map_err(|e| format!("cannot read '{path_or_key}': {e}"))
+    }
+
     fn resolve_import_path(&self, path_or_key: &str) -> Result<std::path::PathBuf, String> {
         if !self.allow_fs_import {
             return Err(format!(

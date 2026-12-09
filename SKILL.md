@@ -96,6 +96,7 @@ Minimize round-trips and output tokens by treating `Sculta-Pipe` as a parametric
 | `tube([(x,y,z), ...], r=0.08)` | Polyline pipe sweep |
 | `text3d("TEXT", height=0.3, depth=0.08)` | Watertight 3D extruded vector text |
 | `load("path.glb\|obj\|stl")` | Import existing `.glb`, `.obj`, or `.stl` mesh (or uploaded asset key in `sculta-server`) |
+| `outline("file.svg", z0, z1, scale=1, width=, height=, center=true, tol=)` | Extrude the filled shapes of an SVG (`path` incl. curves/arcs, `polygon`, `rect`, `circle`, `ellipse`, `transform=`); holes from winding or nesting; overlapping shapes are unioned; y flipped so it reads as drawn. `width=`/`height=` fit the drawing; `tol` = curve flattening (default 0.02 mm). Good for traced outlines and shaped text (any script) exported as SVG |
 
 ### Operations & Selectors
 - **Booleans:** `add(b, at=)`, `cut(b, at=)`, `intersect(b)` — `at=[...]` runs fast batch CSG.

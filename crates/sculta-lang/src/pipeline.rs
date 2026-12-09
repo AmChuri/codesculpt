@@ -506,6 +506,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "gear" => 5,
         "load_scene" | "load_solid" => 2,
         "load" | "import" => 2,
+        "outline" => 3,
         "pivot" => 2,
         "smooth" => 3,
         "flat" => 1,
@@ -565,7 +566,7 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
 
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
-    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "load_scene", "load_solid", "bezier", "nurbs",
+    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand",
 ];
@@ -676,6 +677,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "gear" => &["teeth", "z", "n", "module", "m", "h", "height", "pressure_angle", "pa", "bore", "bore_r", "rot", "rotate", "at", "center", "z0"],
         "load_scene" | "load_solid" => &["path", "yup"],
         "load" | "import" => &["path", "file", "yup", "rot", "rotate", "at", "center", "z0"],
+        "outline" => &["path", "file", "z0", "z1", "scale", "width", "height", "center", "tol", "rot", "rotate", "at"],
         "pivot" => &["mode", "at"],
         "smooth" => &["angle", "weighted"],
         "flat" => &[],
@@ -2316,6 +2318,32 @@ impl<'a> Parser<'a> {
                     return Ok(Val::Bool(true));
                 }
             }
+            "outline" => {
+                // outline("file.svg", z0, z1, scale=1, width=, height=, center=true, tol=0.02 mm-equivalent)
+                let path_or_key = kw
+                    .get("path")
+                    .or_else(|| kw.get("file"))
+                    .or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: missing path/asset string"))?
+                    .as_str(&ctx)?;
+                let z0 = get_num(1, "z0", Some(0.0))?;
+                let z1 = get_num(2, "z1", Some(1.0))?;
+                let opt = |k: &str| -> Result<Option<f64>, String> { kw.get(k).map(|v| v.as_num(&ctx)).transpose() };
+                // default flattening tolerance: 0.02 mm in the scene unit (r=4 mm circle -> ~32 sides)
+                let tol_default = 2e-5 / self.scene.unit.meters_per_unit();
+                let opts = sculta_core::svg_outline::OutlineOpts {
+                    z0,
+                    z1,
+                    scale: opt("scale")?.unwrap_or(1.0),
+                    width: opt("width")?,
+                    height: opt("height")?,
+                    center: kw.get("center").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(true),
+                    tol: opt("tol")?.unwrap_or(tol_default),
+                };
+                let bytes = self.scene.load_asset_bytes(path_or_key).map_err(|e| format!("{ctx}: {e}"))?;
+                let text = String::from_utf8(bytes).map_err(|_| format!("{ctx}: '{path_or_key}' is not UTF-8 SVG text"))?;
+                sculta_core::svg_outline::outline_mesh(&text, &opts, op_id).map_err(|e| format!("{ctx}: {e}"))?
+            }
             "load" | "import" => {
                 let path_or_key = kw
                     .get("path")
@@ -2345,7 +2373,7 @@ impl<'a> Parser<'a> {
             mesh.rotate_deg(rv.x, rv.y, rv.z);
         }
         if name != "arc_tube" {
-            if let Some(at) = kw.get("at").or_else(|| kw.get("center")) {
+            if let Some(at) = kw.get("at").or_else(|| if name == "outline" { None } else { kw.get("center") }) {
                 let pts = at.as_vec3_list(&ctx)?;
                 if pts.len() > MAX_BATCH_POINTS {
                     return Err(format!("{ctx}: at=[...] count {} exceeds limit ({MAX_BATCH_POINTS})", pts.len()));
@@ -2389,7 +2417,7 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        if name != "extrude2d" {
+        if name != "extrude2d" && name != "outline" {
             if let Some(z0v) = kw.get("z0") {
                 let z0 = z0v.as_num(&ctx)?;
                 let bb = mesh.aabb();

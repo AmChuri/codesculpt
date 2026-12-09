@@ -184,6 +184,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "remesh" => Some("remesh(voxel_size=0.0)"),
         "bisect" => Some("bisect(normal=(0,0,1), offset=0.0, clear_inner=false)"),
         "load_scene" => Some("load_scene(\"path.glb\", yup=)"),
+        "outline" => Some("outline(\"file.svg\", z0, z1, scale=1, width=, height=, center=true, tol=)"),
         "load_solid" => Some("load_solid(\"path.glb\", yup=)"),
         "load" | "import" => Some("load(\"path.glb|obj|stl\", yup=)"),
         "group" => Some("group(\"parent/child\") or group(\"parent/child\", [\"a\", \"b\"])"),
@@ -207,6 +208,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `bezier([(x,y,z),...], segs=24)` -> returns 3D path list for `tube()`, `sweep()`, `deform(\"curve\")`\n\
              - `nurbs([(x,y,z),...], degree=3, segs=32, weights=)` -> clamped Cox-de Boor NURBS 3D path\n\
              - `extrude2d(outer, z0, z1, holes=[[(x,y),...], ...])` -> watertight extrusion with inner holes (no booleans)\n\
+             - `outline(\"file.svg\", z0, z1, scale=1, width=, height=, center=true, tol=)` -> extrude an SVG's filled shapes (path/polygon/rect/circle/ellipse, transforms; holes by nesting; y flipped to read as drawn)\n\
              - `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` -> tapered/twisted 3D rail sweep"
         ),
         "uv" | "normals" => Ok(
