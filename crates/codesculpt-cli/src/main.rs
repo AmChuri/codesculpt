@@ -79,6 +79,16 @@ fn print_help() {
     ));
 }
 
+/// One path per output flag: a repeated `--out`/`--render`/`--draw` used to drop the earlier path
+/// silently (upstream PR #136); now it is a usage error.
+fn set_once(slot: &mut Option<PathBuf>, flag: &str, path: &str) {
+    if let Some(prev) = slot {
+        eprintln!("ERR: {flag} given more than once ('{}' and '{path}'); pass one path per output", prev.display());
+        process::exit(2);
+    }
+    *slot = Some(PathBuf::from(path));
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
@@ -313,13 +323,14 @@ fn main() {
                     eprintln!("ERR: --out requires path");
                     process::exit(2);
                 }
-                if is_render_cmd {
-                    render_path = Some(PathBuf::from(&args[i + 1]));
+                let slot = if is_render_cmd {
+                    &mut render_path
                 } else if is_draw_cmd {
-                    draw_path = Some(PathBuf::from(&args[i + 1]));
+                    &mut draw_path
                 } else {
-                    out_path = Some(PathBuf::from(&args[i + 1]));
-                }
+                    &mut out_path
+                };
+                set_once(slot, &args[i], &args[i + 1]);
                 i += 2;
             }
             "--render" => {
@@ -327,7 +338,7 @@ fn main() {
                     eprintln!("ERR: --render requires PNG path");
                     process::exit(2);
                 }
-                render_path = Some(PathBuf::from(&args[i + 1]));
+                set_once(&mut render_path, "--render", &args[i + 1]);
                 i += 2;
             }
             "--draw" => {
@@ -335,7 +346,7 @@ fn main() {
                     eprintln!("ERR: --draw requires SVG path");
                     process::exit(2);
                 }
-                draw_path = Some(PathBuf::from(&args[i + 1]));
+                set_once(&mut draw_path, "--draw", &args[i + 1]);
                 i += 2;
             }
             "--camera" if is_render_cmd => {

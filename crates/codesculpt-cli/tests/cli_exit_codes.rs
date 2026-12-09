@@ -254,3 +254,10 @@ fn max_faces_flag_sets_the_per_part_face_budget() {
     let (code_bad, _, _) = run_codesculpt(&["eval", "--max-faces", "lots", "-"], "a = box(1,1,1)\n");
     assert_eq!(code_bad, 2);
 }
+
+#[test]
+fn repeated_output_flag_is_a_usage_error() {
+    let (code, _, stderr) = run_codesculpt(&["eval", "--out", "a.stl", "--out", "b.stl", "-"], "a = box(1,1,1)\n");
+    assert_eq!(code, 2, "stderr={stderr}");
+    assert!(stderr.contains("more than once"), "stderr={stderr}");
+}
