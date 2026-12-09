@@ -1,7 +1,7 @@
 //! codesculpt: Unix-composable headless 3D modeling CLI for AI agents.
 //!
 //! Usage:
-//!   codesculpt eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--out FILE] [--render PNG] [--draw SVG] [file|-]
+//!   codesculpt eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--out FILE] [--render PNG] [--draw SVG] [file|-]
 //!   codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]
 //!   codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]
 //!   codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>
@@ -38,8 +38,8 @@ fn print_help() {
         "codesculpt {VERSION} — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\
          \n\
          USAGE:\n\
-           codesculpt eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n\
-           codesculpt lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]\n\
+           codesculpt eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n\
+           codesculpt lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]\n\
            codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n\
            codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
            codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
@@ -59,6 +59,7 @@ fn print_help() {
            --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n\
            --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n\
            --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n\
+           --max-faces N         Per-part face budget; 0 disables it (default: 200000)\n\
            --critique            Run deterministic craftsmanship lint & assembly contact checks\n\
            --contact-tolerance L Absolute NEAR_GAP window in model units (default: 5e-4 * scene diagonal)\n\
            --report-disjoint     Also list DISJOINT pairs in the contact graph\n\
@@ -264,6 +265,7 @@ fn main() {
     let mut export_settings = codesculpt_core::ExportSettings::default();
     let mut strict = true;
     let mut allow_fs_import = true;
+    let mut max_faces: Option<usize> = None;
     let mut fs_import_root: Option<PathBuf> = None;
     let mut critique = is_lint_cmd;
     let mut lint_profile = LintProfile::General;
@@ -379,6 +381,17 @@ fn main() {
             "--no-fs" => {
                 allow_fs_import = false;
                 i += 1;
+            }
+            "--max-faces" => {
+                if i + 1 >= args.len() {
+                    eprintln!("ERR: --max-faces requires face count integer");
+                    process::exit(2);
+                }
+                max_faces = Some(args[i + 1].parse().unwrap_or_else(|_| {
+                    eprintln!("ERR: invalid --max-faces '{}': expected non-negative integer", args[i + 1]);
+                    process::exit(2);
+                }));
+                i += 2;
             }
             "--allow-import-dir" | "--fs-root" => {
                 if i + 1 >= args.len() {
@@ -518,6 +531,9 @@ fn main() {
     scene.strict_manifold = strict;
     scene.allow_fs_import = allow_fs_import;
     scene.fs_import_root = fs_import_root;
+    if let Some(n) = max_faces {
+        scene.max_faces_per_part = n;
+    }
     // Script statements `pivot(...)` / `smooth(...)` override these command-line defaults.
     scene.export_settings = export_settings;
     if let Some(u) = unit {

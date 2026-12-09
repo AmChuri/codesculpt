@@ -237,3 +237,20 @@ fn render_and_draw_paths_with_the_wrong_extension_are_rejected() {
     assert!(std::fs::read_to_string(dir.join("ok.Svg")).unwrap().contains("<svg"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn max_faces_flag_sets_the_per_part_face_budget() {
+    // 1. A budget below the part's face count rejects it
+    let (code, _, stderr) = run_codesculpt(&["eval", "--max-faces", "4", "-"], "a = box(1,1,1)\n");
+    assert_eq!(code, 1, "stderr={stderr}");
+    assert!(stderr.contains("exceeding safety budget (4)") || stderr.contains("(4)"), "stderr={stderr}");
+
+    // 2. 0 disables the budget
+    let (code0, stdout0, stderr0) = run_codesculpt(&["eval", "--max-faces", "0", "-"], "a = box(1,1,1)\n");
+    assert_eq!(code0, 0, "stderr={stderr0}");
+    assert!(stdout0.contains("WT=ok"));
+
+    // 3. A non-numeric value is invalid CLI usage
+    let (code_bad, _, _) = run_codesculpt(&["eval", "--max-faces", "lots", "-"], "a = box(1,1,1)\n");
+    assert_eq!(code_bad, 2);
+}
