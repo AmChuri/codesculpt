@@ -557,6 +557,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
     Some(match op_name {
         "add" | "union" | "cut" | "sub" | "diff" | "intersect" => 1,
         "bevel" => 3,
+        "fillet" | "chamfer" => 3,
         "repair" => 0,
         "shell" | "extrude" | "subsurf" | "subdiv" => 2,
         "inset" => 3,
@@ -614,7 +615,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "add", "union", "cut", "sub", "diff", "intersect", "bevel", "shell", "extrude", "inset", "subsurf",
     "subdiv", "move", "translate", "rot", "rotate", "scale", "align_z0", "align", "on", "place_on", "mat", "material",
     "color", "mirror", "pattern_linear", "array", "pattern_radial", "radial", "decimate", "lod", "smooth", "flat",
-    "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "repair",
+    "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "repair", "fillet", "chamfer",
 ];
 
 /// " — did you mean 'x'?" for the closest known name, plus the full list of accepted names.
@@ -745,6 +746,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
     Some(match op_name {
         "add" | "union" | "cut" | "sub" | "diff" | "intersect" => &["other", "at", "fillet", "blend", "segs", "segments"],
         "bevel" => &["edges", "w", "width", "r", "radius", "segs", "segments"],
+        "fillet" | "chamfer" => &["edges", "w", "width", "r", "radius", "segs", "segments"],
         "shell" => &["t", "thickness", "wall", "open_top"],
         "extrude" => &["faces", "dist", "d"],
         "inset" => &["faces", "amt", "amount", "depth"],
@@ -3007,6 +3009,25 @@ impl<'a> Parser<'a> {
                         .map_err(|e| format!("{ctx}: {e}"))?;
                 }
                 Ok(mesh)
+            }
+            // LLM-friendly names: fillet = rounded bevel with automatic smoothness, chamfer = 1 flat segment
+            "fillet" | "chamfer" => {
+                let mut kw2 = kw.clone();
+                let r = kw
+                    .get("r")
+                    .or_else(|| kw.get("radius"))
+                    .or_else(|| kw.get("w"))
+                    .or_else(|| kw.get("width"))
+                    .or_else(|| pos.get(1))
+                    .ok_or(format!("{ctx}: missing radius"))?
+                    .as_num(&ctx)?;
+                let unit_mm = self.scene.unit.meters_per_unit() * 1000.0;
+                let auto = if op_name == "chamfer" { 1.0 } else { ((r * unit_mm / 0.35).ceil()).clamp(3.0, 12.0) };
+                if !kw2.contains_key("segs") && !kw2.contains_key("segments") && pos.get(2).is_none() {
+                    kw2.insert("segs".into(), Val::Num(auto));
+                }
+                let pos2: Vec<Val> = pos.into_iter().take(2).collect();
+                return self.apply_pipe_op_inner(mesh, "bevel", pos2, kw2, line);
             }
             "bevel" => {
                 let sel_s = kw.get("edges").or_else(|| pos.first()).ok_or(format!("{ctx}: missing edges selector"))?.as_str(&ctx)?;

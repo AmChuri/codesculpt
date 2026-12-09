@@ -57,4 +57,6 @@
   simple and composite outlines, cmap 4/12, advances, .ttc collections). Capital H = `height`,
   multi-line text centred. Scripts needing shaping (Devanagari) keep using SVG + `outline()`.
 - String escapes `\n \t \\ \" \'` (other backslashes are kept, so Windows paths still work).
+- `fillet(edges, r)` (rounded, smoothness chosen from the radius) and `chamfer(edges, w)` pipe
+  steps: the names models reach for, mapped onto `bevel`.
 

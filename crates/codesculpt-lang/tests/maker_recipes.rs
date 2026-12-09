@@ -58,3 +58,14 @@ fn string_escapes_and_font_text() {
         assert!(inv.watertight && inv.size[1] > 20.0, "{inv:?}");
     }
 }
+
+#[test]
+fn fillet_and_chamfer_aliases() {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\na = box(20,20,10) | chamfer(vertical, 2)\nb = box(20,20,10) | fillet(vertical, 2)").unwrap();
+    let (a, b) = (s.get_invariants("a").unwrap(), s.get_invariants("b").unwrap());
+    // chamfer removes 4 x (2*2/2) x 10 = 80; a round fillet removes 4 x (4 - pi) x 10 ~ 34.3
+    assert!((a.volume - 3920.0).abs() < 1e-6, "{}", a.volume);
+    assert!(b.volume > a.volume && (b.volume - (4000.0 - 4.0 * (4.0 - std::f64::consts::PI) * 10.0)).abs() < 3.0, "{}", b.volume);
+}
