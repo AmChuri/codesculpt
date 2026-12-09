@@ -507,6 +507,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "load_scene" | "load_solid" => 2,
         "load" | "import" => 2,
         "outline" => 3,
+        "heightmap" => 1,
         "pivot" => 2,
         "smooth" => 3,
         "flat" => 1,
@@ -566,7 +567,7 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
 
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
-    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "load_scene", "load_solid", "bezier", "nurbs",
+    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand",
 ];
@@ -678,6 +679,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "load_scene" | "load_solid" => &["path", "yup"],
         "load" | "import" => &["path", "file", "yup", "rot", "rotate", "at", "center", "z0"],
         "outline" => &["path", "file", "z0", "z1", "scale", "width", "height", "center", "tol", "rot", "rotate", "at"],
+        "heightmap" => &["path", "file", "width", "height", "depth", "base", "invert", "res", "smooth", "center", "rot", "rotate", "at", "z0"],
         "pivot" => &["mode", "at"],
         "smooth" => &["angle", "weighted"],
         "flat" => &[],
@@ -2318,6 +2320,30 @@ impl<'a> Parser<'a> {
                     return Ok(Val::Bool(true));
                 }
             }
+            "heightmap" => {
+                // heightmap("img.png", width=|height=, depth=1, base=1, invert=false, res=200, smooth=0, center=true)
+                let path_or_key = kw
+                    .get("path")
+                    .or_else(|| kw.get("file"))
+                    .or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: missing image path"))?
+                    .as_str(&ctx)?;
+                let opt = |k: &str| -> Result<Option<f64>, String> { kw.get(k).map(|v| v.as_num(&ctx)).transpose() };
+                let flag = |k: &str, d: bool| -> Result<bool, String> { Ok(kw.get(k).map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(d)) };
+                let opts = codesculpt_core::heightmap::HeightmapOpts {
+                    width: opt("width")?,
+                    height: opt("height")?,
+                    depth: opt("depth")?.unwrap_or(1.0),
+                    base: opt("base")?.unwrap_or(1.0),
+                    invert: flag("invert", false)?,
+                    res: whole_count(opt("res")?.unwrap_or(200.0), &ctx)?,
+                    smooth: whole_count(opt("smooth")?.unwrap_or(0.0), &ctx)?,
+                    center: flag("center", true)?,
+                };
+                let bytes = self.scene.load_asset_bytes(path_or_key).map_err(|e| format!("{ctx}: {e}"))?;
+                let img = codesculpt_core::image_io::decode(&bytes).map_err(|e| format!("{ctx}: {e}"))?;
+                codesculpt_core::heightmap::heightmap_mesh(&img, &opts, op_id).map_err(|e| format!("{ctx}: {e}"))?
+            }
             "outline" => {
                 // outline("file.svg", z0, z1, scale=1, width=, height=, center=true, tol=0.02 mm-equivalent)
                 let path_or_key = kw
@@ -2373,7 +2399,7 @@ impl<'a> Parser<'a> {
             mesh.rotate_deg(rv.x, rv.y, rv.z);
         }
         if name != "arc_tube" {
-            if let Some(at) = kw.get("at").or_else(|| if name == "outline" { None } else { kw.get("center") }) {
+            if let Some(at) = kw.get("at").or_else(|| if name == "outline" || name == "heightmap" { None } else { kw.get("center") }) {
                 let pts = at.as_vec3_list(&ctx)?;
                 if pts.len() > MAX_BATCH_POINTS {
                     return Err(format!("{ctx}: at=[...] count {} exceeds limit ({MAX_BATCH_POINTS})", pts.len()));

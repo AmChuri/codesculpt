@@ -9,3 +9,6 @@
   filled shapes of an SVG (paths with curves and arcs, polygons, rects, circles, ellipses,
   transforms). Holes from winding or nesting, overlapping shapes unioned. Works for traced
   outlines and for shaped text in any script exported as SVG.
+- New `heightmap("img.png", width=|height=, depth=1, base=1, invert=false, res=200, smooth=0, center=true)`:
+  a watertight relief solid from a picture (bright = high, flat bottom). Built-in dependency-free
+  PNG (8/16-bit gray, RGB, RGBA, palette) and PGM/PPM readers.
