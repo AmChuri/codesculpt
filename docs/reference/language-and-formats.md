@@ -1,6 +1,6 @@
 # Language, units, and formats reference
 
-Authoritative specification for CodeSculpt's two modeling dialects, semantic selectors, progressive topic extensions, unit system, and import/export formats (`v0.4.6`). For the exact live compiled prompt text, run `codesculpt spec` or `npx codesculpt spec`.
+Authoritative specification for CodeSculpt's two modeling dialects, semantic selectors, progressive topic extensions, unit system, and import/export formats (`v0.5.0`). For the exact live compiled prompt text, run `codesculpt spec` or `npx codesculpt spec`.
 
 ## Coordinate system and evaluation rules
 

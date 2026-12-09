@@ -1,6 +1,6 @@
 # CodeSculpt Documentation
 
-CodeSculpt (`v0.4.6`) is a headless, pure-Rust 3D polyhedral modeling engine built for AI agents, edge runtimes, CI pipelines, and developers. It runs through a native CLI (`codesculpt`), a zero-dependency universal npm WASM package (`codesculpt` for Node.js, Cloudflare Workers, Edge, and browsers), an MCP stdio server (`codesculpt-mcp` / `codesculpt-mcp`), an opt-in HTTP microservice (`codesculpt-server`), and an offline Python sandbox kit (`sandbox/codesculpt.py`).
+CodeSculpt (`v0.5.0`) is a headless, pure-Rust 3D polyhedral modeling engine built for AI agents, edge runtimes, CI pipelines, and developers. It runs through a native CLI (`codesculpt`), a zero-dependency universal npm WASM package (`codesculpt` for Node.js, Cloudflare Workers, Edge, and browsers), an MCP stdio server (`codesculpt-mcp` / `codesculpt-mcp`), an opt-in HTTP microservice (`codesculpt-server`), and an offline Python sandbox kit (`sandbox/codesculpt.py`).
 
 ```mermaid
 flowchart LR

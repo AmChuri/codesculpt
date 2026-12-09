@@ -19,7 +19,7 @@ Check that `npx codesculpt` runs cleanly:
 npx -y codesculpt --version
 ```
 
-You should see `codesculpt 0.4.6`.
+You should see `codesculpt 0.5.0`.
 
 ## Step 1: Create and verify a base plate
 

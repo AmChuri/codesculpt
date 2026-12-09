@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 — first CodeSculpt release
 
 - Forked from Sculta 0.4.6 and renamed to CodeSculpt: `codesculpt` / `codesculpt-mcp` binaries,
   `codesculpt` npm package, `.sculpt` script files, `CODESCULPT_*` environment variables,

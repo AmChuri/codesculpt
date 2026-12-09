@@ -1,6 +1,6 @@
 # CLI reference (codesculpt and codesculpt)
 
-CodeSculpt ships two command-line executables backed by the same `codesculpt-lang` and `codesculpt-core` crates (`v0.4.6`):
+CodeSculpt ships two command-line executables backed by the same `codesculpt-lang` and `codesculpt-core` crates (`v0.5.0`):
 
 - `codesculpt`: native Rust binary compiled from `crates/codesculpt-cli/src/main.rs`.
 - `codesculpt` (alias `codesculpt` inside the npm package): Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/codesculpt.mjs`.
@@ -15,7 +15,7 @@ CodeSculpt ships two command-line executables backed by the same `codesculpt-lan
 | `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic SVG blueprint (`--out blueprint.svg` required; pass `--scene` for all parts). |
 | `spec` | Yes | Yes | Print the compiled `CodeSculpt-Pipe` or `CodeSculpt-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
 | `mcp` | Separate binary (`codesculpt-mcp`) | Yes (`codesculpt mcp` / `codesculpt-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
-| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`codesculpt 0.4.6`). |
+| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`codesculpt 0.5.0`). |
 | `help` / `--help` / `-h` | Yes | Yes | Print usage summary. |
 
 ## `eval` options

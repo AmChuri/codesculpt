@@ -46,7 +46,10 @@ fn key(p: Pt) -> (i64, i64) {
 
 /// True when any two edges of the rings cross (a ring with itself or with another).
 pub fn has_crossings(rings: &[Vec<Pt>]) -> bool {
-    let segs: Vec<(Pt, Pt)> = rings.iter().flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()]))).collect();
+    let segs: Vec<(Pt, Pt)> = rings
+        .iter()
+        .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
+        .collect();
     (0..segs.len()).any(|i| (i + 1..segs.len()).any(|j| seg_hit(segs[i].0, segs[i].1, segs[j].0, segs[j].1).is_some()))
 }
 
@@ -80,7 +83,10 @@ pub fn nonzero_union(rings: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
             .collect();
     }
     // all edges, then every crossing point added to both edges it lies on
-    let segs: Vec<(Pt, Pt)> = rings.iter().flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()]))).collect();
+    let segs: Vec<(Pt, Pt)> = rings
+        .iter()
+        .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
+        .collect();
     let mut cuts: Vec<Vec<(f64, Pt)>> = vec![Vec::new(); segs.len()];
     for i in 0..segs.len() {
         for j in i + 1..segs.len() {
@@ -167,7 +173,10 @@ mod tests {
     use super::*;
 
     fn area(r: &[Pt]) -> f64 {
-        (0..r.len()).map(|i| r[i].0 * r[(i + 1) % r.len()].1 - r[(i + 1) % r.len()].0 * r[i].1).sum::<f64>() / 2.0
+        (0..r.len())
+            .map(|i| r[i].0 * r[(i + 1) % r.len()].1 - r[(i + 1) % r.len()].0 * r[i].1)
+            .sum::<f64>()
+            / 2.0
     }
 
     #[test]
@@ -197,7 +206,16 @@ mod tests {
     fn self_overlapping_loop_is_cleaned() {
         // a stroke that runs back over itself (as in variable-font exports): one ring, a small
         // loop folded over the main square
-        let r = vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (2.0, 4.0), (2.0, 3.0), (2.5, 3.0), (2.5, 5.0), (0.0, 5.0)];
+        let r = vec![
+            (0.0, 0.0),
+            (4.0, 0.0),
+            (4.0, 4.0),
+            (2.0, 4.0),
+            (2.0, 3.0),
+            (2.5, 3.0),
+            (2.5, 5.0),
+            (0.0, 5.0),
+        ];
         assert!(has_crossings(std::slice::from_ref(&r)));
         let u = nonzero_union(&[r]);
         assert!(!has_crossings(&u));

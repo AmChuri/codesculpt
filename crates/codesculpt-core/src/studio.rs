@@ -47,7 +47,15 @@ impl StudioOpts {
 
 impl Default for StudioOpts {
     fn default() -> Self {
-        StudioOpts { width: 900, height: 700, spp: 64, bounces: 4, view: "iso".into(), floor: true, seed: 1 }
+        StudioOpts {
+            width: 900,
+            height: 700,
+            spp: 64,
+            bounces: 4,
+            view: "iso".into(),
+            floor: true,
+            seed: 1,
+        }
     }
 }
 
@@ -114,12 +122,24 @@ impl Bvh {
             chi = vmax(chi, cent[i as usize]);
         }
         let me = nodes.len();
-        nodes.push(Node { lo, hi, start: s as u32, count: (e - s) as u32, right: 0 });
+        nodes.push(Node {
+            lo,
+            hi,
+            start: s as u32,
+            count: (e - s) as u32,
+            right: 0,
+        });
         if e - s <= 4 {
             return me;
         }
         let ext = chi - clo;
-        let k = if ext.x >= ext.y && ext.x >= ext.z { 0 } else if ext.y >= ext.z { 1 } else { 2 };
+        let k = if ext.x >= ext.y && ext.x >= ext.z {
+            0
+        } else if ext.y >= ext.z {
+            1
+        } else {
+            2
+        };
         if axis(ext, k) < 1e-12 {
             return me;
         }
@@ -198,7 +218,12 @@ fn intersect(bvh: &Bvh, tris: &[Tri], o: Vec3, d: Vec3, tmax: f64, any: bool) ->
                 let tt = e2.dot(qv) * id;
                 if tt > 1e-7 && tt < tbest {
                     tbest = tt;
-                    best = Some(Hit { t: tt, tri: ti as usize, u, v });
+                    best = Some(Hit {
+                        t: tt,
+                        tri: ti as usize,
+                        u,
+                        v,
+                    });
                     if any {
                         return best;
                     }
@@ -227,7 +252,11 @@ impl Rng {
 }
 
 fn onb(n: Vec3) -> (Vec3, Vec3) {
-    let a = if n.x.abs() > 0.9 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(1.0, 0.0, 0.0) };
+    let a = if n.x.abs() > 0.9 {
+        Vec3::new(0.0, 1.0, 0.0)
+    } else {
+        Vec3::new(1.0, 0.0, 0.0)
+    };
     let t = n.cross(a).normalized();
     (t, n.cross(t))
 }
@@ -339,7 +368,11 @@ fn tonemap(c: Vec3) -> [u8; 3] {
         let x = x * 0.8;
         let y = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
         let y = y.clamp(0.0, 1.0);
-        let s = if y <= 0.003_130_8 { y * 12.92 } else { 1.055 * y.powf(1.0 / 2.4) - 0.055 };
+        let s = if y <= 0.003_130_8 {
+            y * 12.92
+        } else {
+            1.055 * y.powf(1.0 / 2.4) - 0.055
+        };
         (s * 255.0 + 0.5) as u8
     };
     [f(c.x), f(c.y), f(c.z)]
@@ -354,7 +387,11 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
         let m = mesh.triangulated();
         let base = mats.len();
         if m.materials.is_empty() {
-            mats.push(Mat { albedo: Vec3::new(0.62, 0.64, 0.68), metal: 0.0, rough: 0.5 });
+            mats.push(Mat {
+                albedo: Vec3::new(0.62, 0.64, 0.68),
+                metal: 0.0,
+                rough: 0.5,
+            });
         }
         for mt in &m.materials {
             mats.push(Mat {
@@ -387,8 +424,16 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                 }
                 ns[k] = if acc.len_sq() > 0.0 { acc.normalized() } else { fnu };
             }
-            let mid = if m.materials.is_empty() { base } else { base + (f.mat_id as usize).min(m.materials.len() - 1) };
-            tris.push(Tri { p: [m.verts[f.verts[0]], m.verts[f.verts[1]], m.verts[f.verts[2]]], n: ns, m: mid });
+            let mid = if m.materials.is_empty() {
+                base
+            } else {
+                base + (f.mat_id as usize).min(m.materials.len() - 1)
+            };
+            tris.push(Tri {
+                p: [m.verts[f.verts[0]], m.verts[f.verts[1]], m.verts[f.verts[2]]],
+                n: ns,
+                m: mid,
+            });
         }
     }
     if tris.is_empty() {
@@ -420,7 +465,11 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
     let fov = 28f64.to_radians();
     let aspect = o.width as f64 / o.height as f64;
     let fwd = dir * -1.0;
-    let up0 = if fwd.z.abs() > 0.99 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(0.0, 0.0, 1.0) };
+    let up0 = if fwd.z.abs() > 0.99 {
+        Vec3::new(0.0, 1.0, 0.0)
+    } else {
+        Vec3::new(0.0, 0.0, 1.0)
+    };
     let right = fwd.cross(up0).normalized();
     let up = right.cross(fwd);
     let th = (fov * 0.5).tan();
@@ -448,136 +497,164 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
     let floor_z = lo.z;
     let size = (hi - lo).len();
     let key = Light {
-        c: center + Vec3::new(-0.9, -0.7, 1.5) * (size * 1.4) ,
+        c: center + Vec3::new(-0.9, -0.7, 1.5) * (size * 1.4),
         n: Vec3::ZERO,
         r: size * 0.45,
         e: Vec3::new(5.5, 5.4, 5.1),
     };
-    let key = Light { n: (center - key.c).normalized(), ..key };
-    let floor_mat = Mat { albedo: Vec3::new(0.74, 0.74, 0.76), metal: 0.0, rough: 0.9 };
+    let key = Light {
+        n: (center - key.c).normalized(),
+        ..key
+    };
+    let floor_mat = Mat {
+        albedo: Vec3::new(0.74, 0.74, 0.76),
+        metal: 0.0,
+        rough: 0.9,
+    };
     // ---- render rows in parallel
     let (w, h) = (o.width, o.height);
-    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get).min(32);
+    // no threads on wasm32 (the browser/edge build renders on one core)
+    let threads = if cfg!(target_family = "wasm") {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(4, std::num::NonZero::get).min(32)
+    };
     // per pixel: HDR colour, first-hit normal and depth (guides for the denoiser)
     type Px = (Vec3, Vec3, f64, Vec3);
-    let rows: Vec<Vec<Px>> = std::thread::scope(|sc| {
-        let mut handles = Vec::new();
-        for tid in 0..threads {
-            let (tris, bvh, mats, key, floor_mat) = (&tris, &bvh, &mats, &key, &floor_mat);
-            handles.push(sc.spawn(move || {
-                let mut out: Vec<(usize, Vec<Px>)> = Vec::new();
-                for y in (tid..h).step_by(threads) {
-                    let mut rng = Rng(o.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ ((y as u64 + 1) * 0x2545_F491_4F6C_DD1D) | 1);
-                    let mut row = Vec::with_capacity(w);
-                    for x in 0..w {
-                        let mut acc = Vec3::ZERO;
-                        let (mut gn, mut gd, mut ga) = (Vec3::ZERO, 0.0f64, Vec3::ZERO);
-                        let backdrop = Vec3::new(0.93, 0.93, 0.95);
-                        for si in 0..o.spp.max(1) {
-                            let mut floor_fade = 0.0f64;
-                            let acc0 = acc;
-                            let px = (2.0 * (x as f64 + rng.f()) / w as f64 - 1.0) * th * aspect;
-                            let py = (1.0 - 2.0 * (y as f64 + rng.f()) / h as f64) * th;
-                            let mut d = (fwd + right * px + up * py).normalized();
-                            let mut org = eye;
-                            let mut thr = Vec3::new(1.0, 1.0, 1.0);
-                            for depth in 0..=o.bounces {
-                                let hit = intersect(bvh, tris, org, d, f64::MAX, false);
-                                // floor plane
-                                let tf = if o.floor && d.z < -1e-9 { (floor_z - org.z) / d.z } else { f64::MAX };
-                                let (p, n, m) = match hit {
-                                    Some(hh) if hh.t < tf => {
-                                        let t = &tris[hh.tri];
-                                        let w0 = 1.0 - hh.u - hh.v;
-                                        let mut n = (t.n[0] * w0 + t.n[1] * hh.u + t.n[2] * hh.v).normalized();
-                                        let gn = (t.p[1] - t.p[0]).cross(t.p[2] - t.p[0]).normalized();
-                                        if gn.dot(d) > 0.0 {
-                                            n = -n;
-                                        }
-                                        (org + d * hh.t, n, mats[t.m])
-                                    }
-                                    _ if tf < f64::MAX && tf > 0.0 => {
-                                        let fp = org + d * tf;
-                                        if depth == 0 {
-                                            // seamless sweep: the floor fades into the backdrop far from the model
-                                            let r = ((fp.x - center.x).powi(2) + (fp.y - center.y).powi(2)).sqrt();
-                                            let t = ((r - 1.5 * radius) / (3.0 * radius)).clamp(0.0, 1.0);
-                                            floor_fade = t * t * (3.0 - 2.0 * t);
-                                        }
-                                        (fp, Vec3::new(0.0, 0.0, 1.0), *floor_mat)
-                                    }
-                                    _ => {
-                                        // camera rays see a soft backdrop; bounces see the studio
-                                        let e = if depth == 0 { backdrop } else { env(d) };
-                                        acc += mulv(thr, e);
-                                        break;
-                                    }
-                                };
-                                let v = -d;
-                                if depth == 0 && si == 0 {
-                                    gn = n;
-                                    gd = (p - eye).len();
-                                    ga = m.albedo;
+    let (tris, bvh, mats, key, floor_mat) = (&tris, &bvh, &mats, &key, &floor_mat);
+    // rows tid, tid + threads, ... of the image
+    let render_rows = move |tid: usize, threads: usize| -> Vec<(usize, Vec<Px>)> {
+        let mut out: Vec<(usize, Vec<Px>)> = Vec::new();
+        for y in (tid..h).step_by(threads) {
+            let mut rng = Rng(o.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ ((y as u64 + 1) * 0x2545_F491_4F6C_DD1D) | 1);
+            let mut row = Vec::with_capacity(w);
+            for x in 0..w {
+                let mut acc = Vec3::ZERO;
+                let (mut gn, mut gd, mut ga) = (Vec3::ZERO, 0.0f64, Vec3::ZERO);
+                let backdrop = Vec3::new(0.93, 0.93, 0.95);
+                for si in 0..o.spp.max(1) {
+                    let mut floor_fade = 0.0f64;
+                    let acc0 = acc;
+                    let px = (2.0 * (x as f64 + rng.f()) / w as f64 - 1.0) * th * aspect;
+                    let py = (1.0 - 2.0 * (y as f64 + rng.f()) / h as f64) * th;
+                    let mut d = (fwd + right * px + up * py).normalized();
+                    let mut org = eye;
+                    let mut thr = Vec3::new(1.0, 1.0, 1.0);
+                    for depth in 0..=o.bounces {
+                        let hit = intersect(bvh, tris, org, d, f64::MAX, false);
+                        // floor plane
+                        let tf = if o.floor && d.z < -1e-9 {
+                            (floor_z - org.z) / d.z
+                        } else {
+                            f64::MAX
+                        };
+                        let (p, n, m) = match hit {
+                            Some(hh) if hh.t < tf => {
+                                let t = &tris[hh.tri];
+                                let w0 = 1.0 - hh.u - hh.v;
+                                let mut n = (t.n[0] * w0 + t.n[1] * hh.u + t.n[2] * hh.v).normalized();
+                                let gn = (t.p[1] - t.p[0]).cross(t.p[2] - t.p[0]).normalized();
+                                if gn.dot(d) > 0.0 {
+                                    n = -n;
                                 }
-                                // next-event estimation: key disk light
-                                let (t1, b1) = onb(key.n);
-                                let (u1, u2) = (rng.f(), rng.f());
-                                let rr = key.r * u1.sqrt();
-                                let ang = std::f64::consts::TAU * u2;
-                                let lp = key.c + t1 * (rr * ang.cos()) + b1 * (rr * ang.sin());
-                                let ld = lp - p;
-                                let dist2 = ld.len_sq();
-                                let l = ld * (1.0 / dist2.sqrt());
-                                let cos_l = (-l).dot(key.n);
-                                if cos_l > 0.0 && n.dot(l) > 0.0 {
-                                    let po = p + n * (size * 1e-5);
-                                    if intersect(bvh, tris, po, l, dist2.sqrt() * 0.999, true).is_none() {
-                                        let area = std::f64::consts::PI * key.r * key.r;
-                                        let geo = cos_l * area / dist2;
-                                        acc += mulv(thr, mulv(bsdf(&m, n, v, l), key.e)) * geo;
-                                    }
-                                }
-                                // continue the path
-                                match sample_dir(&m, n, v, &mut rng) {
-                                    Some((l, wgt)) => {
-                                        thr = mulv(thr, wgt);
-                                        org = p + n * (size * 1e-5);
-                                        d = l;
-                                    }
-                                    None => break,
-                                }
-                                if depth >= 2 {
-                                    let q = thr.x.max(thr.y).max(thr.z).min(0.95);
-                                    if rng.f() > q {
-                                        break;
-                                    }
-                                    thr = thr * (1.0 / q);
-                                }
+                                (org + d * hh.t, n, mats[t.m])
                             }
-                            if floor_fade > 0.0 {
-                                let sample = acc - acc0;
-                                acc = acc0 + sample * (1.0 - floor_fade) + backdrop * floor_fade;
+                            _ if tf < f64::MAX && tf > 0.0 => {
+                                let fp = org + d * tf;
+                                if depth == 0 {
+                                    // seamless sweep: the floor fades into the backdrop far from the model
+                                    let r = ((fp.x - center.x).powi(2) + (fp.y - center.y).powi(2)).sqrt();
+                                    let t = ((r - 1.5 * radius) / (3.0 * radius)).clamp(0.0, 1.0);
+                                    floor_fade = t * t * (3.0 - 2.0 * t);
+                                }
+                                (fp, Vec3::new(0.0, 0.0, 1.0), *floor_mat)
+                            }
+                            _ => {
+                                // camera rays see a soft backdrop; bounces see the studio
+                                let e = if depth == 0 { backdrop } else { env(d) };
+                                acc += mulv(thr, e);
+                                break;
+                            }
+                        };
+                        let v = -d;
+                        if depth == 0 && si == 0 {
+                            gn = n;
+                            gd = (p - eye).len();
+                            ga = m.albedo;
+                        }
+                        // next-event estimation: key disk light
+                        let (t1, b1) = onb(key.n);
+                        let (u1, u2) = (rng.f(), rng.f());
+                        let rr = key.r * u1.sqrt();
+                        let ang = std::f64::consts::TAU * u2;
+                        let lp = key.c + t1 * (rr * ang.cos()) + b1 * (rr * ang.sin());
+                        let ld = lp - p;
+                        let dist2 = ld.len_sq();
+                        let l = ld * (1.0 / dist2.sqrt());
+                        let cos_l = (-l).dot(key.n);
+                        if cos_l > 0.0 && n.dot(l) > 0.0 {
+                            let po = p + n * (size * 1e-5);
+                            if intersect(bvh, tris, po, l, dist2.sqrt() * 0.999, true).is_none() {
+                                let area = std::f64::consts::PI * key.r * key.r;
+                                let geo = cos_l * area / dist2;
+                                acc += mulv(thr, mulv(bsdf(&m, n, v, l), key.e)) * geo;
                             }
                         }
-                        row.push((acc * (1.0 / o.spp.max(1) as f64), gn, gd, ga));
+                        // continue the path
+                        match sample_dir(&m, n, v, &mut rng) {
+                            Some((l, wgt)) => {
+                                thr = mulv(thr, wgt);
+                                org = p + n * (size * 1e-5);
+                                d = l;
+                            }
+                            None => break,
+                        }
+                        if depth >= 2 {
+                            let q = thr.x.max(thr.y).max(thr.z).min(0.95);
+                            if rng.f() > q {
+                                break;
+                            }
+                            thr = thr * (1.0 / q);
+                        }
                     }
-                    out.push((y, row));
+                    if floor_fade > 0.0 {
+                        let sample = acc - acc0;
+                        acc = acc0 + sample * (1.0 - floor_fade) + backdrop * floor_fade;
+                    }
                 }
-                out
-            }));
+                row.push((acc * (1.0 / o.spp.max(1) as f64), gn, gd, ga));
+            }
+            out.push((y, row));
         }
-        let mut all: Vec<Option<Vec<Px>>> = vec![None; h];
-        for hd in handles {
-            if let Ok(rows) = hd.join() {
-                for (y, r) in rows {
-                    all[y] = Some(r);
+        out
+    };
+    let mut all: Vec<Option<Vec<Px>>> = vec![None; h];
+    if threads <= 1 {
+        for (y, r) in render_rows(0, 1) {
+            all[y] = Some(r);
+        }
+    } else {
+        std::thread::scope(|sc| {
+            let handles: Vec<_> = (0..threads).map(|tid| sc.spawn(move || render_rows(tid, threads))).collect();
+            for hd in handles {
+                if let Ok(rows) = hd.join() {
+                    for (y, r) in rows {
+                        all[y] = Some(r);
+                    }
                 }
             }
-        }
-        all.into_iter().map(|r| r.unwrap_or_else(|| vec![(Vec3::ZERO, Vec3::ZERO, 0.0, Vec3::ZERO); w])).collect()
-    });
+        });
+    }
+    let rows: Vec<Vec<Px>> = all
+        .into_iter()
+        .map(|r| r.unwrap_or_else(|| vec![(Vec3::ZERO, Vec3::ZERO, 0.0, Vec3::ZERO); w]))
+        .collect();
     let px: Vec<Px> = rows.into_iter().flatten().collect();
-    let col = if o.spp < 256 { denoise(&px, w, h) } else { px.iter().map(|p| p.0).collect() };
+    let col = if o.spp < 256 {
+        denoise(&px, w, h)
+    } else {
+        px.iter().map(|p| p.0).collect()
+    };
     Ok(col.into_iter().flat_map(tonemap).collect())
 }
 
@@ -604,8 +681,20 @@ fn denoise(px: &[(Vec3, Vec3, f64, Vec3)], w: usize, h: usize) -> Vec<Vec3> {
                         }
                         let j = (yy as usize) * w + xx as usize;
                         let (n1, d1) = (px[j].1, px[j].2);
-                        let wn = if n0.len_sq() == 0.0 || n1.len_sq() == 0.0 { if n0.len_sq() == n1.len_sq() { 1.0 } else { 0.0 } } else { n0.dot(n1).max(0.0).powi(64) };
-                        let wd = if d0 > 0.0 { (-((d0 - d1).abs() / (0.01 * d0 * step as f64 + 1e-9))).exp() } else { 1.0 };
+                        let wn = if n0.len_sq() == 0.0 || n1.len_sq() == 0.0 {
+                            if n0.len_sq() == n1.len_sq() {
+                                1.0
+                            } else {
+                                0.0
+                            }
+                        } else {
+                            n0.dot(n1).max(0.0).powi(64)
+                        };
+                        let wd = if d0 > 0.0 {
+                            (-((d0 - d1).abs() / (0.01 * d0 * step as f64 + 1e-9))).exp()
+                        } else {
+                            1.0
+                        };
                         let wl = (-((lum(c[j]) - l0).abs() / (sigma_c * (l0 + 0.05)))).exp();
                         // different first-hit colour = different part (text on a plaque, inlays)
                         let da = px[j].3 - a0;
