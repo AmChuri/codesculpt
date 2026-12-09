@@ -196,6 +196,8 @@ pub struct Scene {
     pub strict_manifold: bool,
     /// Token-lean observations: healthy parts print one short line (CLI `--terse`, MCP `--terse`).
     pub terse: bool,
+    /// Layer colour changes written into `*.bambu.3mf` (script: `color_change(z, slot)`).
+    pub bambu_changes: Vec<crate::bambu::LayerChange>,
     pub allow_fs_import: bool,
     pub fs_import_root: Option<std::path::PathBuf>,
     /// Additional allowed root directories for filesystem imports (e.g. repeatable MCP `--root`).
@@ -243,6 +245,7 @@ impl Scene {
             export_settings: ExportSettings::default(),
             strict_manifold: false,
             terse: false,
+            bambu_changes: Vec::new(),
             allow_fs_import: true,
             fs_import_root: None,
             fs_import_roots: None,
@@ -756,6 +759,7 @@ impl Scene {
         }
         out.strict_manifold = self.strict_manifold;
         out.terse = self.terse;
+        out.bambu_changes = self.bambu_changes.clone();
         out.max_faces_per_part = self.max_faces_per_part;
         out
     }
@@ -830,6 +834,11 @@ impl Scene {
     /// (`.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.stp`, `.png`, `.svg`).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_scene_path(&self, path: &Path) -> Result<usize, SceneError> {
+        if path.to_string_lossy().to_lowercase().ends_with(".bambu.3mf") {
+            let bytes = self.export_bambu_3mf_bytes(true, None)?;
+            std::fs::write(path, &bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
+            return Ok(bytes.len());
+        }
         let ext = path
             .extension()
             .and_then(|s| s.to_str())
@@ -1608,7 +1617,29 @@ impl Scene {
         self.merged_scene_mesh()
     }
 
+    /// Bambu Studio project bytes for the whole scene (`all`) or one part (see `crate::bambu`).
+    pub fn export_bambu_3mf_bytes(&self, all: bool, part: Option<&str>) -> Result<Vec<u8>, SceneError> {
+        let meshes: Vec<(String, std::borrow::Cow<'_, PolyMesh>)> = if all {
+            self.collect_scene_meshes()?
+        } else {
+            let p = part.or_else(|| self.last_part_name()).ok_or(SceneError::EmptyScene)?.to_string();
+            let m = self.get_part(&p)?;
+            vec![(p, std::borrow::Cow::Owned((**m).clone()))]
+        };
+        let parts: Vec<crate::bambu::BambuPart> = meshes
+            .iter()
+            .map(|(n, m)| crate::bambu::BambuPart { name: n, mesh: m.as_ref(), group: self.part_groups.get(n).map(String::as_str) })
+            .collect();
+        crate::bambu::bambu_3mf(&parts, self.unit, &self.bambu_changes).map(|(b, _)| b).map_err(SceneError::OpFailed)
+    }
+
     pub fn export(&self, path: &Path, part_opt: Option<&str>) -> Result<MeshInvariants, SceneError> {
+        if path.to_string_lossy().to_lowercase().ends_with(".bambu.3mf") {
+            let bytes = self.export_bambu_3mf_bytes(false, part_opt)?;
+            std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
+            let p = part_opt.or_else(|| self.last_part_name()).unwrap_or_default().to_string();
+            return Ok(self.parts.get(&p).map(|e| e.inv.clone()).unwrap_or_else(|| MeshInvariants::compute(&PolyMesh::new())));
+        }
         if let Some(p) = part_opt.or_else(|| self.last_part_name()) {
             let entry = self
                 .parts

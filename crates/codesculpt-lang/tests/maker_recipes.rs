@@ -100,3 +100,15 @@ fn joints_come_in_matching_pairs() {
     // the hole is the peg plus clearance
     assert!(s.get_invariants("block").unwrap().volume < 4000.0 - std::f64::consts::PI * 2.5 * 2.5 * 8.0);
 }
+
+#[test]
+fn bambu_project_export_assigns_filaments() {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nb = tray(40, 30, 20) | color(0.71, 0.33, 0.16)\ncolor_change(18.2, 2)").unwrap();
+    let bytes = s.export_bambu_3mf_bytes(true, None).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    // the tray is split at 18.2 mm: the top piece prints with filament 2
+    assert!(text.contains("value=\"b_1\"") && text.contains("<metadata key=\"extruder\" value=\"2\"/>"), "{text}");
+    assert!(text.contains("Metadata/model_settings.config"));
+}

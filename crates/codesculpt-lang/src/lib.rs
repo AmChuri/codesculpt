@@ -251,6 +251,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `text3d(\"Name\\nLine 2\", height=8, depth=1.2, font=\"/path/Font.ttf\")` — TrueType text, capital H = height; Devanagari etc.: make an SVG and use outline()\n\
              - `fit(\"press\"|\"snug\"|\"slip\"|\"loose\"|\"magnet\"|\"hole\")` -> per-side clearance in mm (measured FDM prints)\n\
              - `outline(\"f.svg\", z0, z1, width=)` — SVG shapes/text; `heightmap(\"img.png\", width=, depth=1, base=1)` — picture relief\n\
+             - Bambu: `--out name.bambu.3mf` -> one filament slot per part colour (order of first use), parts in the same `group(\"x\")` become one multi-part object; `color_change(z, slot)` adds a layer colour swap\n\
              - viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`"
         ),
         "deform" => Ok(

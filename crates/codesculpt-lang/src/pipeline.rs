@@ -523,6 +523,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "dovetail" => 3,
         "snap_hook" => 3,
         "magnet" => 2,
+        "color_change" => 2,
         "bezier" => 2,
         "nurbs" | "bspline" => 3,
         "clearance" | "section" => 2,
@@ -611,7 +612,7 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
 
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
-    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "load_scene", "load_solid", "bezier", "nurbs",
+    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
 ];
@@ -714,6 +715,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "dovetail" => &["w", "h", "len", "angle", "fit"],
         "snap_hook" => &["w", "t", "len", "bead", "rot", "rotate", "at", "z0"],
         "magnet" => &["d", "h", "fit", "rot", "rotate", "at"],
+        "color_change" => &["z", "slot"],
         "bezier" => &["points", "pts", "segs", "segments"],
         "nurbs" | "bspline" => &["points", "pts", "degree", "deg", "segs", "segments", "weights"],
         "clearance" => &["a", "b"],
@@ -2031,6 +2033,16 @@ impl<'a> Parser<'a> {
                 let segs = whole_count(get_num(3, "segs", Some(8.0))?, &ctx)?;
                 let pts = codesculpt_core::maker::rrect(w, d, r, segs).map_err(|e| format!("{ctx}: {e}"))?;
                 return Ok(Val::List(pts.into_iter().map(|(x, y)| Val::List(vec![Val::Num(x), Val::Num(y)])).collect()));
+            }
+            "color_change" => {
+                // Bambu layer colour swap: from height z (mm) print with filament `slot`
+                let z = get_num(0, "z", None)? * self.scene.unit.meters_per_unit() * 1000.0;
+                let slot = whole_count(get_num(1, "slot", None)?, &ctx)?;
+                if slot == 0 {
+                    return Err(format!("{ctx}: slot is 1-based"));
+                }
+                self.scene.bambu_changes.push(codesculpt_core::bambu::LayerChange { z, slot });
+                return Ok(Val::Bool(true));
             }
             "peg" | "dovetail" => {
                 let fitc = match kw.get("fit") {

@@ -1408,6 +1408,10 @@ pub fn write_3mf_with_unit(mesh: &PolyMesh, path: &Path, unit: Unit) -> Result<(
     w.flush().map_err(|e| e.to_string())
 }
 
+pub(crate) fn zip_crc32_pub(data: &[u8]) -> u32 {
+    zip_crc32(data)
+}
+
 fn zip_crc32(data: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
     for &b in data {

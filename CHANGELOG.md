@@ -69,4 +69,9 @@
   chamfer, cutter reaches down from z = 0), `tail, socket = dovetail(w, h, len, angle=15)`,
   `snap_hook(w, t, len, bead)` (30 deg lead-in, 45 deg catch, prints without support) and the
   `magnet(d, h)` pocket cutter.
+- Bambu Studio export: `--out name.bambu.3mf` (CLI or MCP). One filament slot per part colour (in
+  order of first use), parts in the same `group("x")` become one multi-part object (aligned colour
+  inlays), the layout is centred on the bed in mm. `color_change(z, slot)` splits parts at that
+  height into stacked pieces on different filaments, so every slicer swaps colour at that layer.
+  No printer settings are embedded: Bambu Studio applies your own printer and filaments.
 
