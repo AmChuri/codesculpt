@@ -43,3 +43,18 @@ fn polyhedron_from_lists_with_mixed_winding() {
     let mut s = Scene::new();
     assert!(eval_script(&mut s, Dialect::Pipe, "p = polyhedron([(0,0,0)], [(0,1,2)])").unwrap_err().to_string().contains("index"));
 }
+
+#[test]
+fn string_escapes_and_font_text() {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    eval_script(&mut s, Dialect::Pipe, "t = \"a\\nb\"\nn = len(t)").unwrap();
+    assert_eq!(s.get_scalar("n"), Some(3.0));
+    if std::path::Path::new("/System/Library/Fonts/Supplemental/Arial.ttf").exists() {
+        let mut s = Scene::new();
+        s.strict_manifold = true;
+        eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nw = text3d(\"AB\\nC\", height=10, depth=1, font=\"/System/Library/Fonts/Supplemental/Arial.ttf\")").unwrap();
+        let inv = s.get_invariants("w").unwrap();
+        assert!(inv.watertight && inv.size[1] > 20.0, "{inv:?}");
+    }
+}

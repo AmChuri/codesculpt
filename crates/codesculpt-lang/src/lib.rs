@@ -200,7 +200,7 @@ name = expr | op (multi-line |; _tmp local; del("name"); def f(a=1)=expr; [e for
 Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz)):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r,segs=32,rings=) torus(R,r,segs=32,rings=) pipe(ro,ri,h)
 revolve([(r,z),...],segs=32) extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=)
-arc_tube(center=,rx=,rz=,start=-90,end=90,r=) tube([(x,y,z),...],r=) thread(r0,r1,pitch,turns) text3d("T",height=,depth=)
+arc_tube(center=,rx=,rz=,start=-90,end=90,r=) tube([(x,y,z),...],r=) thread(r0,r1,pitch,turns) text3d("T",height=,depth=,font="x.ttf")
 Ops (| or op(m,...); add/cut take at=, fillet=r rounds their seam):
 add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
@@ -246,6 +246,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `teardrop(d, len)` — horizontal hole cutter along +y, point up (prints without support); add 0.3 to d for a pin\n\
              - `rrect(w, d, r=0)` -> rounded-rect points for extrude2d/loft\n\
              - `polyhedron(points=[(x,y,z)...], faces=[(i,j,k)...])` — raw mesh from lists (winding fixed automatically)\n\
+             - `text3d(\"Name\\nLine 2\", height=8, depth=1.2, font=\"/path/Font.ttf\")` — TrueType text, capital H = height; Devanagari etc.: make an SVG and use outline()\n\
              - `fit(\"press\"|\"snug\"|\"slip\"|\"loose\"|\"magnet\"|\"hole\")` -> per-side clearance in mm (measured FDM prints)\n\
              - `outline(\"f.svg\", z0, z1, width=)` — SVG shapes/text; `heightmap(\"img.png\", width=, depth=1, base=1)` — picture relief\n\
              - viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`"

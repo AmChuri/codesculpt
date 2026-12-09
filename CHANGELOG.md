@@ -53,4 +53,8 @@
   drops tiny loose shells, and reports what it changed.
 - `polyhedron(points, faces)` (OpenSCAD-style) builds a part from raw lists; face winding is made
   consistent and outward automatically.
+- `text3d(..., font="file.ttf", index=, tol=)`: any TrueType font (dependency-free reader: glyf
+  simple and composite outlines, cmap 4/12, advances, .ttc collections). Capital H = `height`,
+  multi-line text centred. Scripts needing shaping (Devanagari) keep using SVG + `outline()`.
+- String escapes `\n \t \\ \" \'` (other backslashes are kept, so Windows paths still work).
 
