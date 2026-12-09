@@ -57,3 +57,32 @@ fn eval_out_html_writes_a_viewer() {
     assert!(std::fs::read_to_string(&html).unwrap().contains("\"glb\":\"Z2xURg"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn terse_output_is_short_for_healthy_parts() {
+    let run = |flag: Option<&str>| {
+        let mut args = vec!["eval"];
+        if let Some(f) = flag {
+            args.push(f);
+        }
+        args.push("-");
+        let out = Command::new(bin())
+            .args(&args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                c.stdin.take().unwrap().write_all(b"units(\"mm\")\na = box(10, 20, 30)\nb = cyl(5, 8) | move(30, 0, 0)\n")?;
+                c.wait_with_output()
+            })
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let full = run(None);
+    let terse = run(Some("--terse"));
+    assert!(terse.contains("- a ok size=[10,20,30] at=[-5,-10,-15]"), "terse output: {terse:?} / full: {full:?}");
+    assert!(!terse.contains("tags:") && !terse.contains("F="));
+    assert!(terse.len() * 2 < full.len() + 40, "terse {} vs full {}", terse.len(), full.len());
+}

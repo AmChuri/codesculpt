@@ -64,6 +64,7 @@ fn print_help() {
            --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n\
            --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n\
            --max-faces N         Per-part face budget; 0 disables it (default: 200000)\n\
+           --terse               One short line per healthy part (fewer tokens); env CODESCULPT_TERSE=1\n\
            --critique            Run deterministic craftsmanship lint & assembly contact checks\n\
            --contact-tolerance L Absolute NEAR_GAP window in model units (default: 5e-4 * scene diagonal)\n\
            --min-wall LEN       Absolute minimum measured wall p01 in model units (default: disabled;\n\
@@ -285,6 +286,7 @@ fn main() {
     let mut export_settings = codesculpt_core::ExportSettings::default();
     let mut strict = true;
     let mut allow_fs_import = true;
+    let mut terse = std::env::var("CODESCULPT_TERSE").is_ok_and(|v| v == "1");
     let mut max_faces: Option<usize> = None;
     let mut fs_import_root: Option<PathBuf> = None;
     let mut critique = is_lint_cmd;
@@ -414,6 +416,10 @@ fn main() {
             }
             "--no-fs" => {
                 allow_fs_import = false;
+                i += 1;
+            }
+            "--terse" => {
+                terse = true;
                 i += 1;
             }
             "--max-faces" => {
@@ -594,6 +600,7 @@ fn main() {
 
     let mut scene = Scene::new();
     scene.strict_manifold = strict;
+    scene.terse = terse;
     scene.allow_fs_import = allow_fs_import;
     scene.fs_import_root = fs_import_root;
     if let Some(n) = max_faces {

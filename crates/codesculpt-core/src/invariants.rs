@@ -395,6 +395,25 @@ impl MeshInvariants {
             && !self.has_negligible_volume()
     }
 
+    /// Token-lean line for a healthy part: `- name ok size=[..] at=[min] vol= g=` (about half the
+    /// tokens of [`Self::summary_line`]); anything not watertight falls back to the full line.
+    pub fn summary_line_terse(&self, name: &str) -> String {
+        if !(self.watertight && self.consistent_winding && self.non_manifold_edges == 0 && self.boundary_edges == 0) {
+            return self.summary_line(name);
+        }
+        let g = if self.genus == 0 { String::new() } else { format!(" g={}", self.genus) };
+        format!(
+            "- {name} ok size=[{},{},{}] at=[{},{},{}] vol={}{g}",
+            short(self.size[0]),
+            short(self.size[1]),
+            short(self.size[2]),
+            short(self.bbox_min[0]),
+            short(self.bbox_min[1]),
+            short(self.bbox_min[2]),
+            DisplayVolume(self.volume)
+        )
+    }
+
     pub fn summary_line(&self, name: &str) -> String {
         let wt = if self.watertight && self.consistent_winding {
             "ok"
@@ -864,4 +883,11 @@ mod tests {
         let decoded: LintOptions = serde_json::from_value(value).unwrap();
         assert_eq!(decoded.min_wall, None);
     }
+}
+
+/// Shortest readable number: up to 2 decimals, trailing zeros dropped (12.50 -> 12.5, 3.00 -> 3).
+fn short(v: f64) -> String {
+    let t = format!("{v:.2}");
+    let t = t.trim_end_matches('0').trim_end_matches('.');
+    if t == "-0" { "0".into() } else { t.to_string() }
 }

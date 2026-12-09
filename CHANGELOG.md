@@ -44,4 +44,7 @@
   cutter, `rrect()` rounded-rect points, and `fit("press"|"snug"|"slip"|"loose"|"magnet"|"hole")`
   per-side clearances from measured FDM prints. A whole print set is a handful of lines.
 - Language: list indexing `xs[i]` (negative from the end) and multi-assign `a, b = [..]`.
+- `--terse` (CLI and `codesculpt-mcp --terse`, or `CODESCULPT_TERSE=1`): a healthy part reports one
+  short line (`- base ok size=[50,50,16] at=[-25,-25,0] vol=10200.289`); parts with problems keep
+  the full diagnostic line. About 58% fewer characters on a 7-part print set.
 

@@ -194,6 +194,8 @@ pub struct Scene {
     /// glTF export defaults (pivot, auto-smooth), set by `pivot(...)` / `smooth(...)` statements or CLI flags.
     pub export_settings: ExportSettings,
     pub strict_manifold: bool,
+    /// Token-lean observations: healthy parts print one short line (CLI `--terse`, MCP `--terse`).
+    pub terse: bool,
     pub allow_fs_import: bool,
     pub fs_import_root: Option<std::path::PathBuf>,
     /// Additional allowed root directories for filesystem imports (e.g. repeatable MCP `--root`).
@@ -240,6 +242,7 @@ impl Scene {
             unit: Unit::default(),
             export_settings: ExportSettings::default(),
             strict_manifold: false,
+            terse: false,
             allow_fs_import: true,
             fs_import_root: None,
             fs_import_roots: None,
@@ -752,6 +755,7 @@ impl Scene {
             out.last_modified.clone_from(&self.last_modified);
         }
         out.strict_manifold = self.strict_manifold;
+        out.terse = self.terse;
         out.max_faces_per_part = self.max_faces_per_part;
         out
     }
@@ -1696,7 +1700,7 @@ impl Scene {
             if collapse_unchanged && !part_changed && !part_has_issue {
                 unchanged_names.push(name.as_str());
             } else {
-                lines.push(inv.summary_line(name));
+                lines.push(if self.terse { inv.summary_line_terse(name) } else { inv.summary_line(name) });
             }
             invs.insert(name.clone(), inv.clone());
         }

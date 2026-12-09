@@ -507,9 +507,11 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                     // A fresh scene keeps the --root limit on load()/import().
                     let roots = scene.fs_import_roots().to_vec();
                     let allow = scene.allow_fs_import;
+                    let terse = scene.terse;
                     *scene = Scene::new();
                     scene.set_fs_import_roots(roots);
                     scene.allow_fs_import = allow;
+                    scene.terse = terse;
                     "OK scene reset".into()
                 }
                 _ => {
@@ -708,6 +710,8 @@ fn main() {
     let stdout = io::stdout();
     let mut scene = Scene::new();
     scene.set_fs_import_roots(roots);
+    // `--terse` (or CODESCULPT_TERSE=1): healthy parts report one short line (fewer tokens per eval)
+    scene.terse = std::env::args().any(|a| a == "--terse") || std::env::var("CODESCULPT_TERSE").is_ok_and(|v| v == "1");
     let mut rec_seq: u64 = 0;
 
     loop {
