@@ -52,6 +52,10 @@ apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in ra
 | `sphere` | `sphere(r, segs=32, rings=)` | Closed watertight UV/polyhedral sphere. `segs` sets the longitude sectors and `rings` the latitude bands (default `max(segs/2, 12)`, range 3-48), so `sphere(r, segs=6, rings=4)` gives a low-poly ball. |
 | `torus` | `torus(R, r, segs=32, rings=)` | Major radius `R`, minor tube radius `r`. `segs` sets the segments around the ring (range 3-96) and `rings` the segments around the tube (default `max(segs/2, 12)`, range 3-48), so `torus(R, r, segs=6, rings=4)` gives a low-poly ring. |
 | `revolve` | `revolve([(r, z), ...], segs=32)` | Lathe profile around Z; auto-closes to `r = 0`. `segs` ranges 3-128, so a low count gives a faceted solid (`segs=5` is five-sided). |
+| `cone` | `cone(r0, r1, h)` | Tapered frustum or cone when `r1=0`. |
+| `sphere` | `sphere(r)` | Closed watertight UV/polyhedral sphere. |
+| `torus` | `torus(R, r)` | Major radius `R`, minor tube radius `r`. |
+| `revolve` | `revolve([(r, z), ...], segs=32)` | Lathe profile around Z; open single-wall profiles auto-close to `r = 0`. For a hollow bowl, trace outer wall, rim, and inner wall back to `r = 0` (e.g. `revolve([(0,0),(50,0),(55,20),(48,20),(32,2),(0,2)], segs=48)`), or close an annular wall loop by repeating the first `(r, z)` point. |
 | `arc_tube` | `arc_tube(center=(x, y, z), rx=, rz=, start=-90, end=90, r=0.08)` | Swept tube along an XZ elliptical arc (degrees). |
 | `tube` | `tube([(x, y, z), ...], r=0.08)` | Circular tube along a 3D polyline or `bezier()`/`nurbs()` path. |
 | `extrude2d` | `extrude2d([(x, y), ...], z0, z1, holes=)` | Watertight 2D polygon extrusion with optional inner hole loops. |

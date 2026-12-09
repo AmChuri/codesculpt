@@ -1107,4 +1107,110 @@ fn box_all_edge_bevel_uses_the_requested_number_of_segments() {
     assert_eq!(inv.faces, 6 + 12 * 3 + 8 * 9);
     assert!(inv.volume > MeshInvariants::compute(&chamfer).volume);
     assert_eq!(inv.size, [2.0, 3.0, 4.0]);
+#[test]
+fn revolve_does_not_cap_hollow_bowl_or_same_z_annular_profiles() {
+    use forma_core::boolean::has_self_intersections;
+    use forma_core::primitives::make_revolve;
+    use forma_core::spatial::section_z;
+
+    let check_matches_closed = |label: &str, open_prof: &[(f64, f64)], sample_z: f64, max_axis_z: Option<f64>| {
+        let mut closed_prof = open_prof.to_vec();
+        closed_prof.push(open_prof[0]);
+
+        let actual = make_revolve(open_prof, 48, 1).unwrap();
+        let expected = make_revolve(&closed_prof, 48, 1).unwrap();
+
+        let inv = MeshInvariants::compute(&actual);
+        let exp_inv = MeshInvariants::compute(&expected);
+
+        assert!(
+            inv.watertight && inv.consistent_winding && inv.non_manifold_edges == 0 && inv.boundary_edges == 0,
+            "{label}: non-manifold or open mesh: {inv:?}"
+        );
+        assert_eq!(
+            inv.components, 1,
+            "{label}: expected 1 shell, got {} (cavity was sealed into disconnected shells)",
+            inv.components
+        );
+        assert!(
+            !has_self_intersections(&actual),
+            "{label}: revolve produced self-intersecting coplanar caps"
+        );
+        assert!(
+            (inv.volume - exp_inv.volume).abs() / exp_inv.volume.max(1e-9) < 1e-6,
+            "{label}: volume {} != expected closed-profile volume {}",
+            inv.volume,
+            exp_inv.volume
+        );
+
+        let sec = section_z(&actual, sample_z);
+        let exp_sec = section_z(&expected, sample_z);
+        assert_eq!(sec.loops, 2, "{label}: section at z={sample_z} should have 2 hollow wall loops, got {}", sec.loops);
+        assert!(
+            (sec.area - exp_sec.area).abs() / exp_sec.area.max(1e-9) < 1e-6,
+            "{label}: section area {} != expected {}",
+            sec.area,
+            exp_sec.area
+        );
+
+        for v in &actual.verts {
+            let r = v.x.hypot(v.y);
+            if r < 1e-6 {
+                match max_axis_z {
+                    None => panic!("{label}: unexpected axis cap vertex at z={}", v.z),
+                    Some(limit) => assert!(
+                        v.z <= limit + 1e-6,
+                        "{label}: unexpected upper cap vertex at z={} (floor ends at z={limit})",
+                        v.z
+                    ),
+                }
+            }
+        }
+    };
+
+    // 1. Rim-to-rim hollow bowl with flat top rim (previously inserted two overlapping coplanar cap disks at z=5).
+    check_matches_closed(
+        "flat_rim_hollow_bowl",
+        &[(10.0, 5.0), (10.0, 0.0), (0.0, 0.0), (0.0, 1.0), (9.0, 1.0), (9.0, 5.0)],
+        3.0,
+        Some(1.0),
+    );
+
+    // 2. Rim-to-rim hollow stadium bowl with sloped rim (previously sealed the cavity into 2 disconnected shells).
+    check_matches_closed(
+        "sloped_rim_stadium_bowl",
+        &[(55.0, 20.0), (50.0, 0.0), (0.0, 0.0), (0.0, 2.0), (32.0, 2.0), (48.0, 18.0)],
+        10.0,
+        Some(2.0),
+    );
+
+    // 3. Open-center annular stadium wall starting and ending at z=0 (previously capped the pitch with 2 overlapping disks).
+    check_matches_closed(
+        "ground_annular_stadium_ring",
+        &[(30.0, 0.0), (32.0, 5.0), (48.0, 20.0), (55.0, 20.0), (50.0, 0.0)],
+        10.0,
+        None,
+    );
+
+    // Preserved auto-cap contracts:
+    // 4. Open solid shaft (different-Z endpoints, no interior axis contact) still auto-caps to r=0 at both ends.
+    let shaft = make_revolve(&[(0.9, 0.0), (0.9, 0.4), (0.5, 0.4), (0.25, 3.6)], 32, 1).unwrap();
+    let shaft_inv = MeshInvariants::compute(&shaft);
+    assert!(shaft_inv.watertight && shaft_inv.consistent_winding && !has_self_intersections(&shaft));
+    assert!(shaft.verts.iter().any(|v| v.x.hypot(v.y) < 1e-6 && v.z.abs() < 1e-6));
+    assert!(shaft.verts.iter().any(|v| v.x.hypot(v.y) < 1e-6 && (v.z - 3.6).abs() < 1e-6));
+    assert_eq!(section_z(&shaft, 1.5).loops, 1);
+
+    // 5. Stacked solids on opposite sides of interior axis contacts still auto-cap both ends.
+    let stacked = make_revolve(
+        &[(1.0, 0.0), (1.0, 0.8), (0.0, 0.8), (0.0, 1.2), (1.0, 1.2), (1.0, 2.0)],
+        32,
+        1,
+    )
+    .unwrap();
+    let st_inv = MeshInvariants::compute(&stacked);
+    assert!(st_inv.watertight && st_inv.consistent_winding && !has_self_intersections(&stacked));
+    assert_eq!(st_inv.components, 2);
+    assert!(stacked.verts.iter().any(|v| v.x.hypot(v.y) < 1e-6 && v.z.abs() < 1e-6));
+    assert!(stacked.verts.iter().any(|v| v.x.hypot(v.y) < 1e-6 && (v.z - 2.0).abs() < 1e-6));
 }

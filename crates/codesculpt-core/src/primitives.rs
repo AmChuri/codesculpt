@@ -295,7 +295,10 @@ pub fn make_torus(major_r: f64, minor_r: f64, major_segs: usize, minor_segs: usi
 }
 
 /// Revolve a 2D (radius, z) profile around the Z axis to form a watertight solid of revolution.
-/// If the first or last point has radius > 0, it is automatically closed to the Z axis at that Z.
+/// Open single-wall profiles with endpoints at `r > 0` are automatically closed to the Z axis,
+/// except when both endpoints have `r > 0` and either share the same `z` or lie on the same side
+/// of interior axis contacts (in which case the endpoints are joined directly so hollow bowls and
+/// annular rings are not capped across their cavity).
 pub fn make_revolve(profile: &[(f64, f64)], segs: usize, op_id: u32) -> Result<PolyMesh, String> {
     if profile.len() < 2 {
         return Err("revolve profile requires at least 2 (r, z) points".into());
@@ -324,10 +327,30 @@ pub fn make_revolve(profile: &[(f64, f64)], segs: usize, op_id: u32) -> Result<P
         return Err("revolve profile collapsed to fewer than 2 distinct points".into());
     }
     let last = *pts.last().expect("revolve profile has at least 2 points");
-    let closed_loop = (pts[0].0 - last.0).hypot(pts[0].1 - last.1) < 1e-7;
-    if closed_loop {
-        pts.pop();
+    let explicit_loop = (pts[0].0 - last.0).hypot(pts[0].1 - last.1) < 1e-7;
+    let implicit_loop = if !explicit_loop && pts.len() >= 3 && pts[0].0 > 1e-7 && last.0 > 1e-7 {
+        let same_end_z = (pts[0].1 - last.1).abs() <= 1e-7;
+        let interior_axis_caps_cavity = {
+            let mut min_axis_z = f64::INFINITY;
+            let mut max_axis_z = f64::NEG_INFINITY;
+            for &(r, z) in &pts[1..pts.len() - 1] {
+                if r <= 1e-7 {
+                    min_axis_z = min_axis_z.min(z);
+                    max_axis_z = max_axis_z.max(z);
+                }
+            }
+            min_axis_z.is_finite()
+                && ((pts[0].1 > max_axis_z + 1e-7 && last.1 > max_axis_z + 1e-7)
+                    || (pts[0].1 < min_axis_z - 1e-7 && last.1 < min_axis_z - 1e-7))
+        };
+        same_end_z || interior_axis_caps_cavity
     } else {
+        false
+    };
+    let closed_loop = explicit_loop || implicit_loop;
+    if explicit_loop {
+        pts.pop();
+    } else if !implicit_loop {
         if pts[0].0 > 1e-7 {
             pts.insert(0, (0.0, pts[0].1));
         }
