@@ -20,6 +20,40 @@ A quick look at what works today, what's up next, and where to jump in. See [`CO
 
 *Later / Deferred:* Curvature-aligned quad retopology (`codesculpt-retopo`) — feasibility note in [`contribute/retopo.md`](contribute/retopo.md).
 
+## TODO: Benchmark CodeSculpt vs Sculta vs Blender
+
+The benchmark numbers in [`docs/EXTENDED_BENCHMARK_REPORT.md`](docs/EXTENDED_BENCHMARK_REPORT.md)
+were measured upstream on Sculta before the fork. CodeSculpt needs its own head-to-head run
+with three arms on the same tasks and the same LLMs:
+
+- **Blender** (headless `bpy`, `BLENDER_BIN`), the baseline most agents use today.
+- **Sculta 0.4.6** (upstream at fork commit `ef4024e`, its own CLI/MCP and spec).
+- **CodeSculpt** (this repo, `--terse`, maker recipes, several `--out` per eval).
+
+Tasks:
+
+- [ ] Keep the 12 canonical upstream tasks (`bench/tasks.py`) so results compare with the old report.
+- [ ] Add a maker/printing suite (`bench/maker_tasks.py`): name tag with magnet pocket, lidded box
+      with a slip fit, textured pot (weave/ribs), coaster from an SVG logo, peg-and-hole joint,
+      two-colour plaque for an AMS/MMU, and repairing a broken STL.
+- [ ] Reference geometry and checks per task (dimensions, fit clearance, watertight, IoU vs reference).
+
+Metrics, per arm and model:
+
+- [ ] Pass@1 / Pass@3 and geometric accuracy (IoU, Chamfer, exact dimensions within 0.1 mm).
+- [ ] Tokens: prompt, completion and tool-result tokens; number of turns and tool calls.
+- [ ] Wall time per task and per tool call; cold start; peak memory; install size.
+- [ ] Printability: slices without errors in Bambu Studio / OrcaSlicer / PrusaSlicer
+      (`codesculpt slice`), print time and filament grams, colours on the right extruders.
+- [ ] Cost per solved task at current API prices.
+
+Method:
+
+- [ ] Same system prompt budget for each arm (each tool's own spec/skill file), same temperature,
+      3 trials per task and model, at least 4 model families.
+- [ ] Publish raw logs under `bench/results/` and a report in `docs/`; replace the README
+      "Benchmarks" pointer with the new numbers only after they are reproduced.
+
 ## Separate Companion Apps (Out of Core Scope)
 
 To keep CodeSculpt's modeling kernel fast and tiny, these are planned as separate companion apps/addons that consume CodeSculpt's `.glb` output rather than living in core:

@@ -233,6 +233,8 @@ Start from the [**Documentation Hub (`docs/README.md`)**](docs/README.md) or jum
 The kernel speed and token numbers in [`docs/EXTENDED_BENCHMARK_REPORT.md`](docs/EXTENDED_BENCHMARK_REPORT.md)
 and [`docs/VERIFICATION_REPORT.md`](docs/VERIFICATION_REPORT.md) were measured upstream on Sculta
 before the fork; CodeSculpt keeps that kernel. The scripts in [`bench/`](bench/) re-run them on your own build.
+A three-way benchmark (Blender vs Sculta vs CodeSculpt, including a maker and printing suite)
+is planned; see the TODO in [`ROADMAP.md`](ROADMAP.md#todo-benchmark-codesculpt-vs-sculta-vs-blender).
 
 ---
 
