@@ -506,9 +506,8 @@ pub fn remesh_voxel(mesh: &PolyMesh, voxel_size: f64, op_id: u32) -> Result<Poly
     Ok(out)
 }
 
-/// Direct exact half-space plane clipping + 2D planar cap triangulation.
-/// Avoids 3D triangle-triangle CSG splitting on dense organic/remeshed solids while sharing
-/// exact boundary vertex indices between the clipped shell and planar cap (guaranteed B=0, NM=0).
+/// Direct half-space clipping with a planar cap when no original boundary survives the cut.
+/// Shares exact boundary vertex indices between the clipped shell and cap without 3D CSG splitting.
 fn bisect_plane_direct(
     mesh: &PolyMesh,
     dir: Vec3,
@@ -532,6 +531,16 @@ fn bisect_plane_direct(
     if !any_keep {
         return Some(PolyMesh::new());
     }
+
+    // A retained source boundary can join the cut contour. Clip that surface without a cap
+    // so triangulation cannot stitch across the original opening.
+    let has_retained_boundary = mesh
+        .build_adjacency()
+        .edge_faces
+        .iter()
+        .any(|(&(u, v), faces)| {
+            faces.len() == 1 && (sd[u].min(sd[v]) < -eps || sd[u].abs().max(sd[v].abs()) <= eps)
+        });
 
     let mut out = PolyMesh::new();
     out.materials = mesh.materials.clone();
@@ -599,8 +608,8 @@ fn bisect_plane_direct(
             match n_kept {
                 0 => {}
                 3 => {
-                    // Drop faces lying entirely on the cut plane (they belong to the cap or cut boundary)
-                    if sd[tri[0]] < -eps || sd[tri[1]] < -eps || sd[tri[2]] < -eps {
+                    // Keep coplanar source faces when no cap will replace them.
+                    if has_retained_boundary || tri.iter().any(|&vi| sd[vi] < -eps) {
                         let a = get_kept_v(tri[0], &mut vert_map, &mut out);
                         let b = get_kept_v(tri[1], &mut vert_map, &mut out);
                         let c = get_kept_v(tri[2], &mut vert_map, &mut out);
@@ -644,6 +653,9 @@ fn bisect_plane_direct(
     if out.faces.is_empty() {
         return Some(PolyMesh::new());
     }
+    if has_retained_boundary {
+        return Some(out);
+    }
 
     // Extract open directed boundary half-edges from `out`: every unpaired `(u -> v)` needs
     // a matching cap half-edge `(v -> u)` so the cap seals the cut plane with outward normal `+dir`.
@@ -664,7 +676,11 @@ fn bisect_plane_direct(
     for (&(u, v), &cnt) in &directed {
         let rev_cnt = directed.get(&(v, u)).copied().unwrap_or(0);
         if cnt > rev_cnt {
-            if cnt - rev_cnt != 1 {
+            if cnt - rev_cnt != 1
+                || [u, v]
+                    .iter()
+                    .any(|&vi| (out.verts[vi].dot(dir) - d_plane).abs() > eps)
+            {
                 return None;
             }
             // Cap uses reversed direction `(v -> u)` so cap normal aligns with `+dir`.
@@ -795,8 +811,9 @@ fn bisect_plane_direct(
     }
 }
 
-/// Exact watertight plane bisect: cuts `mesh` along plane `n · x = offset`, keeping the `n · x <= offset`
-/// side (or `n · x >= offset` when `clear_inner == true`) with a clean manifold planar cap!
+/// Cuts `mesh` along plane `n · x = offset`, keeping `n · x <= offset`
+/// (or `n · x >= offset` when `clear_inner == true`). If an original open boundary
+/// is retained, the clipped surface is returned uncapped.
 pub fn bisect_mesh(
     mesh: &PolyMesh,
     normal: Vec3,
