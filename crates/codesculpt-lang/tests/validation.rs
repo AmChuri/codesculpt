@@ -589,4 +589,31 @@ fn pipe_vcolor_and_bake_color_export_glb_color0() {
     assert!(err.contains("both low= and high="), "{err}");
     let err = pipe_err("p = box(1,1,1) | vcolor(steps=1)");
     assert!(err.contains("steps must be 0"), "{err}");
+
+#[test]
+fn loft_cut_is_manifold_in_both_reflection_directions() {
+    let mut scene = forma_core::Scene::new();
+    scene.strict_manifold = true;
+    let script = r#"
+units("mm")
+_scoop = loft([
+(72.0, [(-61.972, 62.222), (-61.972, 75.0), (-100.0, 75.0)]),
+(81.0, [(-56.021, 59.274), (-56.021, 75.0), (-100.0, 75.0)]),
+(84.0, [(-54.003, 58.253), (-54.003, 75.0), (-100.0, 75.0)]),
+(87.0, [(-51.988, 57.227), (-51.988, 75.0), (-100.0, 75.0)]),
+(90.0, [(-49.981, 56.201), (-49.981, 75.0), (-100.0, 75.0)]),
+(93.0, [(-47.987, 55.179), (-47.987, 75.0), (-100.0, 75.0)]),
+], segs=24)
+left = box(192.96, 70, 126, at=(0, 35, 63)) | cut(_scoop)
+right = box(192.96, 70, 126, at=(0, 35, 63)) | cut(_scoop | scale(-1, 1, 1))
+right2 = box(192.96, 70, 126, at=(0, 35, 63)) | scale(-1, 1, 1) | cut(_scoop) | scale(-1, 1, 1)
+
+"#;
+    let result = forma_lang::eval_script(&mut scene, forma_lang::Dialect::Pipe, script).unwrap();
+    let left = &result.parts["left"];
+    for name in ["left", "right", "right2"] {
+        let part = &result.parts[name];
+        assert!(part.watertight && part.consistent_winding, "{part:?}");
+        assert!((part.volume - left.volume).abs() <= 1e-8 * left.volume);
+    }
 }

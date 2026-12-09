@@ -3083,7 +3083,7 @@ pub fn boolean_op(
     b_name: Option<&str>,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
-    let res = boolean_op_unchecked(a, b, op, b_name, op_id)?;
+    let res = boolean_op_unchecked(a, b, op, b_name, op_id, true)?;
     if let Some(msg) = silent_noop_reason(a, b, op, &res) {
         return Err(msg);
     }
@@ -3349,6 +3349,7 @@ fn boolean_op_unchecked(
     op: BoolOp,
     b_name: Option<&str>,
     op_id: u32,
+    retry_reflected: bool,
 ) -> Result<PolyMesh, String> {
     let bb_a = a.aabb();
     let bb_b = b.aabb();
@@ -3507,6 +3508,22 @@ fn boolean_op_unchecked(
         if bad < best_bad {
             best_bad = bad;
             best = cand;
+        }
+    }
+
+    // Reorient both operands only when the regular seam repair could not close a cut.
+    // A rigid reflection keeps the modeling operation and dimensions the same.
+    if retry_reflected && matches!(op, BoolOp::Difference) && best_bad > 0 {
+        for reflection in [Vec3::new(-1.0, 1.0, 1.0), Vec3::new(1.0, -1.0, 1.0)] {
+            let mut reflected_a = a.clone();
+            let mut reflected_b = b.clone();
+            reflected_a.scale(reflection);
+            reflected_b.scale(reflection);
+            let mut retry = boolean_op_unchecked(&reflected_a, &reflected_b, op, b_name, op_id, false)?;
+            if !retry.faces.is_empty() && count_bad_or_unoriented_edges(&retry) == 0 {
+                retry.scale(reflection);
+                return Ok(retry);
+            }
         }
     }
 
