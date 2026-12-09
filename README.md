@@ -1,73 +1,85 @@
 # CodeSculpt
 
-> **CodeSculpt is a fork of [Sculta](https://github.com/wrong-nebula/sculta)** (GPL-3.0-or-later) focused on makers and 3D printing: fast parametric models for LLM agents, SVG/text outlines, print-ready output and quick viewers. See [NOTICE.md](NOTICE.md) and [CHANGELOG.md](CHANGELOG.md). Benchmark figures below were measured upstream on Sculta.
-
-
-**A ~1.7 MB native / ~0.8 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
-
-<p align="center">
-  <img src="assets/readme_hero.png" alt="CodeSculpt — Pure-Rust Rewrite of Headless Blender for AI Agents" width="100%" />
-</p>
-
-CodeSculpt replaces headless Blender's 3D mesh modeling, boolean, and studio-preview workflow for AI agents with a single pure-Rust binary—trading the 953 MB desktop stack and brittle `bpy` scripting for a compact declarative pipe language (`CodeSculpt-Pipe`), semantic edge/face selectors, strict-by-default manifold CSG booleans, transactional snapshots, and a built-in zero-GPU studio renderer.
-
-| Metric | Stock Headless Blender 5.3 (`bpy`) | **CodeSculpt** | Improvement |
-|---|---:|---:|---:|
-| **Cold-Start Eval + GLB Export** | 1,306.8 ms | **15.3 ms** 8-model suite (`3.9 ms` batch flange) | **~77×–89× faster** |
-| **Completion Tokens (12-model avg)** | 294,661 total | **84,551 total** | **3.49× fewer** (up to **15.5×**) |
-| **Pass Rate (12 models / 9 labs)** | 79.1% (`bpy`) | **95.5% – 100%** | **+16.4 pp** |
-| **Binary / Install Footprint** | 953 MB | **~1.7–1.8 MB** native (**~0.8–0.99 MB** WASM) | **~530× smaller** |
-| **Peak Memory RSS** | 223 MB | **~6–14 MB** (`6.1 MB` macOS / `13.5 MB` Linux) | **~16×–36× less RAM** |
-| **MCP Tool Schema Budget** | — | **900 `o200k` tokens** (4 tools, Native = WASM) | Fused 1-turn `eval+out[]` |
-
----
-
-## Features
-
-- **Declarative `CodeSculpt-Pipe` Language:** Chain primitives and ops cleanly (`box | bevel | shell | cut`) with semantic selectors (`vertical`, `top_rim`, `bottom_rim`, `outer_rim`, `top`, `sides`)—zero fragile integer vertex indices.
-- **Fast, Watertight Pure-Rust Kernel:** Double-precision polyhedral mesh kernel (watertight manifold polygons/triangles), BVH-localized booleans with automatic batch chunking & fallback for multi-hole patterns, Link-Condition coplanar mesh simplification, ring-preserving bevels, shell/solidify, crease-aware Catmull-Clark subsurf, `pipe`, `loft` (`segs` 8..128), helical `thread`, `sweep`, `text3d`, and `pattern_linear`/`pattern_radial`.
-- **Seam Fillets:** `fillet=r` on `add`/`cut`/`intersect` rounds the seam where two solids meet (`plate | add(boss, fillet=0.1)` blends a boss into a plate, `| cut(cyl(0.2, 1), fillet=0.04)` rounds the rim of a hole) and keeps the result watertight.
-- **Spatial Constraints, Feature Queries & Deterministic Craftsmanship Lint:** Relational placement (`| on(base)`, `| align(axis, min|center|max, val)`), BVH-accelerated 3D `clearance(a, b)`, 2D `section(part, z)` loop/area queries, deterministic `features(part)` geometric fact extraction (planes, bores/bosses, symmetry, `min`/`p01`/`med` wall thickness — cached lazily per part and available via `codesculpt inspect <mesh>` or MCP `inspect(part=...)`), Euler genus (`g`) diagnostics, and `codesculpt lint` / `--critique` / MCP `inspect({ lint: true })` (zero-ML-weight craftsmanship checks + pairwise assembly contact graph: `INTERSECTING`, `CONTACT`, `NEAR_GAP`, `DISJOINT`; emits 0 extra tokens on clean builds).
-- **Zero-GPU Rendering & Blueprints:** Built-in 4-view (`quad`) or single-view (`front|back|right|left|top|iso`) studio PNG renderer with branchless SSAO-lite + depth silhouettes + L1-streaming pure-Rust Deflate compression (`~20–75 KB` PNG in ~2.8 ms), plus dimensioned 1200×900 vector SVG technical blueprints (`codesculpt draw`).
-- **Geometry Import, Decimation & Export:** Pure-Rust `.glb` (glTF 2.0 Y-up geometry, node transforms, and PBR factors — see [what survives a `.glb` round trip](docs/reference/language-and-formats.md#what-survives-a-glb-import--export-round-trip)), `.obj`, and `.stl` importers (`load("item.glb")`), topology-preserving QEM mesh decimation (`| decimate(0.5)`), native `.glb` (PBR factors + generated LSCM UVs via `unwrap()`), analytic B-Rep ISO 10303-21 `.step` AP214 (lifts `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, and `TOROIDAL_SURFACE` with exact `LINE`/`CIRCLE`/`ELLIPSE`/C¹ `B_SPLINE_CURVE` edges, verified against OpenCASCADE 8.0, with automatic watertight planar-facet fallback for deformed/imported meshes), `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, and export-only `.blend` (via optional local Blender bridge; see the [format matrix](docs/reference/language-and-formats.md#export-and-import-formats)). Declare your model unit with `units("mm")` (or `codesculpt eval --unit mm`; default metres) and `.3mf`/`.step` carry it, `.glb` is scaled to metres.
-- **Optional Headless Server (`codesculpt-server`):** Separate opt-in HTTP/1.1 worker crate (`cargo build --release -p codesculpt-server`, compact static binary, `< 5 MB` scratch `Dockerfile`) with zero impact on the core `codesculpt` CLI, `codesculpt-mcp`, or `codesculpt` npm/WASM bundle.
-
----
-
-## Quickstart
-
-### Option 1 — Zero-Install via npm (Cross-Platform WASM)
-
-```bash
-npx -y codesculpt eval --strict --out flange.glb --render flange.png --draw flange.svg <<'EOF'
-flange = box(4, 2, 0.4)
-  | mat("brushed_steel", color=(0.55, 0.68, 0.85), metallic=0.9, roughness=0.25)
-  | cut(cyl(0.5, 1))
-  | cut(cyl(0.25, 1), at=[(-1.4,-0.5,0), (-1.4,0.5,0), (1.4,-0.5,0), (1.4,0.5,0)])
-section(flange, 0.0)
-EOF
-```
-
-### Option 2 — Build Native Rust Binary (~1.7–1.8 MB)
-
-```bash
-git clone https://github.com/AmChuri/codesculpt.git
-cd codesculpt
-cargo build --release
-./target/release/codesculpt eval --strict --out flange.glb --render flange.png --draw flange.svg <<'EOF'
-flange = box(4, 2, 0.4)
-  | mat("brushed_steel", color=(0.55, 0.68, 0.85), metallic=0.9, roughness=0.25)
-  | cut(cyl(0.5, 1))
-  | cut(cyl(0.25, 1), at=[(-1.4,-0.5,0), (-1.4,0.5,0), (1.4,-0.5,0), (1.4,0.5,0)])
-section(flange, 0.0)
-EOF
-```
+**Code-first 3D modelling for makers and LLM agents.** Describe a part in a few lines of
+`CodeSculpt-Pipe`, get a watertight, print-ready model, a Bambu Studio project, a one-file 3D
+viewer and a studio photo, from one command. One small Rust binary, no Blender, no GPU.
 
 <p align="center">
-  <img src="assets/readme_quad_views.png" alt="Built-In Pure-Rust 4-View Studio Renders" width="100%" />
+  <img src="assets/readme_hero.png" alt="Pots with weave and rib textures, a lidded box, a name plaque, a coin and a star, rendered by codesculpt" width="100%" />
 </p>
+<p align="center"><sub>Rendered by <code>codesculpt</code> itself from <a href="examples/maker/shelf.sculpt">examples/maker/shelf.sculpt</a> (9 lines).</sub></p>
 
----
+CodeSculpt is a fork of [Sculta](https://github.com/wrong-nebula/sculta) (GPL-3.0-or-later) by
+wrong-nebula. Sculta built the fast, strict manifold kernel and the pipe language; CodeSculpt
+adds the maker toolkit on top. See [NOTICE.md](NOTICE.md) and [CHANGELOG.md](CHANGELOG.md).
+
+## Why
+
+- **Short scripts, cheap tokens.** A name tag with a magnet pocket is 4 lines. Recipes
+  (`pot`, `lidbox`, `tray`, `plaque`, `peg`, `dovetail`, `snap_hook` ...) replace pages of
+  boolean code, so an agent writes less and gets it right first time.
+- **Terse feedback.** `--terse` answers with one line per part (size, position, volume, holes)
+  and a short, verified fix line when something fails.
+- **Fits that print.** `fit("slip")`, `fit("snug")`, `fit("magnet")` ... return clearances
+  measured on real FDM prints, not guesses.
+- **Everything out in one call.** Several `--out` files at once: `.bambu.3mf`, `.stl`, `.3mf`,
+  `.glb`, `.step`, a self-contained `.html` viewer and a path-traced `.studio.png`.
+
+## 30-second example
+
+```python
+units("mm")
+NAME = "Hello"
+W = 70
+tag = plaque(W, 26, t=3, border=2) | cut(cyl(7.5 + fit("magnet"), 1.2, z0=-0.01)) | color(0.93, 0.9, 0.82)
+name = text3d(NAME, height=10, depth=1.2) | move(0, 0, 2.99) | color(0.83, 0.64, 0.22)
+```
+
+```bash
+codesculpt eval --strict --terse --scene \
+  --out tag.bambu.3mf --out tag.html --out tag.studio.png examples/maker/nametag.sculpt
+```
+
+```text
+OK [10.87ms] parts=2 unit=mm
+- name ok size=[31.54,10.03,1.2] at=[-16.01,-5.01,2.99] vol=140.444 g=2
+- tag ok size=[70,26,4] at=[-35,-13,0] vol=5585.514
+```
+
+`tag.bambu.3mf` opens in Bambu Studio with the plaque and the letters on two filaments,
+`tag.html` is a 3D viewer you can mail to anyone, and `tag.studio.png` is a product shot.
+
+## Maker toolkit
+
+| Need | CodeSculpt |
+|---|---|
+| Everyday objects | `pot(h, d, belly=, neck=, wall=)`, `tray`, `lidbox(w, d, h, fit=)`, `plaque`, `star`, `rrect` |
+| Joints and fits | `pin, hole = peg(d, h)`, `tail, socket = dovetail(...)`, `snap_hook`, `magnet(d, t)`, `teardrop` holes that print without support, `fit("press"\|"snug"\|"slip"\|"loose"\|"magnet"\|"hole")` |
+| Text | `text3d("Name")` with a built-in rounded outline font (Latin, ₹, €), any `.ttf` with `font=`, multi-line |
+| Your drawings | `outline("logo.svg", z0, z1, width=)` for paths, shapes and text in any script; `heightmap("photo.png", width=, depth=)` for reliefs |
+| Surface finish | `\| displace("weave"\|"knurl"\|"ribs"\|"dots"\|"brick"\|"texture.png", depth=)`, `fillet`, `chamfer`, `bevel` |
+| Broken meshes | `load("scan.stl") \| repair()` welds, fixes winding, fills holes, drops debris |
+| Multi-colour printing | `--out x.bambu.3mf`: one filament per colour, `group("x")` for inlays, `color_change(z, slot)` for layer swaps |
+| Show it | `--out x.html` or `codesculpt view a.sculpt b.stl -o gallery.html` (offline WebGL viewer), `--out x.studio.png` (path-traced still) |
+| Variants | `a if cond else b`, comparisons, `and/or/not`, lists, `len`/`sum`, destructuring, so one script covers sizes and options |
+
+Under it is Sculta's kernel: strict manifold booleans with automatic fallbacks, semantic edge
+selectors (`top_rim`, `vertical` ...), bevels, shells, loft, sweep, threads, gears, transactions,
+lint, blueprint drawings and `.step` export.
+
+## Install
+
+```bash
+# Homebrew (macOS, Linux)
+brew install AmChuri/codesculpt/codesculpt
+
+# npm (WebAssembly build, any OS)
+npx -y codesculpt eval --strict --out part.stl part.sculpt
+
+# from source
+git clone https://github.com/AmChuri/codesculpt.git && cd codesculpt
+cargo build --release   # target/release/codesculpt and codesculpt-mcp
+```
 
 ## For AI Agents
 
@@ -141,7 +153,7 @@ const png = await renderPng(`flange = box(4, 2, 0.4) | cut(cyl(0.5, 1))`, 512);
 
 ## Where CodeSculpt Runs (Edge, Cloud, Agent VMs & Air-Gapped Sandboxes)
 
-Because `wasm/codesculpt.wasm` is a **~0.8 MB zero-import WebAssembly module** (zero WASI, zero top-level `node:*` imports) and the static Linux builds are **~1.3 MB LTO `musl` binaries** (no GPU, ~6–14 MB RAM), CodeSculpt runs almost anywhere:
+Because `wasm/codesculpt.wasm` is a zero-import WebAssembly module (zero WASI, zero top-level `node:*` imports) and the static Linux builds are small LTO `musl` binaries (no GPU, little RAM), CodeSculpt runs almost anywhere:
 
 | Environment | Providers / Runtimes | How to Run |
 |---|---|---|
@@ -216,69 +228,9 @@ Start from the [**Documentation Hub (`docs/README.md`)**](docs/README.md) or jum
 
 ## Benchmarks
 
-All models were evaluated head-to-head on stock headless **Blender 5.3.0 (`bpy`)** vs **CodeSculpt (`CodeSculpt-Pipe`)** across 6 cross-category exact-dimension tasks (`flange_plate`, `pipe_tee`, `beveled_enclosure`, `hex_nut`, `subdiv_mug`, `pedestal_bowl`), verified independently with `trimesh` + `scipy` (Chamfer distance, Hausdorff-99, Generalized Winding Number Volumetric IoU, watertight/0-non-manifold checks, and 16-layer planar sliceability).
-
-<p align="center">
-  <img src="assets/readme_benchmarks.png" alt="12-Model Benchmark Results: CodeSculpt vs Stock Blender 5.3" width="100%" />
-</p>
-
-### 1. Cross-Lab Results — 12 Models Across 9 Labs (`low` reasoning)
-
-| Model | `bpy` Pass (P@1 / P@3) | **CodeSculpt Pass (P@1 / P@3)** | `bpy` Tokens (API / Comp) | **CodeSculpt Tokens (API / Comp)** | `bpy` Mean IoU | **CodeSculpt Mean IoU** | Comp Token Reduction |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `anthropic/claude-opus-5.5` | 4/6 · 6/6 | **6/6 · 6/6** | 15,139 / 9,333 | **6,140 / 731** | 0.973 | **0.980** | **12.77×** |
-| `anthropic/claude-haiku-5.5` | 4/6 · 5/6 | **3/6 · 6/6**\* | 36,296 / 25,815 | **18,159 / 8,474** | 0.807 | **0.978** | **3.05×** |
-| `google/gemini-4-neon` | 4/6 · 6/6 | **5/6 · 6/6** | 28,447 / 20,867 | **12,938 / 7,388** | 0.970 | **0.974** | **2.82×** |
-| `google/gemini-4-hydrogen` | 3/6 · 5/6 | **5/6 · 6/6** | 27,794 / 18,297 | **10,157 / 5,020** | 0.818 | **0.989** | **3.64×** |
-| `openai/gpt-6.2-astra` | 4/6 · 6/6 | **4/6 · 6/6** | 9,914 / 5,787 | **6,798 / 950** | 0.970 | **0.978** | **6.09×** |
-| `openai/gpt-6.2-sol` | 4/6 · 6/6 | **4/6 · 6/6** | 10,333 / 6,239 | **7,126 / 1,243** | 0.968 | **0.972** | **5.02×** |
-| `qwen/qwen4-max` | 2/6 · 4/6 | **4/6 · 6/6** | 43,265 / 36,827 | **19,161 / 12,133** | 0.651 | **0.965** | **3.04×** |
-| `z-ai/glm-5.4` | 5/6 · 6/6 | **3/6 · 6/6** | 9,380 / 6,151 | **11,632 / 2,696** | 0.960 | **0.985** | **2.28×** |
-| `x-ai/grok-4.7` | 5/6 · 6/6 | **4/6 · 6/6** | 88,001 / 76,397 | **30,024 / 14,558** | 0.966 | **0.972** | **5.25×** |
-| `deepseek/deepseek-v4.1-flash` | 1/6 · 1/6 | **3/6 · 4/6** | 61,812 / 56,599 | **37,825 / 29,120** | 0.167 | **0.661** | **1.94×** |
-| `tencent/hy4-flash` (`none`) | 1/6 · 1/6 | **3/6 · 5/6** | 52,799 / 22,079 | **10,497 / 1,574** | 0.159 | **0.924** | **14.03×** |
-| `mistralai/mistral-large-4-0`† | 0/1 · 1/1 | **1/1 · 1/1** | 12,666 / 10,270 | **1,331 / 664** | 1.000 | **1.000** | **15.47×** |
-| **Aggregate (67 paired trials)** | **55.2% · 79.1%** | **67.2% · 95.5%** | **395,846 / 294,661** | **171,788 / 84,551** | **0.768** | **0.944** | **3.49×** |
-
-*\*On subsequent v0.2+ ring-preserving bevel fixes, `claude-haiku-5.5` improved to **6/6 (100%) Pass@1** (10,920 API tokens) and all 4 re-tested models hit **24/24 (100%) Pass@2** (`0.980` Mean IoU).*  
-*†Completed 1 paired task (`flange_plate`: 1-shot CodeSculpt vs 3-turn `bpy`) before upstream provider returned HTTP 400.*
-
-### 2. Reasoning-Effort Scaling (`claude-haiku-5.5`, `gpt-6.2-sol`, `gemini-4-hydrogen`, `qwen4-max`)
-
-| Reasoning Level | Paired Tasks | `bpy` Pass@3 | **CodeSculpt Pass@3** | `bpy` API / Cost | **CodeSculpt API / Cost** | `bpy` IoU | **CodeSculpt IoU** | Cost Reduction |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`none`** | 12 | 83.3% | **91.7%** | 53,812 / \$0.100 | **22,453 / \$0.012** | 0.792 | **0.925** | **8.57×** |
-| **`low`** | 24 | 83.3% | **100.0%** | 117,688 / \$0.402 | **54,603 / \$0.132** | 0.811 | **0.976** | **3.05×** |
-| **`medium`** | 24 | 83.3% | **100.0%** | 178,275 / \$0.693 | **56,488 / \$0.202** | 0.834 | **0.975** | **3.44×** |
-| **`high`** | 24 | 83.3% | **95.8%** | 269,423 / \$1.285 | **80,107 / \$0.326** | 0.864 | **0.941** | **3.95×** |
-
-### 3. Full 12-Task Suite Summary (4 Model Families, 144 Trials)
-
-| Metric | Stock Blender 5.3 (`bpy`) | **CodeSculpt (`CodeSculpt-Pipe`)** | Gain |
-|---|---:|---:|---:|
-| **Pass@1 / Pass@3** | 68.8% / 85.4% | **81.2% / 97.9%** | **+12.5 pp** |
-| **Median Code Tokens (`o200k`)** | 644 | **115** | **5.60× shorter** |
-| **Mean Volumetric IoU** | 0.8421 | **0.9814** | **+0.1393** |
-| **All 12 Canonical Meshes (build + `.glb`)** | ~15,600 ms | **61.2 ms total (`5.1 ms/mesh`)** | **12/12 `WT=ok NM=0`** |
-| **Fuzz & Determinism** | — | **11,000 ops in `2.46 s` (`0.22 ms/op`)** | **0 panics · 0 NaNs · byte-identical `.glb`** |
-
-### 4. Agent Workflow & 100-Scene Diverse Stress Matrix (Native + WASM + `trimesh`)
-
-Verified across **100 diverse 3D models & assemblies** spanning `um`/`mm`/`cm`/`in`/`m`/`ft` scales, 1–30 parts, 7 export formats, and 7 render views ([`bench/stress_matrix_100.py`](bench/stress_matrix_100.py)):
-
-| Metric | Baseline (`main`) | **Optimized** | Gain |
-|---|---:|---:|---:|
-| **Pass & Cross-ISA Parity (Native = WASM = `trimesh`)** | — | **100 / 100 PASS** | `0` failures, `WT=ok NM=0` |
-| **Median MCP Tool Turns (100 scenes)** | 6.0 | **1.0** | **5.0× fewer** (fused `eval(out=[])`) |
-| **Total MCP Response Tokens (100 scenes)** | 172,711 | **82,510** | **-52.2%** |
-| **Large Scenes (`>=10` parts, median tokens)** | 5,531 | **1,922** | **-64.9%** |
-| **Incremental Edit (delta-first `observe()`, median)** | 609 tok | **166 tok** | **-77.8%** |
-| **Single-Part `inspect(part=...)` (median)** | 637 tok | **110 tok** | **-82.4%** |
-| **8-Model CSG Kernel Suite (`perf_bench`, 5-run median)** | 24.11 ms | **15.25 ms** | **1.58× faster** (`subdiv_mug` **2.45×**) |
-| **512×512 4-View Studio Render (`render_512px`)** | 4.67 ms | **2.81 ms** | **1.66× faster** (`-39.8%`) |
-| **Layer A `codesculpt lint` (28-model Track D suite)** | — | **0% FPR · 100% Recall** | **0 extra tokens** on clean `--critique` |
-
-Full logs and methodology: [`docs/EXTENDED_BENCHMARK_REPORT.md`](docs/EXTENDED_BENCHMARK_REPORT.md) · [`docs/VERIFICATION_REPORT.md`](docs/VERIFICATION_REPORT.md) · [`bench/results/stress_matrix_100.json`](bench/results/stress_matrix_100.json).
+The kernel speed and token numbers in [`docs/EXTENDED_BENCHMARK_REPORT.md`](docs/EXTENDED_BENCHMARK_REPORT.md)
+and [`docs/VERIFICATION_REPORT.md`](docs/VERIFICATION_REPORT.md) were measured upstream on Sculta
+before the fork; CodeSculpt keeps that kernel. The scripts in [`bench/`](bench/) re-run them on your own build.
 
 ---
 
@@ -295,11 +247,5 @@ Contributions are welcome! Start here:
 ## License
 
 GNU General Public License v3.0 or later (`GPL-3.0-or-later`) — see [`LICENSE`](LICENSE).
-
-### Interactive GLB preview
-
-Serve the repository with `python3 -m http.server 8000 --bind 127.0.0.1` and open
-`http://127.0.0.1:8000/docs/viewer.html`. Choose a GLB exported from Forma.
-Use **WASD** to move horizontally relative to the camera, drag to orbit, and scroll
-to zoom. The viewer fetches Model Viewer from a CDN and reads the selected GLB
-directly in the browser.
+CodeSculpt is a fork of Sculta (Copyright its authors, same licence). The built-in font is
+Nunito Bold under the SIL Open Font License 1.1 ([`OFL.txt`](crates/codesculpt-core/fonts/OFL.txt)).

@@ -309,7 +309,18 @@ fn max_faces_flag_sets_the_per_part_face_budget() {
 
 #[test]
 fn repeated_output_flag_is_a_usage_error() {
-    let (code, _, stderr) = run_codesculpt(&["eval", "--out", "a.stl", "--out", "b.stl", "-"], "a = box(1,1,1)\n");
+    // the same output path twice is a usage error; different --out files are all written
+    let (code, _, stderr) = run_codesculpt(&["eval", "--out", "a.stl", "--out", "a.stl", "-"], "a = box(1,1,1)\n");
     assert_eq!(code, 2, "stderr={stderr}");
     assert!(stderr.contains("more than once"), "stderr={stderr}");
+    let (code, _, stderr) = run_codesculpt(&["eval", "--render", "a.png", "--render", "b.png", "-"], "a = box(1,1,1)\n");
+    assert_eq!(code, 2, "stderr={stderr}");
+    assert!(stderr.contains("more than once"), "stderr={stderr}");
+    let dir = std::env::temp_dir().join(format!("codesculpt_multi_out_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, b) = (dir.join("a.stl"), dir.join("a.obj"));
+    let (code, _, stderr) = run_codesculpt(&["eval", "--out", a.to_str().unwrap(), "--out", b.to_str().unwrap(), "-"], "a = box(1,1,1)\n");
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert!(a.exists() && b.exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -299,7 +299,7 @@ fn main() {
     let mut report_disjoint = false;
     let mut as_json = false;
     let mut export_scene = false;
-    let mut out_path: Option<PathBuf> = None;
+    let mut out_paths: Vec<PathBuf> = Vec::new();
     let mut render_path: Option<PathBuf> = None;
     let mut draw_path: Option<PathBuf> = None;
     let mut render_size: usize = 512;
@@ -339,14 +339,19 @@ fn main() {
                     eprintln!("ERR: --out requires path");
                     process::exit(2);
                 }
-                let slot = if is_render_cmd {
-                    &mut render_path
+                if is_render_cmd {
+                    set_once(&mut render_path, &args[i], &args[i + 1]);
                 } else if is_draw_cmd {
-                    &mut draw_path
+                    set_once(&mut draw_path, &args[i], &args[i + 1]);
                 } else {
-                    &mut out_path
-                };
-                set_once(slot, &args[i], &args[i + 1]);
+                    // eval: one --out per file (a.3mf, a.html, a.studio.png ...); the same path twice is an error
+                    let p = PathBuf::from(&args[i + 1]);
+                    if out_paths.contains(&p) {
+                        eprintln!("ERR: --out '{}' given more than once", p.display());
+                        process::exit(2);
+                    }
+                    out_paths.push(p);
+                }
                 i += 2;
             }
             "--render" => {
@@ -624,7 +629,7 @@ fn main() {
     match eval_script_typed(&mut scene, dialect, &src) {
         Ok(obs) => {
             let total_objs = scene.part_names().len() + scene.total_instance_count();
-            let wrote_any = out_path.is_some() || render_path.is_some() || draw_path.is_some();
+            let wrote_any = !out_paths.is_empty() || render_path.is_some() || draw_path.is_some();
             if !export_scene && wrote_any && total_objs > 1 {
                 let last = scene.last_part_name().unwrap_or("last");
                 eprintln!(
@@ -649,7 +654,7 @@ fn main() {
                 }
                 process::exit(1);
             };
-            if let Some(ref out) = out_path {
+            for out in &out_paths {
                 if export_scene {
                     if let Err(e) = scene.export_scene_path(out) {
                         fail_output(format!("scene export failed: {e}"));

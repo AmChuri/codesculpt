@@ -79,6 +79,8 @@
   `font="pixel"` keeps the old 5x7 block font. Fonts whose glyphs overlap themselves (most
   statics exported from variable fonts) are cleaned to simple outlines, so any `.ttf` now
   gives a watertight solid. Outline-font letters count as text in lint (no floating-shell warning).
+- `codesculpt eval` takes several `--out` files in one run (`--out a.bambu.3mf --out a.html
+  --out a.studio.png`); the same path twice is still an error, as are repeated `--render`/`--draw`.
 - Studio renders: `--render shot.studio.png` (or `--out shot.studio.png`, also from MCP export) path
   traces a product-style still: soft key light and softboxes, glossy part colours, a seamless floor
   that fades into the backdrop, an edge-aware denoiser and filmic tone mapping. About 3-10 s on a
