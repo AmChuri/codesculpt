@@ -8,6 +8,7 @@
 //!   codesculpt spec [--dialect pipe|compact] [--topic TOPIC] [--gbnf]
 //!   codesculpt version | --version | -V
 
+mod view_cmd;
 use codesculpt_core::render::RenderMode;
 use codesculpt_core::{LintOptions, LintProfile, MeshInvariants, Scene, Unit};
 use codesculpt_lang::{
@@ -42,6 +43,7 @@ fn print_help() {
            codesculpt eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n\
            codesculpt lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--min-wall LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]\n\
            codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] --out preview.png [file|-]\n\
+           codesculpt view [-o viewer.html] [--title T] [--unit mm] [--open] FILE.(sculpt|glb|stl|obj)...\n\
            codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
            codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
            codesculpt spec [--dialect pipe|compact] [--topic deform|curves|uv|remesh|scene] [--gbnf]\n\
@@ -262,6 +264,10 @@ fn main() {
                     process::exit(1);
                 }
             }
+            return;
+        }
+        "view" => {
+            view_cmd::run(&args[1..]);
             return;
         }
         "eval" | "lint" | "render" | "draw" => {}

@@ -1,0 +1,59 @@
+use std::process::Command;
+
+fn bin() -> String {
+    env!("CARGO_BIN_EXE_codesculpt").to_string()
+}
+
+#[test]
+fn view_builds_a_gallery_from_a_script_and_an_stl() {
+    let dir = std::env::temp_dir().join(format!("codesculpt_view_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("cube.sculpt");
+    std::fs::write(&script, "units(\"mm\")\ncube = box(10, 10, 10) | color(0.8, 0.2, 0.2)\n").unwrap();
+    let stl = dir.join("cyl.stl");
+    let out = Command::new(bin())
+        .args(["eval", "--out", stl.to_str().unwrap(), "-"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            use std::io::Write;
+            c.stdin.take().unwrap().write_all(b"units(\"mm\")\nc = cyl(5, 8)\n")?;
+            c.wait_with_output()
+        })
+        .unwrap();
+    assert!(out.status.success());
+    let html = dir.join("gallery.html");
+    let out = Command::new(bin())
+        .args(["view", "-o", html.to_str().unwrap(), "--title", "T", script.to_str().unwrap(), stl.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let page = std::fs::read_to_string(&html).unwrap();
+    assert!(page.contains("\"name\":\"cube\"") && page.contains("\"name\":\"cyl\""));
+    assert!(page.contains("\"glb\":\"Z2xURg")); // base64 of "glTF"
+    assert!(page.contains("<title>T</title>"));
+    // no files -> usage error
+    let bad = Command::new(bin()).arg("view").output().unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn eval_out_html_writes_a_viewer() {
+    let dir = std::env::temp_dir().join(format!("codesculpt_view_html_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let html = dir.join("one.html");
+    let out = Command::new(bin())
+        .args(["eval", "--scene", "--out", html.to_str().unwrap(), "-"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            use std::io::Write;
+            c.stdin.take().unwrap().write_all(b"a = box(1,1,1)\nb = sphere(0.5) | move(2,0,0)\n")?;
+            c.wait_with_output()
+        })
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(std::fs::read_to_string(&html).unwrap().contains("\"glb\":\"Z2xURg"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

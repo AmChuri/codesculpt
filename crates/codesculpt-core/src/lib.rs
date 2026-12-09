@@ -38,6 +38,7 @@ pub mod svg_outline;
 pub mod units;
 pub mod uv;
 pub mod uv_policy;
+pub mod viewer;
 
 pub use analytic::{AnalyticSurface, SurfaceRef, MIN_ANALYTIC_CURVED_SEGS};
 pub use export_opts::{ExportSettings, GlbOptions};

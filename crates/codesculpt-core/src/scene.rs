@@ -803,11 +803,21 @@ impl Scene {
                     .map_err(SceneError::OpFailed)
             }
             "png" => self.render_preview_scene_bytes(512),
+            "html" | "htm" => {
+                let glb = self.export_scene_glb_bytes(true)?;
+                let (label, mpu) = (self.unit.symbol(), self.unit.meters_per_unit());
+                let names = self.part_names().join(", ");
+                Ok(crate::viewer::viewer_html(
+                    if names.is_empty() { "CodeSculpt model" } else { &names },
+                    &[crate::viewer::ViewerModel { name: if names.is_empty() { "model" } else { &names }, glb: &glb, unit: label, meters_per_unit: mpu }],
+                )
+                .into_bytes())
+            }
             "svg" => self
                 .export_blueprint_svg_scene_string()
                 .map(String::into_bytes),
             other => Err(SceneError::OpFailed(format!(
-                "unsupported scene export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .stp, .png, .svg)"
+                "unsupported scene export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .html)"
             ))),
         }
     }
@@ -829,13 +839,13 @@ impl Scene {
                 let len = std::fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0);
                 Ok(len)
             }
-            "glb" | "obj" | "3mf" | "stl" | "step" | "stp" | "png" | "svg" => {
+            "glb" | "obj" | "3mf" | "stl" | "step" | "stp" | "png" | "svg" | "html" | "htm" => {
                 let bytes = self.export_scene_bytes(&ext)?;
                 std::fs::write(path, &bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
                 Ok(bytes.len())
             }
             _ => Err(SceneError::OpFailed(format!(
-                "unsupported scene export extension '.{ext}' (supported: .glb, .blend, .obj, .3mf, .stl, .step, .png, .svg)"
+                "unsupported scene export extension '.{ext}' (supported: .glb, .blend, .obj, .3mf, .stl, .step, .png, .svg, .html)"
             ))),
         }
     }

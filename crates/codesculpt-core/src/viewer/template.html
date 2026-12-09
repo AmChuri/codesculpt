@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>/*__TITLE__*/</title>
+<style>
+:root { --bg:#eef0f3; --panel:#ffffffee; --ink:#1d2330; --muted:#6b7280; --line:#d7dbe2; --accent:#2563eb; --canvas1:#f7f8fa; --canvas2:#dfe3ea; }
+:root[data-theme="dark"] { --bg:#14171c; --panel:#1d222acc; --ink:#e6e9ef; --muted:#9aa3b2; --line:#2c333d; --accent:#60a5fa; --canvas1:#2a3039; --canvas2:#111418; }
+* { box-sizing:border-box; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font:14px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; overflow:hidden; }
+#gl { position:fixed; inset:0; width:100vw; height:100vh; display:block; touch-action:none; }
+#side { position:fixed; top:12px; left:12px; bottom:12px; width:270px; max-width:calc(100vw - 24px); background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; overflow:auto; backdrop-filter:blur(8px); }
+#side.hidden { display:none; }
+h1 { font-size:15px; margin:0 0 2px; }
+.muted { color:var(--muted); font-size:12px; }
+.sec { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); }
+.sec h2 { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 6px; }
+.row { display:flex; align-items:center; gap:8px; padding:3px 0; }
+.row label { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
+.btns { display:flex; flex-wrap:wrap; gap:6px; }
+button { font:inherit; font-size:12px; color:var(--ink); background:transparent; border:1px solid var(--line); border-radius:7px; padding:4px 9px; cursor:pointer; }
+button:hover { border-color:var(--accent); }
+button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+input[type=color] { width:22px; height:22px; padding:0; border:1px solid var(--line); border-radius:5px; background:none; }
+input[type=range] { width:100%; }
+.model { padding:5px 7px; border-radius:7px; cursor:pointer; }
+.model.cur { background:var(--accent); color:#fff; }
+#toggle { position:fixed; top:12px; right:12px; }
+#drop { position:fixed; inset:0; display:none; align-items:center; justify-content:center; font-size:18px; background:#2563eb33; border:3px dashed var(--accent); pointer-events:none; }
+#err { color:#dc2626; font-size:12px; white-space:pre-wrap; }
+@media (max-width:640px) { #side { top:auto; height:45vh; } }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="side">
+  <h1 id="title"></h1>
+  <div class="muted" id="info"></div>
+  <div class="sec" id="modelsSec" style="display:none"><h2>Models</h2><div id="models"></div></div>
+  <div class="sec"><h2>Parts</h2><div id="parts"></div></div>
+  <div class="sec"><h2>Explode</h2><input type="range" id="explode" min="0" max="1" step="0.01" value="0"></div>
+  <div class="sec"><h2>View</h2>
+    <div class="btns">
+      <button data-view="iso">Iso</button><button data-view="front">Front</button><button data-view="right">Right</button>
+      <button data-view="top">Top</button><button data-view="bottom">Bottom</button><button id="fit">Fit</button>
+    </div>
+    <div class="btns" style="margin-top:6px">
+      <button id="grid" class="on">Grid</button><button id="edges">Edges</button><button id="spin">Spin</button>
+      <button id="theme">Dark</button><button id="shot">Screenshot</button>
+    </div>
+  </div>
+  <div class="sec muted">Drag to orbit · right-drag or Shift-drag to pan · wheel or pinch to zoom · drop a .glb or .stl to view it.</div>
+  <div id="err"></div>
+  <div class="sec muted">Made with <a href="https://github.com/AmChuri/codesculpt" style="color:var(--accent)">CodeSculpt</a></div>
+</div>
+<button id="toggle">☰</button>
+<div id="drop">Drop .glb or .stl</div>
+<script>
+"use strict";
+const MODELS = /*__MODELS__*/[];
+const $ = (id) => document.getElementById(id);
+const canvas = $("gl");
+const gl = canvas.getContext("webgl2", { antialias: true, preserveDrawingBuffer: true });
+if (!gl) { $("err").textContent = "WebGL2 is not available in this browser."; throw new Error("no webgl2"); }
+
+// ---------------------------------------------------------------- math (column-major 4x4)
+const M = {
+  ident() { return [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]; },
+  mul(a, b) { const o = new Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k*4+r] * b[c*4+k]; o[c*4+r] = s; } return o; },
+  persp(fovy, asp, n, f) { const t = 1 / Math.tan(fovy/2); return [t/asp,0,0,0, 0,t,0,0, 0,0,(f+n)/(n-f),-1, 0,0,2*f*n/(n-f),0]; },
+  lookAt(e, c, u) {
+    const z = norm(sub(e, c)), x = norm(cross(u, z)), y = cross(z, x);
+    return [x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0, -dot(x,e),-dot(y,e),-dot(z,e),1];
+  },
+  trs(t, q, s) {
+    const [x,y,z,w] = q || [0,0,0,1], [sx,sy,sz] = s || [1,1,1], [tx,ty,tz] = t || [0,0,0];
+    return [(1-2*(y*y+z*z))*sx, 2*(x*y+z*w)*sx, 2*(x*z-y*w)*sx, 0,
+            2*(x*y-z*w)*sy, (1-2*(x*x+z*z))*sy, 2*(y*z+x*w)*sy, 0,
+            2*(x*z+y*w)*sz, 2*(y*z-x*w)*sz, (1-2*(x*x+y*y))*sz, 0, tx, ty, tz, 1];
+  },
+  xf(m, p) { return [m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12], m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13], m[2]*p[0]+m[6]*p[1]+m[10]*p[2]+m[14]]; },
+  xv(m, v) { return [m[0]*v[0]+m[4]*v[1]+m[8]*v[2], m[1]*v[0]+m[5]*v[1]+m[9]*v[2], m[2]*v[0]+m[6]*v[1]+m[10]*v[2]]; },
+};
+function sub(a,b){return [a[0]-b[0],a[1]-b[1],a[2]-b[2]];} function add(a,b){return [a[0]+b[0],a[1]+b[1],a[2]+b[2]];}
+function scl(a,s){return [a[0]*s,a[1]*s,a[2]*s];} function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+function cross(a,b){return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];}
+function norm(a){const l=Math.hypot(a[0],a[1],a[2])||1;return [a[0]/l,a[1]/l,a[2]/l];}
+
+// ---------------------------------------------------------------- loaders
+function b64(s) { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; }
+function srgb2lin(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+function lin2srgb(c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1/2.4) - 0.055; }
+
+function parseGLB(buf) {
+  const dv = new DataView(buf);
+  if (dv.getUint32(0, true) !== 0x46546c67) throw new Error("not a GLB file");
+  let off = 12, json = null, bin = null;
+  while (off < buf.byteLength) {
+    const len = dv.getUint32(off, true), type = dv.getUint32(off + 4, true);
+    if (type === 0x4e4f534a) json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, off + 8, len)));
+    else if (type === 0x004e4942) bin = new Uint8Array(buf, off + 8, len);
+    off += 8 + len;
+  }
+  const comps = { SCALAR:1, VEC2:2, VEC3:3, VEC4:4, MAT4:16 };
+  const ctor = { 5120:Int8Array, 5121:Uint8Array, 5122:Int16Array, 5123:Uint16Array, 5125:Uint32Array, 5126:Float32Array };
+  const maxv = { 5120:127, 5121:255, 5122:32767, 5123:65535 };
+  function acc(i) {
+    const a = json.accessors[i], bv = json.bufferViews[a.bufferView], n = comps[a.type], C = ctor[a.componentType];
+    const base = (bv.byteOffset || 0) + (a.byteOffset || 0), stride = bv.byteStride || n * C.BYTES_PER_ELEMENT;
+    const out = new Float32Array(a.count * n), d = new DataView(bin.buffer, bin.byteOffset + base);
+    for (let k = 0; k < a.count; k++) for (let j = 0; j < n; j++) {
+      const o = k * stride + j * C.BYTES_PER_ELEMENT; let v;
+      switch (a.componentType) {
+        case 5126: v = d.getFloat32(o, true); break; case 5125: v = d.getUint32(o, true); break;
+        case 5123: v = d.getUint16(o, true); break; case 5121: v = d.getUint8(o); break;
+        case 5122: v = d.getInt16(o, true); break; default: v = d.getInt8(o);
+      }
+      if (a.normalized && maxv[a.componentType]) v = Math.max(v / maxv[a.componentType], -1);
+      out[k * n + j] = v;
+    }
+    return { data: out, n };
+  }
+  const parts = new Map();
+  function visit(ni, parent, label) {
+    const node = json.nodes[ni];
+    const local = node.matrix || M.trs(node.translation, node.rotation, node.scale);
+    const world = M.mul(parent, local);
+    const name = node.name || label || ("part " + (parts.size + 1));
+    if (node.mesh !== undefined) {
+      const mesh = json.meshes[node.mesh];
+      for (const pr of mesh.primitives) {
+        if ((pr.mode ?? 4) !== 4 || pr.attributes.POSITION === undefined) continue;
+        const P = acc(pr.attributes.POSITION).data, N = pr.attributes.NORMAL !== undefined ? acc(pr.attributes.NORMAL).data : null;
+        let C = null, cn = 0;
+        if (pr.attributes.COLOR_0 !== undefined) { const c = acc(pr.attributes.COLOR_0); C = c.data; cn = c.n; }
+        const nv = P.length / 3, idx = pr.indices !== undefined ? acc(pr.indices).data : Float32Array.from({ length: nv }, (_, i) => i);
+        const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), col = C ? new Float32Array(nv * 3) : null;
+        for (let v = 0; v < nv; v++) {
+          const p = M.xf(world, [P[3*v], P[3*v+1], P[3*v+2]]); pos.set(p, 3 * v);
+          if (N) nrm.set(norm(M.xv(world, [N[3*v], N[3*v+1], N[3*v+2]])), 3 * v);
+          if (col) col.set([C[cn*v], C[cn*v+1], C[cn*v+2]], 3 * v);
+        }
+        if (!N) flatNormals(pos, idx, nrm);
+        const mat = pr.material !== undefined ? json.materials[pr.material] : {};
+        const pbr = mat.pbrMetallicRoughness || {};
+        const bc = pbr.baseColorFactor || [0.8, 0.8, 0.8, 1];
+        const entry = parts.get(name) || { name, prims: [] };
+        entry.prims.push({ pos, nrm, col, idx: Uint32Array.from(idx), color: [lin2srgb(bc[0]), lin2srgb(bc[1]), lin2srgb(bc[2])], alpha: bc[3] ?? 1,
+          metal: pbr.metallicFactor ?? 0, rough: pbr.roughnessFactor ?? 0.5 });
+        parts.set(name, entry);
+      }
+    }
+    for (const c of node.children || []) visit(c, world, node.name ? name : label);
+  }
+  const sc = json.scenes ? json.scenes[json.scene || 0] : { nodes: json.nodes.map((_, i) => i) };
+  for (const ni of sc.nodes) visit(ni, M.ident(), null);
+  return [...parts.values()];
+}
+
+function flatNormals(pos, idx, nrm) {
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t]*3, b = idx[t+1]*3, c = idx[t+2]*3;
+    const n = norm(cross(sub([pos[b],pos[b+1],pos[b+2]], [pos[a],pos[a+1],pos[a+2]]), sub([pos[c],pos[c+1],pos[c+2]], [pos[a],pos[a+1],pos[a+2]])));
+    for (const k of [a, b, c]) { nrm[k] += n[0]; nrm[k+1] += n[1]; nrm[k+2] += n[2]; }
+  }
+  for (let i = 0; i < nrm.length; i += 3) { const n = norm([nrm[i], nrm[i+1], nrm[i+2]]); nrm[i] = n[0]; nrm[i+1] = n[1]; nrm[i+2] = n[2]; }
+}
+
+function parseSTL(buf) {
+  const dv = new DataView(buf), n = buf.byteLength >= 84 ? dv.getUint32(80, true) : 0;
+  let tris = [];
+  if (84 + n * 50 === buf.byteLength) {
+    for (let i = 0; i < n; i++) { const o = 84 + i * 50 + 12; for (let k = 0; k < 9; k++) tris.push(dv.getFloat32(o + 4 * k, true)); }
+  } else {
+    const nums = new TextDecoder().decode(buf).match(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g) || [];
+    for (const v of nums) { const p = v.trim().split(/\s+/); tris.push(+p[1], +p[2], +p[3]); }
+  }
+  // STL is Z-up in mm: turn to Y-up metres like the GLB path
+  const pos = new Float32Array(tris.length);
+  for (let i = 0; i < tris.length; i += 3) { pos[i] = tris[i] / 1000; pos[i+1] = tris[i+2] / 1000; pos[i+2] = -tris[i+1] / 1000; }
+  const idx = Uint32Array.from({ length: pos.length / 3 }, (_, i) => i), nrm = new Float32Array(pos.length);
+  flatNormals(pos, idx, nrm);
+  return [{ name: "mesh", prims: [{ pos, nrm, col: null, idx, color: [0.75, 0.78, 0.84], alpha: 1, metal: 0, rough: 0.5 }] }];
+}
+
+// ---------------------------------------------------------------- GL
+const VS = `#version 300 es
+in vec3 aP; in vec3 aN; in vec3 aC;
+uniform mat4 uVP; uniform vec3 uOff;
+out vec3 vN; out vec3 vW; out vec3 vC;
+void main(){ vec3 w = aP + uOff; vW = w; vN = aN; vC = aC; gl_Position = uVP * vec4(w, 1.0); }`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 vN; in vec3 vW; in vec3 vC;
+uniform vec3 uCol; uniform float uMetal; uniform float uRough; uniform float uUseVC; uniform vec3 uEye; uniform float uAlpha; uniform float uFlat;
+out vec4 o;
+vec3 toLin(vec3 c){ return pow(c, vec3(2.2)); }
+vec3 env(vec3 r){ float t = clamp(r.y * 0.5 + 0.5, 0.0, 1.0); return mix(vec3(0.32,0.30,0.28), vec3(1.05,1.05,1.1), smoothstep(0.35, 0.75, t)) + vec3(0.6) * pow(max(dot(r, normalize(vec3(-0.4,0.8,0.45))), 0.0), 24.0); }
+void main(){
+  vec3 n = normalize(uFlat > 0.5 ? cross(dFdx(vW), dFdy(vW)) : vN);
+  vec3 v = normalize(uEye - vW); if (dot(n, v) < 0.0) n = -n;
+  vec3 base = toLin(uUseVC > 0.5 ? vC : uCol);
+  vec3 L1 = normalize(vec3(-0.5, 0.9, 0.6)), L2 = normalize(vec3(0.7, 0.3, -0.5));
+  float sh = mix(8.0, 180.0, pow(1.0 - uRough, 2.0));
+  vec3 F0 = mix(vec3(0.04), base, uMetal);
+  vec3 diff = base * (1.0 - uMetal);
+  vec3 c = diff * (0.32 + 0.55 * max(dot(n, L1), 0.0) + 0.22 * max(dot(n, L2), 0.0) + 0.12 * (n.y * 0.5 + 0.5));
+  for (int i = 0; i < 2; i++) { vec3 L = i == 0 ? L1 : L2; vec3 h = normalize(L + v); float s = pow(max(dot(n, h), 0.0), sh) * (sh + 8.0) / 25.0; c += F0 * s * (i == 0 ? 0.9 : 0.35) * max(dot(n, L), 0.0); }
+  vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+  c += F * env(reflect(-v, n)) * mix(0.9, 0.25, uRough) * (0.35 + 0.65 * uMetal);
+  c = c / (c + vec3(0.9)) * 1.55;
+  o = vec4(pow(c, vec3(1.0/2.2)), uAlpha);
+}`;
+const LVS = `#version 300 es
+in vec3 aP; uniform mat4 uVP; uniform vec3 uOff; void main(){ gl_Position = uVP * vec4(aP + uOff, 1.0); }`;
+const LFS = `#version 300 es
+precision highp float; uniform vec4 uCol; out vec4 o; void main(){ o = uCol; }`;
+function prog(vs, fs) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    gl.attachShader(p, sh);
+  }
+  gl.linkProgram(p); return p;
+}
+const P = prog(VS, FS), PL = prog(LVS, LFS);
+const U = (p, n) => gl.getUniformLocation(p, n);
+
+function buf(data, attr, n) { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(attr); gl.vertexAttribPointer(attr, n, gl.FLOAT, false, 0, 0); return b; }
+function upload(parts) {
+  for (const part of parts) for (const pr of part.prims) {
+    pr.vao = gl.createVertexArray(); gl.bindVertexArray(pr.vao);
+    buf(pr.pos, gl.getAttribLocation(P, "aP"), 3); buf(pr.nrm, gl.getAttribLocation(P, "aN"), 3);
+    const ac = gl.getAttribLocation(P, "aC");
+    if (pr.col) buf(pr.col, ac, 3); else { gl.disableVertexAttribArray(ac); gl.vertexAttrib3f(ac, 1, 1, 1); }
+    const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, pr.idx, gl.STATIC_DRAW);
+    pr.count = pr.idx.length;
+    // edges: feature edges (crease > 30 deg) for the outline mode
+    const e = featureEdges(pr), lv = gl.createVertexArray(); gl.bindVertexArray(lv);
+    buf(e, gl.getAttribLocation(PL, "aP"), 3); pr.lvao = lv; pr.lcount = e.length / 3;
+    gl.bindVertexArray(null);
+    let c = [0, 0, 0]; for (let i = 0; i < pr.pos.length; i += 3) c = add(c, [pr.pos[i], pr.pos[i+1], pr.pos[i+2]]);
+    pr.centroid = scl(c, 3 / pr.pos.length);
+  }
+}
+function featureEdges(pr) {
+  const key = (i) => `${pr.pos[3*i].toFixed(6)},${pr.pos[3*i+1].toFixed(6)},${pr.pos[3*i+2].toFixed(6)}`;
+  const faceN = (t) => { const a = pr.idx[t]*3, b = pr.idx[t+1]*3, c = pr.idx[t+2]*3; return norm(cross(sub([pr.pos[b],pr.pos[b+1],pr.pos[b+2]], [pr.pos[a],pr.pos[a+1],pr.pos[a+2]]), sub([pr.pos[c],pr.pos[c+1],pr.pos[c+2]], [pr.pos[a],pr.pos[a+1],pr.pos[a+2]]))); };
+  const map = new Map(), out = [];
+  if (pr.idx.length > 600000) return new Float32Array(0);
+  for (let t = 0; t < pr.idx.length; t += 3) {
+    const n = faceN(t);
+    for (let k = 0; k < 3; k++) {
+      const i = pr.idx[t + k], j = pr.idx[t + (k + 1) % 3], ki = key(i), kj = key(j), id = ki < kj ? ki + "|" + kj : kj + "|" + ki;
+      const prev = map.get(id);
+      if (prev) { if (dot(prev.n, n) < 0.866) out.push(...prev.p); map.delete(id); } else map.set(id, { n, p: [pr.pos[3*i], pr.pos[3*i+1], pr.pos[3*i+2], pr.pos[3*j], pr.pos[3*j+1], pr.pos[3*j+2]] });
+    }
+  }
+  for (const v of map.values()) out.push(...v.p); // open boundary
+  return new Float32Array(out);
+}
+
+// ---------------------------------------------------------------- state & camera
+const st = { model: 0, parts: [], bb: null, center: [0,0,0], radius: 1, yaw: 0.75, pitch: 0.45, dist: 3, target: [0,0,0], explode: 0, grid: true, edges: false, spin: false, flat: false };
+let gridVao = null, gridCount = 0;
+function bounds(parts) {
+  let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const p of parts) for (const pr of p.prims) for (let i = 0; i < pr.pos.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], pr.pos[i+k]); hi[k] = Math.max(hi[k], pr.pos[i+k]); }
+  return { lo, hi };
+}
+function makeGrid() {
+  const { lo, hi } = st.bb, s = Math.max(hi[0] - lo[0], hi[2] - lo[2]) * 1.6 || 1;
+  const step = Math.pow(10, Math.floor(Math.log10(s / 8)));
+  const n = Math.ceil(s / step / 2), y = lo[1] - 1e-4 * s, v = [];
+  for (let i = -n; i <= n; i++) { const t = i * step; v.push(st.center[0] + t, y, st.center[2] - n*step, st.center[0] + t, y, st.center[2] + n*step, st.center[0] - n*step, y, st.center[2] + t, st.center[0] + n*step, y, st.center[2] + t); }
+  gridVao = gl.createVertexArray(); gl.bindVertexArray(gridVao); buf(new Float32Array(v), gl.getAttribLocation(PL, "aP"), 3); gl.bindVertexArray(null); gridCount = v.length / 3;
+}
+function setView(name) {
+  const views = { iso: [0.75, 0.45], front: [0, 0], right: [Math.PI/2, 0], top: [0, Math.PI/2 - 1e-3], bottom: [0, -Math.PI/2 + 1e-3] };
+  [st.yaw, st.pitch] = views[name] || views.iso; fit();
+}
+function fit() { st.target = st.center.slice(); st.dist = st.radius / Math.sin(Math.PI / 8) * 1.05; }
+function eye() { const cp = Math.cos(st.pitch); return add(st.target, scl([Math.sin(st.yaw) * cp, Math.sin(st.pitch), Math.cos(st.yaw) * cp], st.dist)); }
+
+function load(i) {
+  st.model = i;
+  const m = MODELS[i];
+  try { st.parts = m.parts || parseGLB(b64(m.glb)); } catch (e) { $("err").textContent = String(e); return; }
+  m.parts = st.parts;
+  if (!st.parts[0]?.prims[0]?.vao) upload(st.parts);
+  st.bb = bounds(st.parts); st.center = scl(add(st.bb.lo, st.bb.hi), 0.5); st.radius = Math.hypot(...sub(st.bb.hi, st.bb.lo)) / 2 || 1;
+  for (const p of st.parts) { p.visible = p.visible ?? true; let c = [0,0,0], n = 0; for (const pr of p.prims) { c = add(c, pr.centroid); n++; } p.centroid = scl(c, 1 / n); }
+  makeGrid(); fit();
+  const mpu = m.mpu || 0.001, sz = sub(st.bb.hi, st.bb.lo).map((x) => x / mpu);
+  let tris = 0; for (const p of st.parts) for (const pr of p.prims) tris += pr.count / 3;
+  $("title").textContent = m.name;
+  // glTF is Y-up: width x, depth z, height y
+  $("info").textContent = `${fmt(sz[0])} × ${fmt(sz[2])} × ${fmt(sz[1])} ${m.unit || "mm"} · ${st.parts.length} part${st.parts.length > 1 ? "s" : ""} · ${tris.toLocaleString()} triangles`;
+  document.querySelectorAll(".model").forEach((el, k) => el.classList.toggle("cur", k === i));
+  partsUI();
+}
+const fmt = (x) => x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2);
+function hex(c) { return "#" + c.map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, "0")).join(""); }
+function partsUI() {
+  const box = $("parts"); box.innerHTML = "";
+  st.parts.forEach((p, k) => {
+    const row = document.createElement("div"); row.className = "row";
+    const cb = Object.assign(document.createElement("input"), { type: "checkbox", checked: p.visible, id: "p" + k });
+    cb.onchange = () => { p.visible = cb.checked; };
+    const col = Object.assign(document.createElement("input"), { type: "color", value: hex(p.prims[0].color) });
+    col.oninput = () => { const v = col.value; const c = [1, 3, 5].map((o) => parseInt(v.substr(o, 2), 16) / 255); for (const pr of p.prims) { pr.color = c; pr.forceColor = true; } };
+    const lb = Object.assign(document.createElement("label"), { htmlFor: "p" + k, textContent: p.name, title: p.name });
+    row.append(cb, col, lb); box.append(row);
+  });
+}
+
+function draw() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), w = canvas.clientWidth * dpr | 0, h = canvas.clientHeight * dpr | 0;
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  const cs = getComputedStyle(document.documentElement), c1 = cs.getPropertyValue("--canvas1").trim();
+  const rgb = [1, 3, 5].map((o) => parseInt(c1.substr(o, 2), 16) / 255);
+  gl.clearColor(rgb[0], rgb[1], rgb[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  if (!st.bb) return;
+  if (st.spin) st.yaw += 0.006;
+  const e = eye(), near = Math.max(st.dist - st.radius * 4, st.radius * 0.002), far = st.dist + st.radius * 6;
+  const vp = M.mul(M.persp(Math.PI / 4, w / h, near, far), M.lookAt(e, st.target, [0, 1, 0]));
+  gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  if (st.grid && gridVao) {
+    gl.useProgram(PL); gl.uniformMatrix4fv(U(PL, "uVP"), false, vp); gl.uniform3f(U(PL, "uOff"), 0, 0, 0);
+    gl.uniform4f(U(PL, "uCol"), 0.5, 0.55, 0.62, 0.35); gl.bindVertexArray(gridVao); gl.drawArrays(gl.LINES, 0, gridCount);
+  }
+  gl.useProgram(P); gl.uniformMatrix4fv(U(P, "uVP"), false, vp); gl.uniform3fv(U(P, "uEye"), e); gl.uniform1f(U(P, "uFlat"), st.flat ? 1 : 0);
+  gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
+  for (const p of st.parts) {
+    if (!p.visible) continue;
+    const off = scl(sub(p.centroid, st.center), st.explode * 1.2);
+    for (const pr of p.prims) {
+      gl.uniform3fv(U(P, "uOff"), off); gl.uniform3fv(U(P, "uCol"), pr.color); gl.uniform1f(U(P, "uMetal"), pr.metal); gl.uniform1f(U(P, "uRough"), pr.rough);
+      gl.uniform1f(U(P, "uUseVC"), pr.col && !pr.forceColor ? 1 : 0); gl.uniform1f(U(P, "uAlpha"), pr.alpha);
+      gl.bindVertexArray(pr.vao); gl.drawElements(gl.TRIANGLES, pr.count, gl.UNSIGNED_INT, 0);
+    }
+  }
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+  if (st.edges) {
+    gl.useProgram(PL); gl.uniformMatrix4fv(U(PL, "uVP"), false, vp); gl.uniform4f(U(PL, "uCol"), 0.08, 0.1, 0.14, 0.85);
+    for (const p of st.parts) if (p.visible) { gl.uniform3fv(U(PL, "uOff"), scl(sub(p.centroid, st.center), st.explode * 1.2)); for (const pr of p.prims) { gl.bindVertexArray(pr.lvao); gl.drawArrays(gl.LINES, 0, pr.lcount); } }
+  }
+  gl.bindVertexArray(null);
+}
+function loop() { draw(); requestAnimationFrame(loop); }
+
+// ---------------------------------------------------------------- input
+let drag = null;
+canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey, id: e.pointerId }; st.spin = false; $("spin").classList.remove("on"); });
+canvas.addEventListener("pointermove", (e) => {
+  if (!drag || pinch) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.pan) {
+    const f = norm(sub(st.target, eye())), r = norm(cross(f, [0, 1, 0])), u = cross(r, f), k = st.dist * 0.0012;
+    st.target = add(st.target, add(scl(r, -dx * k), scl(u, dy * k)));
+  } else { st.yaw -= dx * 0.008; st.pitch = Math.max(-1.55, Math.min(1.55, st.pitch + dy * 0.008)); }
+});
+canvas.addEventListener("pointerup", () => { drag = null; });
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+canvas.addEventListener("wheel", (e) => { e.preventDefault(); st.dist *= Math.exp(e.deltaY * 0.0012); }, { passive: false });
+let pinch = null;
+canvas.addEventListener("touchstart", (e) => { if (e.touches.length === 2) pinch = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); }, { passive: true });
+canvas.addEventListener("touchmove", (e) => { if (pinch && e.touches.length === 2) { const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); st.dist *= pinch / d; pinch = d; } }, { passive: true });
+canvas.addEventListener("touchend", () => { pinch = null; });
+window.addEventListener("keydown", (e) => {
+  const k = e.key.toLowerCase(), f = norm(sub(st.target, eye())), r = norm(cross(f, [0, 1, 0])), s = st.radius * 0.05;
+  if (k === "w") st.target = add(st.target, scl(f, s)); else if (k === "s") st.target = add(st.target, scl(f, -s));
+  else if (k === "a") st.target = add(st.target, scl(r, -s)); else if (k === "d") st.target = add(st.target, scl(r, s));
+  else if (k === "f") fit();
+});
+document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+$("fit").onclick = fit;
+$("explode").oninput = (e) => { st.explode = +e.target.value; };
+const tog = (id, key) => { $(id).onclick = () => { st[key] = !st[key]; $(id).classList.toggle("on", st[key]); }; };
+tog("grid", "grid"); tog("edges", "edges"); tog("spin", "spin");
+$("theme").onclick = () => { const d = document.documentElement.dataset.theme === "dark"; document.documentElement.dataset.theme = d ? "light" : "dark"; $("theme").textContent = d ? "Dark" : "Light"; };
+$("shot").onclick = () => { draw(); const a = document.createElement("a"); a.download = (MODELS[st.model].name || "model") + ".png"; a.href = canvas.toDataURL("image/png"); a.click(); };
+$("toggle").onclick = () => $("side").classList.toggle("hidden");
+// drop a .glb or .stl
+window.addEventListener("dragover", (e) => { e.preventDefault(); $("drop").style.display = "flex"; });
+window.addEventListener("dragleave", () => { $("drop").style.display = "none"; });
+window.addEventListener("drop", async (e) => {
+  e.preventDefault(); $("drop").style.display = "none";
+  for (const f of e.dataTransfer.files) {
+    const b = await f.arrayBuffer();
+    try {
+      const parts = /\.stl$/i.test(f.name) ? parseSTL(b) : parseGLB(b);
+      MODELS.push({ name: f.name, parts, unit: "mm", mpu: 0.001 }); modelsUI(); load(MODELS.length - 1);
+    } catch (err) { $("err").textContent = f.name + ": " + err; }
+  }
+});
+function modelsUI() {
+  $("modelsSec").style.display = MODELS.length > 1 ? "" : "none";
+  const box = $("models"); box.innerHTML = "";
+  MODELS.forEach((m, k) => { const d = document.createElement("div"); d.className = "model"; d.textContent = m.name; d.onclick = () => load(k); box.append(d); });
+}
+// URL options: #view=top&theme=dark&edges=1&grid=0&spin=1&explode=0.5&model=2&panel=0
+const H = new URLSearchParams(location.hash.slice(1));
+const theme = H.get("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+if (theme === "dark") $("theme").click();
+modelsUI();
+if (MODELS.length) load(Math.min(+(H.get("model") || 0), MODELS.length - 1)); else $("info").textContent = "Drop a .glb or .stl file here.";
+if (H.get("view")) setView(H.get("view"));
+for (const k of ["edges", "grid", "spin"]) if (H.has(k) && (H.get(k) === "1") !== st[k]) $(k).click();
+if (H.get("explode")) { st.explode = +H.get("explode"); $("explode").value = st.explode; }
+if (H.get("panel") === "0") $("side").classList.add("hidden");
+loop();
+</script>
+</body>
+</html>

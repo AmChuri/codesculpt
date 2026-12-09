@@ -29,4 +29,10 @@
   #353 printer profiles from JSON and the Bambu Lab A2L (deep3390),
   #164 browser GLB preview page with WASD navigation (Evgeny Yurchenko).
   Too far behind current code to port (to rebuild where useful): #218, #209, #216, #41, #16, #18, #19, #160, #162.
+- New viewer kit: `--out model.html` (CLI and MCP export) writes a single self-contained HTML 3D
+  viewer, and `codesculpt view [-o page.html] [--title T] [--open] FILE...` builds a gallery from any
+  mix of `.sculpt` scripts, `.glb`, `.stl` and `.obj`. Hand-written WebGL2 (no network, no
+  libraries): orbit/pan/zoom/touch, parts list with show/hide and colour pickers, explode, standard
+  views, feature edges, grid, spin, dark mode, screenshot, drag-and-drop of `.glb`/`.stl`, and URL
+  options (`#view=top&theme=dark&edges=1&explode=0.5&model=2&panel=0`).
 

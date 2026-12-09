@@ -2053,8 +2053,16 @@ pub fn export_mesh_bytes_with_unit(mesh: &PolyMesh, ext: &str, unit: Unit) -> Re
         "stl" => write_stl_binary_bytes(mesh),
         "3mf" => write_3mf_bytes_with_unit(mesh, unit),
         "step" | "stp" => write_step_bytes_with_unit(mesh, unit),
+        "html" | "htm" => {
+            let glb = write_glb_bytes_with_unit(mesh, true, unit)?;
+            Ok(crate::viewer::viewer_html(
+                "CodeSculpt model",
+                &[crate::viewer::ViewerModel { name: "model", glb: &glb, unit: unit.symbol(), meters_per_unit: unit.meters_per_unit() }],
+            )
+            .into_bytes())
+        }
         other => Err(format!(
-            "unsupported export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step)"
+            "unsupported export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .html)"
         )),
     }
 }
@@ -2236,13 +2244,14 @@ pub(crate) fn export_mesh_with_name(
         "stl" => write_stl_binary(mesh, path),
         "3mf" => write_3mf_with_unit(mesh, path, unit),
         "step" | "stp" => write_step_with_unit(mesh, path, unit),
+        "html" | "htm" => std::fs::write(path, export_mesh_bytes_with_unit(mesh, "html", unit)?).map_err(|e| e.to_string()),
         #[cfg(not(target_arch = "wasm32"))]
         "blend" => write_blend_with_unit(mesh, path, unit),
         _ => {
             #[cfg(not(target_arch = "wasm32"))]
-            let supported = ".glb, .obj, .stl, .3mf, .step, .blend";
+            let supported = ".glb, .obj, .stl, .3mf, .step, .html, .blend";
             #[cfg(target_arch = "wasm32")]
-            let supported = ".glb, .obj, .stl, .3mf, .step";
+            let supported = ".glb, .obj, .stl, .3mf, .step, .html";
             Err(format!("unsupported export extension '.{ext}' (supported: {supported})"))
         }
     }

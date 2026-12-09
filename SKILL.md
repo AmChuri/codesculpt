@@ -31,6 +31,11 @@ Exposed tools (4 tools, 900 `o200k` tokens total, Native = WASM parity; optional
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.
 - `export` — Export to `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png` (~2.8 ms studio render), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`.
 
+### Viewers (one file, no server)
+- `codesculpt eval --scene --out model.html script.sculpt` (or MCP `export(path="model.html", scene=true)`) writes a self-contained 3D viewer page.
+- `codesculpt view -o gallery.html a.sculpt b.stl c.glb --open` builds a gallery of several models.
+- URL options for screenshots/embedding: `model.html#view=top&theme=dark&edges=1&explode=0.5&panel=0`.
+
 ### Option B — CLI (single-shot Unix pipes)
 Use either the compiled native binary (`codesculpt`) or the cross-platform npm CLI (`npx -y codesculpt`):
 ```bash
