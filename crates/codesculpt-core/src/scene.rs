@@ -1286,7 +1286,7 @@ impl Scene {
     pub fn add_box(&mut self, name: &str, sx: f64, sy: f64, sz: f64, at: Vec3) -> Result<MeshInvariants, SceneError> {
         if !sx.is_finite() || !sy.is_finite() || !sz.is_finite() || sx <= 1e-9 || sy <= 1e-9 || sz <= 1e-9 {
             return Err(SceneError::OpFailed(format!(
-                "box requires positive dimensions (sx={sx}, sy={sy}, sz={sz})"
+                "box requires dimensions > 1e-9 (sx={sx}, sy={sy}, sz={sz})"
             )));
         }
         let op = self.next_op();

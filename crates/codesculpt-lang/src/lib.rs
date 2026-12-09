@@ -115,6 +115,8 @@ pub fn eval_script_with_unit_typed(
     src: &str,
     unit: Option<codesculpt_core::Unit>,
 ) -> Result<Observation, LangError> {
+    // Scripts pasted from editors/agents often carry a UTF-8 BOM; it is not geometry.
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     #[cfg(not(target_arch = "wasm32"))]
     let t0 = Instant::now();
     let prev = scene.invariants_map();
