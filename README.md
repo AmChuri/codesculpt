@@ -31,8 +31,8 @@ adds the maker toolkit on top. See [NOTICE.md](NOTICE.md) and [CHANGELOG.md](CHA
 units("mm")
 NAME = "Hello"
 W = 70
-tag = plaque(W, 26, t=3, border=2) | cut(cyl(7.5 + fit("magnet"), 1.2, z0=-0.01)) | color(0.93, 0.9, 0.82)
-name = text3d(NAME, height=10, depth=1.2) | move(0, 0, 2.99) | color(0.83, 0.64, 0.22)
+tag = plaque(W, 26, t=3, border=2) | cut(cyl(7.5 + fit("magnet"), 1.2, z0=-0.01)) | color(0.93, 0.9, 0.82) | group("nametag")
+name = text3d(NAME, height=10, depth=1.2) | move(0, 0, 2.99) | color(0.83, 0.64, 0.22) | group("nametag")
 ```
 
 ```bash
@@ -44,9 +44,11 @@ codesculpt eval --strict --terse --scene \
 OK [10.87ms] parts=2 unit=mm
 - name ok size=[33.48,10.03,1.2] at=[-16.47,-5.01,2.99] vol=158.618 g=2
 - tag ok size=[70,26,4] at=[-35,-13,0] vol=5585.514
+diff: +name (vol=158.618); +tag (vol=5585.514)
 ```
 
-`tag.bambu.3mf` opens in Bambu Studio with the plaque and the letters on two filaments,
+`tag.bambu.3mf` opens in Bambu Studio as one object (the `group`) with the plaque and the
+letters on two filaments,
 `tag.html` is a 3D viewer you can mail to anyone, and `tag.studio.png` is a product shot.
 
 ## Maker toolkit
@@ -54,7 +56,7 @@ OK [10.87ms] parts=2 unit=mm
 | Need | CodeSculpt |
 |---|---|
 | Everyday objects | `pot(h, d, belly=, neck=, wall=)`, `tray`, `lidbox(w, d, h, fit=)`, `plaque`, `star`, `rrect` |
-| Joints and fits | `pin, hole = peg(d, h)`, `tail, socket = dovetail(...)`, `snap_hook`, `magnet(d, t)`, `teardrop` holes that print without support, `fit("press"\|"snug"\|"slip"\|"loose"\|"magnet"\|"hole")` |
+| Joints and fits | `pin, hole = peg(d, h)`, `tail, socket = dovetail(...)`, `snap_hook`, `magnet(d, h)`, `teardrop` holes that print without support, `fit("press"\|"snug"\|"slip"\|"loose"\|"magnet"\|"hole")` |
 | Text | `text3d("Name")` with a built-in rounded outline font (Latin, ₹, €), any `.ttf` with `font=`, multi-line |
 | Your drawings | `outline("logo.svg", z0, z1, width=)` for paths, shapes and text in any script; `heightmap("photo.png", width=, depth=)` for reliefs |
 | Surface finish | `\| displace("weave"\|"knurl"\|"ribs"\|"dots"\|"brick"\|"texture.png", depth=)`, `fillet`, `chamfer`, `bevel` |

@@ -49,6 +49,15 @@ impl Affine {
 
 /// Parsed rings in SVG user units (y down), transforms applied.
 pub fn parse_svg_rings(text: &str, tol_svg: f64) -> Result<Vec<Vec<Pt>>, String> {
+    parse_svg_rings_min(text, tol_svg, 1)
+}
+
+/// Like [`parse_svg_rings`], but every curve gets at least `min_steps` segments (and every arc
+/// at least `min_steps` per half turn) whatever `tol_svg` is. The sizing pass uses this with a
+/// huge tolerance: the drawing's size is not known yet, but its bounding box must still follow
+/// the curves, not just their end points.
+fn parse_svg_rings_min(text: &str, tol_svg: f64, min_steps: usize) -> Result<Vec<Vec<Pt>>, String> {
+    let fl = Flatten { tol: 0.0, min_steps: min_steps.max(1) };
     let mut rings: Vec<Vec<Pt>> = Vec::new();
     // stack of (tag, transform, hidden)
     let mut stack: Vec<(String, Affine, bool)> = vec![("#root".into(), Affine::IDENTITY, false)];
@@ -112,9 +121,10 @@ pub fn parse_svg_rings(text: &str, tol_svg: f64) -> Result<Vec<Vec<Pt>>, String>
             || matches!(name.as_str(), "defs" | "clipPath" | "mask" | "symbol" | "marker" | "pattern" | "title" | "desc" | "metadata" | "style");
         if !hidden && !fill_none(&attrs) {
             let tol = tol_svg / tf.scale();
+            let fl = Flatten { tol, ..fl };
             let local: Vec<Vec<Pt>> = match name.as_str() {
                 "path" => match attr(&attrs, "d") {
-                    Some(d) => parse_path(d, tol)?,
+                    Some(d) => parse_path(d, fl)?,
                     None => Vec::new(),
                 },
                 "polygon" | "polyline" => {
@@ -134,14 +144,14 @@ pub fn parse_svg_rings(text: &str, tol_svg: f64) -> Result<Vec<Vec<Pt>>, String>
                 }
                 "circle" => {
                     let r = num_attr(&attrs, "r");
-                    ellipse_ring(num_attr(&attrs, "cx"), num_attr(&attrs, "cy"), r, r, tol)
+                    ellipse_ring(num_attr(&attrs, "cx"), num_attr(&attrs, "cy"), r, r, fl)
                 }
                 "ellipse" => ellipse_ring(
                     num_attr(&attrs, "cx"),
                     num_attr(&attrs, "cy"),
                     num_attr(&attrs, "rx"),
                     num_attr(&attrs, "ry"),
-                    tol,
+                    fl,
                 ),
                 _ => Vec::new(),
             };
@@ -337,11 +347,28 @@ fn parse_transform(s: &str) -> Result<Affine, String> {
     Ok(tf)
 }
 
-fn ellipse_ring(cx: f64, cy: f64, rx: f64, ry: f64, tol: f64) -> Vec<Vec<Pt>> {
+/// Curve flattening: tolerance (SVG user units) and a floor on the segment count.
+#[derive(Clone, Copy, Debug)]
+struct Flatten {
+    tol: f64,
+    min_steps: usize,
+}
+
+impl Flatten {
+    fn arc(&self, r: f64, sweep: f64) -> usize {
+        let floor = (sweep.abs() / std::f64::consts::PI * self.min_steps as f64).ceil() as usize;
+        arc_steps(r, sweep, self.tol).max(floor).clamp(1, 1024)
+    }
+    fn curve(&self, dd: f64) -> usize {
+        flat_steps(dd, self.tol).max(self.min_steps).min(256)
+    }
+}
+
+fn ellipse_ring(cx: f64, cy: f64, rx: f64, ry: f64, fl: Flatten) -> Vec<Vec<Pt>> {
     if rx <= 0.0 || ry <= 0.0 {
         return Vec::new();
     }
-    let n = arc_steps(rx.max(ry), std::f64::consts::TAU, tol).max(12);
+    let n = fl.arc(rx.max(ry), std::f64::consts::TAU).max(12);
     vec![(0..n)
         .map(|k| {
             let t = std::f64::consts::TAU * k as f64 / n as f64;
@@ -368,7 +395,7 @@ fn dist(a: Pt, b: Pt) -> f64 {
 }
 
 /// `d` attribute -> closed rings (each subpath is one ring; fill closes open subpaths).
-fn parse_path(d: &str, tol: f64) -> Result<Vec<Vec<Pt>>, String> {
+fn parse_path(d: &str, fl: Flatten) -> Result<Vec<Vec<Pt>>, String> {
     let mut sc = Scanner { b: d.as_bytes(), i: 0 };
     let mut rings: Vec<Vec<Pt>> = Vec::new();
     let mut cur: Vec<Pt> = Vec::new();
@@ -453,7 +480,7 @@ fn parse_path(d: &str, tol: f64) -> Result<Vec<Vec<Pt>>, String> {
                 }
                 let dd = dist((pen.0 - 2.0 * c1.0 + c2.0, pen.1 - 2.0 * c1.1 + c2.1), (0.0, 0.0))
                     .max(dist((c1.0 - 2.0 * c2.0 + p.0, c1.1 - 2.0 * c2.1 + p.1), (0.0, 0.0)));
-                let n = flat_steps(dd, tol);
+                let n = fl.curve(dd);
                 for k in 1..=n {
                     let t = k as f64 / n as f64;
                     let u = 1.0 - t;
@@ -481,7 +508,7 @@ fn parse_path(d: &str, tol: f64) -> Result<Vec<Vec<Pt>>, String> {
                     cur.push(pen);
                 }
                 let dd = dist((pen.0 - 2.0 * c1.0 + p.0, pen.1 - 2.0 * c1.1 + p.1), (0.0, 0.0));
-                let n = flat_steps(dd, tol);
+                let n = fl.curve(dd);
                 for k in 1..=n {
                     let t = k as f64 / n as f64;
                     let u = 1.0 - t;
@@ -503,7 +530,7 @@ fn parse_path(d: &str, tol: f64) -> Result<Vec<Vec<Pt>>, String> {
                 if cur.is_empty() {
                     cur.push(pen);
                 }
-                arc_points(&mut cur, pen, p, rx, ry, phi, large, sweep, tol);
+                arc_points(&mut cur, pen, p, rx, ry, phi, large, sweep, fl);
                 pen = p;
                 last_ctrl = None;
             }
@@ -518,7 +545,7 @@ fn parse_path(d: &str, tol: f64) -> Result<Vec<Vec<Pt>>, String> {
 
 /// SVG endpoint arc -> points (spec F.6.5), appended without the start point.
 #[expect(clippy::too_many_arguments, reason = "mirrors the SVG arc parameters")]
-fn arc_points(out: &mut Vec<Pt>, p0: Pt, p1: Pt, mut rx: f64, mut ry: f64, phi: f64, large: bool, sweep: bool, tol: f64) {
+fn arc_points(out: &mut Vec<Pt>, p0: Pt, p1: Pt, mut rx: f64, mut ry: f64, phi: f64, large: bool, sweep: bool, fl: Flatten) {
     if rx < 1e-12 || ry < 1e-12 || dist(p0, p1) < 1e-12 {
         out.push(p1);
         return;
@@ -552,7 +579,7 @@ fn arc_points(out: &mut Vec<Pt>, p0: Pt, p1: Pt, mut rx: f64, mut ry: f64, phi: 
     } else if sweep && dt < 0.0 {
         dt += std::f64::consts::TAU;
     }
-    let n = arc_steps(rx.max(ry), dt, tol);
+    let n = fl.arc(rx.max(ry), dt);
     for k in 1..=n {
         let t = t1 + dt * k as f64 / n as f64;
         let (st, ct) = t.sin_cos();
@@ -620,25 +647,41 @@ pub struct OutlineOpts {
 
 /// Rings in model units (y up, scaled, optionally centered).
 pub fn outline_rings(svg: &str, o: &OutlineOpts) -> Result<Vec<Vec<Pt>>, String> {
-    // pass 1 (coarse) for the size, pass 2 flattened to tol in model units
-    let coarse = parse_svg_rings(svg, 1e9)?;
-    if coarse.is_empty() {
-        return Err("svg: no filled shapes found (path/polygon/rect/circle/ellipse)".into());
-    }
-    let all: Vec<Pt> = coarse.iter().flatten().copied().collect();
-    let b = bbox(&all);
-    let (w, h) = (b[2] - b[0], b[3] - b[1]);
-    let k = match (o.width, o.height) {
-        (Some(tw), _) if w > 0.0 => tw / w,
-        (None, Some(th)) if h > 0.0 => th / h,
-        _ => o.scale,
+    let no_shapes = || "svg: no filled shapes found (path/polygon/rect/circle/ellipse)".to_string();
+    let fit = |b: [f64; 4]| -> f64 {
+        let (w, h) = (b[2] - b[0], b[3] - b[1]);
+        match (o.width, o.height) {
+            (Some(tw), _) if w > 0.0 => tw / w,
+            (None, Some(th)) if h > 0.0 => th / h,
+            _ => o.scale,
+        }
     };
-    if !(k.is_finite() && k > 0.0) {
+    let bad_scale = |k: f64| !(k.is_finite() && k > 0.0);
+    // The model-unit tolerance needs the scale, and a width/height fit needs the size. The size
+    // pass ignores the tolerance but gives every curve a fixed number of segments, so its box
+    // follows the curves (end points alone miss bulges and can even collapse a shape).
+    let k0 = if o.width.is_some() || o.height.is_some() {
+        let sizing = parse_svg_rings_min(svg, f64::INFINITY, 16)?;
+        if sizing.is_empty() {
+            return Err(no_shapes());
+        }
+        fit(bbox(&sizing.concat()))
+    } else {
+        o.scale
+    };
+    if bad_scale(k0) {
         return Err("svg: scale must be > 0".into());
     }
-    let rings = parse_svg_rings(svg, o.tol / k)?;
-    let all: Vec<Pt> = rings.iter().flatten().copied().collect();
-    let b = bbox(&all);
+    let rings = parse_svg_rings(svg, o.tol / k0)?;
+    if rings.is_empty() {
+        return Err(no_shapes());
+    }
+    let b = bbox(&rings.concat());
+    // fit the outline that is actually extruded
+    let k = fit(b);
+    if bad_scale(k) {
+        return Err("svg: scale must be > 0".into());
+    }
     let (cx, cy) = if o.center { ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0) } else { (0.0, 0.0) };
     Ok(rings
         .into_iter()
@@ -795,5 +838,79 @@ mod tests {
         let svg = r#"<svg><defs><rect width="5" height="5"/></defs><rect width="2" height="3" fill="none"/>
             <rect x="1" y="1" width="2" height="2" style="fill:#000"/></svg>"#;
         assert_eq!(outline_rings(svg, &opts()).unwrap().len(), 1);
+    }
+    fn size(rings: &[Vec<Pt>]) -> (f64, f64) {
+        let b = bbox(&rings.concat());
+        (b[2] - b[0], b[3] - b[1])
+    }
+
+    #[test]
+    fn curve_only_path_is_filled() {
+        // one cubic + the closing line: the end points alone are a degenerate 2-point ring
+        let svg = r#"<svg><path d="M10 80 C 10 0, 90 0, 90 80 Z"/></svg>"#;
+        let rings = outline_rings(svg, &opts()).unwrap();
+        let (w, h) = size(&rings);
+        assert!((w - 80.0).abs() < 1e-9 && (h - 60.0).abs() < 0.02, "{w} x {h}");
+        // filled area is between the 80x60 box and its inscribed triangle
+        let v = outline_mesh(svg, &opts(), 0).unwrap().signed_volume().abs();
+        assert!(v > 3000.0 && v < 4800.0, "vol {v}");
+        // the same with width/height fitting
+        let r = outline_rings(svg, &OutlineOpts { width: Some(40.0), ..opts() }).unwrap();
+        let (w, h) = size(&r);
+        assert!((w - 40.0).abs() < 1e-9 && (h - 30.0).abs() < 0.02, "{w} x {h}");
+    }
+
+    #[test]
+    fn two_arc_circle_with_and_without_scale() {
+        let svg = r#"<svg><path d="M5 50 A45 45 0 0 1 95 50 A45 45 0 0 1 5 50 Z"/></svg>"#;
+        for scale in [1.0, 0.5, 10.0] {
+            let o = OutlineOpts { scale, ..opts() };
+            let (w, h) = size(&outline_rings(svg, &o).unwrap());
+            assert!((w - 90.0 * scale).abs() < 1e-6 * scale, "scale {scale}: {w}");
+            assert!((h - 90.0 * scale).abs() < 0.02, "scale {scale}: {h}");
+            let v = outline_mesh(svg, &o, 0).unwrap().signed_volume().abs();
+            let want = std::f64::consts::PI * (45.0 * scale).powi(2);
+            assert!((v - want).abs() / want < 2e-3, "scale {scale}: vol {v} want {want}");
+        }
+        let (w, h) = size(&outline_rings(svg, &OutlineOpts { width: Some(30.0), ..opts() }).unwrap());
+        assert!((w - 30.0).abs() < 1e-9 && (h - 30.0).abs() < 0.02, "{w} x {h}");
+    }
+
+    #[test]
+    fn ring_of_large_arcs_fits_width() {
+        // each circle is one large arc ending 0.1 units from its start
+        let svg = r#"<svg><path d="M50 5 A45 45 0 1 1 49.9 5 Z M50 25 A25 25 0 1 0 50.1 25 Z"/></svg>"#;
+        let o = OutlineOpts { width: Some(40.0), center: true, ..opts() };
+        let rings = outline_rings(svg, &o).unwrap();
+        assert_eq!(rings.len(), 2);
+        let (w, h) = size(&rings);
+        assert!((w - 40.0).abs() < 1e-9 && (h - 40.0).abs() < 0.03, "{w} x {h}");
+        let v = outline_mesh(svg, &o, 0).unwrap().signed_volume().abs();
+        let k: f64 = 40.0 / 90.0;
+        let want = std::f64::consts::PI * (45.0f64.powi(2) - 25.0f64.powi(2)) * k * k;
+        assert!((v - want).abs() / want < 5e-3, "vol {v} want {want}");
+    }
+
+    #[test]
+    fn height_fit_counts_the_curve_bulge() {
+        // end points span y 60..80, the cubic bulges up to y 15: 65 units tall
+        let svg = r#"<svg><path d="M10 80 L 10 60 C 10 0, 90 0, 90 60 L 90 80 Z"/></svg>"#;
+        let (w, h) = size(&outline_rings(svg, &opts()).unwrap());
+        assert!((w - 80.0).abs() < 1e-9 && (h - 65.0).abs() < 0.02, "{w} x {h}");
+        let rings = outline_rings(svg, &OutlineOpts { height: Some(40.0), ..opts() }).unwrap();
+        let (w, h) = size(&rings);
+        assert!((h - 40.0).abs() < 1e-9, "height {h}");
+        assert!((w - 80.0 * 40.0 / 65.0).abs() < 0.02, "width {w}");
+    }
+
+    #[test]
+    fn fit_tolerance_is_in_model_units() {
+        // a tiny drawing (r = 0.05 units) fitted up to 100 wide: the flattening must follow the
+        // model-unit tol (0.01 of 50 radius -> many sides), not the SVG-unit size
+        let svg = r#"<svg><circle cx="0" cy="0" r="0.05"/></svg>"#;
+        let rings = outline_rings(svg, &OutlineOpts { width: Some(100.0), ..opts() }).unwrap();
+        assert!(rings[0].len() > 64, "sides {}", rings[0].len());
+        let (w, h) = size(&rings);
+        assert!((w - 100.0).abs() < 1e-9 && (h - 100.0).abs() < 0.02, "{w} x {h}");
     }
 }
