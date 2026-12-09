@@ -1596,7 +1596,40 @@ pub fn make_gear(
         }
         crate::curves::make_extrude_2d_with_holes(&profile, &[hole], -hz, hz, op_id)
     } else {
-        make_extrude_2d(&profile, -hz, hz, op_id)
+        let mut mesh = make_extrude_2d(&profile, -hz, hz, op_id)?;
+        // Give each tooth its own cap sector around a convex hub. Subdivision then
+        // avoids a single face point joined to every tip and flank on the gear.
+        let top = mesh.faces.pop().ok_or("gear: missing top cap")?;
+        let bottom = mesh.faces.pop().ok_or("gear: missing bottom cap")?;
+        for (cap, reverse) in [(top, false), (bottom, true)] {
+            let rim = |i: usize| {
+                cap.verts[if reverse { profile.len() - 1 - i } else { i }]
+            };
+            let hub: Vec<usize> = (0..teeth)
+                .map(|i| {
+                    let p = mesh.verts[rim(i * pts_per_tooth)];
+                    let radius = (p.x * p.x + p.y * p.y).sqrt();
+                    mesh.add_vert(Vec3::new(p.x * rf / (2.0 * radius), p.y * rf / (2.0 * radius), p.z))
+                })
+                .collect();
+
+            let mut add_cap_face = |mut vertices: smallvec::SmallVec<[usize; 4]>| {
+                if reverse { vertices.reverse(); }
+                let fi = mesh.add_face(vertices, op_id, None);
+                mesh.faces[fi].tags = cap.tags.clone();
+                mesh.faces[fi].surface = cap.surface;
+            };
+            for i in 0..teeth {
+                let next = (i + 1) % teeth;
+                let mut sector: smallvec::SmallVec<[usize; 4]> = (0..=pts_per_tooth)
+                    .map(|k| rim((i * pts_per_tooth + k) % profile.len()))
+                    .collect();
+                sector.extend([hub[next], hub[i]]);
+                add_cap_face(sector);
+            }
+            add_cap_face(hub.into_iter().collect());
+        }
+        Ok(mesh)
     }
 }
 
