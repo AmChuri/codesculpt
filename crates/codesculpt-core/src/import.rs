@@ -622,7 +622,7 @@ fn read_glb_geometry(
         for prim in prims {
             // Mode defaults to 4 (TRIANGLES)
             let mode = prim.get("mode").and_then(|v| v.as_u64()).unwrap_or(4);
-            if mode != 4 {
+            if !matches!(mode, 4 | 5) {
                 continue;
             }
             let Some(pos_acc_i) = prim.get("attributes").and_then(|a| a.get("POSITION")).and_then(|v| v.as_u64()) else {
@@ -896,13 +896,18 @@ fn read_glb_geometry(
                 (0..local_v.len()).collect()
             };
 
-            for tri_local in local_indices.chunks_exact(3) {
+            // TRIANGLE_STRIP (mode 5): every 3-window is a triangle, odd ones wound the other way
+            let stride = if mode == 5 { 1 } else { 3 };
+            for (ti, tri_local) in local_indices.windows(3).step_by(stride).enumerate() {
+                if mode != 5 && local_indices.len() % 3 != 0 && (ti + 1) * 3 > local_indices.len() {
+                    break;
+                }
                 if face_count >= MAX_IMPORT_FACES {
                     return Err(format!("GLB exceeds max face budget ({MAX_IMPORT_FACES})"));
                 }
                 let tri = [local_v[tri_local[0]], local_v[tri_local[1]], local_v[tri_local[2]]];
                 if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
-                    let (ordered, col_ord) = if flip_winding {
+                    let (ordered, col_ord) = if flip_winding ^ (mode == 5 && ti % 2 != 0) {
                         ([tri[0], tri[2], tri[1]], [tri_local[0], tri_local[2], tri_local[1]])
                     } else {
                         ([tri[0], tri[1], tri[2]], [tri_local[0], tri_local[1], tri_local[2]])
