@@ -38,6 +38,7 @@ pub mod scene;
 pub mod selector;
 pub mod spatial;
 pub mod step_brep;
+pub mod studio;
 pub mod svg_outline;
 pub mod ttf;
 pub mod units;

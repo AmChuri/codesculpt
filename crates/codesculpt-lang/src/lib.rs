@@ -252,7 +252,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `fit(\"press\"|\"snug\"|\"slip\"|\"loose\"|\"magnet\"|\"hole\")` -> per-side clearance in mm (measured FDM prints)\n\
              - `outline(\"f.svg\", z0, z1, width=)` — SVG shapes/text; `heightmap(\"img.png\", width=, depth=1, base=1)` — picture relief\n\
              - Bambu: `--out name.bambu.3mf` -> one filament slot per part colour (order of first use), parts in the same `group(\"x\")` become one multi-part object; `color_change(z, slot)` adds a layer colour swap\n\
-             - viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`"
+             - viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`\n\
+             - photoreal still: `--render shot.studio.png --spp 32 --view iso|front|top`"
         ),
         "deform" => Ok(
             "CodeSculpt-Pipe // Deform & Solidify:\n\

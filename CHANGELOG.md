@@ -74,4 +74,9 @@
   inlays), the layout is centred on the bed in mm. `color_change(z, slot)` splits parts at that
   height into stacked pieces on different filaments, so every slicer swaps colour at that layer.
   No printer settings are embedded: Bambu Studio applies your own printer and filaments.
+- Studio renders: `--render shot.studio.png` (or `--out shot.studio.png`, also from MCP export) path
+  traces a product-style still: soft key light and softboxes, glossy part colours, a seamless floor
+  that fades into the backdrop, an edge-aware denoiser and filmic tone mapping. About 3-10 s on a
+  laptop. `--spp N` (or `CODESCULPT_SPP`) sets quality, `CODESCULPT_STUDIO_SIZE=WxH` the size and
+  `--view iso|front|back|left|right|top` (or `CODESCULPT_STUDIO_VIEW`) the camera. No GPU needed.
 

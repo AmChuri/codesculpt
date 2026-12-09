@@ -65,6 +65,7 @@ fn print_help() {
            --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n\
            --max-faces N         Per-part face budget; 0 disables it (default: 200000)\n\
            --terse               One short line per healthy part (fewer tokens); env CODESCULPT_TERSE=1\n\
+           --render x.studio.png Path-traced studio still (metal/rough materials, soft shadows); --spp N (default 64)\n\
            --critique            Run deterministic craftsmanship lint & assembly contact checks\n\
            --contact-tolerance L Absolute NEAR_GAP window in model units (default: 5e-4 * scene diagonal)\n\
            --min-wall LEN       Absolute minimum measured wall p01 in model units (default: disabled;\n\
@@ -288,6 +289,7 @@ fn main() {
     let mut allow_fs_import = true;
     let mut terse = std::env::var("CODESCULPT_TERSE").is_ok_and(|v| v == "1");
     let mut max_faces: Option<usize> = None;
+    let mut studio_spp: Option<usize> = None;
     let mut fs_import_root: Option<PathBuf> = None;
     let mut critique = is_lint_cmd;
     let mut lint_profile = LintProfile::General;
@@ -421,6 +423,13 @@ fn main() {
             "--terse" => {
                 terse = true;
                 i += 1;
+            }
+            "--spp" => {
+                studio_spp = Some(args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or_else(|| {
+                    eprintln!("ERR: --spp needs a whole number of samples per pixel");
+                    process::exit(2)
+                }));
+                i += 2;
             }
             "--max-faces" => {
                 if i + 1 >= args.len() {
@@ -650,7 +659,22 @@ fn main() {
                 }
             }
             if let Some(ref png) = render_path {
-                let res = if let Some(ref path) = camera_path {
+                let res = if png.to_string_lossy().to_lowercase().ends_with(".studio.png") {
+                    // path-traced studio still (spp from --spp or CODESCULPT_SPP)
+                    let mut so = codesculpt_core::studio::StudioOpts { view: (if render_view == "quad" { "iso" } else { render_view.as_str() }).to_string(), ..Default::default() };
+                    if let Some(n) = studio_spp {
+                        so.spp = n;
+                    } else if let Some(n) = std::env::var("CODESCULPT_SPP").ok().and_then(|v| v.parse().ok()) {
+                        so.spp = n;
+                    }
+                    if render_size != 512 {
+                        so.width = render_size;
+                        so.height = render_size * 7 / 9;
+                    }
+                    scene
+                        .render_studio_png_bytes(export_scene, None, &so)
+                        .and_then(|b| std::fs::write(png, b).map_err(|e| codesculpt_core::SceneError::OpFailed(e.to_string())))
+                } else if let Some(ref path) = camera_path {
                     camera::render(
                         &scene,
                         export_scene,

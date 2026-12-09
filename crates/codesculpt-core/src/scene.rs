@@ -833,7 +833,40 @@ impl Scene {
     /// Export all named scene parts as a multi-part scene file
     /// (`.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.stp`, `.png`, `.svg`).
     #[cfg(not(target_arch = "wasm32"))]
+    /// Path-traced studio render of the scene (`all`) or one part (`*.studio.png`).
+    pub fn render_studio_png_bytes(&self, all: bool, part: Option<&str>, opts: &crate::studio::StudioOpts) -> Result<Vec<u8>, SceneError> {
+        let meshes: Vec<(String, std::borrow::Cow<'_, PolyMesh>)> = if all {
+            self.collect_scene_meshes()?
+        } else {
+            let p = part.or_else(|| self.last_part_name()).ok_or(SceneError::EmptyScene)?.to_string();
+            let m = self.get_part(&p)?;
+            vec![(p, std::borrow::Cow::Owned((**m).clone()))]
+        };
+        let refs: Vec<&PolyMesh> = meshes.iter().map(|(_, m)| m.as_ref()).collect();
+        crate::studio::render_png(&refs, opts).map_err(SceneError::OpFailed)
+    }
+
+    fn studio_opts_from_env() -> crate::studio::StudioOpts {
+        let mut o = crate::studio::StudioOpts::default();
+        if let Some(n) = std::env::var("CODESCULPT_SPP").ok().and_then(|v| v.parse().ok()) {
+            o.spp = n;
+        }
+        if let Some(n) = std::env::var("CODESCULPT_STUDIO_SIZE").ok().and_then(|v| v.parse::<usize>().ok()) {
+            o.width = n;
+            o.height = n * 7 / 9;
+        }
+        if let Ok(v) = std::env::var("CODESCULPT_STUDIO_VIEW") {
+            o.view = v;
+        }
+        o
+    }
+
     pub fn export_scene_path(&self, path: &Path) -> Result<usize, SceneError> {
+        if path.to_string_lossy().to_lowercase().ends_with(".studio.png") {
+            let bytes = self.render_studio_png_bytes(true, None, &Self::studio_opts_from_env())?;
+            std::fs::write(path, &bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
+            return Ok(bytes.len());
+        }
         if path.to_string_lossy().to_lowercase().ends_with(".bambu.3mf") {
             let bytes = self.export_bambu_3mf_bytes(true, None)?;
             std::fs::write(path, &bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
@@ -1634,6 +1667,12 @@ impl Scene {
     }
 
     pub fn export(&self, path: &Path, part_opt: Option<&str>) -> Result<MeshInvariants, SceneError> {
+        if path.to_string_lossy().to_lowercase().ends_with(".studio.png") {
+            let bytes = self.render_studio_png_bytes(false, part_opt, &Self::studio_opts_from_env())?;
+            std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
+            let p = part_opt.or_else(|| self.last_part_name()).unwrap_or_default().to_string();
+            return Ok(self.parts.get(&p).map(|e| e.inv.clone()).unwrap_or_else(|| MeshInvariants::compute(&PolyMesh::new())));
+        }
         if path.to_string_lossy().to_lowercase().ends_with(".bambu.3mf") {
             let bytes = self.export_bambu_3mf_bytes(false, part_opt)?;
             std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;

@@ -41,7 +41,7 @@ fn polyhedron_from_lists_with_mixed_winding() {
     let inv = s.get_invariants("p").unwrap();
     assert!(inv.watertight && (inv.volume - 1000.0 / 6.0).abs() < 1e-6, "{inv:?}");
     let mut s = Scene::new();
-    assert!(eval_script(&mut s, Dialect::Pipe, "p = polyhedron([(0,0,0)], [(0,1,2)])").unwrap_err().to_string().contains("index"));
+    assert!(eval_script(&mut s, Dialect::Pipe, "p = polyhedron([(0,0,0)], [(0,1,2)])").unwrap_err().contains("index"));
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn displace_patterns_on_recipes() {
         assert!(inv.watertight && inv.bbox_min[2].abs() < 1e-9, "{p}: {inv:?}");
     }
     let mut s = Scene::new();
-    assert!(eval_script(&mut s, Dialect::Pipe, "b = box(1,1,1) | displace(\"zebra\")").unwrap_err().to_string().contains("unknown pattern"));
+    assert!(eval_script(&mut s, Dialect::Pipe, "b = box(1,1,1) | displace(\"zebra\")").unwrap_err().contains("unknown pattern"));
 }
 
 #[test]

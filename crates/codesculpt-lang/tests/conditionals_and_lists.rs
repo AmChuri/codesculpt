@@ -4,7 +4,7 @@ use codesculpt_lang::{eval_script, Dialect};
 fn run(src: &str) -> Result<Scene, String> {
     let mut s = Scene::new();
     s.strict_manifold = true;
-    eval_script(&mut s, Dialect::Pipe, src).map(|_| s).map_err(|e| e.to_string())
+    eval_script(&mut s, Dialect::Pipe, src).map(|_| s)
 }
 
 #[test]

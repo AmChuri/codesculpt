@@ -808,6 +808,13 @@ pub(crate) fn lint_part_invariants_with_wall(
     }
 }
 
+/// Shortest readable number: up to 2 decimals, trailing zeros dropped (12.50 -> 12.5, 3.00 -> 3).
+fn short(v: f64) -> String {
+    let t = format!("{v:.2}");
+    let t = t.trim_end_matches('0').trim_end_matches('.');
+    if t == "-0" { "0".into() } else { t.to_string() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -883,11 +890,4 @@ mod tests {
         let decoded: LintOptions = serde_json::from_value(value).unwrap();
         assert_eq!(decoded.min_wall, None);
     }
-}
-
-/// Shortest readable number: up to 2 decimals, trailing zeros dropped (12.50 -> 12.5, 3.00 -> 3).
-fn short(v: f64) -> String {
-    let t = format!("{v:.2}");
-    let t = t.trim_end_matches('0').trim_end_matches('.');
-    if t == "-0" { "0".into() } else { t.to_string() }
 }
