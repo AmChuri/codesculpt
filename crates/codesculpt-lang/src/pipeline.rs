@@ -904,6 +904,59 @@ impl<'a> Parser<'a> {
         msg
     }
 
+    /// Store `val` under `name`: meshes become scene parts (unless `_name`), numbers scene scalars.
+    fn assign(&mut self, name: String, val: Val, stmt_line: usize) -> Result<(), String> {
+        let stored_val = match val {
+            Val::Mesh(m) => {
+                if !name.starts_with('_') {
+                    let ctx = format!("line {stmt_line}");
+                    self.scene
+                        .set_part(name.clone(), m)
+                        .map_err(|e| self.map_scene_err(&ctx, e))?;
+                    if let Some(grp) = self.pending_group.take() {
+                        self.scene
+                            .set_part_group(&name, grp)
+                            .map_err(|e| self.map_scene_err(&ctx, e))?;
+                    }
+                    for consumed in std::mem::take(&mut self.consumed_reads) {
+                        if consumed != name {
+                            self.scene.mark_consumed_operand(&consumed);
+                        }
+                    }
+                    let dst_bb = self.scene.get_part(&name).ok().map(|p| p.aabb());
+                    for refined in std::mem::take(&mut self.refined_reads) {
+                        if refined != name {
+                            if let (Some(dbb), Ok(src)) = (dst_bb, self.scene.get_part(&refined)) {
+                                if dbb.is_valid() && src.aabb().overlaps(&dbb, 0.0) {
+                                    self.scene.mark_consumed_operand(&refined);
+                                }
+                            }
+                        }
+                    }
+                    // Keep Parser::vars synced with the winding-corrected mesh stored in Scene.
+                    Val::Mesh(
+                        (**self
+                            .scene
+                            .get_part(&name)
+                            .map_err(|e| format!("line {stmt_line}: {e}"))?)
+                        .clone(),
+                    )
+                } else {
+                    Val::Mesh(m)
+                }
+            }
+            Val::Num(n) => {
+                if !name.starts_with('_') && n.is_finite() {
+                    self.scene.set_scalar(name.clone(), n);
+                }
+                Val::Num(n)
+            }
+            other => other,
+        };
+        self.vars.insert(name, stored_val);
+        Ok(())
+    }
+
     fn parse_stmt(&mut self) -> Result<(), String> {
         let stmt_line = self.line();
         self.last_stmt_bare_selector = None;
@@ -915,6 +968,46 @@ impl<'a> Parser<'a> {
             && !matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Eq))
         {
             return self.parse_def_stmt();
+        }
+        // Check `a, b, c = expr` (a list on the right, one value per name)
+        if matches!(self.peek(), Tok::Ident(_)) && matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Comma)) {
+            let mut names = Vec::new();
+            let mut k = self.pos;
+            loop {
+                match (self.toks.get(k).map(|t| &t.0), self.toks.get(k + 1).map(|t| &t.0)) {
+                    (Some(Tok::Ident(n)), Some(Tok::Comma)) => {
+                        names.push(n.clone());
+                        k += 2;
+                    }
+                    (Some(Tok::Ident(n)), Some(Tok::Eq)) => {
+                        names.push(n.clone());
+                        k += 2;
+                        break;
+                    }
+                    _ => {
+                        names.clear();
+                        break;
+                    }
+                }
+            }
+            if names.len() > 1 {
+                if let Some(bad) = names.iter().find(|n| is_reserved_constant(n)) {
+                    return Err(format!("line {stmt_line}: cannot assign to built-in constant '{bad}'"));
+                }
+                self.pos = k;
+                let val = self.parse_expr()?;
+                let items = match val {
+                    Val::List(items) if items.len() == names.len() => items,
+                    Val::List(items) => {
+                        return Err(format!("line {stmt_line}: {} names but the right side has {} values", names.len(), items.len()))
+                    }
+                    _ => return Err(format!("line {stmt_line}: `{} = ...` needs a list on the right", names.join(", "))),
+                };
+                for (n, v) in names.into_iter().zip(items) {
+                    self.assign(n, v, stmt_line)?;
+                }
+                return Ok(());
+            }
         }
         // Check `ID = expr`
         if let Tok::Ident(name) = self.peek().clone() {
@@ -939,55 +1032,7 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
-                let stored_val = match val {
-                    Val::Mesh(m) => {
-                        if !name.starts_with('_') {
-                            let ctx = format!("line {stmt_line}");
-                            self.scene
-                                .set_part(name.clone(), m)
-                                .map_err(|e| self.map_scene_err(&ctx, e))?;
-                            if let Some(grp) = self.pending_group.take() {
-                                self.scene
-                                    .set_part_group(&name, grp)
-                                    .map_err(|e| self.map_scene_err(&ctx, e))?;
-                            }
-                            for consumed in std::mem::take(&mut self.consumed_reads) {
-                                if consumed != name {
-                                    self.scene.mark_consumed_operand(&consumed);
-                                }
-                            }
-                            let dst_bb = self.scene.get_part(&name).ok().map(|p| p.aabb());
-                            for refined in std::mem::take(&mut self.refined_reads) {
-                                if refined != name {
-                                    if let (Some(dbb), Ok(src)) = (dst_bb, self.scene.get_part(&refined)) {
-                                        if dbb.is_valid() && src.aabb().overlaps(&dbb, 0.0) {
-                                            self.scene.mark_consumed_operand(&refined);
-                                        }
-                                    }
-                                }
-                            }
-                            // Keep Parser::vars synced with the winding-corrected mesh stored in Scene.
-                            Val::Mesh(
-                                (**self
-                                    .scene
-                                    .get_part(&name)
-                                    .map_err(|e| format!("line {stmt_line}: {e}"))?)
-                                .clone(),
-                            )
-                        } else {
-                            Val::Mesh(m)
-                        }
-                    }
-                    Val::Num(n) => {
-                        if !name.starts_with('_') && n.is_finite() {
-                            self.scene.set_scalar(name.clone(), n);
-                        }
-                        Val::Num(n)
-                    }
-                    other => other,
-                };
-                self.vars.insert(name, stored_val);
-                return Ok(());
+                return self.assign(name, val, stmt_line);
             }
         }
         let val = self.parse_expr()?;
@@ -1401,10 +1446,36 @@ impl<'a> Parser<'a> {
             self.bump();
             self.parse_unary()
         } else {
-            self.parse_atom()
+            self.parse_postfix()
         };
         self.leave();
         res
+    }
+
+    /// `xs[i]` (negative counts from the end), repeatable: `rows[1][0]`.
+    fn parse_postfix(&mut self) -> Result<Val, String> {
+        let mut v = self.parse_atom()?;
+        while matches!(self.peek(), Tok::LBracket) {
+            let line = self.line();
+            self.bump();
+            let i = self.parse_expr()?.as_num(&format!("line {line}: index"))?;
+            match self.bump() {
+                Tok::RBracket => {}
+                other => return Err(format!("line {line}: expected ']' after index, got {}", other.describe())),
+            }
+            let items = match v {
+                Val::List(items) => items,
+                _ => return Err(format!("line {line}: only lists can be indexed")),
+            };
+            let n = items.len() as i64;
+            let k = i.round() as i64;
+            let k2 = if k < 0 { n + k } else { k };
+            if (i - i.round()).abs() > 1e-9 || k2 < 0 || k2 >= n {
+                return Err(format!("line {line}: index {i} out of range for a list of {n}"));
+            }
+            v = items.into_iter().nth(k2 as usize).unwrap_or(Val::Num(0.0));
+        }
+        Ok(v)
     }
 
     fn parse_atom(&mut self) -> Result<Val, String> {

@@ -35,3 +35,12 @@ fn boolean_logic_and_comparisons() {
     let e = run("p = box(1,1,1) if 1 > 0").unwrap_err();
     assert!(e.contains("expected 'else'"), "{e}");
 }
+
+#[test]
+fn indexing_and_destructuring() {
+    let s = run("xs = [(1,2), (3,4), 5]\ny = xs[1][0] + xs[-1]\na, b = [box(y,1,1), box(1,1,1) | move(20,0,0)]").unwrap();
+    assert!((s.get_invariants("a").unwrap().volume - 8.0).abs() < 1e-9);
+    assert!(s.get_invariants("b").is_ok());
+    assert!(run("xs = [1]\ny = xs[3]").unwrap_err().contains("out of range"));
+    assert!(run("a, b = [box(1,1,1)]").unwrap_err().contains("2 names"));
+}
