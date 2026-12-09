@@ -206,7 +206,7 @@ add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap) deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst)"#;
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap) deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -220,6 +220,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "vcolor" | "bake_color" => Some("vcolor(color=(r,g,b), low=, high=, axis=z, sun=(x,y,z), shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false)"),
         "decimate" | "lod" => Some("decimate(ratio=0.5, faces=)"),
         "remesh" => Some("remesh(voxel_size=0.0)"),
+        "repair" => Some("repair(tol=, holes=true, max_hole=500, min_part=0)"),
         "bisect" => Some("bisect(normal=(0,0,1), offset=0.0, clear_inner=false)"),
         "load_scene" => Some("load_scene(\"path.glb\", yup=)"),
         "outline" => Some("outline(\"file.svg\", z0, z1, scale=1, width=, height=, center=true, tol=)"),
@@ -274,6 +275,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
         ),
         "remesh" => Ok(
             "CodeSculpt-Pipe // Remesh, Bisect & Import:\n\
+             - `repair(tol=, holes=true, max_hole=500, min_part=0)` — fix imported meshes: weld, drop bad/duplicate faces, orient outward, fill holes, drop tiny shells (self-intersections need `| remesh()`)\n\
              - `remesh(voxel_size=0.0)` — Surface Nets voxel remesh (0 = auto diag/28; heals dirty/multi-shell meshes to watertight)\n\
              - `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)` — exact watertight half-space plane cut + planar cap\n\
              - `load(\"path.glb|obj|stl\")` — import external 3D asset (or uploaded key in codesculpt-server)\n\

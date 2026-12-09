@@ -22,3 +22,13 @@ fn recipes_build_watertight_parts_in_a_few_lines() {
     assert_eq!(s.get_scalar("gap"), Some(0.25));
     assert!(spec_topic("maker").unwrap().contains("lidbox("));
 }
+
+#[test]
+fn repair_closes_a_box_with_a_missing_face() {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    // build a box, delete its top faces through bisect, then repair closes it again
+    eval_script(&mut s, Dialect::Pipe, "b = box(2, 2, 2) | bisect(normal=(0,0,1), offset=0.5) | repair()").unwrap();
+    let inv = s.get_invariants("b").unwrap();
+    assert!(inv.watertight && inv.volume > 0.0, "{inv:?}");
+}

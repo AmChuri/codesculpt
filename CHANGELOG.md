@@ -47,4 +47,8 @@
 - `--terse` (CLI and `codesculpt-mcp --terse`, or `CODESCULPT_TERSE=1`): a healthy part reports one
   short line (`- base ok size=[50,50,16] at=[-25,-25,0] vol=10200.289`); parts with problems keep
   the full diagnostic line. About 58% fewer characters on a 7-part print set.
+- `repair(tol=, holes=true, max_hole=500, min_part=0)` pipe step for imported meshes: welds
+  near-coincident vertices, drops degenerate and duplicated faces (opposite-facing duplicates both
+  go), orients every shell consistently outward, fills holes (planar ear clipping, fan fallback),
+  drops tiny loose shells, and reports what it changed.
 

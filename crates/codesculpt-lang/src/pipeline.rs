@@ -546,6 +546,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
     Some(match op_name {
         "add" | "union" | "cut" | "sub" | "diff" | "intersect" => 1,
         "bevel" => 3,
+        "repair" => 0,
         "shell" | "extrude" | "subsurf" | "subdiv" => 2,
         "inset" => 3,
         "move" | "translate" | "rot" | "rotate" | "scale" => 3,
@@ -602,7 +603,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "add", "union", "cut", "sub", "diff", "intersect", "bevel", "shell", "extrude", "inset", "subsurf",
     "subdiv", "move", "translate", "rot", "rotate", "scale", "align_z0", "align", "on", "place_on", "mat", "material",
     "color", "mirror", "pattern_linear", "array", "pattern_radial", "radial", "decimate", "lod", "smooth", "flat",
-    "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group",
+    "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "repair",
 ];
 
 /// " — did you mean 'x'?" for the closest known name, plus the full list of accepted names.
@@ -762,6 +763,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "pattern_linear" | "array" => &["count", "n", "step", "union"],
         "pattern_radial" | "radial" => &["count", "n", "r", "radius", "axis", "union"],
         "decimate" | "lod" => &["ratio", "faces", "target_faces"],
+        "repair" => &["tol", "holes", "max_hole", "min_part"],
         "smooth" => &["angle", "weighted"],
         "pivot" => &["mode", "at"],
         "solidify" => &["t", "thickness", "offset", "open_top"],
@@ -3222,6 +3224,17 @@ impl<'a> Parser<'a> {
                 let axis = axis_letter(kw.get("axis"), &ctx)?;
                 let u = kw.get("union").or(pos_u).map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(true);
                 codesculpt_core::ops::array_radial_ex_bounded(&mesh, cnt, radius, axis, u, self.scene.max_faces_per_part, op_id).map_err(|e| format!("{ctx}: {e}"))
+            }
+            "repair" => {
+                let o = codesculpt_core::repair::RepairOpts {
+                    tol: kw.get("tol").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0),
+                    fill_holes: kw.get("holes").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(true),
+                    max_hole: whole_count(kw.get("max_hole").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(500.0), &ctx)?,
+                    min_part: kw.get("min_part").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0),
+                };
+                let (out, rep) = codesculpt_core::repair::repair(&mesh, &o, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.push_warning(rep.summary());
+                Ok(out)
             }
             "decimate" | "lod" => {
                 let ratio = kw.get("ratio").or_else(|| pos.first()).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.5);
