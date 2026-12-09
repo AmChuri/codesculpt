@@ -35,58 +35,102 @@ fn write_stdout_line(line: &str) -> bool {
     }
 }
 
+/// One usage line per subcommand: `codesculpt --help` lists them all, `codesculpt CMD --help` prints one.
+const USAGES: &[(&str, &str)] = &[
+    ("eval", "codesculpt eval [--scene] [--terse] [--out FILE]... [--render PNG] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]"),
+    ("lint", "codesculpt lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--min-wall LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]"),
+    ("render", "codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] [--camera FILE] --out preview.png [file|-]"),
+    ("view", view_cmd::USAGE),
+    ("draw", "codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]"),
+    ("inspect", "codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>"),
+    ("spec", "codesculpt spec [--dialect pipe|compact] [--topic maker|deform|curves|uv|remesh|scene] [--gbnf]"),
+    ("version", "codesculpt version | --version | -V"),
+];
+
+const KEY_OPTIONS: &str = "KEY OPTIONS:\n\
+  --scene               Export/render/draw ALL named parts together\n\
+                        (default without --scene exports ONLY the last-modified part)\n\
+  --out, -o FILE        Export (.glb .obj .stl .3mf .step .blend, .bambu.3mf Bambu project,\n\
+                        .html 3D viewer, .studio.png photo); repeat for several files\n\
+  --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
+  --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
+  --size PX             Preview PNG size in pixels (default: 512)\n\
+  --mode MODE           Native PNG critique mode: section|wire|scale (scale needs orthographic)\n\
+  --camera FILE         Render one JSON camera frame (eye, target, up, width, height,\n\
+                        and ortho_height or fov_y_degrees)\n\
+  --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n\
+  --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n\
+  --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n\
+  --max-faces N         Per-part face budget; 0 disables it (default: 200000)\n\
+  --no-fs               Disable filesystem imports (load/outline/heightmap/font files)\n\
+  --allow-import-dir D  Only allow filesystem imports inside directory D\n\
+                        (relative asset paths in a script FILE resolve from the script's folder;\n\
+                        stdin scripts resolve them from the current directory)\n\
+  --terse               One short line per healthy part (fewer tokens); env CODESCULPT_TERSE=1\n\
+  --render x.studio.png Path-traced studio still (also --out x.studio.png); --spp N (default 64),\n\
+                        --view iso|front|top..., --size W; env CODESCULPT_SPP, CODESCULPT_STUDIO_SIZE=WxH\n\
+  --critique            Run deterministic craftsmanship lint & assembly contact checks\n\
+  --contact-tolerance L Absolute NEAR_GAP window in model units (default: 5e-4 * scene diagonal)\n\
+  --min-wall LEN        Absolute minimum measured wall p01 in model units (default: disabled;\n\
+                        faceted curved walls can measure slightly below their nominal thickness)\n\
+  --report-disjoint     Also list DISJOINT pairs in the contact graph\n\
+  --json                Emit machine-readable JSON observation to stdout\n\
+  --pivot MODE          glTF node origin for every part: origin|center|base (default: origin)\n\
+  --smooth DEG          Default auto-smooth angle for parts that never call smooth()/flat() (0 = flat)";
+
+const EXIT_CODES: &str = "EXIT CODES:\n\
+  0  Success\n\
+  1  Script, I/O, or export error\n\
+  2  Invalid CLI usage or flag\n\
+  3  Strict manifold/invariant check failed";
+
 fn print_help() {
+    let usage: Vec<&str> = USAGES.iter().map(|(_, u)| *u).collect();
     write_stdout_line(&format!(
         "codesculpt {VERSION} — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\
          \n\
          USAGE:\n\
-           codesculpt eval [--scene] [--terse] [--out FILE]... [--render PNG] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n\
-           codesculpt lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--min-wall LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]\n\
-           codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] --out preview.png [file|-]\n\
-           codesculpt view [-o viewer.html] [--title T] [--unit mm] [--open] FILE.(sculpt|glb|stl|obj)...\n\
-           codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
-           codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
-           codesculpt spec [--dialect pipe|compact] [--topic maker|deform|curves|uv|remesh|scene] [--gbnf]\n\
-           codesculpt version | --version | -V\n\
-           codesculpt --help\n\
+         {}\n\
+           codesculpt --help | codesculpt COMMAND --help\n\
          \n\
-         KEY OPTIONS:\n\
-           --scene               Export/render/draw ALL named parts together\n\
-                                 (default without --scene exports ONLY the last-modified part)\n\
-           --out, -o FILE        Export (.glb .obj .stl .3mf .step .blend, .bambu.3mf Bambu project,\n\
-                                 .html 3D viewer, .studio.png photo); repeat for several files\n\
-           --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
-           --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
-           --size PX             Preview PNG size in pixels (default: 512)\n\
-           --mode MODE           Native PNG critique mode: section|wire|scale (scale needs orthographic)\n\
-           --camera FILE         Render one JSON camera frame (eye, target, up, width, height,\n\
-                                 and ortho_height or fov_y_degrees)\n\
-           --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n\
-           --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n\
-           --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n\
-           --max-faces N         Per-part face budget; 0 disables it (default: 200000)\n\
-           --terse               One short line per healthy part (fewer tokens); env CODESCULPT_TERSE=1\n\
-           --render x.studio.png Path-traced studio still (also --out x.studio.png); --spp N (default 64),\n\
-                                 --view iso|front|top..., --size W; env CODESCULPT_SPP, CODESCULPT_STUDIO_SIZE=WxH\n\
-           --critique            Run deterministic craftsmanship lint & assembly contact checks\n\
-           --contact-tolerance L Absolute NEAR_GAP window in model units (default: 5e-4 * scene diagonal)\n\
-           --min-wall LEN       Absolute minimum measured wall p01 in model units (default: disabled;\n\
-                                 faceted curved walls can measure slightly below their nominal thickness)\n\
-           --report-disjoint     Also list DISJOINT pairs in the contact graph\n\
-           --json                Emit machine-readable JSON observation to stdout\n\
-           --pivot MODE          glTF node origin for every part: origin|center|base (default: origin)\n\
-           --smooth DEG          Default auto-smooth angle for parts that never call smooth()/flat() (0 = flat)\n\
+         {KEY_OPTIONS}\n\
          \n\
          EXAMPLES:\n\
            codesculpt eval --scene --out scene.glb --render preview.png scene.sculpt\n\
            codesculpt spec --topic deform     # also: curves, uv, remesh, scene\n\
          \n\
-         EXIT CODES:\n\
-           0  Success\n\
-           1  Script, I/O, or export error\n\
-           2  Invalid CLI usage or flag\n\
-           3  Strict manifold/invariant check failed"
+         {EXIT_CODES}",
+        usage.join("\n")
     ));
+}
+
+/// `codesculpt CMD --help`: that subcommand's usage (plus the shared options for script commands).
+fn print_command_help(cmd: &str) {
+    let Some((_, usage)) = USAGES.iter().find(|(c, _)| *c == cmd) else {
+        print_help();
+        return;
+    };
+    let mut text = format!("USAGE:\n  {usage}\n");
+    if matches!(cmd, "eval" | "lint" | "render" | "draw") {
+        text.push_str(&format!("\n{KEY_OPTIONS}\n\n{EXIT_CODES}\n"));
+    }
+    text.push_str("\nRun `codesculpt --help` for every subcommand.");
+    write_stdout_line(&text);
+}
+
+/// Canonical `--view` name, or `None` for an unknown view. Accepts the native renderer's aliases
+/// (`f`, `all`, `hero`, ...) so the studio renderer, which only knows the long names, gets one too.
+fn canonical_view(v: &str) -> Option<&'static str> {
+    Some(match v.to_ascii_lowercase().as_str() {
+        "quad" | "all" => "quad",
+        "front" | "f" => "front",
+        "back" | "b" => "back",
+        "right" | "r" => "right",
+        "left" | "l" => "left",
+        "top" | "t" => "top",
+        "iso" | "hero" => "iso",
+        _ => return None,
+    })
 }
 
 /// One path per output flag: a repeated `--out`/`--render`/`--draw` used to drop the earlier path
@@ -101,8 +145,20 @@ fn set_once(slot: &mut Option<PathBuf>, flag: &str, path: &str) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+    if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
         print_help();
+        return;
+    }
+    // `codesculpt help [CMD]` and `codesculpt CMD ... --help|-h` print usage and exit 0
+    if args[0] == "help" {
+        match args.get(1) {
+            Some(cmd) => print_command_help(cmd),
+            None => print_help(),
+        }
+        return;
+    }
+    if USAGES.iter().any(|(c, _)| *c == args[0]) && args[1..].iter().any(|a| a == "--help" || a == "-h") {
+        print_command_help(&args[0]);
         return;
     }
 
@@ -142,7 +198,7 @@ fn main() {
                         i += 1;
                     }
                     arg if arg.starts_with('-') => {
-                        eprintln!("ERR: unknown flag '{arg}' for `codesculpt spec`. Run `codesculpt --help`.");
+                        eprintln!("ERR: unknown flag '{arg}' for `codesculpt spec`. Run `codesculpt spec --help`.");
                         process::exit(2);
                     }
                     arg if topic.is_none() => {
@@ -150,7 +206,7 @@ fn main() {
                         i += 1;
                     }
                     arg => {
-                        eprintln!("ERR: unexpected argument '{arg}' for `codesculpt spec`. Run `codesculpt --help`.");
+                        eprintln!("ERR: unexpected argument '{arg}' for `codesculpt spec`. Run `codesculpt spec --help`.");
                         process::exit(2);
                     }
                 }
@@ -207,7 +263,7 @@ fn main() {
                         i += 1;
                     }
                     arg if arg.starts_with('-') => {
-                        eprintln!("ERR: unknown flag '{arg}' for `codesculpt inspect`. Run `codesculpt --help`.");
+                        eprintln!("ERR: unknown flag '{arg}' for `codesculpt inspect`. Run `codesculpt inspect --help`.");
                         process::exit(2);
                     }
                     arg if mesh_file.is_none() => {
@@ -401,7 +457,16 @@ fn main() {
                     eprintln!("ERR: --view requires value (quad|front|back|right|left|top|iso)");
                     process::exit(2);
                 }
-                render_view = args[i + 1].clone();
+                // validated here: the studio renderer would silently fall back to iso
+                render_view = canonical_view(&args[i + 1])
+                    .unwrap_or_else(|| {
+                        eprintln!(
+                            "ERR: invalid --view '{}': expected quad|front|back|right|left|top|iso",
+                            args[i + 1]
+                        );
+                        process::exit(2);
+                    })
+                    .to_string();
                 i += 2;
             }
             "--mode" => {
@@ -544,7 +609,7 @@ fn main() {
                 i += 2;
             }
             arg if arg.starts_with('-') && arg != "-" => {
-                eprintln!("ERR: unknown flag '{arg}'. Run `codesculpt --help`.");
+                eprintln!("ERR: unknown flag '{arg}' for `codesculpt {0}`. Run `codesculpt {0} --help`.", args[0]);
                 process::exit(2);
             }
             arg => {
@@ -614,21 +679,60 @@ fn main() {
         },
     };
 
-    let mut scene = Scene::new();
-    scene.strict_manifold = strict;
-    scene.terse = terse;
-    scene.allow_fs_import = allow_fs_import;
-    scene.fs_import_root = fs_import_root;
-    if let Some(n) = max_faces {
-        scene.max_faces_per_part = n;
-    }
-    // Script statements `pivot(...)` / `smooth(...)` override these command-line defaults.
-    scene.export_settings = export_settings;
-    if let Some(u) = unit {
-        scene.unit = u;
+    // Relative asset paths (load/outline/heightmap/displace/font=) in a script FILE resolve from the
+    // script's own folder, like `codesculpt view`; stdin scripts keep the current directory.
+    // A relative --allow-import-dir is still taken from the current directory.
+    let script_dir = in_file
+        .as_deref()
+        .filter(|p| *p != "-")
+        .and_then(|p| Path::new(p).parent())
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(Path::to_path_buf);
+    let fs_import_root = fs_import_root.map(|root| std::path::absolute(&root).unwrap_or(root));
+    let new_scene = || {
+        let mut scene = Scene::new();
+        scene.strict_manifold = strict;
+        scene.terse = terse;
+        scene.allow_fs_import = allow_fs_import;
+        scene.fs_import_root = fs_import_root.clone();
+        if let Some(n) = max_faces {
+            scene.max_faces_per_part = n;
+        }
+        // Script statements `pivot(...)` / `smooth(...)` override these command-line defaults.
+        scene.export_settings = export_settings;
+        if let Some(u) = unit {
+            scene.unit = u;
+        }
+        scene
+    };
+
+    let mut scene = new_scene();
+    let mut result = match &script_dir {
+        Some(dir) => eval_in_dir(&mut scene, dialect, &src, dir).unwrap_or_else(|e| fail_io(e)),
+        None => eval_script_typed(&mut scene, dialect, &src),
+    };
+    // Scripts written for the old cwd-relative lookup keep working: when an asset is missing next
+    // to the script, retry once from the current directory and say so.
+    let script_dir_is_cwd = script_dir.as_deref().is_some_and(|d| {
+        matches!((std::fs::canonicalize(d), std::env::current_dir().and_then(std::fs::canonicalize)), (Ok(a), Ok(b)) if a == b)
+    });
+    if script_dir.is_some() && !script_dir_is_cwd && allow_fs_import {
+        if let Err(e) = &result {
+            if is_missing_file_error(&e.to_string()) {
+                let mut cwd_scene = new_scene();
+                if let Ok(obs) = eval_script_typed(&mut cwd_scene, dialect, &src) {
+                    eprintln!(
+                        "NOTE: asset paths were resolved from the current directory; relative paths in a script now resolve from the script's folder ('{}')",
+                        script_dir.as_deref().unwrap_or(Path::new(".")).display()
+                    );
+                    scene = cwd_scene;
+                    result = Ok(obs);
+                }
+            }
+        }
     }
 
-    match eval_script_typed(&mut scene, dialect, &src) {
+    match result {
         Ok(obs) => {
             let total_objs = scene.part_names().len() + scene.total_instance_count();
             let wrote_any = !out_paths.is_empty() || render_path.is_some() || draw_path.is_some();
@@ -788,6 +892,27 @@ fn main() {
             process::exit(1);
         }
     }
+}
+
+/// Evaluate `src` with `dir` as the working directory, so relative asset paths resolve next to the
+/// script; the previous working directory is restored before any output path is used.
+fn eval_in_dir(
+    scene: &mut Scene,
+    dialect: Dialect,
+    src: &str,
+    dir: &Path,
+) -> Result<Result<codesculpt_core::Observation, codesculpt_lang::LangError>, String> {
+    let here = std::env::current_dir().map_err(|e| format!("cannot read the current directory: {e}"))?;
+    std::env::set_current_dir(dir).map_err(|e| format!("cannot enter script folder '{}': {e}", dir.display()))?;
+    let res = eval_script_typed(scene, dialect, src);
+    std::env::set_current_dir(&here).map_err(|e| format!("cannot return to '{}': {e}", here.display()))?;
+    Ok(res)
+}
+
+/// A script error caused by an asset file that does not exist (ENOENT; on Windows also
+/// ERROR_PATH_NOT_FOUND), as opposed to a bad file, a sandbox refusal or a geometry error.
+fn is_missing_file_error(msg: &str) -> bool {
+    msg.contains("(os error 2)") || (cfg!(windows) && msg.contains("(os error 3)"))
 }
 
 /// Exit with a usage error unless `path` ends in `.{ext}` (any case): the render path always

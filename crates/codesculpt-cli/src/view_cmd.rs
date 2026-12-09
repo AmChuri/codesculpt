@@ -7,6 +7,27 @@ use codesculpt_lang::{eval_script_typed, Dialect};
 use std::path::{Path, PathBuf};
 use std::process;
 
+/// Usage line shared with `codesculpt --help` and `codesculpt view --help`.
+pub const USAGE: &str = "codesculpt view [-o viewer.html] [--title T] [--unit mm] [--open] FILE.(sculpt|glb|stl|obj)...";
+
+/// File types the viewer reads: `.sculpt` scripts plus meshes it can import.
+const SUPPORTED: &str = ".sculpt, .glb, .stl, .obj";
+
+/// Usage error for a file the viewer cannot read (a `.3mf` used to be evaluated as a script and
+/// failed with "stream did not contain valid UTF-8").
+fn check_supported(path: &Path) -> Result<(), String> {
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or_default().to_lowercase();
+    let ext = path.extension().and_then(|s| s.to_str()).map(str::to_lowercase).unwrap_or_default();
+    match ext.as_str() {
+        "sculpt" | "glb" | "stl" | "obj" => Ok(()),
+        _ => {
+            let kind = if name.ends_with(".bambu.3mf") { ".bambu.3mf".to_string() } else if ext.is_empty() { "(no extension)".to_string() } else { format!(".{ext}") };
+            let hint = if ext == "3mf" { "; export a .glb or .stl next to it, e.g. `codesculpt eval --scene --out model.glb model.sculpt`" } else { "" };
+            Err(format!("`codesculpt view` cannot open '{}' ({kind} files are not supported); supported: {SUPPORTED}{hint}", path.display()))
+        }
+    }
+}
+
 struct Built {
     name: String,
     glb: Vec<u8>,
@@ -27,7 +48,7 @@ fn build(path: &Path, default_unit: Unit) -> Result<Built, String> {
             Ok(Built { name, glb, unit: Unit::Millimeter })
         }
         _ => {
-            // a script: evaluate it next to its own files (outline("x.svg"), heightmap("y.png"), load("z.stl"))
+            // a .sculpt script (check_supported ran first): evaluate it next to its own files (outline("x.svg"), heightmap("y.png"), load("z.stl"))
             let src = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
             let here = std::env::current_dir().map_err(|e| e.to_string())?;
             let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf);
@@ -80,7 +101,7 @@ pub fn run(args: &[String]) {
                 i += 1;
             }
             a if a.starts_with('-') => {
-                eprintln!("ERR: unknown flag '{a}' for `codesculpt view`. Usage: codesculpt view [-o viewer.html] [--title T] [--unit mm] [--open] FILE...");
+                eprintln!("ERR: unknown flag '{a}' for `codesculpt view`. Usage: {USAGE}");
                 process::exit(2);
             }
             a => {
@@ -90,8 +111,14 @@ pub fn run(args: &[String]) {
         }
     }
     if files.is_empty() {
-        eprintln!("ERR: `codesculpt view` needs at least one .sculpt, .glb, .stl or .obj file");
+        eprintln!("ERR: `codesculpt view` needs at least one file ({SUPPORTED})");
         process::exit(2);
+    }
+    for f in &files {
+        if let Err(e) = check_supported(f) {
+            eprintln!("ERR: {e}");
+            process::exit(2);
+        }
     }
     let mut built = Vec::new();
     for f in &files {
