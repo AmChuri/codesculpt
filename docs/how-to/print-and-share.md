@@ -202,9 +202,8 @@ material's overhang limit and minimum wall. An unknown name is a usage error (ex
 ERR: --print: unknown material 'unobtainium' (pla, petg, abs, asa, tpu, pa_cf, resin, pa12)
 ```
 
-Put the printer name right after `--print`. If the word after `--print` is not a printer name, it
-is not taken as one: `--print nope ball.sculpt` reads `nope` as the script and fails with
-`unexpected extra input file 'ball.sculpt'`. Use `--print=NAME` to get the clear error.
+Put the printer name right after `--print` (or write `--print=NAME`). A misspelt name stops with
+`ERR: --print: unknown printer 'nope' (e.g. a1, a1_mini, p1s, ...)` and exit code 2.
 
 ### Read the result
 
@@ -322,7 +321,7 @@ Supported: OrcaSlicer, Bambu Studio and PrusaSlicer. CodeSculpt looks in this or
 1. `CODESCULPT_SLICER=/path/to/slicer`, if set. The path must say which slicer it is
    (`orca`, `bambu` or `prusa` in the name), or add `--slicer orca|bambu|prusa`.
 2. With `--slicer orca|bambu|prusa`, only that slicer.
-3. Otherwise (`--slicer auto`, the default): Bambu Studio, then OrcaSlicer, then PrusaSlicer. Each
+3. Otherwise (`--slicer auto`, the default): OrcaSlicer, then PrusaSlicer, then Bambu Studio (skipped while its window is open). Each
    is looked for in `/Applications` and `~/Applications` (macOS), the usual Linux and Windows
    install folders, and on `PATH` (`bambu-studio`, `orca-slicer`, `prusa-slicer`).
 
@@ -394,7 +393,7 @@ On failure, `--json` prints `{"ok": false, "code": N, "error": "..."}`.
 | Code | Meaning | Example |
 | --- | --- | --- |
 | `0` | Sliced | |
-| `1` | The script, a preset or the slicer failed, or the slicer timed out | `ERR: no printer preset matches 'Nope 9000'`, `ERR: slicer timed out after 1 s and was stopped (raise --timeout, or try --slicer orca)` |
+| `1` | The script, a preset or the slicer failed, or the slicer timed out | `ERR: no printer preset matches 'Nope 9000'`, `ERR: slicer timed out after 1 s and was stopped (raise --timeout)` |
 | `2` | Wrong usage, or the file does not exist | `ERR: 'nope.sculpt' does not exist`, `ERR: cannot slice 'x.obj': expected .sculpt, .3mf or .stl` |
 | `3` | No slicer found (the message lists every place searched), or `--slicer cura` | `ERR: Cura has no headless slicing here: ...` |
 

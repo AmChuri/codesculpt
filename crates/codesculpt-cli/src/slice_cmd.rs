@@ -15,7 +15,7 @@ use std::process::{self, Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// Usage line shared with `codesculpt --help` and `codesculpt slice --help`.
-pub const USAGE: &str = "codesculpt slice FILE.(sculpt|3mf|stl) [--slicer auto|bambu|orca|prusa] [--printer NAME] [--process NAME] [--filament NAME[,NAME...]] [--layer 0.2] [--out x.gcode|x.gcode.3mf] [--timeout 300] [--json] [--keep]";
+pub const USAGE: &str = "codesculpt slice FILE.(sculpt|3mf|stl) [--slicer auto|orca|prusa|bambu|cura] [--printer NAME] [--process NAME] [--filament NAME[,NAME...]] [--layer 0.2] [--out x.gcode|x.gcode.3mf] [--timeout 300] [--json] [--keep]";
 
 const DEFAULT_PRINTER: &str = "Bambu Lab A1 0.4 nozzle";
 
@@ -79,7 +79,7 @@ fn parse_args(args: &[String]) -> Opts {
             "--slicer" => {
                 o.slicer = val(i).to_lowercase();
                 if !matches!(o.slicer.as_str(), "auto" | "bambu" | "orca" | "prusa" | "cura") {
-                    usage(format!("--slicer must be auto|bambu|orca|prusa (got '{}')", o.slicer));
+                    usage(format!("--slicer must be auto|orca|prusa|bambu|cura (got '{}')", o.slicer));
                 }
             }
             "--printer" => o.printer = Some(val(i)),
@@ -197,7 +197,8 @@ fn find_slicer(want: &str, notes: &mut Vec<String>) -> Result<Slicer, String> {
         "bambu" => vec![Kind::Bambu],
         "orca" => vec![Kind::Orca],
         "prusa" => vec![Kind::Prusa],
-        _ => vec![Kind::Bambu, Kind::Orca, Kind::Prusa],
+        // auto: OrcaSlicer first (its CLI is the most robust headless), Bambu Studio last
+        _ => vec![Kind::Orca, Kind::Prusa, Kind::Bambu],
     };
     let mut gui_skipped: Option<PathBuf> = None;
     for k in &order {
@@ -1099,7 +1100,7 @@ fn run_child(mut cmd: Command, cwd: &Path, timeout: u64) -> Result<(Option<i32>,
             Ok(None) if t0.elapsed() > Duration::from_secs(timeout) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("slicer timed out after {timeout} s and was stopped (raise --timeout, or try --slicer orca)"));
+                return Err(format!("slicer timed out after {timeout} s and was stopped (raise --timeout)"));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(e) => return Err(e.to_string()),

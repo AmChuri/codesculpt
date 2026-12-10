@@ -89,9 +89,9 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 
 ### `slice`
 
-- Native only: `codesculpt slice FILE.(sculpt|3mf|stl) [--slicer auto|bambu|orca|prusa] [--printer NAME] [--process NAME] [--filament NAME[,NAME...]] [--layer 0.2] [--out x.gcode|x.gcode.3mf] [--timeout 300] [--json] [--keep]`
+- Native only: `codesculpt slice FILE.(sculpt|3mf|stl) [--slicer auto|orca|prusa|bambu|cura] [--printer NAME] [--process NAME] [--filament NAME[,NAME...]] [--layer 0.2] [--out x.gcode|x.gcode.3mf] [--timeout 300] [--json] [--keep]`
 - A `.sculpt` script is evaluated with every named part (like `eval --strict --scene`) and turned into a `.bambu.3mf`; an `.stl` is read as millimetres; a `.3mf` is sliced as it is.
-- `--slicer`: `auto` (default) tries Bambu Studio, then OrcaSlicer, then PrusaSlicer, and skips Bambu Studio while its window is open. `CODESCULPT_SLICER` picks the program directly.
+- `--slicer`: `auto` (default) tries OrcaSlicer, then PrusaSlicer, then Bambu Studio, and skips Bambu Studio while its window is open. `cura` only prints how to open the file in Cura. `CODESCULPT_SLICER` picks the program directly.
 - `--printer` (default `Bambu Lab A1 0.4 nozzle`), `--process`, `--filament` (default `PLA`; a comma list gives one per slot) and `--layer` (default `0.2`) choose the slicer's own presets by name.
 - `--out` keeps the result as `.gcode` or `.gcode.3mf` (PrusaSlicer writes `.gcode` only). `--timeout` (seconds, default 300) stops a slicer that hangs. `--json` prints one JSON object. `--keep` keeps the work folder.
 - Prints a summary line such as `print 25m17s, 6.78 g: slot1 6.17 g PLA #EDE6D1, slot2 0.61 g PLA #D4A338, 5 colour changes (flush 0.63 g), 21 layers`, then the slicer and presets used.

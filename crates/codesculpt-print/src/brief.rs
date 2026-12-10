@@ -51,13 +51,10 @@ pub fn parse_print_target(spec: &str) -> Result<(&'static PrinterProfile, &'stat
         Some(m) => get_material(m).ok_or_else(|| format!("unknown material '{m}' (pla, petg, abs, asa, tpu, pa_cf, resin, pa12)"))?,
         None => default_material_for_printer(printer),
     };
-    let short = printer
-        .id
-        .strip_prefix("bambu_")
-        .or_else(|| printer.id.strip_prefix("prusa_"))
-        .or_else(|| printer.id.strip_prefix("creality_"))
-        .unwrap_or(printer.id);
-    let label = format!("{short}/{}", material.id.to_ascii_lowercase());
+    // label with the names the user typed (a1/pla, form_4/tough_resin); the default printer short
+    let short = if p_raw == BRIEF_DEFAULT_PRINTER { "a1".to_string() } else { p_raw.to_ascii_lowercase() };
+    let mat = m_raw.filter(|m| !m.is_empty()).map_or_else(|| material.id.to_ascii_lowercase(), str::to_ascii_lowercase);
+    let label = format!("{short}/{mat}");
     Ok((printer, material, label))
 }
 
@@ -229,7 +226,8 @@ fn brief_bodies(
                 continue;
             }
             let c = clearance(&bodies[i].mesh, &bodies[j].mesh);
-            if !c.intersecting && c.min_distance > TOUCH_MM && c.min_distance < min_gap {
+            // 1 um slack: a gap drawn at exactly the minimum is fine
+            if !c.intersecting && c.min_distance > TOUCH_MM && c.min_distance < min_gap - 1e-3 {
                 issues.push(format!(
                     "gap {} mm between '{}' and '{}' < {} (may fuse)",
                     f2(c.min_distance),

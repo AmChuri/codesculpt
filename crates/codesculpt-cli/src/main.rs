@@ -622,7 +622,9 @@ fn main() {
                 let (spec, used) = match arg.strip_prefix("--print=") {
                     Some(v) => (v.to_string(), 1),
                     None => match args.get(i + 1) {
-                        Some(v) if codesculpt_print::parse_print_target(v).is_ok() && !Path::new(v).is_file() => (v.clone(), 2),
+                        // a word that is not a flag, not a file and has no extension names the printer
+                        // (so `--print nope x.sculpt` reports the unknown printer, not an extra input)
+                        Some(v) if !v.starts_with('-') && !Path::new(v).is_file() && !v.contains('.') => (v.clone(), 2),
                         _ => (String::new(), 1),
                     },
                 };
