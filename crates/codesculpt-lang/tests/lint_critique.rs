@@ -422,8 +422,11 @@ fn dag_provenance_profiles_and_text3d_zero_false_positives() {
         .iter()
         .any(|f| f.code == "PART_INTERSECTION"));
 
-    // Bare expression with existing parts does NOT mark existing part consumed
-    let s_bare = eval_clean_scene("a = box(2, 2, 2)\na | add(box(2, 2, 2, at=(0.5, 0, 0)))");
+    // Rejected bare expression and underscore local assignment do NOT mark existing part consumed
+    let mut s_bare = eval_clean_scene("a = box(2, 2, 2)");
+    assert!(eval_script(&mut s_bare, Dialect::Pipe, "a | add(box(2, 2, 2, at=(0.5, 0, 0)))").is_err());
+    assert!(!s_bare.is_consumed_operand("a"));
+    eval_script(&mut s_bare, Dialect::Pipe, "_tmp = a | add(box(2, 2, 2, at=(0.5, 0, 0)))").unwrap();
     assert!(!s_bare.is_consumed_operand("a"));
 
     // text3d multi-glyph solids must not false-positive FLOATING_SHELL

@@ -242,8 +242,9 @@ fn line_hint(line: &str) -> Option<&'static str> {
 type Rewrite = (String, Option<&'static str>);
 
 fn rewrite(line: &str, err: &str) -> Option<Rewrite> {
-    let rules: [fn(&str, &str) -> Option<Rewrite>; 10] = [
+    let rules: [fn(&str, &str) -> Option<Rewrite>; 11] = [
         drop_import_line,
+        discarded_pipe,
         slash_comment,
         openscad_fn,
         method_chain,
@@ -269,6 +270,18 @@ fn drop_import_line(line: &str, _err: &str) -> Option<Rewrite> {
         && !t.contains('(')
         && !t.contains('=');
     is_import.then(|| (String::new(), None))
+}
+
+/// `plate | cut(x)` on its own line (result discarded) → `plate = plate | cut(x)`.
+fn discarded_pipe(line: &str, err: &str) -> Option<Rewrite> {
+    if !err.contains("standalone mesh expression would be discarded") {
+        return None;
+    }
+    let name = quoted_after(err, "prefix the statement with '")?;
+    let name = name.strip_suffix(" = ")?;
+    let body = line.trim_start();
+    let indent = &line[..line.len() - body.len()];
+    Some((format!("{indent}{name} = {body}"), None))
 }
 
 /// `// comment` → `# comment`.

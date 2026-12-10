@@ -5,6 +5,7 @@
 //! - `compact` (`CodeSculpt-DSL`): Positional line-oriented notation
 //!   (`new f box 4 2 .4` / `sub f cyl .5 1 @ ...`).
 
+mod bare_expr;
 pub mod compact;
 pub mod pipeline;
 mod repair;

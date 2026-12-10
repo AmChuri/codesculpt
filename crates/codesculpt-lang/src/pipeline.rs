@@ -304,6 +304,9 @@ impl Val {
             _ => Err(format!("{ctx}: expected mesh")),
         }
     }
+    fn contains_mesh(&self) -> bool {
+        matches!(self, Val::Mesh(_)) || matches!(self, Val::List(xs) if xs.iter().any(Self::contains_mesh))
+    }
 }
 
 const MAX_PARSE_DEPTH: usize = 128;
@@ -961,21 +964,12 @@ impl<'a> Parser<'a> {
                             .set_part_group(&name, grp)
                             .map_err(|e| self.map_scene_err(&ctx, e))?;
                     }
-                    for consumed in std::mem::take(&mut self.consumed_reads) {
-                        if consumed != name {
-                            self.scene.mark_consumed_operand(&consumed);
-                        }
-                    }
-                    let dst_bb = self.scene.get_part(&name).ok().map(|p| p.aabb());
-                    for refined in std::mem::take(&mut self.refined_reads) {
-                        if refined != name {
-                            if let (Some(dbb), Ok(src)) = (dst_bb, self.scene.get_part(&refined)) {
-                                if dbb.is_valid() && src.aabb().overlaps(&dbb, 0.0) {
-                                    self.scene.mark_consumed_operand(&refined);
-                                }
-                            }
-                        }
-                    }
+                    crate::bare_expr::mark_provenance(
+                        self.scene,
+                        &name,
+                        std::mem::take(&mut self.consumed_reads),
+                        std::mem::take(&mut self.refined_reads),
+                    );
                     // Keep Parser::vars synced with the winding-corrected mesh stored in Scene.
                     Val::Mesh(
                         (**self
@@ -1078,32 +1072,48 @@ impl<'a> Parser<'a> {
                 return self.assign(name, val, stmt_line);
             }
         }
+        let expr_start = self.pos;
         let val = self.parse_expr()?;
+        let expr_end = self.pos;
+        let is_bare_scene_part_ref = expr_end == expr_start + 1
+            && matches!(
+                self.toks.get(expr_start),
+                Some((Tok::Ident(id), _)) if self.scene.get_part(id).is_ok()
+            );
         let pending_consumed = std::mem::take(&mut self.consumed_reads);
         let pending_refined = std::mem::take(&mut self.refined_reads);
-        // If a standalone expression evaluates to a mesh and scene has no parts yet, keep it as "result"
-        if let Val::Mesh(m) = val {
-            if self.scene.part_names().is_empty() {
+        match val {
+            // A standalone mesh expression in an empty scene is kept as "result".
+            Val::Mesh(m) if self.scene.part_names().is_empty() => {
                 let ctx = format!("line {stmt_line}");
                 self.scene
                     .set_part("result", m)
                     .map_err(|e| self.map_scene_err(&ctx, e))?;
-                for consumed in pending_consumed {
-                    if consumed != "result" {
-                        self.scene.mark_consumed_operand(&consumed);
-                    }
-                }
-                let dst_bb = self.scene.get_part("result").ok().map(|p| p.aabb());
-                for refined in pending_refined {
-                    if refined != "result" {
-                        if let (Some(dbb), Ok(src)) = (dst_bb, self.scene.get_part(&refined)) {
-                            if dbb.is_valid() && src.aabb().overlaps(&dbb, 0.0) {
-                                self.scene.mark_consumed_operand(&refined);
-                            }
-                        }
-                    }
-                }
+                crate::bare_expr::mark_provenance(self.scene, "result", pending_consumed, pending_refined);
             }
+            // Naming an existing part on its own line changes nothing; allowed.
+            Val::Mesh(_) if is_bare_scene_part_ref => {}
+            // Anything else would build a mesh and silently drop it (`plate | cut(...)`).
+            Val::Mesh(_) => {
+                let head = match (self.toks.get(expr_start), self.toks.get(expr_start + 1)) {
+                    (Some((Tok::Ident(id), _)), Some((Tok::Pipe, _))) => Some((
+                        id.as_str(),
+                        match self.toks.get(expr_start + 2) {
+                            Some((Tok::Ident(op), _)) => Some(op.as_str()),
+                            _ => None,
+                        },
+                        self.toks[(expr_start + 2).min(expr_end)..expr_end]
+                            .iter()
+                            .any(|(t, _)| matches!(t, Tok::Pipe)),
+                    )),
+                    _ => None,
+                };
+                return Err(crate::bare_expr::discarded_expr_error(stmt_line, head, false));
+            }
+            Val::List(_) if val.contains_mesh() => {
+                return Err(crate::bare_expr::discarded_expr_error(stmt_line, None, true));
+            }
+            _ => {}
         }
         Ok(())
     }
