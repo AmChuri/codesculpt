@@ -1,14 +1,17 @@
 # How to print and share your models
 
-Use this guide to send a CodeSculpt script to Bambu Studio as a multi-colour project, write several
+Use this guide to send a CodeSculpt script to your slicer as a multi-colour project, check that a
+model will print, slice it from the command line to see the print time and filament, write several
 output files in one run, share a model as an offline 3D viewer page, render a studio photo, keep
 the command output short, and fix a broken STL before printing.
 
 All commands use the native `codesculpt` binary. Scripts are in millimetres (`units("mm")`).
 
-## Export a Bambu Studio project (`.bambu.3mf`)
+## Export a multi-colour project (`.bambu.3mf`)
 
-Give the output file a name ending in `.bambu.3mf`:
+A `.bambu.3mf` file is one multi-colour project that opens in Bambu Studio, OrcaSlicer,
+PrusaSlicer and Cura. Despite the name, it is not only for Bambu printers. Give the output file a
+name ending in `.bambu.3mf`:
 
 ```bash
 codesculpt eval --strict --terse --scene --out sign.bambu.3mf sign.sculpt
@@ -20,28 +23,40 @@ CLI prints a `NOTE:` saying so.
 ### Control which colour goes to which filament
 
 Every distinct part colour (set with `color()` or `mat(..., color=)`) becomes one filament slot.
-Parts without a colour share a light grey slot. Slots are numbered in the order parts are listed in
-the output, which is alphabetical by part name, so pick names that sort the way you want. Here
-`body` sorts before `letters`, so the blue plate is filament 1 and the white letters filament 2
+Parts without a colour share a light grey slot. Slots follow the order in which the script first
+creates the parts: the first part's colour is filament 1, the next new colour filament 2, and so
+on. Part names do not matter, and neither does the line where a colour is set: in
+`a = box(...)`, `b = box(...)`, `b = b | color(1, 0, 0)`, `a = a | color(0, 0, 1)`, part `a` was
+created first, so blue is filament 1.
+Here the blue plate comes first, so it is filament 1, and the white letters are filament 2
 (`sign.sculpt`):
 
 ```python
 units("mm")
-body = plaque(80, 30, t=3) | color(0.1, 0.3, 0.6) | group("sign")
+plate = plaque(80, 30, t=3) | color(0.1, 0.3, 0.6) | group("sign")
 letters = text3d("OPEN", height=12, depth=1) | move(0, 0, 2.99) | color(1, 1, 1) | group("sign")
 ```
 
-```text
-OK [9.23ms] parts=2 unit=mm
-- body ok size=[80,30,3] at=[-40,-15,0] vol=7176.279
-- letters ok size=[44.12,12.07,1] at=[-22.25,-6.03,2.99] vol=231.542 g=2
-diff: +body (vol=7176.279); +letters (vol=231.542)
+```bash
+codesculpt eval --strict --terse --scene --out sign.bambu.3mf sign.sculpt
 ```
 
-The project file stores only the slot number of each part, not the colour. When you open it in
-Bambu Studio, set up as many filaments as there are slots and choose the colour for each one. A
-scene can use at most 16 colours; more is an export error
-(`bambu 3mf: 17 colours, Bambu supports at most 16 filaments`).
+```text
+NOTE: bambu slots: 1=#1A4D99 (plate) 2=#FFFFFF (letters)
+OK [24.83ms] parts=2 unit=mm
+- letters ok size=[44.12,12.07,1] at=[-22.25,-6.03,2.99] vol=231.542 g=2
+- plate ok size=[80,30,3] at=[-40,-15,0] vol=7176.279
+diff: +letters (vol=231.542); +plate (vol=7176.279)
+```
+
+The `NOTE: bambu slots:` line (on stderr) lists each slot with its colour and the first part that
+uses it. The part lines below it are still sorted by name; only the slots follow the script.
+
+To change the order, create the part you want on filament 1 first.
+
+The project stores each part's slot number and the slot colours. When you open it, set up as many
+filaments as there are slots and load the colour you want for each one. A scene can use at most 16
+colours; more is an export error (`bambu 3mf: 17 colours, Bambu supports at most 16 filaments`).
 
 ### Keep inlays and raised letters registered with `group()`
 
@@ -87,17 +102,301 @@ changes filament at that layer without extra settings. Notes:
 
 - `z` is measured in the exported layout, after any `move()`.
 - If `slot` is higher than the number of colours in the scene, placeholder slots are added up to
-  it. Choose their filaments in Bambu Studio.
+  it. The slot list shows them as `(color_change)`. Choose their filaments in your slicer.
 - `color_change` affects only `.bambu.3mf` files.
 
 ### What is (and is not) in the file
 
 - The parts, in millimetres, centred as one layout on a 256 x 256 mm bed (plate 1).
-- One object per group (or per ungrouped part), with each part's filament slot.
-- No printer, process or filament settings. Bambu Studio applies the printer and filaments you
-  have selected, so the same file works for any Bambu printer.
-- The export does not check that the layout fits your bed. Check `size=` in the output, or look
-  at the plate in Bambu Studio.
+- One object per group (or per ungrouped part), with each part's filament slot, written three
+  ways so each slicer finds it:
+
+  | Slicer | What it reads |
+  | --- | --- |
+  | Bambu Studio, OrcaSlicer | `Metadata/model_settings.config`: one filament per object and per part |
+  | PrusaSlicer (and SuperSlicer) | `Metadata/Slic3r_PE_model.config`: one extruder per part |
+  | Cura and other 3MF readers | 3MF colour groups: one named object per colour, which you assign to an extruder yourself |
+
+- No printer, process or filament settings. Your slicer applies the printer and filaments you
+  have selected, so the same file works for any printer.
+- A part wider than the 256 mm layout adds a note, for example
+  `NOTE: bambu: wider than a 256 mm bed (mm): 'shelf' 300x40`. Smaller beds are not checked by the
+  export; use [`--print`](#check-that-a-model-will-print---print) for your printer.
+
+## Check that a model will print (`--print`)
+
+Add `--print` to `eval` to get one extra line at the end of the report. It checks every part on
+the plate the way a slicer would see it:
+
+- **Overhangs** steeper than the material allows (50 degrees for PLA, 45 for PETG).
+- **Unsupported ceilings**: flat faces facing down with nothing under them.
+- **Bridges** longer than the printer can span (20 mm on the Bambu A1).
+- **Thin walls** below two perimeters for the material (0.84 mm for PLA with a 0.4 mm nozzle).
+- **Bed contact**: parts that rest on a point or an edge, touch the bed with a tiny area, or tip
+  over.
+- **Bed fit**: a part, or the whole plate, bigger than the printer's bed.
+- **Floating parts** that start above the bed.
+- **Gaps** between separate parts so small that they may fuse.
+
+Parts that touch or overlap, such as letters sitting in a plaque or a handle on a mug, print as
+one body, so they are checked together. Textures and text do not raise false alarms.
+
+```bash
+codesculpt eval --strict --terse --scene --print coaster.sculpt
+```
+
+```text
+OK [7.89ms] parts=2 unit=mm
+- coaster ok size=[90,90,4] at=[-45,-45,0] vol=24727.068
+- inlay ok size=[47.55,45.23,1] at=[-23.78,-20.23,3] vol=701.669
+diff: +coaster (vol=24727.068); +inlay (vol=701.669)
+PRINT a1/pla: ok
+```
+
+A ball standing on the bed is a typical problem part (`ball.sculpt`):
+
+```python
+units("mm")
+ball = sphere(10) | align_z0()
+```
+
+```bash
+codesculpt eval --strict --terse --print ball.sculpt
+```
+
+```text
+OK [2.05ms] parts=1 unit=mm
+- ball ok size=[20,20,20] at=[-10,-10,0] vol=4121.942
+diff: +ball (vol=4121.942)
+PRINT a1/pla: 2 issues: 'ball' rests on a point or edge (lay_flat, or add a flat base); overhang 84° 182 mm² on 'ball' (chamfer to 45° or lay_flat)
+```
+
+### Choose the printer and material
+
+Without a value, `--print` checks for a Bambu Lab A1 with PLA (`a1/pla`). Name another printer,
+and optionally a material after a `/`:
+
+```bash
+codesculpt eval --strict --terse --print p1s/petg ball.sculpt
+codesculpt eval --strict --terse --print=mk4s ball.sculpt
+```
+
+| Printer | Name for `--print` |
+| --- | --- |
+| Bambu Lab A1 mini, A1, A2L, P1S, X1 Carbon | `a1_mini`, `a1`, `a2l`, `p1s`, `x1c` |
+| Bambu Lab H2D (one nozzle, two nozzles) | `h2d`, `h2d_dual` |
+| Prusa MK4S, CORE One, XL | `mk4s`, `core_one`, `xl` |
+| Voron 2.4 (250, 300, 350 mm) | `voron_24_250`, `voron_24_300`, `voron_24_350` |
+| Creality K1C, K2 Plus | `k1c`, `k2_plus` |
+| Resin and powder printers | `mars_5_ultra`, `saturn_4_ultra`, `form_4`, `fuse_1p` |
+
+Materials: `pla`, `petg`, `abs`, `asa`, `tpu`, `pa_cf`, `resin`, `tough_resin`, `pa12`. A
+filament printer defaults to PLA, a resin printer to standard resin.
+
+The list lives in
+[`crates/codesculpt-print/src/profiles.rs`](../../crates/codesculpt-print/src/profiles.rs). If you
+built from source, `codesculpt-print profiles` prints it with each printer's bed size and each
+material's overhang limit and minimum wall. An unknown name is a usage error (exit code 2):
+
+```text
+ERR: --print: unknown material 'unobtainium' (pla, petg, abs, asa, tpu, pa_cf, resin, pa12)
+```
+
+Put the printer name right after `--print`. If the word after `--print` is not a printer name, it
+is not taken as one: `--print nope ball.sculpt` reads `nope` as the script and fails with
+`unexpected extra input file 'ball.sculpt'`. Use `--print=NAME` to get the clear error.
+
+### Read the result
+
+`PRINT a1/pla: ok` means nothing needs fixing. Otherwise the line counts the issues and lists them,
+separated by `;`, most often with the fix in brackets. Small things that are worth knowing but
+do not stop a print follow `note:`:
+
+```text
+PRINT a1/pla: 1 issue: wall 0.3 < 0.84 mm on 'cup'
+PRINT a1/pla: ok; note: 'wall' small bed contact 24 mm² (brim); 'wall' tall/slender h/w 33.3 (brim); wall 0.6 < 0.84 mm on 'wall'
+```
+
+The first line is for `cup = cyl(15, 30, z0=0, segs=64) | shell(0.3, open_top=true)`, a wall
+too thin to print. The second is for `wall = box(40, 0.6, 20, z0=0)`: one perimeter still prints,
+so the thin wall is only a note, together with the advice to use a brim.
+
+At most six items are listed; the rest are counted as `+N more`.
+
+Parts that overlap without sharing a `group()` get the note `'name' and 'tag' overlap (print fused)`.
+That is right for letters set into a plaque; put both parts in the same `group("...")` to say the
+overlap is intended and the note goes away.
+
+The check does not change the exit code. A script that evaluates exits with 0 even when the
+`PRINT` line lists issues, so read the line. With `--json`, the observation gains a `print`
+object (`ok` is false when there are issues):
+
+```text
+"print":{"issues":["'ball' rests on a point or edge (lay_flat, or add a flat base)","overhang 84° 182 mm² on 'ball' (chamfer to 45° or lay_flat)"],"line":"PRINT a1/pla: 2 issues: 'ball' rests on a point or edge (lay_flat, or add a flat base); overhang 84° 182 mm² on 'ball' (chamfer to 45° or lay_flat)","notes":[],"ok":false}
+```
+
+From the MCP server (`codesculpt-mcp`), pass `print` to `eval`: `"print": "p1s/petg"`, or
+`"print": true` for `a1/pla`. The same line is added to the reply. The npm (WebAssembly) CLI and
+MCP server do not have the print check.
+
+### Fix what it finds
+
+| The line says | What to do |
+| --- | --- |
+| `rests on a point or edge`, `touches the bed with only N mm²`, `tips over` | Add `\| lay_flat()` so the part lies on its best flat face. If it has no flat face (a ball), cut one: `\| cut(box(...))` under it, then `\| align_z0()`. A brim in the slicer helps with small contact. |
+| `overhang N° ...` | Turn the part with `\| lay_flat()`, or add a 45 degree chamfer under the overhanging part (a `cone()` or `\| chamfer(...)`), or turn on supports in the slicer. |
+| `unsupported ceiling ... from z=N` | Same as an overhang: `\| lay_flat()` to put the ceiling on the bed, a 45 degree chamfer under the edge, or supports. |
+| `bridge N mm > M at z=...` | Shorten the span, add a pillar in the middle, or print the part on its side. |
+| `wall N < M mm` | Make the wall at least as thick as the limit (two nozzle widths). |
+| `floats N mm above the bed` | Move the part down (`\| align_z0()`), or onto the part it should sit on. For letters on a plaque, set them 0.01 mm into the plate. |
+| `does not fit ...`, `plate ... exceeds ... bed` | Scale down, split the part, or put parts on separate plates. |
+| `gap N mm between 'a' and 'b' < M (may fuse)` | Move the parts apart, or join them on purpose. |
+
+An example with an overhang: a stand with a wide lip on top (`lip.sculpt`).
+
+```python
+units("mm")
+stand = cyl(10, 20, z0=0, segs=64)
+  | add(cyl(18, 3, z0=19.99, segs=64))
+```
+
+```text
+PRINT a1/pla: 1 issue: unsupported ceiling 703 mm² from z=20 on 'stand' (support, chamfer or lay_flat)
+```
+
+Two ways to fix it. Add `| lay_flat()` at the end, and the stand prints upside down on its lip:
+
+```text
+OK [6.16ms] parts=1 unit=mm
+- stand ok size=[36,36,22.99] at=[-18,-18,0] vol=9318.686
+diff: +stand (vol=9318.686)
+PRINT a1/pla: ok
+```
+
+Or keep it upright and fill under the lip with a 45 degree cone (8 mm tall, 8 mm wider):
+
+```python
+units("mm")
+stand = cyl(10, 20, z0=0, segs=64)
+  | add(cyl(18, 3, z0=19.99, segs=64))
+  | add(cone(10, 18, 8, z0=12, segs=64))
+```
+
+```text
+OK [17.06ms] parts=1 unit=mm
+- stand ok size=[36,36,22.99] at=[-18,-18,0] vol=11854.361
+diff: +stand (vol=11854.361)
+PRINT a1/pla: ok
+```
+
+## Slice and read the print time (`codesculpt slice`)
+
+`codesculpt slice` runs a slicer you already have installed, without opening its window, and tells
+you how long the print takes and how much filament each colour uses. It takes a `.sculpt` script,
+a `.3mf` (including your own saved project) or an `.stl`.
+
+```bash
+codesculpt slice --slicer orca nametag.sculpt
+```
+
+```text
+print 25m17s, 6.78 g: slot1 6.17 g PLA #EDE6D1, slot2 0.61 g PLA #D4A338, 5 colour changes (flush 0.63 g), 21 layers
+orca: Bambu Lab A1 0.4 nozzle | 0.20mm Standard @BBL A1 | Bambu PLA Basic @BBL A1
+```
+
+The first line is the print time, the total grams, the grams, type and colour of each filament
+slot, the number of colour changes with the filament flushed for them, and the number of layers.
+The second line names the slicer and the printer, process and filament presets it used, then
+`-> file` when you keep the output. Slicer warnings follow on a `WARN:` line, and notes on stderr
+as `NOTE:`.
+
+A `.sculpt` script is evaluated with all its named parts (like `eval --strict --scene`) and made
+into a `.bambu.3mf` first, so the colours, groups and `color_change()` are sliced exactly as they
+export. A script that fails stops with its normal error, including the `fix:` line. Relative paths
+in the script are read from the script's folder.
+
+### Which slicer runs
+
+Supported: OrcaSlicer, Bambu Studio and PrusaSlicer. CodeSculpt looks in this order:
+
+1. `CODESCULPT_SLICER=/path/to/slicer`, if set. The path must say which slicer it is
+   (`orca`, `bambu` or `prusa` in the name), or add `--slicer orca|bambu|prusa`.
+2. With `--slicer orca|bambu|prusa`, only that slicer.
+3. Otherwise (`--slicer auto`, the default): Bambu Studio, then OrcaSlicer, then PrusaSlicer. Each
+   is looked for in `/Applications` and `~/Applications` (macOS), the usual Linux and Windows
+   install folders, and on `PATH` (`bambu-studio`, `orca-slicer`, `prusa-slicer`).
+
+Presets are read from the slicer's bundled `profiles` folder and your own saved presets. Set
+`CODESCULPT_SLICER_PROFILES=/path/to/profiles` if the slicer keeps its profiles somewhere else.
+
+Cura has no headless slicing that CodeSculpt can drive. `--slicer cura` stops with
+`ERR: Cura has no headless slicing here: open the .3mf in Cura (File > Open) and slice there`
+(exit code 3). Export a `.bambu.3mf` and open it in Cura instead.
+
+### It does not disturb your open slicer
+
+- Every run uses its own temporary folder and a private slicer data folder, so your slicer
+  settings, recent files and presets are never changed. The folder is deleted afterwards
+  (`--keep` keeps it and prints its path).
+- With `--slicer auto`, Bambu Studio is skipped while its window is open, and the next slicer is
+  used. If Bambu Studio is the only one installed, the command stops and asks you to close it or
+  pass `--slicer bambu`.
+- `--timeout` (default 300 seconds) stops a slicer that hangs. Only the slicer process that
+  CodeSculpt started is stopped.
+
+### Choose printer, filament and layer height
+
+```bash
+codesculpt slice --slicer orca --printer P1S --filament PETG --layer 0.16 nametag.sculpt
+```
+
+```text
+print 30m51s, 7.51 g: slot1 6.69 g PETG #EDE6D1, slot2 0.82 g PETG #D4A338, 7 colour changes (flush 0.94 g), 26 layers
+orca: Bambu Lab P1S 0.4 nozzle | 0.16mm Optimal @BBL X1C | Bambu PETG Basic @BBL X1C
+WARN: bed_temperature_too_high_than_filament
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--slicer auto\|orca\|bambu\|prusa` | `auto` | Which slicer to run (see above). |
+| `--printer NAME` | `Bambu Lab A1 0.4 nozzle` | Printer preset. A short name works when every word appears in the preset name (`P1S`, `X1C`, `A1M` for the A1 mini, `MK4S`); the 0.4 mm nozzle is preferred. For PrusaSlicer, a path to a `.ini` file also works. |
+| `--process NAME` | Picked from `--layer` | Process (print settings) preset by its full name, such as `"0.20mm Standard @BBL A1"`. |
+| `--filament NAME[,NAME...]` | `PLA` | Filament preset or type (`PLA`, `PETG`, or a full preset name). A comma list gives slot 1, slot 2, ...; the last one repeats for the remaining slots. |
+| `--layer MM` | `0.2` | Layer height. Picks the "Standard" (or "Optimal"/"Balanced") process for that height; if none exists, the nearest process is used with the layer height changed, and a `NOTE:` says so. |
+| `--out FILE` | Not kept | Keep the sliced result: `x.gcode.3mf` (Bambu Studio, OrcaSlicer) or `x.gcode`. A multi-plate project writes one `x_plateN.gcode` per extra plate. PrusaSlicer writes `.gcode` only. |
+| `--timeout S` | `300` | Seconds before the slicer is stopped. |
+| `--json` | Off | Print one JSON object instead of the two lines. |
+| `--keep` | Off | Keep the temporary folder (input 3MF, flattened presets, slicer log). |
+
+A `.3mf` that already holds slicer settings (a project you saved in Bambu Studio or OrcaSlicer) is
+sliced with those settings when you give no `--printer`, `--process`, `--filament` or `--layer`.
+A `NOTE:` says `sliced with the settings saved in the 3mf`.
+
+On a printer whose bed is not 256 mm, the slicer arranges the parts on its own bed.
+
+Filament presets must suit each other: `--filament PLA,PETG` on one printer fails in OrcaSlicer
+with `Selected nozzle temperatures are incompatible`.
+
+### Machine-readable output
+
+```bash
+codesculpt slice --slicer orca --json nametag.sculpt
+```
+
+```json
+{"colour_changes":5,"exe":"/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer","filaments":["Bambu PLA Basic @BBL A1","Bambu PLA Basic @BBL A1"],"flush_g":0.63,"grams":6.78,"layers":21,"notes":[],"ok":true,"out":null,"plates":1,"printer":"Bambu Lab A1 0.4 nozzle","process":"0.20mm Standard @BBL A1","slicer":"orca","slots":[{"colour":"#EDE6D1","grams":6.17,"metres":2.03,"slot":1,"type":"PLA"},{"colour":"#D4A338","grams":0.61,"metres":0.2,"slot":2,"type":"PLA"}],"summary":"print 25m17s, 6.78 g: slot1 6.17 g PLA #EDE6D1, slot2 0.61 g PLA #D4A338, 5 colour changes (flush 0.63 g), 21 layers","time":"25m17s","time_s":1517.0,"warnings":[]}
+```
+
+On failure, `--json` prints `{"ok": false, "code": N, "error": "..."}`.
+
+### Exit codes and errors
+
+| Code | Meaning | Example |
+| --- | --- | --- |
+| `0` | Sliced | |
+| `1` | The script, a preset or the slicer failed, or the slicer timed out | `ERR: no printer preset matches 'Nope 9000'`, `ERR: slicer timed out after 1 s and was stopped (raise --timeout, or try --slicer orca)` |
+| `2` | Wrong usage, or the file does not exist | `ERR: 'nope.sculpt' does not exist`, `ERR: cannot slice 'x.obj': expected .sculpt, .3mf or .stl` |
+| `3` | No slicer found (the message lists every place searched), or `--slicer cura` | `ERR: Cura has no headless slicing here: ...` |
 
 ## Write several files in one run
 
@@ -112,7 +411,7 @@ codesculpt eval --strict --terse --scene \
 | Ending | What you get |
 | --- | --- |
 | `.stl`, `.obj`, `.3mf`, `.glb`, `.step` | Mesh and CAD formats, as before |
-| `.bambu.3mf` | Bambu Studio project (see above) |
+| `.bambu.3mf` | Multi-colour project for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura (see above) |
 | `.html` | Self-contained 3D viewer page |
 | `.studio.png` | Path-traced studio photo |
 
@@ -245,6 +544,19 @@ explanation. When a script fails on a mistake that CodeSculpt can correct, the e
 
 ```text
 ERR: line 2: plaque(): unknown keyword argument 'boarder' — did you mean 'border'? (valid: w, d, t, r, border, border_h, rot, rotate, at, z0); fix: tag = plaque(70, 26, t=3, border=2)
+```
+
+A common slip is a cut written as its own line, without assigning it back. Once the scene has
+parts, that line is an error instead of being silently dropped:
+
+```python
+units("mm")
+plate = box(60, 40, 4, z0=0)
+plate | cut(cyl(3, 10))
+```
+
+```text
+ERR: line 3: standalone mesh expression would be discarded because the scene already has parts; prefix the statement with 'plate = ' (e.g. 'plate = plate | cut(...)'); fix: plate = plate | cut(cyl(3, 10))
 ```
 
 ## Fix a broken STL with `repair()`

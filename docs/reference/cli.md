@@ -5,7 +5,7 @@ CodeSculpt ships two command-line executables backed by the same `codesculpt-lan
 - `codesculpt`: native Rust binary compiled from `crates/codesculpt-cli/src/main.rs`.
 - `codesculpt` (alias `codesculpt` inside the npm package): Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/codesculpt.mjs`.
 
-For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.studio.png`, `view`, `--terse`), see [How to print and share](../how-to/print-and-share.md).
+For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.studio.png`, `view`, `--terse`), the print check (`--print`) and `slice`, see [How to print and share](../how-to/print-and-share.md).
 
 ## Subcommands
 
@@ -17,6 +17,7 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic SVG blueprint (`--out blueprint.svg` required; pass `--scene` for all parts). |
 | `spec` | Yes | Yes | Print the compiled `CodeSculpt-Pipe` or `CodeSculpt-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
 | `view` | Yes | No | Build one self-contained HTML 3D viewer page from `.sculpt`, `.glb`, `.stl` and `.obj` files (see [`view`](#view)). |
+| `slice` | Yes | No | Slice a `.sculpt`, `.3mf` or `.stl` with an installed OrcaSlicer, Bambu Studio or PrusaSlicer, headless, and print the time, grams per filament slot, colour changes and layers (see [`slice`](#slice)). |
 | `mcp` | Separate binary (`codesculpt-mcp`) | Yes (`codesculpt mcp` / `codesculpt-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
 | `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`codesculpt 0.5.0`). |
 | `help` / `--help` / `-h` | Yes | Yes | Print usage summary. |
@@ -35,13 +36,14 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `--pivot <origin\|center\|base>` | `origin` | Yes | Yes | Default glTF node origin for every part (`.glb`/`.blend`): geometry is written relative to the pivot and the node is translated to it, so world placement is unchanged. `base` is the bottom centre engines expect. A script `pivot(...)` statement or `part \| pivot(...)` overrides it. A scene that uses pivots is exported without mesh deduplication. |
 | `--smooth <deg>` | `35` | Yes | Yes | Auto-smooth angle for parts that never call `smooth()` / `flat()` (`0` = flat). A script `smooth(...)` / `flat()` statement overrides it. |
 | `--scene` | Disabled | Yes | Yes | Export/render/draw ALL named parts together (`.glb`/`.blend` nodes, multi-object `.obj`/`.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg`). Without `--scene`, only the last-modified part exports (a stderr `NOTE:` warns when `parts > 1`). |
-| `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge), a Bambu Studio project (`.bambu.3mf`), a self-contained HTML viewer (`.html`) or a path-traced studio photo (`.studio.png`). Repeat `--out` to write several files in one run; the same path twice is an error (exit `2`). |
+| `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge), a multi-colour slicer project for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura (`.bambu.3mf`, prints `NOTE: bambu slots: ...` on stderr), a self-contained HTML viewer (`.html`) or a path-traced studio photo (`.studio.png`). Repeat `--out` to write several files in one run; the same path twice is an error (exit `2`). |
 | `--render <path.png>` | None | Yes | Yes | Render PNG preview alongside `eval`. A path ending in `.studio.png` renders a path-traced studio still instead. Give `--render` once. |
 | `--spp <N>` | `64` | Yes | Yes | Samples per pixel for `.studio.png` renders (from `--render` or `--out`). Also `CODESCULPT_SPP`. |
 | `--view <view>` | `quad` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. For `.studio.png` the camera is `iso`, `front`, `back`, `left`, `right` or `top` (other names, including `quad`, give `iso`). |
 | `--size <px>` | `512` | Yes | Yes | Output PNG dimension in pixels (`quad` renders 4-view preview at `size`). For `.studio.png` it sets the width; the height is 7/9 of it (default 900 x 700). |
 | `--mode <section\|wire\|scale>` | None | Yes | No | Native PNG critique mode. `section` cuts at the view bounding-box mid-plane, `wire` renders clay plus hidden-line edges with a density guard, and `scale` draws an orthographic ruler with model-unit labels. |
 | `--draw <path.svg>` | None | Yes | Yes | Emit 3-view orthographic SVG engineering drawing. |
+| `--print [PRINTER[/MATERIAL]]` | Off; `a1/pla` when given without a value | Yes | No | Append one `PRINT` line that checks every part on the plate for printing: overhangs, unsupported ceilings, long bridges, thin walls, bed fit, floating parts and gaps that may fuse. Also `--print=p1s/petg`. With `--json` the result is a `print` object (`ok`, `line`, `issues`, `notes`). Only for `eval`; an unknown printer or material is exit `2`. See [Check that a model will print](../how-to/print-and-share.md#check-that-a-model-will-print---print). |
 | `[file\|-]` | stdin | Yes | Yes | Script file path; reads stdin when omitted or `-`. |
 
 ## `render`, `draw`, and `spec` options
@@ -85,6 +87,17 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 - Prints `OK view: <file> (<n> models, <size> KB)`.
 - The page supports URL options after `#`, such as `#view=top&theme=dark&edges=1&explode=0.5&model=1&panel=0`. See [How to print and share](../how-to/print-and-share.md#share-an-offline-3d-viewer).
 
+### `slice`
+
+- Native only: `codesculpt slice FILE.(sculpt|3mf|stl) [--slicer auto|bambu|orca|prusa] [--printer NAME] [--process NAME] [--filament NAME[,NAME...]] [--layer 0.2] [--out x.gcode|x.gcode.3mf] [--timeout 300] [--json] [--keep]`
+- A `.sculpt` script is evaluated with every named part (like `eval --strict --scene`) and turned into a `.bambu.3mf`; an `.stl` is read as millimetres; a `.3mf` is sliced as it is.
+- `--slicer`: `auto` (default) tries Bambu Studio, then OrcaSlicer, then PrusaSlicer, and skips Bambu Studio while its window is open. `CODESCULPT_SLICER` picks the program directly.
+- `--printer` (default `Bambu Lab A1 0.4 nozzle`), `--process`, `--filament` (default `PLA`; a comma list gives one per slot) and `--layer` (default `0.2`) choose the slicer's own presets by name.
+- `--out` keeps the result as `.gcode` or `.gcode.3mf` (PrusaSlicer writes `.gcode` only). `--timeout` (seconds, default 300) stops a slicer that hangs. `--json` prints one JSON object. `--keep` keeps the work folder.
+- Prints a summary line such as `print 25m17s, 6.78 g: slot1 6.17 g PLA #EDE6D1, slot2 0.61 g PLA #D4A338, 5 colour changes (flush 0.63 g), 21 layers`, then the slicer and presets used.
+- Exit codes: `0` sliced, `1` script, preset or slicer error (including a timeout), `2` usage error or missing file, `3` no slicer found (or `--slicer cura`).
+- Full guide: [Slice and read the print time](../how-to/print-and-share.md#slice-and-read-the-print-time-codesculpt-slice).
+
 ## Exit codes
 
 | Code | Meaning |
@@ -92,7 +105,9 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `0` | Evaluation and all requested exports/renders succeeded. |
 | `1` | Script syntax/evaluation error, export error, or file I/O error. |
 | `2` | Invalid CLI argument, missing required flag value, or unknown subcommand. |
-| `3` | Strict manifold/invariant check failed (`--strict` auto-rollback or `obs.ok == false`, e.g. `WT!=ok`, `NM>0`, self-intersection). |
+| `3` | Strict manifold/invariant check failed (`--strict` auto-rollback or `obs.ok == false`, e.g. `WT!=ok`, `NM>0`, self-intersection). For `slice`: no slicer found. |
+
+Issues on the `--print` line do not change the exit code: a model that evaluates is exit `0` even when the line lists issues. Read the line (or `print.ok` in `--json` output).
 
 ## Environment variables
 
@@ -104,6 +119,8 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `CODESCULPT_SPP` | `.studio.png` renders | `64` | Samples per pixel. `--spp` wins. |
 | `CODESCULPT_STUDIO_SIZE` | `.studio.png` renders | `900x700` | Image size as `WxH`, or `W` (height 7/9 of it). `--size` wins. |
 | `CODESCULPT_STUDIO_VIEW` | `.studio.png` renders | `iso` | Camera: `iso`, `front`, `back`, `left`, `right`, `top`. `--view` wins. |
+| `CODESCULPT_SLICER` | `slice` | Unset (search) | Path to the slicer program. Add `--slicer bambu\|orca\|prusa` if the path does not say which one it is. |
+| `CODESCULPT_SLICER_PROFILES` | `slice` | The slicer's bundled `profiles` folder | Folder of vendor profile folders to read presets from, when the slicer keeps them somewhere unusual. |
 
 ## Native vs WASM parity matrix
 
@@ -118,5 +135,6 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `.bambu.3mf`, `.html`, `.studio.png` outputs | Yes | Yes | Same exporters. The WASM studio render runs on one core, so it is slower. |
 | Several `--out` files, `--terse`, `--spp` | Yes | Yes | |
 | `view` subcommand | Yes | No | Native CLI only. |
+| `eval --print` print check, `slice` subcommand | Yes | No | Native CLI only (MCP: native `codesculpt-mcp` `eval(print=...)`). |
 | `.blend` stock-Blender bridge export | Yes | Yes (Node CLI/MCP) | Uses local Blender (`BLENDER_BIN` or `blender` on `PATH`). |
 | Built-in `mcp` subcommand | Separate binary (`codesculpt-mcp`) | Yes (`codesculpt mcp`) | Native builds separate `codesculpt` and `codesculpt-mcp` binaries. |

@@ -1,8 +1,9 @@
 # Maker toolkit reference
 
 This page lists every maker call that CodeSculpt adds on top of the Sculta kernel: the print recipes,
-joints and fits, text, SVG and picture input, multi-colour helpers, mesh repair, edge rounding,
-surface textures, and the language additions that let one script cover several variants.
+joints and fits, text, SVG and picture input, print orientation, multi-colour helpers, mesh repair,
+edge rounding, surface textures, the language additions that let one script cover several
+variants, and the checks that turn silent mistakes into errors.
 
 All examples use millimetres (`units("mm")`) and were run with:
 
@@ -36,8 +37,12 @@ codesculpt spec              # the whole CodeSculpt-Pipe cheat sheet, including 
   Name helpers `_hole`, `_socket` and so on to keep them local.
 - Defaults are the numbers in the signatures, in millimetres.
 - Relative file paths (in `outline`, `heightmap`, `displace`, `text3d(font=)` and `load`) are read
-  from the directory you run `codesculpt eval` in, not from the script's folder. `codesculpt view`
-  is different: it runs each script from the script's own folder.
+  from the script's own folder, wherever you run `codesculpt eval`, `view` or `slice` from. A
+  script read from stdin uses the current directory. An older script whose files sit in the
+  current directory instead still works, with a `NOTE: asset paths were resolved from the current
+  directory ...` line.
+- `codesculpt eval --print` adds a one-line check that every part will print. See
+  [Check that a model will print](../how-to/print-and-share.md#check-that-a-model-will-print---print).
 
 ## Fits
 
@@ -625,12 +630,66 @@ Gotchas:
   `| repair()` to close it.
 - An index outside the point list is an error, for example `face 0 has index 1 (points: 1)`.
 
+## Print orientation
+
+### `| lay_flat()`
+
+Turns a part so it rests on its best flat face and drops it onto `z = 0`. Candidate faces are the
+flat faces on the outside of the part; each is scored by stability (the centre of mass over the
+contact patch), the area that would overhang more than 45 degrees, and the contact area. The
+part keeps its current orientation unless another is clearly better, and its XY bounding-box
+centre stays where it was. A part that already lies on its best face is only moved down to the
+bed.
+
+Use it on parts that were modelled standing up or upside down, and when the `--print` line says
+`rests on a point or edge`, `tips over`, `overhang` or `unsupported ceiling` with `lay_flat` in
+the advice.
+
+Keywords: none. Positional: none. Also works as a function: `lay_flat(box(2, 30, 10))`.
+
+Returns: the turned part.
+
+```python
+units("mm")
+sign = plaque(60, 20, border=2) | rot(90, 0, 0) | move(0, 0, 25) | lay_flat()
+cap = cone(15, 5, 4) | rot(180, 0, 0) | lay_flat() | move(60, 0, 0)
+```
+
+```bash
+codesculpt eval --strict --terse --scene --print example.sculpt
+```
+
+```text
+OK [25.01ms] parts=2 unit=mm
+- cap ok size=[30,30,4] at=[45,-15,0] vol=1352.626
+- sign ok size=[60,20,3.4] at=[-30,-11.7,0] vol=3157.995
+diff: +cap (vol=1352.626); +sign (vol=3157.995)
+PRINT a1/pla: ok
+```
+
+Without the two `lay_flat()` steps the sign stands on its edge 15 mm up and the cap balances on
+its narrow end:
+
+```text
+PRINT a1/pla: 2 issues: overhang 68° 673 mm² on 'cap' (chamfer to 45° or lay_flat); 'sign' floats 17 mm above the bed (move it down or onto its base); note: 'sign' tall/slender h/w 5.9 (brim)
+```
+
+Gotchas:
+
+- It only picks among flat faces. A part with none (a ball) just rolls onto a facet; cut a flat
+  base instead: `sphere(10) | cut(box(30, 30, 10, z0=-17)) | align_z0()`.
+- It turns each part on its own. Apply it to the finished part, not to pieces before an `add()`,
+  and not to letters or inlays that must stay registered on a base (turn the whole group by hand
+  with `rot()`).
+- It takes no arguments: `lay_flat(2)` is an error
+  (`takes at most 0 positional argument(s), got 1`).
+
 ## Multi-colour helpers
 
 ### `color_change(z, slot)`
 
 Statement for `.bambu.3mf` export: from height `z` (model units) upward, print with filament
-`slot` (1-based). At export, every part that crosses that height is split there into stacked
+`slot` (1-based). Works in Bambu Studio, OrcaSlicer, PrusaSlicer and Cura alike. At export, every part that crosses that height is split there into stacked
 pieces (`base`, `base_1`, ...), and each piece is assigned its filament. Because the change is
 geometry, not a slicer setting, any slicer swaps colour at that layer.
 
@@ -652,7 +711,12 @@ diff: +base (vol=15228.692); +lid (vol=6153.124)
 ```
 
 Exported with `--out box.bambu.3mf`, the box becomes `base` on filament 1 and `base_1` (above
-26 mm) on filament 3. The lid is only 6 mm tall as laid out for printing, so it is not split.
+26 mm) on filament 3. The lid is only 6 mm tall as laid out for printing, so it is not split. The
+export lists the slots on stderr:
+
+```text
+NOTE: bambu slots: 1=#B55429 (base) 2=#EDE6D1 (lid) 3=#D4A437 (color_change)
+```
 
 Gotchas:
 
@@ -660,7 +724,10 @@ Gotchas:
 - It applies to every exported part that crosses `z`, measured in the exported layout.
 - `slot` starts at 1; `color_change(5, 0)` fails with `slot is 1-based`.
 - If `slot` is higher than the number of colours in the scene, the export adds placeholder slots
-  up to it. You pick the real filament for each slot in Bambu Studio.
+  up to it, listed as `(color_change)`. You pick the real filament for each slot in your slicer.
+- Slots are numbered in the order the script creates the parts: the first part's colour is
+  slot 1. See
+  [Control which colour goes to which filament](../how-to/print-and-share.md#control-which-colour-goes-to-which-filament).
 
 ### `group(path)`
 
@@ -687,7 +754,8 @@ OK [5.07ms] parts=2 unit=mm
 diff: +coaster (vol=24727.068); +inlay (vol=701.669)
 ```
 
-See [How to print and share](../how-to/print-and-share.md) for what the Bambu project contains.
+See [How to print and share](../how-to/print-and-share.md#what-is-and-is-not-in-the-file) for what the
+`.bambu.3mf` project contains and how each slicer reads it.
 
 ## Mesh repair
 
@@ -923,6 +991,26 @@ Gotchas:
   part; pipe it (`[...] | flat()`) or wrap it (`union([...])`) to make one.
 - `a if cond` without `else` is an error: `expected 'else' after 'if' condition`.
 - `a, b = [box(1,1,1)]` is an error: `2 names but the right side has 1 values`.
+
+## Checks that catch silent mistakes
+
+These used to produce a wrong part without a word. They are now errors that stop the script
+(exit code 1) and say what to change.
+
+| Mistake | Error |
+| --- | --- |
+| A pipe written as its own statement after parts exist, so its result would be thrown away: `plate \| cut(cyl(3, 10))` | `standalone mesh expression would be discarded because the scene already has parts; prefix the statement with 'plate = ' (e.g. 'plate = plate \| cut(...)'); fix: plate = plate \| cut(cyl(3, 10))` |
+| `extrude()` by zero: `box(10, 10, 10) \| extrude(top, 0)` | `\| extrude(): extrude: distance must be non-zero (got 0)` |
+| A torus whose tube is as thick as its ring: `torus(5, 5)` | `torus(): torus minor radius (r=5) must be less than the major radius (R=5)` |
+| `shell()` with a wall thicker than the part at its narrowest point, such as the tip of a cone | `\| shell(): solidify thickness (0.28) turns the inner wall inside out where the part is thinner than the wall; reduce thickness` (or `... produces a self-intersecting shell; reduce thickness`) |
+
+A statement that is only a value, such as `clearance(a, b)` or `section(part, z)`, is still a
+query and is fine. A pipe as the first statement of an empty scene still creates a part, named
+`result`.
+
+The `shell()` example: `a = cone(0.16, 0.72, 1.90) | shell(0.28)` gives the inside-out message.
+The same shape ten times bigger in millimetres, `cone(1.6, 7.2, 19) | shell(2.8)`, gives the
+self-intersecting message. Either way, make the wall thinner or the narrow end wider.
 
 ## Related pages
 

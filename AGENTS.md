@@ -30,10 +30,10 @@ Add to your MCP client config (Claude Code, Cursor, Codex, Antigravity, etc.) �
 ### Exposed Tools
 | Tool | Purpose |
 |---|---|
-| `eval` | Execute transactional `CodeSculpt-Pipe` code (`strict: true` auto-rolls back any non-manifold result); scalar variables persist across `eval` calls; delta-first `observe()` collapses unchanged healthy parts on >2-part incremental edits and emits `sync:` only when prior renders/exports go stale. Pass `out: ["preview.png", "part.glb", ...]` (with optional `scene`, `size`, `view`) to build, render, and export in **1 turn**. |
+| `eval` | Execute transactional `CodeSculpt-Pipe` code (`strict: true` auto-rolls back any non-manifold result); scalar variables persist across `eval` calls; delta-first `observe()` collapses unchanged healthy parts on >2-part incremental edits and emits `sync:` only when prior renders/exports go stale. Pass `out: ["preview.png", "part.glb", ...]` (with optional `scene`, `size`, `view`) to build, render, and export in **1 turn**. `print: "a1"` (or `"p1s/petg"`, or `true`) appends one `PRINT a1/pla: ok` / `PRINT ...: N issues: ...` print-check line (native `codesculpt-mcp`). |
 | `inspect` | Inspect scene invariants without mutating state, drill into one part with compiled CAD facts (`part: "name"` — invariants, sync status, planes, cylindrical bores/bosses, symmetry, `min`/`p01`/`med` wall thickness), run deterministic Layer A craftsmanship lint + pairwise assembly contact graph (`lint: true`), or load a progressive spec (`topic`: `maker`, `deform`, `curves`, `uv`, `remesh`, `scene`). |
 | `tx` | O(1) copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset` (rolls back both geometry and scalar variables). |
-| `export` | Export to `.glb` (glTF 2.0 Y-up, PBR + UVs via `unwrap()`), analytic B-Rep `.step` (AP214), `.3mf`, `.bambu.3mf` (Bambu Studio project), `.html` (offline 3D viewer), `.studio.png` (path-traced still), `.stl`, `.obj`, `.svg` blueprint, `.blend` (via Blender bridge), or render a zero-GPU studio `.png` preview (`~20–75 KB` in ~2.8 ms). Supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad\|front\|back\|right\|left\|top\|iso"`. |
+| `export` | Export to `.glb` (glTF 2.0 Y-up, PBR + UVs via `unwrap()`), analytic B-Rep `.step` (AP214), `.3mf`, `.bambu.3mf` (multi-colour project for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura), `.html` (offline 3D viewer), `.studio.png` (path-traced still), `.stl`, `.obj`, `.svg` blueprint, `.blend` (via Blender bridge), or render a zero-GPU studio `.png` preview (`~20–75 KB` in ~2.8 ms). Supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad\|front\|back\|right\|left\|top\|iso"`. |
 
 ---
 
@@ -101,7 +101,7 @@ Open `assembly.glb` in a glTF viewer. The scene tree should contain two independ
 For printable objects, start with `units("mm")` and the maker recipes. Each recipe builds a whole part on z=0, centred, in one call; `codesculpt spec --topic maker` (MCP `inspect({ topic: "maker" })`) lists them all.
 
 ```bash
-codesculpt eval --strict --terse --scene --out tag.bambu.3mf --out tag.html --out tag.studio.png <<'EOF'
+codesculpt eval --strict --terse --scene --print --out tag.bambu.3mf --out tag.html --out tag.studio.png <<'EOF'
 units("mm")
 NAME = "Hello"
 W = 70 if len(NAME) < 8 else 90
@@ -111,10 +111,21 @@ EOF
 ```
 
 ```text
-OK [14.36ms] parts=2 unit=mm
+NOTE: bambu slots: 1=#EDE6D1 (tag) 2=#D4A338 (name)
+OK [58.08ms] parts=2 unit=mm
 - name ok size=[33.48,10.03,1.2] at=[-16.47,-5.01,2.99] vol=158.618 g=2
 - tag ok size=[70,26,4] at=[-35,-13,0] vol=5585.514
 diff: +name (vol=158.618); +tag (vol=5585.514)
+PRINT a1/pla: ok; note: 'name' and 'tag' overlap (print fused)
+```
+
+The note is expected here: the letters are set 0.01 mm into the plate. Put both parts in one `| group("tag")` to say the overlap is intended (and to keep them one object in `.bambu.3mf`).
+
+Then save the script as `tag.sculpt` (`slice` reads a file, not stdin) and slice it with an installed slicer (OrcaSlicer, Bambu Studio or PrusaSlicer, run headless in a private data folder; Bambu Studio is skipped while its window is open) to get the print time and grams per colour:
+
+```bash
+codesculpt slice tag.sculpt                                   # or tag.bambu.3mf / x.stl
+codesculpt slice --printer P1S --filament PETG --layer 0.16 --json tag.sculpt
 ```
 
 | Need | Call |
@@ -125,11 +136,13 @@ diff: +name (vol=158.618); +tag (vol=5585.514)
 | Drawings and photos | `outline("logo.svg", z0, z1, width=)`, `heightmap("photo.png", width=, depth=1, base=1)` |
 | Surface finish | `\| displace("knurl"\|"weave"\|"ribs"\|"dots"\|"brick"\|"tex.png", depth=, repeat=(u, v))` on the sides of round parts (`map=xy` for a flat top), `\| fillet(r)`, `\| fillet(top_rim, r)`, `\| chamfer(edges, w)` |
 | Imported meshes | `load("scan.stl") \| repair()`, `polyhedron(points, faces)` |
-| Multi-colour | `.bambu.3mf`: one filament slot per colour; `\| group("x")` joins parts into one multi-part object; `color_change(z, slot)` swaps filament at a height |
+| Multi-colour | `.bambu.3mf`: one file for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura; one filament slot per colour in script order (`NOTE: bambu slots: ...`); `\| group("x")` joins parts into one multi-part object; `color_change(z, slot)` swaps filament at a height |
+| Will it print | `--print [a1\|p1s/petg\|...]` (MCP `print:`) adds one `PRINT` line: overhangs, ceilings, bridges, thin walls, bed contact and fit, floating parts, gaps; fix with `\| lay_flat()` (best flat face at z=0), a 45° chamfer, or supports. Exit code stays 0: read the line |
+| Slice | `codesculpt slice x.sculpt [--slicer orca] [--printer P1S] [--filament PETG] [--layer 0.16] [--out x.gcode.3mf] [--json]`: time, grams per slot, colour changes, flush, layers |
 | Show it | `.html` single-file 3D viewer, `codesculpt view a.sculpt b.stl -o gallery.html`, `.studio.png` path-traced still (5-20 s; `--spp 16` for a draft) |
 | Variants | `a if cond else b`, `< > <= >= == !=`, `and`/`or`/`not`, `xs[i]`, `a, b = [..]`, `len`, `sum` |
 
-Cutters from `peg`, `magnet` and `dovetail` hang below z=0: move them to the face they cut. Always give `text3d` a `height` in mm (the default is sized for metres).
+Cutters from `peg`, `magnet` and `dovetail` hang below z=0: move them to the face they cut. A pipe written as its own line after parts exist (`plate | cut(...)`) is an error with a `fix: plate = plate | cut(...)` line: assign the result back. Always give `text3d` a `height` in mm (the default is sized for metres).
 
 ---
 

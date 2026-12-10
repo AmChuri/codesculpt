@@ -4,9 +4,9 @@
 
 ## Maker Docs (3D printing)
 
-- [docs/tutorials/maker-quickstart.md](docs/tutorials/maker-quickstart.md): Tutorial: from an idea to a print-ready Bambu Studio project, 3D viewer and studio photo in one command
-- [docs/reference/maker.md](docs/reference/maker.md): Reference: maker recipes (`pot`, `tray`, `lidbox`, `plaque`, `star`, `rrect`, `teardrop`), joints (`peg`, `dovetail`, `snap_hook`, `magnet`), `fit()` clearances, `text3d`, `outline`, `heightmap`, `displace`, `repair`, `polyhedron`
-- [docs/how-to/print-and-share.md](docs/how-to/print-and-share.md): How to export `.bambu.3mf` (filament per colour, `group()`, `color_change()`), a one-file `.html` viewer, a `codesculpt view` gallery and a path-traced `.studio.png`
+- [docs/tutorials/maker-quickstart.md](docs/tutorials/maker-quickstart.md): Tutorial: from an idea to a print-ready multi-colour project, 3D viewer and studio photo in one command, then a print check and a headless slice
+- [docs/reference/maker.md](docs/reference/maker.md): Reference: maker recipes (`pot`, `tray`, `lidbox`, `plaque`, `star`, `rrect`, `teardrop`), joints (`peg`, `dovetail`, `snap_hook`, `magnet`), `fit()` clearances, `text3d`, `outline`, `heightmap`, `displace`, `repair`, `polyhedron`, `lay_flat`, and the errors that catch silent mistakes
+- [docs/how-to/print-and-share.md](docs/how-to/print-and-share.md): How to export `.bambu.3mf` (one multi-colour file for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura; filament per colour in script order, `group()`, `color_change()`), check printability with `eval --print`, slice headless with `codesculpt slice`, a one-file `.html` viewer, a `codesculpt view` gallery and a path-traced `.studio.png`
 
 ## Maker Features (summary)
 
@@ -15,6 +15,10 @@
 - Text and art: `text3d("Name", height=8, depth=1)` (built-in rounded outline font, any `.ttf` with `font=`, `font="pixel"` block font), `outline("logo.svg", z0, z1, width=)`, `heightmap("photo.png", width=, depth=)`.
 - Surface and repair: `| displace("knurl"|"weave"|"ribs"|"dots"|"brick"|"tex.png", depth=)`, `| fillet(edges, r)`, `| chamfer(edges, w)`, `load("scan.stl") | repair()`, `polyhedron(points, faces)`.
 - Output: several `--out` files in one eval: `.bambu.3mf` (filament slot per colour, `group("x")` inlays, `color_change(z, slot)`), `.html` offline 3D viewer, `.studio.png` path-traced still, plus `.stl`/`.3mf`/`.glb`/`.step`. `--terse` (CLI, `codesculpt-mcp --terse`, or `CODESCULPT_TERSE=1`) gives one line per healthy part.
+- Multi-colour: `.bambu.3mf` opens in Bambu Studio, OrcaSlicer and PrusaSlicer with filaments assigned (Cura: one named object per colour). Slot 1 is the colour of the first part the script creates; the CLI prints `NOTE: bambu slots: 1=#EDE6D1 (tag) 2=#D4A338 (name)` and a note for parts wider than 256 mm.
+- Will it print: `codesculpt eval --print [PRINTER[/MATERIAL]]` (default `a1/pla`, e.g. `--print p1s/petg`; MCP `eval(print="a1")` or `print=true`) appends `PRINT a1/pla: ok` or `PRINT a1/pla: N issues: ...` (overhangs, unsupported ceilings, bridges, thin walls, bed contact, bed fit, floating parts, gaps that may fuse; each with its fix). The exit code stays 0, so read the line. `| lay_flat()` rests a part on its best flat face at z=0.
+- Slice it: `codesculpt slice x.sculpt|x.3mf|x.stl [--slicer auto|orca|bambu|prusa] [--printer P1S] [--filament PETG] [--layer 0.16] [--out x.gcode.3mf] [--json]` runs OrcaSlicer, Bambu Studio or PrusaSlicer headless in a private data folder and prints `print 25m17s, 6.78 g: slot1 6.17 g PLA #EDE6D1, slot2 0.61 g PLA #D4A338, 5 colour changes (flush 0.63 g), 21 layers`. Exit 3 = no slicer found; `CODESCULPT_SLICER` sets the path.
+- Silent mistakes are errors: a discarded statement such as `plate | cut(...)` after parts exist ends with `fix: plate = plate | cut(...)`; `extrude(faces, 0)`, `torus(R, r)` with `r >= R`, and a `shell()` wall thicker than the part also fail.
 
 ## Repository Map
 
@@ -51,7 +55,8 @@ cargo build --release
 ./target/release/codesculpt eval --strict --out part.glb --render preview.png --draw blueprint.svg script.sculpt
 
 # 3D printing: one eval, several outputs, one short line per part
-./target/release/codesculpt eval --strict --terse --scene --out x.bambu.3mf --out x.html --out x.studio.png x.sculpt
+./target/release/codesculpt eval --strict --terse --scene --print --out x.bambu.3mf --out x.html --out x.studio.png x.sculpt
+./target/release/codesculpt slice x.sculpt    # print time and grams per colour from an installed slicer
 
 # Run stdio MCP server (4 tools: eval, inspect, tx, export)
 ./target/release/codesculpt-mcp
@@ -101,7 +106,7 @@ cargo build --release
 
 ## MCP Tools (`codesculpt-mcp`, 721 o200k tokens total)
 
-1. `eval({ code, strict?, scene?, out? })` — Run transactional CodeSculpt-Pipe code (auto-rollback on error; scalar variables persist across calls; `out: ["x.bambu.3mf", "x.html"]` with `scene: true` exports in the same call); returns compact ~100-token diff (`V`, `F`, `WT`, `NM`, `B`, `g` genus, `vol`, `bbox`, `size`, tags, query results).
+1. `eval({ code, strict?, scene?, out?, print? })` — Run transactional CodeSculpt-Pipe code (auto-rollback on error; scalar variables persist across calls; `out: ["x.bambu.3mf", "x.html"]` with `scene: true` exports in the same call; `print: "a1/pla"` or `true` appends one `PRINT` line, native server only); returns compact ~100-token diff (`V`, `F`, `WT`, `NM`, `B`, `g` genus, `vol`, `bbox`, `size`, tags, query results).
 2. `inspect({ part?, topic? })` — Return current scene summary without mutating state, compiled CAD facts for `part` (planes, bores/bosses, symmetry, wall thickness), or an on-demand domain spec (`maker|deform|curves|uv|remesh|scene`).
 3. `tx({ action: "checkpoint"|"rollback"|"undo"|"reset", tag? })` — Instant O(1) copy-on-write state control (snapshots both geometry and scalar variables).
 4. `export({ path, part?, scene?, size? })` — Export to `.glb` (PBR + UVs via `unwrap()`), `.step`, `.3mf`, `.bambu.3mf`, `.html` viewer, `.studio.png` still, `.stl`, `.obj`, `.svg` blueprint, `.blend` (via Blender bridge), or render a 4-view `.png` preview (`scene: true` exports/renders all named parts together for `.glb`, `.blend`, `.png`, and `.svg`).

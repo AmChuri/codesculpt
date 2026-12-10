@@ -1,8 +1,9 @@
 # Maker quickstart: a name tag, a lidded box, and a multi-colour print
 
 In this tutorial you will install CodeSculpt, model a name tag with a pocket for a fridge magnet,
-model a box with a lid that slides on and off, export both as a Bambu Studio project with one
-filament per colour, and share them as an offline 3D viewer page and a studio-style photo.
+model a box with a lid that slides on and off, export both as a multi-colour project with one
+filament per colour, share them as an offline 3D viewer page and a studio-style photo, and finally
+check that they will print and slice them to see the print time and filament use.
 
 Every model is a short text script. You will not need Blender, a GPU, or a slicer plugin.
 
@@ -10,7 +11,8 @@ Every model is a short text script. You will not need Blender, a GPU, or a slice
 
 - A terminal and an empty working folder.
 - One of: Homebrew (macOS or Linux), Node.js 18 or newer, or a Rust toolchain.
-- Optional, for the last steps: Bambu Studio, and a web browser.
+- Optional, for the last steps: a slicer (OrcaSlicer, Bambu Studio or PrusaSlicer; Cura can open
+  the project but cannot be driven from the command line), and a web browser.
 
 ## Step 1: Install CodeSculpt
 
@@ -128,7 +130,7 @@ What is new:
 - `move(0, 0, 2.99)` sets the letters 0.01 mm into the plate so the two parts overlap instead of
   just touching.
 - `color()` gives each part its own colour, which becomes its filament in step 6.
-- `group("nametag")` keeps the plate and the letters together as one object in the Bambu export.
+- `group("nametag")` keeps the plate and the letters together as one object in the `.bambu.3mf` export.
 
 Evaluate the whole scene and export a single-colour STL and a quick preview:
 
@@ -223,7 +225,7 @@ query: clearance(base, lid): CONTACT (min_dist=0.0000, aabb_gap=[-60.000,-40.000
 `CONTACT` is expected: the lid plate rests on the rim. `box-check.png` shows the cut-away box
 with the ring hanging inside the walls and a visible gap on each side.
 
-## Step 6: Export a multi-colour Bambu Studio project
+## Step 6: Export a multi-colour project
 
 Give the box two colours and a contrasting band at the top. Update `box.sculpt`:
 
@@ -237,7 +239,7 @@ color_change(26, 3)
 ```
 
 `color_change(26, 3)` means "from 26 mm up, print with filament 3". Now export both scripts as
-Bambu Studio projects:
+multi-colour projects:
 
 ```bash
 codesculpt eval --strict --terse --scene --out nametag.bambu.3mf nametag.sculpt
@@ -245,30 +247,36 @@ codesculpt eval --strict --terse --scene --out box.bambu.3mf box.sculpt
 ```
 
 ```text
-OK [38.90ms] parts=2 unit=mm
+NOTE: bambu slots: 1=#EDE6D1 (tag) 2=#D4A338 (name)
+OK [50.25ms] parts=2 unit=mm
 - name ok size=[31.54,10.03,1.2] at=[-16.01,-5.01,2.99] vol=140.444 g=2
 - tag ok size=[70,26,4] at=[-35,-13,0] vol=5573.562
 diff: +name (vol=140.444); +tag (vol=5573.562)
-OK [10.44ms] parts=2 unit=mm
+NOTE: bambu slots: 1=#B55429 (base) 2=#EDE6D1 (lid) 3=#D4A437 (color_change)
+OK [17.09ms] parts=2 unit=mm
 - base ok size=[60,40,30] at=[-30,-20,0] vol=15228.692
 - lid ok size=[60,40,6] at=[36,-20,0] vol=6153.124
 diff: +base (vol=15228.692); +lid (vol=6153.124)
 ```
 
-The `.bambu.3mf` ending selects the Bambu Studio project format. What you get:
+The `.bambu.3mf` ending selects the multi-colour project format. Despite the name, the same file
+opens in Bambu Studio, OrcaSlicer and PrusaSlicer with the filaments already assigned; Cura shows
+one named object per colour. What you get:
 
-- One filament slot per distinct part colour. Slots are numbered in the order the parts are
-  listed in the output, which is alphabetical by part name. In the name tag, `name` (gold) is
-  filament 1 and `tag` (cream) is filament 2.
+- One filament slot per distinct part colour, numbered in the order the script creates the
+  parts: the first part's colour is slot 1. In the name tag, `tag` (cream) comes first, so it is filament 1, and `name` (gold) is
+  filament 2. The `NOTE: bambu slots:` line lists the slots with their colours. In the box, slot 3
+  has no part of its own yet, so it is listed as `(color_change)` with a placeholder colour.
 - `nametag` is one object with two parts, because both parts are in `group("nametag")`. The
   letters stay registered on the plate.
 - In the box, `color_change(26, 3)` split the base at 26 mm into `base` (filament 1) and `base_1`
   (filament 3). The lid (filament 2) is only 6 mm tall as laid out, so it is not split.
 - Everything is centred on the bed, in millimetres.
-- No printer or filament settings are embedded. Bambu Studio uses your own printer profile.
+- No printer or filament settings are embedded. Your slicer uses your own printer profile.
 
-Open `nametag.bambu.3mf` in Bambu Studio, set up two filaments, pick the colours you have loaded
-for slots 1 and 2, and slice. For `box.bambu.3mf`, set up three filaments.
+Open `nametag.bambu.3mf` in your slicer, set up two filaments, pick the colours you have loaded
+for slots 1 and 2, and slice. For `box.bambu.3mf`, set up three filaments. Step 9 shows how to
+slice from the command line instead.
 
 ## Step 7: Share an offline 3D viewer
 
@@ -329,17 +337,71 @@ OK [255.98ms] parts=8 unit=mm
 diff: +base (vol=9667.204); +basket (vol=36081.440); +coin (vol=1832.062); +lid (vol=5457.120); +name (vol=165.006); +s (vol=673.602); +tag (vol=4365.995); +vase (vol=22384.335)
 ```
 
+## Step 9: Check and slice
+
+Before you print, ask CodeSculpt whether the parts will print. Add `--print` to the evaluation:
+
+```bash
+codesculpt eval --strict --terse --scene --print nametag.sculpt
+```
+
+```text
+OK [30.28ms] parts=2 unit=mm
+- name ok size=[31.54,10.03,1.2] at=[-16.01,-5.01,2.99] vol=140.444 g=2
+- tag ok size=[70,26,4] at=[-35,-13,0] vol=5573.562
+diff: +name (vol=140.444); +tag (vol=5573.562)
+PRINT a1/pla: ok
+```
+
+The `PRINT` line checks every part for a Bambu Lab A1 with PLA: overhangs, unsupported ceilings,
+long bridges, thin walls, bed fit, parts floating above the bed and gaps that may fuse. The letters
+sit in the plate, so the two parts are checked as one body. For another printer or material, name
+it: `--print p1s/petg`.
+
+To see what a problem looks like, change `move(0, 0, 2.99)` to `move(0, 0, 4)` in
+`nametag.sculpt` and run the check again:
+
+```text
+PRINT a1/pla: 1 issue: 'name' floats 4 mm above the bed (move it down or onto its base)
+```
+
+Put it back to `2.99` before you go on. Each issue ends with what to do; `| lay_flat()` fixes most
+parts that stand on a point or overhang too much. The full list is in
+[How to print and share](../how-to/print-and-share.md#check-that-a-model-will-print---print).
+
+If you have OrcaSlicer installed, slice the name tag without opening it:
+
+```bash
+codesculpt slice --slicer orca nametag.sculpt
+```
+
+```text
+print 25m17s, 6.78 g: slot1 6.17 g PLA #EDE6D1, slot2 0.61 g PLA #D4A338, 5 colour changes (flush 0.63 g), 21 layers
+orca: Bambu Lab A1 0.4 nozzle | 0.20mm Standard @BBL A1 | Bambu PLA Basic @BBL A1
+```
+
+The name tag takes about 25 minutes and 6.8 g of filament: 6.17 g of cream for the plate and
+0.61 g of gold for the letters, with five filament swaps. The second line shows the presets that
+were used. Choose others by name, for example
+`codesculpt slice --slicer orca --printer P1S --filament PETG --layer 0.16 nametag.sculpt`, and
+keep the result with `--out nametag.gcode.3mf`.
+
+Without `--slicer`, CodeSculpt uses Bambu Studio, OrcaSlicer or PrusaSlicer, whichever it finds
+first. It works in a private folder, so it never changes your slicer settings, and it skips
+Bambu Studio while its window is open.
+
 ## What you achieved
 
 You installed CodeSculpt, built a name tag with a magnet pocket and raised letters, built a box
 whose lid fits with a measured clearance, checked the fit with a section render, exported both as
-Bambu Studio projects with separate filaments and a layer colour change, and shared them as an
-offline viewer page and a studio photo.
+multi-colour projects with separate filaments and a layer colour change, shared them as an
+offline viewer page and a studio photo, checked that they will print, and sliced the name tag to
+see the print time and filament per colour.
 
 ## Next steps
 
 - Look up every recipe, joint, text option and texture: [Reference: Maker toolkit](../reference/maker.md).
-- More export options, URL options for the viewer, render settings and mesh repair:
-  [How to print and share](../how-to/print-and-share.md).
+- More export options, the print check, slicing options, URL options for the viewer, render
+  settings and mesh repair: [How to print and share](../how-to/print-and-share.md).
 - Flags and exit codes: [Reference: CLI](../reference/cli.md).
 - The general modelling tutorial (booleans, bevels, blueprints): [Build your first watertight part](first-part.md).
