@@ -298,6 +298,26 @@ pub fn solidify_mesh(
         }
     }
 
+    // An inward offset may shrink an edge but never turn it around. Where the part is thinner
+    // than the wall (the narrow end of a cone, a thin rod) the inner surface runs past the middle
+    // and comes out mirrored, its edges reversed: every face still points the right way and none
+    // cross cleanly, so the self-intersection check passes, yet the cavity is inside out and
+    // later booleans on the result fail. Checked here, reported after that check.
+    let turned_inside_out = keep_faces.iter().any(|&fi| {
+        let f = &mesh.faces[fi];
+        let k = f.verts.len();
+        (0..k).any(|ci| {
+            let (a, b) = (f.verts[ci], f.verts[(ci + 1) % k]);
+            let orig = mesh.verts[b] - mesh.verts[a];
+            match (inner_map[a], inner_map[b]) {
+                (Some(ia), Some(ib)) if orig.len_sq() >= 1e-18 => {
+                    (out.verts[ib] - out.verts[ia]).dot(orig) < -1e-9 * orig.len_sq()
+                }
+                _ => false,
+            }
+        })
+    });
+
     // Bridge every naked boundary half-edge (a -> b where (b -> a) is absent) with a rim quad
     for (&(a, b), &cnt) in &dir_count {
         if cnt == 1 && !dir_count.contains_key(&(b, a)) {
@@ -319,6 +339,12 @@ pub fn solidify_mesh(
     if out.faces.len() <= 8_000 && crate::boolean::has_self_intersections(&out) {
         return Err(format!(
             "solidify thickness ({thickness}) produces a self-intersecting shell; reduce thickness"
+        ));
+    }
+    if turned_inside_out {
+        return Err(format!(
+            "solidify thickness ({thickness}) turns the inner wall inside out where the part is thinner than \
+             the wall; reduce thickness"
         ));
     }
     Ok(out)
