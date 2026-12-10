@@ -265,6 +265,24 @@ fn negative_extrude_cuts_a_pocket_instead_of_folding_walls() {
 }
 
 #[test]
+fn extrude_zero_distance_is_rejected() {
+    use codesculpt_core::selector::FaceSelector;
+    // A zero distance used to return the part with four zero-area wall quads and a
+    // duplicated cap (V=12 F=10 for a box), and it still passed --strict.
+    let b = codesculpt_core::primitives::make_box(1.0, 1.0, 1.0, 1);
+    for d in [0.0, -0.0] {
+        let err = codesculpt_core::ops::extrude_faces(&b, &FaceSelector::Top, d, None, 2).expect_err("zero extrude");
+        assert!(err.contains("extrude") && err.contains("non-zero"), "{err}");
+    }
+
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    s.add_box("p", 1.0, 1.0, 1.0, Vec3::ZERO).unwrap();
+    assert!(s.extrude("p", &FaceSelector::Top, 0.0, None).is_err());
+    assert_eq!(s.get_part("p").unwrap().faces.len(), 6, "a failed extrude leaves the part unchanged");
+}
+
+#[test]
 fn tube_repeated_closing_and_foldback_paths() {
     use codesculpt_core::boolean::has_self_intersections;
     use codesculpt_core::primitives::make_tube;

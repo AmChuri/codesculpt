@@ -49,6 +49,10 @@ pub fn extrude_faces(
     if !offset.is_finite() {
         return Err(format!("extrude: distance must be finite (got {dist})"));
     }
+    // A zero distance would stitch zero-area walls onto a duplicated cap.
+    if dist == 0.0 {
+        return Err(format!("extrude: distance must be non-zero (got {dist})"));
+    }
 
     // Inward extrusion (offset against the selected faces' own normals) cannot be built by
     // stitching walls: they would fold back through the solid and the moved cap would pass
