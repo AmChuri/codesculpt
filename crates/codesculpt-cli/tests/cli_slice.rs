@@ -90,7 +90,7 @@ fn slice_timeout_kills_only_its_own_child() {
     let (exe, prof) = fake_orca(&d, &format!("echo $$ > '{}'\nexec sleep 30", pidfile.display()));
     let t0 = std::time::Instant::now();
     let o = slice(
-        &[c.to_str().expect("utf8"), "--printer", "Printer X", "--timeout", "1"],
+        &[c.to_str().expect("utf8"), "--printer", "Printer X", "--timeout", "3"],
         &[("CODESCULPT_SLICER", exe.to_str().expect("utf8")), ("CODESCULPT_SLICER_PROFILES", prof.to_str().expect("utf8"))],
     );
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
