@@ -231,7 +231,24 @@ pub fn export_mesh_with_options_named(mesh: &PolyMesh, path: &Path, opts: &GlbOp
             std::fs::write(path, bytes).map_err(|e| format!("create {}: {e}", path.display()))
         }
         #[cfg(not(target_arch = "wasm32"))]
-        "blend" => crate::export::write_blend_from_glb_bytes(&write_glb_bytes_opts(mesh, opts)?, path),
+        "blend" => crate::export::write_blend_from_glb_bytes(&write_glb_bytes_opts_named(mesh, opts, name)?, path),
         _ => export_mesh_with_unit(mesh, path, opts.unit),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::primitives::make_box;
+
+    #[test]
+    fn issue_394_named_glb_for_blend_keeps_part_name() {
+        let mesh = make_box(1.0, 1.0, 1.0, 1);
+        let opts = GlbOptions::new(true, crate::Unit::Meter);
+        let glb = write_glb_bytes_opts_named(&mesh, &opts, "bolt").unwrap();
+        let len = u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize;
+        let json: serde_json::Value = serde_json::from_slice(&glb[20..20 + len]).unwrap();
+        assert_eq!(json["nodes"][0]["name"], "bolt");
+        assert_eq!(json["meshes"][0]["name"], "bolt");
     }
 }

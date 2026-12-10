@@ -334,6 +334,15 @@ const MAX_TOTAL_COMP_STEPS: usize = 8192;
 const MAX_MACRO_DEPTH: usize = 16;
 const MAX_MACRO_CALLS: usize = 2048;
 
+/// Count-like arguments must be whole non-negative integers; `param` names them in the error.
+fn whole_count_named(v: f64, param: &str, ctx: &str) -> Result<usize, String> {
+    if v.is_finite() && v >= 0.0 && v.fract() == 0.0 && v <= 1.0e9 {
+        Ok(v as usize)
+    } else {
+        Err(format!("{ctx}: {param} must be a whole number >= 0 (got {v})"))
+    }
+}
+
 /// Count-like arguments (segs, levels, n, degree) must be whole non-negative integers.
 fn whole_count(v: f64, ctx: &str) -> Result<usize, String> {
     if v.is_finite() && v >= 0.0 && v.fract() == 0.0 && v <= 1.0e9 {
@@ -831,6 +840,8 @@ struct Parser<'a> {
     vars: HashMap<String, Val>,
     macros: HashMap<String, MacroDef>,
     last_stmt_bare_selector: Option<(usize, String, String)>,
+    /// Part being assigned by the current `name = ...` statement (for warning locations).
+    current_target: Option<String>,
     pending_group: Option<String>,
     bool_read_depth: usize,
     consumed_reads: Vec<String>,
@@ -997,6 +1008,7 @@ impl<'a> Parser<'a> {
     fn parse_stmt(&mut self) -> Result<(), String> {
         let stmt_line = self.line();
         self.last_stmt_bare_selector = None;
+        self.current_target = None;
         self.pending_group = None;
         self.consumed_reads.clear();
         self.refined_reads.clear();
@@ -1056,8 +1068,11 @@ impl<'a> Parser<'a> {
                 }
                 self.bump(); // ident
                 self.bump(); // '='
+                let prev_target = self.current_target.replace(name.clone());
                 let rhs_start = self.pos;
-                let val = self.parse_expr()?;
+                let parsed = self.parse_expr();
+                self.current_target = prev_target;
+                let val = parsed?;
                 let rhs_end = self.pos;
                 if rhs_end == rhs_start + 1 {
                     if let Tok::Ident(ref rhs_id) = self.toks[rhs_start].0 {
@@ -1625,6 +1640,10 @@ impl<'a> Parser<'a> {
                                 .min();
                             let hint = match best {
                                 Some((d, k)) if d <= 2.max(id.len() / 3) => format!(" (did you mean '{k}'?)"),
+                                _ if id.starts_with('_') => {
+                                    " (`_`-prefixed names are local to a single eval and are not saved to the scene)"
+                                        .into()
+                                }
                                 _ => String::new(),
                             };
                             Err(format!("line {line}: unknown identifier '{id}'{hint}"))
@@ -2806,7 +2825,7 @@ impl<'a> Parser<'a> {
                 }
             }
             "gear" => {
-                let teeth = whole_count(get_num_any(0, &["teeth", "z", "n"], None)?, &ctx)?;
+                let teeth = whole_count_named(get_num_any(0, &["teeth", "z", "n"], None)?, "teeth (z)", &ctx)?;
                 let module = get_num_any(1, &["module", "m"], Some(1.0))?;
                 let h = get_num_any(2, &["h", "height"], Some(1.0))?;
                 let pa = get_num_any(3, &["pressure_angle", "pa"], Some(20.0))?;
@@ -2985,6 +3004,14 @@ impl<'a> Parser<'a> {
                     .map_err(|e| format!("{ctx}: {e}"))
             }
             other => other.as_mesh(ctx),
+        }
+    }
+
+    /// Prefix a pipe-op warning with its line and, inside `name = ...`, the part name.
+    fn locate_warning(&self, line: usize, msg: String) -> String {
+        match self.current_target.as_deref() {
+            Some(part) => format!("line {line} ('{part}'): {msg}"),
+            None => format!("line {line}: {msg}"),
         }
     }
 
@@ -3191,6 +3218,7 @@ impl<'a> Parser<'a> {
                     if let Some((out, warn)) = bev(&mesh, "all") {
                         if !fell_back(&warn) && !tiny(&warn) {
                             if let Some(msg) = warn {
+                                let msg = self.locate_warning(line, msg);
                                 self.scene.push_warning(msg);
                             }
                             return Ok(out);
@@ -3212,6 +3240,7 @@ impl<'a> Parser<'a> {
                     }
                     if !done.is_empty() {
                         for msg in warns {
+                            let msg = self.locate_warning(line, msg);
                             self.scene.push_warning(msg);
                         }
                         return Ok(m);
@@ -3220,12 +3249,13 @@ impl<'a> Parser<'a> {
                     // why, instead of a useless 0.0002 chamfer
                     if best_all.is_none_or(|u| u < r * 0.5) {
                         let squeezed = best_all.map(|u| format!(" (the edges leave room for only {u:.4})")).unwrap_or_default();
-                        self.scene.push_warning(format!(
+                        let msg = self.locate_warning(line, format!(
                             "fillet({r}): no edges of this part can be rounded by {r}{squeezed}, so it was left unchanged; \
                              thin walls and hollow parts (tray, pot, lidbox) cannot take an all-edge fillet. Name the edges, \
                              e.g. fillet(top_rim, r) or fillet(vertical, r), with r under half the wall, round the solid before \
                              hollowing or cutting it, or use the shape's own corner radius (tray(..., r=), rrect)"
                         ));
+                        self.scene.push_warning(msg);
                         return Ok(mesh);
                     }
                 }
@@ -3255,6 +3285,7 @@ impl<'a> Parser<'a> {
                 let (out, warn) = codesculpt_core::ops::bevel_edges_with_warning(&mesh, &sel, w, segs, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?;
                 if let Some(msg) = warn {
+                    let msg = self.locate_warning(line, msg);
                     self.scene.push_warning(msg);
                 }
                 Ok(out)
@@ -3692,6 +3723,7 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         vars,
         macros: HashMap::new(),
         last_stmt_bare_selector: None,
+        current_target: None,
         pending_group: None,
         bool_read_depth: 0,
         consumed_reads: Vec::new(),

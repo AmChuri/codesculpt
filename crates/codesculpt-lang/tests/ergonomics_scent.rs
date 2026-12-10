@@ -189,3 +189,28 @@ pins = cyl(0.2, 1.0, segs=16, at=pts)";
     let limit_ms = if cfg!(debug_assertions) { 3000.0 } else { 500.0 };
     assert!(dt_ms < limit_ms, "30 disjoint at=[...] primitives took {dt_ms:.2}ms (limit {limit_ms:.1}ms)");
 }
+
+#[test]
+fn issue_395_bevel_warning_location_gear_teeth_name_and_local_hint() {
+    // Bevel fallback warning names the line and the part being assigned. (Upstream used a box;
+    // CodeSculpt bevels boxes with several segments, so a cylinder shows the fallback here.)
+    let mut s = Scene::new();
+    let obs = eval_script(&mut s, Dialect::Pipe, "x = box(1, 1, 1)\nbolt = cyl(1, 2) | bevel(\"all\", 0.2, segs=3)").unwrap();
+    let warn_text = obs.warnings.join("\n");
+    assert!(
+        warn_text.contains("line 2 ('bolt'): bevel: segs=3"),
+        "expected line & part in bevel fallback warning: {warn_text}"
+    );
+
+    let gear_err = eval_script(&mut s, Dialect::Pipe, "g = gear(0.3, m=0.1, h=0.2)").unwrap_err();
+    assert!(
+        gear_err.contains("teeth (z)") && !gear_err.contains("levels"),
+        "gear error should name teeth (z): {gear_err}"
+    );
+
+    let local_err = eval_script(&mut s, Dialect::Pipe, "y = box(1, 1, 1) | add(_g1)").unwrap_err();
+    assert!(
+        local_err.contains("unknown identifier '_g1'") && local_err.contains("local to a single eval"),
+        "local '_' identifier should explain scope: {local_err}"
+    );
+}

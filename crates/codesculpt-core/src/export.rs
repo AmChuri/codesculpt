@@ -2215,7 +2215,18 @@ pub fn write_blend_from_glb_bytes(glb_bytes: &[u8], out: &Path) -> Result<(), St
 /// Export a PolyMesh to a Blender `.blend` file via the optional Blender CLI bridge.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_blend_with_unit(mesh: &PolyMesh, path: &Path, unit: Unit) -> Result<(), String> {
-    let glb_bytes = write_glb_bytes_with_unit(mesh, true, unit)?;
+    write_named_blend_with_unit(mesh, path, unit, "codesculpt_mesh")
+}
+
+/// `.blend` export whose single object (and mesh) carries `name`, e.g. the part name.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_named_blend_with_unit(
+    mesh: &PolyMesh,
+    path: &Path,
+    unit: Unit,
+    name: &str,
+) -> Result<(), String> {
+    let glb_bytes = write_named_glb_bytes(mesh, true, unit, name)?;
     write_blend_from_glb_bytes(&glb_bytes, path)
 }
 
@@ -2250,7 +2261,7 @@ pub(crate) fn export_mesh_with_name(
         "step" | "stp" => write_step_with_unit(mesh, path, unit),
         "html" | "htm" => std::fs::write(path, export_mesh_bytes_with_unit(mesh, "html", unit)?).map_err(|e| e.to_string()),
         #[cfg(not(target_arch = "wasm32"))]
-        "blend" => write_blend_with_unit(mesh, path, unit),
+        "blend" => write_named_blend_with_unit(mesh, path, unit, name),
         _ => {
             #[cfg(not(target_arch = "wasm32"))]
             let supported = ".glb, .obj, .stl, .3mf, .step, .html, .blend";
