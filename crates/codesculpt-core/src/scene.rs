@@ -1438,6 +1438,11 @@ impl Scene {
                 "torus requires positive major and minor radii (R={major}, r={minor})"
             )));
         }
+        if minor >= major {
+            return Err(SceneError::OpFailed(format!(
+                "torus minor radius (r={minor}) must be less than the major radius (R={major})"
+            )));
+        }
         let op = self.next_op();
         let mut m = primitives::make_torus(major, minor, maj_s, min_s, op);
         m.translate(at);

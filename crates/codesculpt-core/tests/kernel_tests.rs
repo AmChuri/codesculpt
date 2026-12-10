@@ -471,6 +471,8 @@ fn test_strict_patterns_zero_vol_and_scale_invariant_csg() {
     assert!(sv.add_cone("z2", 0.0, 0.0, 1.0, 16, Vec3::ZERO, 'z').is_err());
     assert!(sv.add_sphere("z3", 0.0, 16, 8, Vec3::ZERO).is_err());
     assert!(sv.add_torus("z4", 1.0, 0.0, 16, 8, Vec3::ZERO).is_err());
+    assert!(sv.add_torus("z5", 1.0, 1.0, 16, 8, Vec3::ZERO).is_err());
+    assert!(sv.add_torus("z6", 1.0, 2.0, 16, 8, Vec3::ZERO).is_err());
     assert!(codesculpt_core::primitives::make_extrude_2d(&[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], 0.0, 0.0, 1).is_err());
     sv.add_box("ok", 1.0, 1.0, 1.0, Vec3::ZERO).unwrap();
     assert!(sv.transform("ok", Vec3::ZERO, Vec3::ZERO, Vec3::new(0.0, 1.0, 1.0)).is_err());

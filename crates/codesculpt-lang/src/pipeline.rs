@@ -2575,6 +2575,9 @@ impl<'a> Parser<'a> {
                 if !maj.is_finite() || !min.is_finite() || maj <= 1e-9 || min <= 1e-9 {
                     return Err(format!("{ctx}: torus requires positive major and minor radii (R={maj}, r={min})"));
                 }
+                if min >= maj {
+                    return Err(format!("{ctx}: torus minor radius (r={min}) must be less than the major radius (R={maj})"));
+                }
                 let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(32.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "torus", "segs", segs, 3, 96);
                 // rings= sets the tube's cross-section segments explicitly, so a

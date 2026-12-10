@@ -173,6 +173,9 @@ fn parse_prim(
             if !maj.is_finite() || !min.is_finite() || maj <= 1e-9 || min <= 1e-9 {
                 return Err(format!("line {line}: torus requires positive major and minor radii"));
             }
+            if min >= maj {
+                return Err(format!("line {line}: torus minor radius (r={min}) must be less than the major radius (R={maj})"));
+            }
             codesculpt_core::primitives::make_torus(maj, min, 32, 16, op_id)
         }
         "rev" => {

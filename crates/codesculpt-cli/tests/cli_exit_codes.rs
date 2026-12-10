@@ -29,8 +29,8 @@ fn run_codesculpt(args: &[&str], stdin_data: &str) -> (i32, String, String) {
 
 #[test]
 fn issue_84_strict_invariant_failure_exits_with_code_3() {
-    // 1. Self-intersecting torus in --strict mode exits 3
-    let (code, _, stderr) = run_codesculpt(&["eval", "--strict", "-"], "a = torus(0.5, 1)\n");
+    // 1. Self-intersecting revolve (bow-tie profile) in --strict mode exits 3
+    let (code, _, stderr) = run_codesculpt(&["eval", "--strict", "-"], "a = revolve([(0.2, 0), (1, 0), (0.2, 1), (1, 1)])\n");
     assert_eq!(code, 3, "expected exit code 3 for strict self-intersection, stderr={stderr}");
     assert!(stderr.contains("invariant violation"), "stderr={stderr}");
 
@@ -42,7 +42,7 @@ fn issue_84_strict_invariant_failure_exits_with_code_3() {
     assert_eq!(code2, 3, "expected exit code 3 for overlapping shells, stderr={stderr2}");
 
     // 3. JSON mode still exits 3 on strict invariant failure
-    let (code3, stdout3, _) = run_codesculpt(&["eval", "--strict", "--json", "-"], "a = torus(0.5, 1)\n");
+    let (code3, stdout3, _) = run_codesculpt(&["eval", "--strict", "--json", "-"], "a = revolve([(0.2, 0), (1, 0), (0.2, 1), (1, 1)])\n");
     assert_eq!(code3, 3, "expected exit code 3 in --json mode, stdout={stdout3}");
     assert!(stdout3.contains("\"ok\":false"), "stdout={stdout3}");
 
