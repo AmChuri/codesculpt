@@ -30,6 +30,7 @@ pub mod maker;
 pub mod math;
 pub mod mesh;
 pub mod ops;
+pub mod orient;
 pub mod primitives;
 pub mod remesh;
 pub mod repair;

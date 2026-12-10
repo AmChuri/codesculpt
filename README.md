@@ -47,7 +47,7 @@ OK [10.87ms] parts=2 unit=mm
 diff: +name (vol=158.618); +tag (vol=5585.514)
 ```
 
-`tag.bambu.3mf` opens in Bambu Studio as one object (the `group`) with the plaque and the
+`tag.bambu.3mf` opens in Bambu Studio, OrcaSlicer or PrusaSlicer as one object (the `group`) with the plaque and the
 letters on two filaments,
 `tag.html` is a 3D viewer you can mail to anyone, and `tag.studio.png` is a product shot.
 
@@ -61,7 +61,9 @@ letters on two filaments,
 | Your drawings | `outline("logo.svg", z0, z1, width=)` for paths, shapes and text in any script; `heightmap("photo.png", width=, depth=)` for reliefs |
 | Surface finish | `\| displace("weave"\|"knurl"\|"ribs"\|"dots"\|"brick"\|"texture.png", depth=)`, `fillet`, `chamfer`, `bevel` |
 | Broken meshes | `load("scan.stl") \| repair()` welds, fixes winding, fills holes, drops debris |
-| Multi-colour printing | `--out x.bambu.3mf`: one filament per colour, `group("x")` for inlays, `color_change(z, slot)` for layer swaps |
+| Multi-colour printing | `--out x.bambu.3mf`: one file for Bambu Studio, OrcaSlicer and PrusaSlicer (Cura gets one named object per colour); one filament per colour in script order, `group("x")` for inlays, `color_change(z, slot)` for layer swaps |
+| Will it print? | `eval --print` (or `--print p1s/petg`): one `PRINT` line with overhangs, bridges, thin walls, bed fit, floating parts; `\| lay_flat()` puts a part on its best face |
+| Slice it | `codesculpt slice x.sculpt [--printer P1S] [--filament PETG]`: runs OrcaSlicer, Bambu Studio or PrusaSlicer headless and reports time, grams per colour, colour changes and flush |
 | Show it | `--out x.html` or `codesculpt view a.sculpt b.stl -o gallery.html` (offline WebGL viewer), `--out x.studio.png` (path-traced still) |
 | Variants | `a if cond else b`, comparisons, `and/or/not`, lists, `len`/`sum`, destructuring, so one script covers sizes and options |
 

@@ -81,6 +81,17 @@
   gives a watertight solid. Outline-font letters count as text in lint (no floating-shell warning).
 - `codesculpt eval` takes several `--out` files in one run (`--out a.bambu.3mf --out a.html
   --out a.studio.png`); the same path twice is still an error, as are repeated `--render`/`--draw`.
+- Printing: `codesculpt eval --print [PRINTER[/MATERIAL]]` (MCP `eval(print=...)`) appends one
+  `PRINT` line: overhangs, unsupported ceilings, long bridges, thin walls, bed fit, floating parts,
+  gaps that may fuse. Touching parts are checked as one printed body; textures and text on plaques
+  no longer raise false alarms. `| lay_flat()` rests a part on its best flat face at z=0.
+- `codesculpt slice FILE.(sculpt|3mf|stl)` slices with OrcaSlicer, Bambu Studio or PrusaSlicer
+  headless (private data dir, timeout, never touches a running slicer window) and reports print
+  time, grams per colour slot, colour changes, flush and layers (`--json` for fields). Printer,
+  filament and layer presets by name (`--printer P1S --filament PETG --layer 0.16`).
+- `.bambu.3mf` is now one multi-colour file for Bambu Studio, OrcaSlicer (model_settings) and
+  PrusaSlicer (Slic3r_PE_model.config), with 3MF colour groups for other readers; filament slots
+  follow script order and the CLI prints the slot list and parts too big for the bed.
 - Studio renders: `--render shot.studio.png` (or `--out shot.studio.png`, also from MCP export) path
   traces a product-style still: soft key light and softboxes, glossy part colours, a seamless floor
   that fades into the backdrop, an edge-aware denoiser and filmic tone mapping. About 3-10 s on a

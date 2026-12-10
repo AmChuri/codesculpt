@@ -8,6 +8,7 @@
 //!   codesculpt spec [--dialect pipe|compact] [--topic TOPIC] [--gbnf]
 //!   codesculpt version | --version | -V
 
+mod slice_cmd;
 mod view_cmd;
 use codesculpt_core::render::RenderMode;
 use codesculpt_core::{LintOptions, LintProfile, MeshInvariants, Scene, Unit};
@@ -37,10 +38,11 @@ fn write_stdout_line(line: &str) -> bool {
 
 /// One usage line per subcommand: `codesculpt --help` lists them all, `codesculpt CMD --help` prints one.
 const USAGES: &[(&str, &str)] = &[
-    ("eval", "codesculpt eval [--scene] [--terse] [--out FILE]... [--render PNG] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]"),
+    ("eval", "codesculpt eval [--scene] [--terse] [--out FILE]... [--render PNG] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--print [PRINTER[/MATERIAL]]] [--json] [--dialect pipe|compact] [file|-]"),
     ("lint", "codesculpt lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--min-wall LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]"),
     ("render", "codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] [--camera FILE] --out preview.png [file|-]"),
     ("view", view_cmd::USAGE),
+    ("slice", slice_cmd::USAGE),
     ("draw", "codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]"),
     ("inspect", "codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>"),
     ("spec", "codesculpt spec [--dialect pipe|compact] [--topic maker|deform|curves|uv|remesh|scene] [--gbnf]"),
@@ -50,7 +52,7 @@ const USAGES: &[(&str, &str)] = &[
 const KEY_OPTIONS: &str = "KEY OPTIONS:\n\
   --scene               Export/render/draw ALL named parts together\n\
                         (default without --scene exports ONLY the last-modified part)\n\
-  --out, -o FILE        Export (.glb .obj .stl .3mf .step .blend, .bambu.3mf Bambu project,\n\
+  --out, -o FILE        Export (.glb .obj .stl .3mf .step .blend, .bambu.3mf multi-colour project for Bambu/Orca/Prusa,\n\
                         .html 3D viewer, .studio.png photo); repeat for several files\n\
   --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
   --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
@@ -75,6 +77,8 @@ const KEY_OPTIONS: &str = "KEY OPTIONS:\n\
                         faceted curved walls can measure slightly below their nominal thickness)\n\
   --report-disjoint     Also list DISJOINT pairs in the contact graph\n\
   --json                Emit machine-readable JSON observation to stdout\n\
+  --print [P[/M]]       Append a one-line printability check of every part on the plate\n\
+                        (default a1/pla; e.g. --print p1s/petg): `PRINT a1/pla: ok` or the issues\n\
   --pivot MODE          glTF node origin for every part: origin|center|base (default: origin)\n\
   --smooth DEG          Default auto-smooth angle for parts that never call smooth()/flat() (0 = flat)";
 
@@ -326,6 +330,10 @@ fn main() {
             }
             return;
         }
+        "slice" => {
+            slice_cmd::run(&args[1..]);
+            return;
+        }
         "view" => {
             view_cmd::run(&args[1..]);
             return;
@@ -366,6 +374,7 @@ fn main() {
     let mut render_mode: Option<RenderMode> = None;
     let mut preset_option = false;
     let mut in_file: Option<String> = None;
+    let mut print_spec: Option<String> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -608,6 +617,22 @@ fn main() {
                 export_settings.smooth_deg = Some(deg.min(180.0));
                 i += 2;
             }
+            arg if arg == "--print" || arg.starts_with("--print=") => {
+                // Optional value: `--print=p1s/petg`, or `--print a1` when the next word names a printer.
+                let (spec, used) = match arg.strip_prefix("--print=") {
+                    Some(v) => (v.to_string(), 1),
+                    None => match args.get(i + 1) {
+                        Some(v) if codesculpt_print::parse_print_target(v).is_ok() && !Path::new(v).is_file() => (v.clone(), 2),
+                        _ => (String::new(), 1),
+                    },
+                };
+                if let Err(e) = codesculpt_print::parse_print_target(&spec) {
+                    eprintln!("ERR: --print: {e}");
+                    process::exit(2);
+                }
+                print_spec = Some(spec);
+                i += used;
+            }
             arg if arg.starts_with('-') && arg != "-" => {
                 eprintln!("ERR: unknown flag '{arg}' for `codesculpt {0}`. Run `codesculpt {0} --help`.", args[0]);
                 process::exit(2);
@@ -623,6 +648,10 @@ fn main() {
         }
     }
 
+    if print_spec.is_some() && args[0] != "eval" {
+        eprintln!("ERR: --print only works with `codesculpt eval`");
+        process::exit(2);
+    }
     if min_wall.is_some() && !critique {
         eprintln!("ERR: --min-wall requires `codesculpt lint`, `--critique`, or `--profile`");
         process::exit(2);
@@ -785,6 +814,19 @@ fn main() {
                     if let Err(e) = write_studio(out) {
                         fail_output(format!("studio render failed: {e}"));
                     }
+                } else if out.to_string_lossy().to_lowercase().ends_with(".bambu.3mf") {
+                    // slicer project: also report the filament slots (and parts too big for the bed)
+                    match scene.export_bambu_3mf(export_scene, None) {
+                        Ok((bytes, notes)) => {
+                            if let Err(e) = std::fs::write(out, bytes) {
+                                fail_output(format!("export failed: {e}"));
+                            }
+                            for n in notes {
+                                eprintln!("NOTE: {n}");
+                            }
+                        }
+                        Err(e) => fail_output(format!("export failed: {e}")),
+                    }
                 } else if export_scene {
                     if let Err(e) = scene.export_scene_path(out) {
                         fail_output(format!("scene export failed: {e}"));
@@ -840,6 +882,9 @@ fn main() {
             } else {
                 None
             };
+            let print_brief = print_spec.as_deref().map(|spec| {
+                codesculpt_print::print_brief(&scene, spec).map_err(|e| format!("PRINT: {e}"))
+            });
             if is_lint_cmd {
                 let rep = lint_report.expect("is_lint_cmd forces critique = true");
                 if as_json {
@@ -851,15 +896,20 @@ fn main() {
                     write_stdout_line(&rep.full_text());
                 }
             } else if as_json {
-                if let Some(rep) = lint_report {
+                if lint_report.is_some() || print_brief.is_some() {
                     let mut val = serde_json::to_value(&obs)
                         .expect("Observation serialization is infallible");
                     if let Some(obj) = val.as_object_mut() {
-                        obj.insert(
-                            "lint".into(),
-                            serde_json::to_value(&rep)
-                                .expect("LintReport serialization is infallible"),
-                        );
+                        if let Some(rep) = lint_report {
+                            obj.insert(
+                                "lint".into(),
+                                serde_json::to_value(&rep)
+                                    .expect("LintReport serialization is infallible"),
+                            );
+                        }
+                        if let Some(pb) = &print_brief {
+                            obj.insert("print".into(), print_brief_json(pb));
+                        }
                     }
                     write_stdout_line(&val.to_string());
                 } else {
@@ -873,6 +923,9 @@ fn main() {
                     if let Some(crit) = rep.critique_text() {
                         write_stdout_line(&crit);
                     }
+                }
+                if let Some(pb) = &print_brief {
+                    write_stdout_line(pb.as_ref().map_or_else(|e| e.as_str(), |b| b.line.as_str()));
                 }
             }
             if strict && !obs.ok {
@@ -891,6 +944,13 @@ fn main() {
             }
             process::exit(1);
         }
+    }
+}
+
+fn print_brief_json(pb: &Result<codesculpt_print::PrintBrief, String>) -> serde_json::Value {
+    match pb {
+        Ok(b) => serde_json::to_value(b).unwrap_or(serde_json::Value::Null),
+        Err(e) => serde_json::json!({ "ok": false, "error": e }),
     }
 }
 

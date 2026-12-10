@@ -15,6 +15,7 @@ default-members = [
     "crates/codesculpt-lang",
     "crates/codesculpt-cli",
     "crates/codesculpt-mcp",
+    "crates/codesculpt-print",
 ]
 
 [workspace.package]

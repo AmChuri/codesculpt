@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 codesculpt-core = { path = "../codesculpt-core" }
 codesculpt-lang = { path = "../codesculpt-lang" }
+codesculpt-print = { path = "../codesculpt-print" }
 serde_json = "1.0"
 
 [lints]

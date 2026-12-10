@@ -163,5 +163,17 @@ fn bambu_project_export_assigns_filaments() {
     let text = String::from_utf8_lossy(&bytes);
     // the tray is split at 18.2 mm: the top piece prints with filament 2
     assert!(text.contains("value=\"b_1\"") && text.contains("<metadata key=\"extruder\" value=\"2\"/>"), "{text}");
-    assert!(text.contains("Metadata/model_settings.config"));
+    assert!(text.contains("Metadata/model_settings.config") && text.contains("Metadata/Slic3r_PE_model.config"));
+    let (_, notes) = s.export_bambu_3mf(true, None).unwrap();
+    assert!(notes[0] == "bambu slots: 1=#B55429 (b) 2=#D4A437 (color_change)", "{notes:?}");
+    // slots and objects follow script order, not part names: zz (red) is filament 1
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let src = "units(\"mm\")\nzz = box(10,10,2,z0=0) | color(1,0,0)\naa = box(10,10,2,z0=0) | move(20,0,0) | color(0,0,1)";
+    eval_script(&mut s, Dialect::Pipe, src).unwrap();
+    let (bytes, notes) = s.export_bambu_3mf(true, None).unwrap();
+    assert_eq!(notes, ["bambu slots: 1=#FF0000 (zz) 2=#0000FF (aa)"]);
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("<metadata key=\"name\" value=\"zz\"/>\n    <metadata key=\"extruder\" value=\"1\"/>"), "{text}");
+    assert!(text.find("value=\"zz\"").unwrap() < text.find("value=\"aa\"").unwrap());
 }

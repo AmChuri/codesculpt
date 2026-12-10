@@ -46,6 +46,9 @@ struct CachedPart {
     self_ix: OnceLock<OverlapCheck>,
     features: OnceLock<MeshFeatures>,
     wall: OnceLock<Option<WallThicknessReport>>,
+    /// Creation order (scene revision when the name was first set; kept on reassignment), so
+    /// `.bambu.3mf` filament slots and objects follow script order, not name order.
+    seq: u64,
 }
 
 impl CachedPart {
@@ -70,6 +73,7 @@ impl CachedPart {
             self_ix: self_ix_cell,
             features: OnceLock::new(),
             wall: OnceLock::new(),
+            seq: 0,
         }
     }
 
@@ -1207,13 +1211,9 @@ impl Scene {
         self.last_modified = Some(name.clone());
         self.scalars.remove(&name);
         self.consumed_operands.remove(&name);
-        let entry = Arc::new(CachedPart::new(
-            Arc::new(mesh),
-            inv.clone(),
-            cached_overlap,
-            cached_self_ix,
-        ));
-        self.parts.insert(name, entry);
+        let mut entry = CachedPart::new(Arc::new(mesh), inv.clone(), cached_overlap, cached_self_ix);
+        entry.seq = self.parts.get(&name).map_or(self.revision, |e| e.seq);
+        self.parts.insert(name, Arc::new(entry));
         self.revision += 1;
         Ok(inv)
     }
@@ -1638,8 +1638,16 @@ impl Scene {
 
     /// Bambu Studio project bytes for the whole scene (`all`) or one part (see `crate::bambu`).
     pub fn export_bambu_3mf_bytes(&self, all: bool, part: Option<&str>) -> Result<Vec<u8>, SceneError> {
+        self.export_bambu_3mf(all, part).map(|(b, _)| b)
+    }
+
+    /// Like `export_bambu_3mf_bytes`, plus short notes for the user (filament slots, bed size).
+    /// Parts come in creation order (instances after them), so slots follow the script.
+    pub fn export_bambu_3mf(&self, all: bool, part: Option<&str>) -> Result<(Vec<u8>, Vec<String>), SceneError> {
         let meshes: Vec<(String, std::borrow::Cow<'_, PolyMesh>)> = if all {
-            self.collect_scene_meshes()?
+            let mut m = self.collect_scene_meshes()?;
+            m.sort_by_key(|(n, _)| self.parts.get(n).map_or(u64::MAX, |e| e.seq));
+            m
         } else {
             let p = part.or_else(|| self.last_part_name()).ok_or(SceneError::EmptyScene)?.to_string();
             let m = self.get_part(&p)?;
@@ -1649,7 +1657,7 @@ impl Scene {
             .iter()
             .map(|(n, m)| crate::bambu::BambuPart { name: n, mesh: m.as_ref(), group: self.part_groups.get(n).map(String::as_str) })
             .collect();
-        crate::bambu::bambu_3mf(&parts, self.unit, &self.bambu_changes).map(|(b, _)| b).map_err(SceneError::OpFailed)
+        crate::bambu::bambu_3mf(&parts, self.unit, &self.bambu_changes).map_err(SceneError::OpFailed)
     }
 
     pub fn export(&self, path: &Path, part_opt: Option<&str>) -> Result<MeshInvariants, SceneError> {

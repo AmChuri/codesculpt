@@ -16,8 +16,8 @@ fn run(cwd: &Path, args: &[&str], stdin: Option<&str>) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn codesculpt");
-    child.stdin.take().unwrap().write_all(stdin.unwrap_or("").as_bytes()).unwrap();
-    child.wait_with_output().unwrap()
+    child.stdin.take().expect("stdin piped").write_all(stdin.unwrap_or("").as_bytes()).expect("write stdin");
+    child.wait_with_output().expect("wait for codesculpt")
 }
 
 fn err(o: &Output) -> String {

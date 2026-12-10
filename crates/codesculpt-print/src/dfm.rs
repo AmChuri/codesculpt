@@ -240,6 +240,157 @@ impl From<&DfmReport> for SummaryDfmReport {
     }
 }
 
+/// FDM self-supporting ledge reach, in nozzle widths (1.4 mm on a 0.4 mm nozzle; 0.8 mm deep displace() textures print fine). Downward
+/// ceilings, overhang ramps and island tips that stay within this horizontal distance of the
+/// material below print without support.
+const LEDGE_NOZZLES: f64 = 3.5;
+
+/// Furthest horizontal distance from any point of a ceiling cluster to the solid in the slice at
+/// `below_z` (stops early once it exceeds `stop_at`).
+fn ceiling_reach_2d(
+    mesh: &PolyMesh,
+    cluster: &[usize],
+    cache: &mut HashMap<i64, Vec<SliceLoop>>,
+    below_z: f64,
+    stop_at: f64,
+) -> f64 {
+    let loops = cache
+        .entry((below_z * 1e4).round() as i64)
+        .or_insert_with(|| extract_slice_loops(mesh, below_z));
+    if loops.is_empty() {
+        return f64::INFINITY;
+    }
+    let dist = |q: (f64, f64)| dist_to_slice_solid(q, loops);
+    let mut reach = 0.0f64;
+    for &fi in cluster {
+        for [ia, ib, ic] in mesh.triangulate_face(fi) {
+            if ia >= mesh.verts.len() || ib >= mesh.verts.len() || ic >= mesh.verts.len() {
+                continue;
+            }
+            let (a, b, c) = (mesh.verts[ia], mesh.verts[ib], mesh.verts[ic]);
+            let m = (a + b + c) * (1.0 / 3.0);
+            for p in [a, b, c, m] {
+                reach = reach.max(dist((p.x, p.y)));
+            }
+            if reach > stop_at {
+                return reach;
+            }
+        }
+    }
+    reach
+}
+
+/// Group the `is_cand` faces into edge-connected regions. Returns, per face, `None` when its
+/// region reaches out no further than `ledge_mm` horizontally (texture bumps, shallow rim
+/// steps: FDM prints those without support), else `Some(region mean normal z)`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal DFM geometry helper passing precomputed mesh adjacency tables"
+)]
+fn small_overhang_regions(
+    mesh: &PolyMesh,
+    adj: &EdgeAdjacency,
+    is_cand: &[bool],
+    normals: &[Vec3],
+    areas: &[f64],
+    z_bounds: &[(f64, f64)],
+    z_min: f64,
+    layer_h: f64,
+    ledge_mm: f64,
+) -> Vec<Option<f64>> {
+    let mut slice_cache: HashMap<i64, Vec<SliceLoop>> = HashMap::new();
+    let n = mesh.faces.len();
+    let mut region_nz: Vec<Option<f64>> = (0..n).map(|fi| Some(normals[fi].z)).collect();
+    let mut seen = vec![false; n];
+    for start in 0..n {
+        if !is_cand[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut region = Vec::new();
+        let mut stack = vec![start];
+        while let Some(cur) = stack.pop() {
+            region.push(cur);
+            let vs = &mesh.faces[cur].verts;
+            for i in 0..vs.len() {
+                if let Some(inc) = adj.edge_faces.get(&edge_key(vs[i], vs[(i + 1) % vs.len()])) {
+                    for &nf in inc {
+                        if nf < n && is_cand[nf] && !seen[nf] {
+                            seen[nf] = true;
+                            stack.push(nf);
+                        }
+                    }
+                }
+            }
+        }
+        let (mut z0, mut z1) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut a_sum, mut nz_sum, mut nxy_sum) = (0.0f64, 0.0f64, 0.0f64);
+        let mut bb = Aabb::empty();
+        for &fi in &region {
+            z0 = z0.min(z_bounds[fi].0);
+            z1 = z1.max(z_bounds[fi].1);
+            let nrm = normals[fi];
+            a_sum += areas[fi];
+            nz_sum += areas[fi] * nrm.z.abs();
+            nxy_sum += areas[fi] * nrm.x.hypot(nrm.y);
+            for &vi in &mesh.faces[fi].verts {
+                if let Some(p) = mesh.verts.get(vi) {
+                    bb.include(*p);
+                }
+            }
+        }
+        if a_sum <= 0.0 || !bb.is_valid() {
+            continue;
+        }
+        // Horizontal run of the region = its height x (run per unit rise), capped by its footprint.
+        let run_per_rise = nz_sum / nxy_sum.max(1e-3 * a_sum);
+        let extent = (bb.max.x - bb.min.x).max(bb.max.y - bb.min.y);
+        let reach = ((z1 - z0).max(0.0) * run_per_rise).min(extent);
+        // Texture bumps form many short ramps; their run is better bounded by how far the region
+        // strays from the solid just under its lowest point.
+        let reach = if reach > ledge_mm {
+            let below_z = (z0 - 0.5 * layer_h).max(z_min + 0.25 * layer_h);
+            let loops = slice_cache
+                .entry((below_z * 1e4).round() as i64)
+                .or_insert_with(|| extract_slice_loops(mesh, below_z));
+            let mut r = 0.0f64;
+            'verts: for &fi in &region {
+                for &vi in &mesh.faces[fi].verts {
+                    if let Some(p) = mesh.verts.get(vi) {
+                        r = r.max(dist_to_slice_solid((p.x, p.y), loops));
+                        if r > ledge_mm {
+                            break 'verts;
+                        }
+                    }
+                }
+            }
+            reach.min(r)
+        } else {
+            reach
+        };
+        let mean_nz = -nz_sum / nz_sum.hypot(nxy_sum).max(1e-12);
+        for &fi in &region {
+            region_nz[fi] = (reach > ledge_mm).then_some(mean_nz);
+        }
+    }
+    region_nz
+}
+
+/// Horizontal distance from `q` to the solid region of a slice (0 inside it).
+fn dist_to_slice_solid(q: (f64, f64), loops: &[SliceLoop]) -> f64 {
+    if point_in_slice_solid(q, loops) {
+        return 0.0;
+    }
+    let mut best = f64::INFINITY;
+    for lp in loops {
+        let n = lp.pts.len();
+        for i in 0..n {
+            best = best.min(dist_pt_seg_2d(q, lp.pts[i], lp.pts[(i + 1) % n]));
+        }
+    }
+    best
+}
+
 #[inline]
 fn bump(sevs: &mut [FaceSeverity], fi: usize, cand: FaceSeverity) {
     if fi < sevs.len() && cand > sevs[fi] {
@@ -319,6 +470,9 @@ pub fn audit_mesh(
         .nozzle_mm
         .unwrap_or(printer.default_nozzle_mm)
         .max(0.01);
+    // How far a downward ledge may reach out from material below and still print without
+    // support on FDM (each new perimeter still rests mostly on the one under it).
+    let ledge_mm = LEDGE_NOZZLES * nozzle_mm;
 
     let inv = MeshInvariants::compute(mesh);
     let adj = mesh.build_adjacency();
@@ -710,6 +864,7 @@ pub fn audit_mesh(
     }
 
     let mut visited_ceiling = vec![false; n_faces];
+    let mut ceiling_slice_cache: HashMap<i64, Vec<SliceLoop>> = HashMap::new();
     let mut bridge_count = 0usize;
     let mut unsupported_ceiling_count = 0usize;
     let mut bridge_status = DfmCheckStatus::Pass;
@@ -944,6 +1099,16 @@ pub fn audit_mesh(
             span_mm = max_chain_gap.max(2.0 * max_ceiling_dist);
         }
 
+        // A narrow ledge hanging off a supported edge (texture ribs, a rim step) reaches out less
+        // than a few extrusion widths, so FDM prints it without support.
+        if is_unsupported
+            && printer.tech == Tech::Fdm
+            && ceiling_reach_2d(mesh, &cluster, &mut ceiling_slice_cache, z_c - 0.5 * layer_h, ledge_mm) <= ledge_mm
+        {
+            is_unsupported = false;
+            span_mm = 0.0;
+        }
+
         if is_unsupported {
             let sev = if cluster_area > 4.0 * nozzle_mm * nozzle_mm {
                 FaceSeverity::Critical
@@ -1031,8 +1196,40 @@ pub fn audit_mesh(
         let mut oh_crit_area = 0.0f64;
         let mut worst_nz = 0.0f64;
 
+        let is_oh_cand: Vec<bool> = (0..n_faces)
+            .map(|fi| {
+                !(is_bed_face[fi] || is_bridge_face[fi] || is_ceiling_face[fi])
+                    && face_normals[fi].z < nz_warn
+            })
+            .collect();
+        let (region_nz, crit_region) = if printer.tech == Tech::Fdm {
+            let regions = |cand: &[bool]| {
+                small_overhang_regions(
+                    mesh,
+                    &adj,
+                    cand,
+                    &face_normals,
+                    &face_areas,
+                    &face_z_bounds,
+                    z_min,
+                    layer_h,
+                    ledge_mm,
+                )
+            };
+            let outer = regions(&is_oh_cand);
+            // Steep facets count as severe only where they form a patch wider than a ledge
+            // (a sphere's underside), not scattered across a texture on a moderate slope.
+            let steep: Vec<bool> = (0..n_faces)
+                .map(|fi| is_oh_cand[fi] && outer[fi].is_some() && face_normals[fi].z < nz_crit)
+                .collect();
+            let inner = regions(&steep);
+            (outer, inner)
+        } else {
+            let all: Vec<Option<f64>> = face_normals.iter().map(|n| Some(n.z)).collect();
+            (all.clone(), all)
+        };
         for fi in 0..n_faces {
-            if is_bed_face[fi] || is_bridge_face[fi] || is_ceiling_face[fi] {
+            if !is_oh_cand[fi] || region_nz[fi].is_none() {
                 continue;
             }
             let nz = face_normals[fi].z;
@@ -1043,7 +1240,7 @@ pub fn audit_mesh(
                 if nz < worst_nz {
                     worst_nz = nz;
                 }
-                if nz < nz_crit {
+                if nz < nz_crit && crit_region[fi].is_some() {
                     oh_crit_area += area;
                     bump(&mut face_severities, fi, FaceSeverity::Critical);
                 } else {
@@ -1140,6 +1337,7 @@ pub fn audit_mesh(
             }
         }
 
+        let mut slice_below_cache: HashMap<i64, Vec<SliceLoop>> = HashMap::new();
         for p_verts in plateau_verts.values() {
             let z_p = p_verts
                 .iter()
@@ -1174,6 +1372,22 @@ pub fn audit_mesh(
                 }
             }
             if !has_lower_neighbor && has_downward_face {
+                // A dip in a textured side wall is a local z-minimum too, but it grows out of the
+                // wall beside it: only a tip that is out of ledge reach of the layer below floats.
+                let below_z = z_p - 0.5 * layer_h;
+                let attached = below_z > z_min && {
+                    let key = (below_z * 1e4).round() as i64;
+                    let loops = slice_below_cache
+                        .entry(key)
+                        .or_insert_with(|| extract_slice_loops(mesh, below_z));
+                    p_verts.iter().any(|&vi| {
+                        let p = mesh.verts[vi];
+                        dist_to_slice_solid((p.x, p.y), loops) <= ledge_mm
+                    })
+                };
+                if attached && printer.tech == Tech::Fdm {
+                    continue;
+                }
                 plateau_z_levels.push(z_p);
                 let mut sum_x = 0.0;
                 let mut sum_y = 0.0;
@@ -1244,15 +1458,20 @@ pub fn audit_mesh(
                         continue;
                     }
                     if !is_loop_supported_by_prev(lp, &cur_loops, &prev_loops, support_tol) {
-                        let supported_at_layer = if zk - prev_z > layer_h + 1e-6 {
+                        let ref_loops: &[SliceLoop] = if zk - prev_z > layer_h + 1e-6 {
                             let z_ref = (zk - layer_h).max(z_min + 0.25 * layer_h);
-                            let ref_loops = refine_loops_cache
-                                .get_or_insert_with(|| extract_slice_loops(mesh, z_ref));
-                            is_loop_supported_by_prev(lp, &cur_loops, ref_loops, support_tol)
+                            refine_loops_cache.get_or_insert_with(|| extract_slice_loops(mesh, z_ref))
                         } else {
-                            false
+                            &prev_loops
                         };
-                        if !supported_at_layer {
+                        let supported_at_layer = zk - prev_z > layer_h + 1e-6
+                            && is_loop_supported_by_prev(lp, &cur_loops, ref_loops, support_tol);
+                        // A sliver of a textured or flared wall that starts beside the layer below
+                        // (within ledge reach) prints as part of that wall, not as a floating island.
+                        let beside_wall = printer.tech == Tech::Fdm
+                            && !ref_loops.is_empty()
+                            && lp.pts.iter().all(|&q| dist_to_slice_solid(q, ref_loops) <= ledge_mm);
+                        if !supported_at_layer && !beside_wall {
                             for &fi in &lp.face_indices {
                                 island_faces.insert(fi);
                             }

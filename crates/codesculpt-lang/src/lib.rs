@@ -206,7 +206,7 @@ add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=
 bevel(edges,w,segs=1) fillet(edges,r) chamfer(edges,w) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap) deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst)"#;
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,lay_flat) deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -247,6 +247,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `rrect(w, d, r=0)` -> rounded-rect points for extrude2d/loft\n\
              - joints (pairs fit by measured clearance): `pin, hole = peg(d, h, fit=\"hole\")`, `tail, socket = dovetail(w, h, len, angle=15, fit=\"slip\")` (socket: cut into the part that sits on the tail, at the shared face), `snap_hook(w=6, t=1.2, len=8, bead=0.5)`, `magnet(d=15, h=1)` pocket cutter; cutters reach down from z=0: `part | cut(hole | move(x, y, top))`\n\
              - `| displace(\"knurl\"|\"weave\"|\"ribs\"|\"dots\"|\"brick\"|\"img.png\", depth=0.5, map=cyl|xy|box, where=sides|top|bottom|all, repeat=(12,6))` — surface texture, edges stay crisp\n\
+             - `| lay_flat()` — turn a part onto its best flat face (stable, least overhang) and drop it to z=0; check a plate with `codesculpt eval --print [a1[/petg]]` or MCP eval `print: \"a1\"` -> `PRINT a1/pla: ok` or one line per issue\n\
              - `polyhedron(points=[(x,y,z)...], faces=[(i,j,k)...])` — raw mesh from lists (winding fixed automatically)\n\
              - `text3d(\"Name\\nLine 2\", height=8, depth=1.2)` — built-in rounded outline font (Latin, ₹ €), capital H = height; `font=\"/path/Font.ttf\"` for others; Devanagari etc.: make an SVG and use outline()\n\
              - `fit(\"press\"|\"snug\"|\"slip\"|\"loose\"|\"magnet\"|\"hole\")` -> per-side clearance in mm (measured FDM prints)\n\

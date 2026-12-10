@@ -1,6 +1,7 @@
 //! codesculpt-print: Pure-Rust 3D printing DFM audit, unit bridging, orientation,
 //! diagnostic heatmap, slicer-ready .3mf / .step export, CLI, and opt-in MCP.
 
+pub mod brief;
 pub mod bvh;
 pub mod custom_profiles;
 pub mod dfm;
@@ -11,6 +12,7 @@ pub mod orient;
 pub mod profiles;
 pub mod units;
 
+pub use brief::{parse_print_target, print_brief, PrintBrief};
 pub use bvh::{BvhTri, ClosestPointHit, RayHit, TriBvh};
 pub use dfm::{
     audit_mesh, audit_scene, CompactDfmIssue, CompactDfmReport, DfmCheckStatus, DfmIssue,
@@ -82,6 +84,7 @@ pub enum PrintError {
 pub type Result<T> = std::result::Result<T, PrintError>;
 
 #[derive(Debug, Clone)]
+#[expect(clippy::large_enum_variant, reason = "loaded once per command; boxing buys nothing")]
 pub enum LoadedGeometry {
     Mesh(PolyMesh),
     Scene(Scene),
@@ -783,7 +786,7 @@ fn looks_like_file_path(input: &str) -> bool {
     if let Some(ext) = Path::new(trimmed).extension().and_then(|s| s.to_str()) {
         if matches!(
             ext.to_ascii_lowercase().as_str(),
-            "codesculpt" | "stl" | "obj" | "glb" | "3mf" | "step" | "stp"
+            "sculpt" | "codesculpt" | "stl" | "obj" | "glb" | "3mf" | "step" | "stp"
         ) {
             return true;
         }
@@ -848,7 +851,7 @@ pub fn load_input_path_with_roots(path_or_stdin: &str, roots: &[PathBuf]) -> Res
         .unwrap_or("codesculpt_part");
 
     match ext.as_str() {
-        "codesculpt" => {
+        "sculpt" | "codesculpt" => {
             let src = std::fs::read_to_string(path)?;
             load_codesculpt_script_with_roots(&src, stem, roots)
         }
@@ -861,7 +864,7 @@ pub fn load_input_path_with_roots(path_or_stdin: &str, roots: &[PathBuf]) -> Res
                 std::fs::metadata(path)?;
             }
             Err(PrintError::Export(format!(
-                "unsupported input format '{path_or_stdin}' (supported: .codesculpt, .stl, .obj, .glb)"
+                "unsupported input format '{path_or_stdin}' (supported: .sculpt, .codesculpt, .stl, .obj, .glb)"
             )))
         }
     }

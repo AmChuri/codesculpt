@@ -96,7 +96,8 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer" },
-                    "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso"] }
+                    "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso"] },
+                    "print": { "type": "string", "description": "Print check of the plate: a1, a1/petg, p1s..." }
                 },
                 "required": ["code"]
             }
@@ -393,6 +394,18 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             let mut lines = vec![obs.text];
             if let Some(crit) = scene.lint(codesculpt_core::LintOptions::default()).critique_text() {
                 lines.push(crit);
+            }
+            // `print: "a1/petg"` (or true / "" for the default a1/pla) appends one PRINT line.
+            let print_spec = match args.get("print") {
+                Some(Value::String(s)) => Some(s.as_str()),
+                Some(Value::Bool(true)) => Some(""),
+                _ => None,
+            };
+            if let Some(spec) = print_spec {
+                lines.push(match codesculpt_print::print_brief(scene, spec) {
+                    Ok(b) => b.line,
+                    Err(e) => format!("PRINT: {e}"),
+                });
             }
             if out_paths.is_empty() {
                 return Ok(ToolOk::text(lines.join("\n")));
@@ -935,6 +948,25 @@ mod tests {
         let served = handle_tool_call(&mut scene, "inspect", &json!({ "topic": "normals" }));
         assert!(!served.is_error, "{}", served.text);
         assert!(served.text.contains("Smooth Normals"), "{}", served.text);
+    }
+
+    #[test]
+    fn eval_print_appends_one_line() {
+        let mut scene = Scene::new();
+        let code = "units(\"mm\")\nt = plaque(70, 24, border=2)";
+        let plain = handle_tool_call(&mut scene, "eval", &json!({ "code": code }));
+        assert!(!plain.text.contains("PRINT"), "{}", plain.text);
+        let mut scene = Scene::new();
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": code, "print": "a1" }));
+        assert!(!r.is_error, "{}", r.text);
+        assert!(r.text.lines().any(|l| l == "PRINT a1/pla: ok"), "{}", r.text);
+        let mut scene = Scene::new();
+        let floating = "units(\"mm\")\nb = box(10,10,5) | align_z0() | move(0, 0, 8)\nc = box(10,10,5) | align_z0() | move(30, 0, 0)";
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": floating, "print": true }));
+        assert!(r.text.contains("PRINT a1/pla: 1 issue: 'b' floats 8 mm above the bed"), "{}", r.text);
+        let mut scene = Scene::new();
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": code, "print": "nope" }));
+        assert!(r.text.contains("PRINT: unknown printer 'nope'"), "{}", r.text);
     }
 
     #[test]

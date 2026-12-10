@@ -1,0 +1,158 @@
+//! `codesculpt slice`: usage and no-slicer exit codes always; a fake slicer for the timeout and
+//! failure paths; real slicing only when OrcaSlicer is installed (Bambu Studio is never run here).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn bin() -> String {
+    env!("CARGO_BIN_EXE_codesculpt").to_string()
+}
+
+fn tmp(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("codesculpt_slice_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).expect("temp dir");
+    d
+}
+
+fn cube(dir: &Path) -> PathBuf {
+    let p = dir.join("cube.sculpt");
+    std::fs::write(&p, "units(\"mm\")\nc = box(20, 20, 20)\n").expect("write script");
+    p
+}
+
+fn slice(args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut c = Command::new(bin());
+    c.arg("slice").args(args).env_remove("CODESCULPT_SLICER").env_remove("CODESCULPT_SLICER_PROFILES");
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    c.output().expect("run codesculpt")
+}
+
+fn text(o: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+}
+
+#[test]
+fn slice_usage_errors_exit_2() {
+    let d = tmp("usage");
+    assert_eq!(slice(&[], &[]).status.code(), Some(2));
+    let obj = d.join("m.obj");
+    std::fs::write(&obj, "").expect("write");
+    let o = slice(&[obj.to_str().expect("utf8")], &[]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    let c = cube(&d);
+    assert_eq!(slice(&[c.to_str().expect("utf8"), "--frobnicate"], &[]).status.code(), Some(2));
+    assert_eq!(slice(&[c.to_str().expect("utf8"), "--out", "x.png"], &[]).status.code(), Some(2));
+    assert_eq!(slice(&[c.to_str().expect("utf8"), "--layer", "abc"], &[]).status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn slice_without_a_slicer_exits_3() {
+    let d = tmp("none");
+    let c = cube(&d);
+    let o = slice(&[c.to_str().expect("utf8"), "--json"], &[("CODESCULPT_SLICER", "/nonexistent/orca-slicer")]);
+    assert_eq!(o.status.code(), Some(3), "{}", text(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("json error");
+    assert_eq!(v["ok"], false);
+    let o = slice(&[c.to_str().expect("utf8"), "--slicer", "cura"], &[]);
+    assert_eq!(o.status.code(), Some(3));
+    assert!(text(&o).contains("Cura"), "{}", text(&o));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A minimal profile tree plus a shell script posing as OrcaSlicer.
+#[cfg(unix)]
+fn fake_orca(d: &Path, body: &str) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let prof = d.join("profiles/VENDOR");
+    for s in ["machine", "process", "filament"] {
+        std::fs::create_dir_all(prof.join(s)).expect("mkdir");
+    }
+    let w = |p: &str, s: &str| std::fs::write(prof.join(p), s).expect("write preset");
+    w("machine/Printer X 0.4 nozzle.json", r#"{"name":"Printer X 0.4 nozzle","instantiation":"true","printable_area":["0x0","256x0","256x256","0x256"]}"#);
+    w("process/0.20mm Standard @X.json", r#"{"name":"0.20mm Standard @X","instantiation":"true","layer_height":"0.2","compatible_printers":["Printer X 0.4 nozzle"]}"#);
+    w("filament/Generic PLA @X.json", r#"{"name":"Generic PLA @X","instantiation":"true","compatible_printers":["Printer X 0.4 nozzle"]}"#);
+    let exe = d.join("fake-orca-slicer");
+    std::fs::write(&exe, format!("#!/bin/sh\n{body}\n")).expect("write fake slicer");
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    (exe, d.join("profiles"))
+}
+
+#[cfg(unix)]
+#[test]
+fn slice_timeout_kills_only_its_own_child() {
+    let d = tmp("timeout");
+    let c = cube(&d);
+    let pidfile = d.join("pid");
+    let (exe, prof) = fake_orca(&d, &format!("echo $$ > '{}'\nexec sleep 30", pidfile.display()));
+    let t0 = std::time::Instant::now();
+    let o = slice(
+        &[c.to_str().expect("utf8"), "--printer", "Printer X", "--timeout", "1"],
+        &[("CODESCULPT_SLICER", exe.to_str().expect("utf8")), ("CODESCULPT_SLICER_PROFILES", prof.to_str().expect("utf8"))],
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("timed out"), "{}", text(&o));
+    assert!(t0.elapsed().as_secs() < 15, "returned after the timeout, not after the child");
+    let pid = std::fs::read_to_string(&pidfile).expect("fake slicer ran").trim().to_string();
+    let alive = Command::new("kill").args(["-0", &pid]).status().is_ok_and(|s| s.success());
+    assert!(!alive, "fake slicer pid {pid} still running");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[cfg(unix)]
+#[test]
+fn slice_failure_reports_the_slicer_error() {
+    let d = tmp("fail");
+    let c = cube(&d);
+    let (exe, prof) = fake_orca(&d, "echo 'loading presets'\necho '[error] Nothing to be sliced, either the print is empty' >&2\necho bye\nexit 7");
+    let o = slice(
+        &[c.to_str().expect("utf8"), "--printer", "Printer X"],
+        &[("CODESCULPT_SLICER", exe.to_str().expect("utf8")), ("CODESCULPT_SLICER_PROFILES", prof.to_str().expect("utf8"))],
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("exit 7") && text(&o).contains("Nothing to be sliced"), "{}", text(&o));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+fn orca() -> Option<PathBuf> {
+    let mac = PathBuf::from("/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer");
+    if mac.is_file() {
+        return Some(mac);
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join("orca-slicer")).find(|p| p.is_file())
+}
+
+/// Real OrcaSlicer runs (skipped when it is not installed).
+#[test]
+fn slice_with_orca_when_installed() {
+    let Some(_) = orca() else {
+        eprintln!("skipped: OrcaSlicer not installed");
+        return;
+    };
+    let d = tmp("orca");
+    let c = cube(&d);
+    let out = d.join("cube.gcode");
+    let o = slice(&[c.to_str().expect("utf8"), "--slicer", "orca", "--json", "--out", out.to_str().expect("utf8")], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("json");
+    assert_eq!(v["layers"], 100, "20 mm at 0.2 mm: {v}");
+    assert_eq!(v["colour_changes"], 0);
+    assert_eq!(v["printer"], "Bambu Lab A1 0.4 nozzle");
+    let g = v["grams"].as_f64().expect("grams");
+    assert!(g > 2.5 && g < 6.0, "20 mm cube at 15% infill: {g} g");
+    assert!(v["time_s"].as_f64().expect("time") > 300.0);
+    let gcode = std::fs::read_to_string(&out).expect("gcode written");
+    assert!(gcode.contains("; total layer number: 100"));
+
+    // two colours: the nametag example (cream plaque + gold letters)
+    let tag = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/maker/nametag.sculpt");
+    let o = slice(&[tag.to_str().expect("utf8"), "--slicer", "orca"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let s = String::from_utf8_lossy(&o.stdout);
+    assert!(s.starts_with("print ") && s.contains("slot1 ") && s.contains("slot2 ") && s.contains("colour change"), "{s}");
+    let _ = std::fs::remove_dir_all(&d);
+}

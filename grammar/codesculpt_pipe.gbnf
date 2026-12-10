@@ -41,7 +41,7 @@ range-args     ::= expr (ws-nl "," ws-nl expr (ws-nl "," ws-nl expr)?)?
 pipe-op    ::= "add" | "union" | "cut" | "sub" | "diff" | "intersect"
              | "bevel" | "fillet" | "chamfer" | "shell" | "extrude" | "inset" | "subsurf" | "subdiv"
              | "move" | "translate" | "rot" | "rotate" | "scale"
-             | "align_z0" | "align" | "on" | "place_on" | "mirror"
+             | "align_z0" | "align" | "on" | "place_on" | "mirror" | "lay_flat"
              | "pattern_linear" | "pattern_radial" | "array" | "radial"
              | "mat" | "material" | "color"
              | "decimate" | "lod" | "smooth" | "flat" | "solidify" | "deform" | "displace" | "repair"

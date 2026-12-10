@@ -21,9 +21,10 @@ name = text3d("Hello", height=9, depth=1) | move(0, -60, 2.99) | color(0.83, 0.6
 vase = pot(70, 50, neck=30) | displace("ribs", depth=0.7, repeat=(24, 1)) | move(-90, 0, 0)
 ```
 ```bash
-codesculpt eval --strict --terse --scene --out x.bambu.3mf --out x.html --out x.studio.png x.sculpt
+codesculpt eval --strict --terse --scene --print --out x.bambu.3mf --out x.html --out x.studio.png x.sculpt
+codesculpt slice x.sculpt            # print time, grams per colour (OrcaSlicer/Bambu/Prusa, headless)
 ```
-One run checks every part, prints one line per healthy part (`--terse`), and writes a Bambu Studio project (one filament per colour), a self-contained 3D viewer page and a path-traced still (5-20 s; `--spp 16` for a quick draft). Leave out `.studio.png` while iterating. MCP: `eval(code, scene=true, out=["x.bambu.3mf", "x.html"])`, with the server started as `codesculpt-mcp --terse`.
+One run checks every part, prints one line per healthy part (`--terse`), adds one `PRINT a1/pla: ok|issues` line (`--print p1s/petg` for others; fix overhangs with `| lay_flat()` or chamfers), and writes a multi-colour project for Bambu Studio / OrcaSlicer / PrusaSlicer (one filament per colour), a self-contained 3D viewer page and a path-traced still (5-20 s; `--spp 16` for a quick draft). Leave out `.studio.png` while iterating. MCP: `eval(code, scene=true, print="a1", out=["x.bambu.3mf", "x.html"])`, with the server started as `codesculpt-mcp --terse`.
 
 - **Parts:** `pot(h, d, neck=, belly=, wall=2)` (`wall=0` solid), `tray(w, d, h, wall=2, r=4)`, `base, lid = lidbox(w, d, h, fit=)`, `plaque(w, d, t=2.4, border=0)`, `star(r, h, points=5)`, `rrect(w, d, r)` (points for `extrude2d`), `polyhedron(points, faces)`.
 - **Joints:** `pin, hole = peg(d, h)`, `tail, socket = dovetail(w, h, len)`, `snap_hook(6, 1.2, 8, 0.5)` (w, t, len, bead), `magnet(d, h)` pocket, `teardrop(d, len)` support-free horizontal hole. Cutters hang below z=0: move them to the face they cut (`rot(180, 0, 0)` for a pocket under the part).
