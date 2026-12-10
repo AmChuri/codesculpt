@@ -113,13 +113,13 @@ Small, self-contained, with tests. "Repro" = checked against our binary.
 
 | PR | Title | Size | Repro in CodeSculpt | Notes |
 |---|---|---|---|---|
-| #402 | Reject a zero extrude distance | +22 | Yes: `box(1,1,1) \| extrude(top, 0)` passes `--strict` with 4 zero-area walls and a micro-sliver warning | ops.rs + test. Trivial. |
-| #401 | Reject torus with minor radius not below major | +35 -5 | Yes: `torus(1, 1)` is accepted (pinched horn torus, g=1); `torus(1, 2)` fails late as self-intersection | scene.rs, pipeline.rs, compact.rs. Also changes the exit-code test that uses `torus(0.5, 1)`; take that test change too. |
-| #284 | shell reports an inner wall turned inside out | +56 | Yes: `cone(0.16, 0.72, 1.90) \| shell(0.28)` passes `--strict`, and a later `cut()` on it silently removes nothing (same volume) | deform.rs only. Matters for pots, vases and lids that use `shell()`. Old `forma` paths; adapt. |
-| #47 | Evict checkpoints in save order | +23 | Yes (by code): scene.rs evicts the alphabetically first checkpoint at 64 | Our scene.rs moved snapshots into `history`; adapt. |
-| #399 | Preserve input polygon corners in loft() (fixes #398) | +146 -32 | Yes: the issue #398 script gives `vol=4335.866` vs `4455.800` for the same polygon extruded; the 47.6 mm wall comes out 46.92 mm | primitives.rs + test. Silent dimension error on printed parts. |
-| #388 | Reject discarded standalone mesh expressions | +209 -34 | Yes: `plate = box(1,1,1)` then `plate \| cut(cyl(0.1,2))` exits 0 and the cut is silently lost | New `bare_expr.rs` + pipeline.rs hooks. Upstream's cold-start benchmark (#367) found this trap caused 5 of 8 failed first builds. |
-| #400 | Multi-out eval flags, single-part .blend naming, clearer diagnostics (#393 #394 #395) | +154 -22 | Partly. #393 already fixed by us. #394 yes (by code: the `.blend` arm of `export_mesh_with_name` drops the name, object is `codesculpt_mesh`). #395 yes: bevel fallback warning has no line/part; `gear(0.3, ...)` error names `(segs, levels, n, degree)`; unknown `_g1` has no "local to one eval" hint | Port the #394 and #395 parts; skip the comma-split `--out a,b` part (we chose repeated `--out`). |
+| #402 | Reject a zero extrude distance | +22 | Yes: `box(1,1,1) \| extrude(top, 0)` passes `--strict` with 4 zero-area walls and a micro-sliver warning | ops.rs + test. Trivial. **Ported** `9823e91`. |
+| #401 | Reject torus with minor radius not below major | +35 -5 | Yes: `torus(1, 1)` is accepted (pinched horn torus, g=1); `torus(1, 2)` fails late as self-intersection | scene.rs, pipeline.rs, compact.rs. Also changes the exit-code test that uses `torus(0.5, 1)`; take that test change too. **Ported** `bd58ced` (with the test change). |
+| #284 | shell reports an inner wall turned inside out | +56 | Yes: `cone(0.16, 0.72, 1.90) \| shell(0.28)` passes `--strict`, and a later `cut()` on it silently removes nothing (same volume) | deform.rs only. Matters for pots, vases and lids that use `shell()`. Old `forma` paths; adapt. **Ported** `7e0e5c1`: the repro now fails with "turns the inner wall inside out". |
+| #47 | Evict checkpoints in save order | +23 | **No** (corrected): `Scene::checkpoint` already evicts by `saved_seq` (save order), from upstream before the fork | **Ported test only** `b398245`; the PR's test passes unchanged on our code. |
+| #399 | Preserve input polygon corners in loft() (fixes #398) | +146 -32 | Yes: the issue #398 script gives `vol=4335.866` vs `4455.800` for the same polygon extruded; the 47.6 mm wall comes out 46.92 mm | primitives.rs + test. Silent dimension error on printed parts. **Ported** `89e62aa`: issue #398 script now gives vol 4455.800 and height 47.60 (same as `extrude2d`), section area 445.5800. |
+| #388 | Reject discarded standalone mesh expressions | +209 -34 | Yes: `plate = box(1,1,1)` then `plate \| cut(cyl(0.1,2))` exits 0 and the cut is silently lost | New `bare_expr.rs` + pipeline.rs hooks. Upstream's cold-start benchmark (#367) found this trap caused 5 of 8 failed first builds. **Ported** `d894519`, plus a `fix: plate = plate \| cut(...)` repair line. All 69 scripts in examples, test fixtures, docs and SKILL.md give the same result as before. |
+| #400 | Multi-out eval flags, single-part .blend naming, clearer diagnostics (#393 #394 #395) | +154 -22 | Partly. #393 already fixed by us. #394 yes (by code: the `.blend` arm of `export_mesh_with_name` drops the name, object is `codesculpt_mesh`). #395 yes: bevel fallback warning has no line/part; `gear(0.3, ...)` error names `(segs, levels, n, degree)`; unknown `_g1` has no "local to one eval" hint | Port the #394 and #395 parts; skip the comma-split `--out a,b` part (we chose repeated `--out`). **Ported** `b9537d0` (#394 and #395 parts only; fillet warnings get the location too). |
 | #375 | Box Scene variants and pin the Rust toolchain (#357) | +20 -12 | Likely: we are on rustc 1.100.1 and `LoadedCadInput` / `LoadedGeometry` still hold `Scene` unboxed | Take the `Box<Scene>` part; adapt the CI pin to our workflows. |
 | #359 | npm MCP: exit 2 on a blank, bare or missing `--root` | +57 -15 | Yes (by code): `bin/codesculpt-mcp.mjs` filters empty roots, so `--root ""` runs unrestricted | Security. The native server already fails closed (upstream #365, before the fork). |
 | #403 #404 #405 #406 #407 #408 #410 #411 #412 | npm/WASM wrapper fixes (partial batch export receipts, Blender Python errors, missing option values, `--size/--view` on direct PNG, conflicting export targets, WASM entry-point check, preview option validation, journal errors, preview size overflow) | 9-43 lines each | Not run (npm package); code paths are the same in our `bin/*.mjs` and `lib/edge.mjs` | Port as one batch if we keep publishing the npm package. Each has an `npm_smoke.mjs` test. |
@@ -146,6 +146,7 @@ Small, self-contained, with tests. "Repro" = checked against our binary.
 | PR | Our equivalent |
 |---|---|
 | #21 #51 #136 #164 #208 #237 #263 #303 #313 #314 #315 #320 #321 #322 #336 #348 #353 #356 #366 #371 #377 | Ported (CHANGELOG 0.5.0). See 2.4 for head check. |
+| #402 #401 #284 #47 (test only) #399 #388 #400 (#394/#395 parts) | Ported 2026-12-10, one `port:` commit each (`9823e91`..`b9537d0`). See 2.4. |
 | #202 #203 #283 #316 #147 | Already in upstream at the fork point. |
 | #46 restore checkpoints/undo after failed scripts | `Scene::with_transaction` already restores parts and the whole `history` on error. |
 | #200 exact results for touching solids | Superseded by #377 (same issue #190, 800/800 fuzz). |
@@ -165,6 +166,7 @@ Head commit we merged vs current head (from the `integrate` branch in the upstre
 |---|---|---|---|
 | #336 | `1736bcc` | `d87a713` | Rebased onto `00e8244` only. `git range-diff` shows the commit is identical. Nothing to do. |
 | #21 #51 #136 #164 #208 #237 #263 #303 #313 #314 #315 #320 #321 #322 #348 #353 #356 #366 #371 #377 | | same | No. #313-#323 show a 2026-12-10 update date but their heads did not move (review comments and labels only). |
+| #402 / #401 / #284 / #47 / #399 / #388 / #400 | `27890d9` / `c14fd57` / `0a86c11` / `a5f4ec0` / `a42ddcf` / `ee43af0` / `1f0f5ed` | (check next time) | Taken 2026-12-10. |
 
 Notes from reviews: on #321 the maintainer is happy to merge after a rebase (it changes every
 unbored gear: our `gear(20) | subsurf(1)` keeps vol 42.3 vs 30.2 upstream). On #323 the maintainer
@@ -197,9 +199,9 @@ numbers, the commit messages do not.
 ### 2.6 Recommended port order
 
 1. Fix our #377 regression (`mill_min.sculpt` above). Not a port, but it breaks common geometry.
-2. Tiny fixes: #402, #401 (with its test change), #284, #47, #375, the `[profile.release]` block
-   from `be9172a`, and `cargo update -p serde_json` (issue #355).
-3. #399 loft corners, #388 discarded statements, #400 (#394/#395 parts only).
+2. Tiny fixes: ~~#402, #401 (with its test change), #284, #47~~ (done), #375, the `[profile.release]` block
+   from `be9172a`, and ~~`cargo update -p serde_json` (issue #355)~~ (done).
+3. ~~#399 loft corners, #388 discarded statements, #400 (#394/#395 parts only)~~ (done 2026-12-10).
 4. #359 and the npm batch #403-#412 (only if the npm package stays).
 5. Upstream main boolean series on its own branch, keeping #377 (fixed), #320 and #21 on top.
 6. Language: #390 spline revolve, then #391 and the nested-comprehension part of #194, then #133 assert.
@@ -213,13 +215,13 @@ numbers, the commit messages do not.
 
 | Issue | Problem | Reproduces in CodeSculpt | Upstream fix |
 |---|---|---|---|
-| #398 | `loft()` cuts profile corners (up to 2.5 mm) and passes `--strict` | **Yes** (vol 4335.866 vs 4455.800, height 46.92 vs 47.60) | PR #399 |
+| #398 | `loft()` cuts profile corners (up to 2.5 mm) and passes `--strict` | Fixed by our #399 port (was vol 4335.866 vs 4455.800, height 46.92 vs 47.60; now identical to `extrude2d`) | PR #399 |
 | #193 | Many-hole booleans scale badly | **Yes**: 400-hole panel 5.45 s (upstream main 0.34 s). Also: a single `cut(cyl(3, 20, at=[400 points]))` on a 400 mm plate **fails `--strict`** (non-manifold, 111 s with 32 segments, 37 s with 16). 100 holes pass. Fails the same way on upstream main and with #199; not yet reported upstream | Upstream main for speed; the single-cut failure has no fix anywhere |
 | #396 | FLOATING_SHELL for `at=[...]` instancing, PART_INTERSECTION for intended overlaps | **Yes** (`cyl(3, 3.2, at=[3 points])` gives FLOATING_SHELL; seated button gives PART_INTERSECTION) | Part of #194 (severity to Info) |
-| #395 | Bevel fallback warning has no location; `gear()` error names wrong params; no `_` hint | **Yes**, all three | PR #400 |
-| #394 | Single-part `.blend` object named `codesculpt_mesh` | **Yes** (by code; Blender not on PATH to run) | PR #400 |
+| #395 | Bevel fallback warning has no location; `gear()` error names wrong params; no `_` hint | Fixed by our #400 port (all three) | PR #400 |
+| #394 | Single-part `.blend` object named `codesculpt_mesh` | Fixed by our #400 port (checked on the glTF the Blender bridge imports; Blender not on PATH) | PR #400 |
 | #210 | sin/cos/atan2 differ in last bit native vs WASM | Yes (by code) | PR #323 |
-| #355 | serde_json 1.0.154 has RUSTSEC-2026-0649/0650/0659; `--root` not in recommended setup | **Yes**: our Cargo.lock has serde_json 1.0.154 | `cargo update -p serde_json` (>= 1.0.157) |
+| #355 | serde_json 1.0.154 has RUSTSEC-2026-0649/0650/0659; `--root` not in recommended setup | serde_json part fixed (`61b15bd`, now 1.0.157). `--root` in the documented MCP configs not checked | `cargo update -p serde_json` (>= 1.0.157) |
 | #357 | Clippy 1.100 `large_enum_variant` | Likely (same toolchain, same enums) | PR #375 |
 | #146 | (1) `vol=0.000` for mm parts re-imported from GLB; (2) `bevel(all, segs>1)` degrades; (3) no hidden lines in iso blueprint | (1) No, prints `vol=2.98e-6`. (2) Fixed for boxes by our #322 port; other shapes still fall back to a chamfer with a warning. (3) Yes | #322 (ours), #389 |
 | #196 | Hard-coded import limits; observe() time; bisect on open meshes | Partly: `--max-faces` (#303) lifts the per-part budget, but import is still fixed at 32 MB / 200k faces; bisect fixed by our #313 port | #317 for timing |

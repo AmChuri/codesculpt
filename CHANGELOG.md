@@ -21,7 +21,16 @@
   #322 multi-segment box bevels, #51 full-precision OBJ/3MF coordinates (ShuaixinHuang),
   #208 clearer STL face-budget error (cykaan), #237 hollow bowl `revolve()` (Sinfinal),
   #263 `text3d` punctuation (Tom Myers), #303 `--max-faces` (Rafael Braz),
-  #136 repeated `--out`/`--render`/`--draw` is an error (Faris Basha TM).
+  #136 repeated `--out`/`--render`/`--draw` is an error (Faris Basha TM),
+  #402 `extrude(faces, 0)` is an error, #401 `torus(R, r)` needs r < R (nmnhut0208),
+  #284 `shell()` reports an inner wall turned inside out where the part is thinner than the wall (cykaan),
+  #47 checkpoint eviction in save order (test only; ShuaixinHuang),
+  #399 `loft()` keeps the input polygon corners (issue #398: a 47.6 mm wall came out 46.92 mm),
+  #400 single-part `.blend` object named after the part, bevel/fillet warnings name the line and part,
+  `gear()` names `teeth (z)`, unknown `_name` hint (Sukhpal Gill),
+  #388 a standalone `plate | cut(...)` statement after parts exist is an error with a
+  `fix: plate = plate | cut(...)` line instead of silently dropping the cut (Greg Lum).
+  serde_json 1.0.157 for RUSTSEC-2026-0649/0650/0659 (upstream issue #355).
   Already fixed upstream, not needed: #202, #203, #283, #316, #147.
 - Also merged: #366 failed scripts end with a verified corrected line (`fix: ...`) (wrong-nebula),
   #21 rounded seams on booleans, `add/cut/intersect(..., fillet=r)` (Lutz Paelike),
