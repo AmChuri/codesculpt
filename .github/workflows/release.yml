@@ -4,12 +4,17 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and upload to (e.g. v0.5.0)
+        required: true
 
 jobs:
   build-macos:
     # Both architectures build on the Apple Silicon runner: x86_64 is cross-compiled with the
-    # same Xcode SDK (the Intel macos-13 image is retired), and the native arm64 build is smoke-tested.
-    runs-on: macos-14
+    # same Xcode SDK (the Intel macos-13 and macos-14 images are retired), and the native arm64
+    # build is smoke-tested.
+    runs-on: macos-latest
     permissions:
       contents: write
     strategy:
@@ -24,6 +29,8 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -62,6 +69,7 @@ jobs:
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.release.tag_name || inputs.tag }}
           files: |
             codesculpt-macos-${{ matrix.arch }}.tar.gz
             codesculpt-macos-${{ matrix.arch }}.tar.gz.sha256
