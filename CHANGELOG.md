@@ -38,6 +38,18 @@
   #353 printer profiles from JSON and the Bambu Lab A2L (deep3390),
   #164 browser GLB preview page with WASD navigation (Evgeny Yurchenko).
   Too far behind current code to port (to rebuild where useful): #218, #209, #216, #41, #16, #18, #19, #160, #162.
+- Faster booleans from upstream Sculta main (wrong-nebula, PRs #385, #392, #397, after the fork):
+  localized booleans that only rebuild the faces near the tool, an exact constrained-Delaunay
+  split step, self-intersection and manifold certificates, a shared 4-wide SIMD BVH, SIMD
+  rasterizer, and a release build with thin LTO and stripped symbols. Hole patterns and chained
+  cuts are 2-16x faster (400-hole panel with 20 row cuts: 4.4 s -> 0.35 s; `bench/csg_bench.py`
+  plate100 2.2 s -> 0.14 s). Our #377 (touching solids stay exact), #320 (reflected retry) and #21
+  (`fillet=` seams) are kept on the new engine. New `bench/csg_bench.py`, `csg_parity.py` and the
+  differential `csg_fuzz.py`.
+- Fixed: a slot pocket followed by a row of small drilled holes came out non-manifold (a
+  regression from the #377 port); one `cut()` whose tool is an instanced hole pattern
+  (`cut(cyl(3, 20, at=[...400 points]))`) on a large plate failed `--strict`; it is now cut as a
+  batch of its pieces (400 holes in about 1.3 s).
 - New viewer kit: `--out model.html` (CLI and MCP export) writes a single self-contained HTML 3D
   viewer, and `codesculpt view [-o page.html] [--title T] [--open] FILE...` builds a gallery from any
   mix of `.sculpt` scripts, `.glb`, `.stl` and `.obj`. Hand-written WebGL2 (no network, no

@@ -29,6 +29,19 @@ ones are quoted inline so they can be rerun.
 2026-12-09/10. They are one piece of work: a rewrite of the boolean engine for speed (localized
 booleans, exact CDT splitting, certificates, SIMD, a shared 4-wide BVH). No new language features.
 
+**Status (2026-12-11): ported on branch `upstream-boolean`**, one commit per upstream commit
+(upstream author kept, renamed, AI trailer lines removed), then CodeSculpt fixes. #377, #320 and
+#21 stay on top of the new engine (#320's reflected retry now sits in `boolean_op_unchecked_core`
+so owned pipe stages keep it; `fillet=` drops the boolean's certificates). Measured on the branch
+(release, thin LTO): 400-hole panel 4.40 s -> 0.35 s (upstream 0.34 s); `csg_bench` 2-16x faster
+than main and within ~5% of upstream; box fuzz 2884/2884 exact on 8 seeds (upstream drifts on
+30-47 per 600); `csg_parity` matches main on 60/61 scripts (the other is `mill_slots_bores`, which
+main fails). `bracket_agent` keeps main's genus 15 (upstream 19): its rows of tangent 2.5 mm
+holes touch, and #377 counts touching holes as one. `bench/csg_fuzz.py --n 2000` against main:
+no new failures, 35 models main fails now build, analytic volume oracle 881 exact / 3 off (main
+863 / 4, 17 not built), 7.9x faster in total; the 24 `adv-coincident_side` genus changes (1 -> 0)
+are holes whose edge touches the outer wall, now split into a proper slot like #377 intends.
+
 | Commit | What it does | Do we have it? | Recommendation | Conflict risk |
 |---|---|---|---|---|
 | `9c9b985` perf(core): localized booleans and incremental self-intersection certificate | Small cuts on a big part only rebuild the faces near the tool; a fingerprint certificate skips the full self-intersection check. Adds `bench/csg/*` scripts, `csg_bench.py`, `csg_parity.py`, `tests/csg_localized.rs`. | No | Port (as part of the series) | boolean.rs high (our #377/#320/#21 hooks sit in `boolean_op`); scene.rs (7 lines) and pipeline.rs (1 line) low |
@@ -86,6 +99,11 @@ compared to an exact cell decomposition to 1e-9 (`--json` full-precision volume)
 So upstream main does **not** replace #377: keep it when porting.
 
 ### Regression in CodeSculpt from our #377 port (fix before anything else)
+
+**Fixed on `upstream-boolean`:** the conformed seam is now finished alongside the unconformed one
+when conforming leaves it open, and the better one is kept
+(`crates/codesculpt-lang/tests/boolean_touching_regressions.rs`). The new engine's split already
+closes this script; the fix keeps the old failure mode from coming back.
 
 Found while running upstream's bench. This 5-line script fails in CodeSculpt but passes at the fork
 point and on upstream main. Bisected to the merge of #377 (`d51bcba`); the commit before it
@@ -216,7 +234,7 @@ numbers, the commit messages do not.
 | Issue | Problem | Reproduces in CodeSculpt | Upstream fix |
 |---|---|---|---|
 | #398 | `loft()` cuts profile corners (up to 2.5 mm) and passes `--strict` | Fixed by our #399 port (was vol 4335.866 vs 4455.800, height 46.92 vs 47.60; now identical to `extrude2d`) | PR #399 |
-| #193 | Many-hole booleans scale badly | **Yes**: 400-hole panel 5.45 s (upstream main 0.34 s). Also: a single `cut(cyl(3, 20, at=[400 points]))` on a 400 mm plate **fails `--strict`** (non-manifold, 111 s with 32 segments, 37 s with 16). 100 holes pass. Fails the same way on upstream main and with #199; not yet reported upstream | Upstream main for speed; the single-cut failure has no fix anywhere |
+| #193 | Many-hole booleans scale badly | **Yes**: 400-hole panel 5.45 s (upstream main 0.34 s). Also: a single `cut(cyl(3, 20, at=[400 points]))` on a 400 mm plate **fails `--strict`** (non-manifold, 111 s with 32 segments, 37 s with 16). 100 holes pass. Fails the same way on upstream main and with #199; not yet reported upstream. **Fixed on `upstream-boolean`**: a tool of 8+ pieces with pairwise-disjoint boxes is cut as a batch of its pieces (400 holes in 1.3 s; failure started at 68 holes on the 400 mm plate) | Upstream main for speed; the single-cut fix is ours (could go upstream) |
 | #396 | FLOATING_SHELL for `at=[...]` instancing, PART_INTERSECTION for intended overlaps | **Yes** (`cyl(3, 3.2, at=[3 points])` gives FLOATING_SHELL; seated button gives PART_INTERSECTION) | Part of #194 (severity to Info) |
 | #395 | Bevel fallback warning has no location; `gear()` error names wrong params; no `_` hint | Fixed by our #400 port (all three) | PR #400 |
 | #394 | Single-part `.blend` object named `codesculpt_mesh` | Fixed by our #400 port (checked on the glTF the Blender bridge imports; Blender not on PATH) | PR #400 |
