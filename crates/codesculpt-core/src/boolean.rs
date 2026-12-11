@@ -4870,8 +4870,90 @@ pub fn boolean_op_owned_certified(
     b_name: Option<&str>,
     op_id: u32,
 ) -> Result<(PolyMesh, (bool, bool)), String> {
+    if let Some(parts) = disjoint_tool_components(b, op) {
+        return boolean_batch_owned_certified(a, known_a_certs, &parts, op, b_name, op_id);
+    }
     let a_certs = known_a_certs.unwrap_or_else(|| a.certificates());
     boolean_op_owned_step(a, a_certs, b, op, b_name, op_id, false).map_err(|e| e.1)
+}
+
+/// Fewest connected pieces in one tool for [`disjoint_tool_components`] to split it.
+const SPLIT_TOOL_MIN_COMPONENTS: usize = 8;
+
+/// A cut or union tool made of many separate pieces whose bounding boxes are pairwise disjoint
+/// (an instanced hole pattern such as `cyl(3, 20, at=[...400 points])`), split into those pieces.
+///
+/// Running such a tool as one boolean makes every face of the part meet hundreds of tool pieces
+/// at once: the part cannot be localized and the whole-mesh split of a large plate face by all
+/// of them failed to close (non-manifold under `--strict` from ~70 holes on a 400 mm plate).
+/// The pieces go through [`boolean_batch_owned_certified`] instead, which cuts compact groups of
+/// disjoint tools one localized pass at a time. Disjoint boxes cannot nest, so no piece is a
+/// cavity of another and the batch gives the same solid as the single boolean. Intersect is
+/// never split (it does not distribute over the pieces).
+fn disjoint_tool_components(b: &PolyMesh, op: BoolOp) -> Option<Vec<PolyMesh>> {
+    if op == BoolOp::Intersect || b.faces.len() < SPLIT_TOOL_MIN_COMPONENTS * 4 {
+        return None;
+    }
+    let groups = connected_face_groups(b);
+    if groups.len() < SPLIT_TOOL_MIN_COMPONENTS {
+        return None;
+    }
+    let mut bbs: Vec<(Aabb, usize)> = groups
+        .iter()
+        .enumerate()
+        .map(|(gi, g)| {
+            let mut bb = Aabb::empty();
+            for &fi in g {
+                for &vi in &b.faces[fi].verts {
+                    bb.include(b.verts[vi]);
+                }
+            }
+            (bb, gi)
+        })
+        .collect();
+    let s = b.aabb().size();
+    let eps = 1e-6 * s.x.max(s.y).max(s.z).max(1e-12);
+    bbs.sort_unstable_by(|x, y| x.0.min.x.total_cmp(&y.0.min.x).then(x.1.cmp(&y.1)));
+    for i in 0..bbs.len() {
+        for j in (i + 1)..bbs.len() {
+            if bbs[j].0.min.x > bbs[i].0.max.x + eps {
+                break;
+            }
+            if bbs[i].0.overlaps(&bbs[j].0, eps) {
+                return None;
+            }
+        }
+    }
+    let mut remap: Vec<usize> = vec![usize::MAX; b.verts.len()];
+    let parts = groups
+        .iter()
+        .map(|g| {
+            let mut m = PolyMesh::new();
+            m.materials = b.materials.clone();
+            m.surfaces = b.surfaces.clone();
+            m.smooth_angle_deg = b.smooth_angle_deg;
+            m.weighted_normals = b.weighted_normals;
+            m.pivot = b.pivot;
+            for &fi in g {
+                let mut f = b.faces[fi].clone();
+                for vi in &mut f.verts {
+                    if remap[*vi] == usize::MAX {
+                        remap[*vi] = m.verts.len();
+                        m.verts.push(b.verts[*vi]);
+                    }
+                    *vi = remap[*vi];
+                }
+                m.faces.push(f);
+            }
+            for &fi in g {
+                for &vi in &b.faces[fi].verts {
+                    remap[vi] = usize::MAX;
+                }
+            }
+            m
+        })
+        .collect();
+    Some(parts)
 }
 
 type OwnedBoolStepResult = Result<(PolyMesh, (bool, bool)), Box<(PolyMesh, String)>>;
@@ -4977,6 +5059,13 @@ fn boolean_op_with_certs(
     op_id: u32,
     write_certs: bool,
 ) -> Result<(PolyMesh, (bool, bool)), String> {
+    if let Some(parts) = disjoint_tool_components(b, op) {
+        let (mut res, certs) = boolean_batch_owned_certified(a.clone(), known_a_certs, &parts, op, b_name, op_id)?;
+        if write_certs {
+            res.add_certificates(certs.0, certs.1);
+        }
+        return Ok((res, certs));
+    }
     let (mut res, mut prov) = boolean_op_unchecked(a, b, op, b_name, op_id, true, true)?;
     if let Some(msg) = silent_noop_reason(a, b, op, &res) {
         return Err(msg);
@@ -6942,6 +7031,34 @@ fn self_intersection_pass(mesh: &PolyMesh, frame: Option<[Vec3; 3]>, budget: u64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_pieces_split_only_when_many_and_pairwise_disjoint() {
+        let piece = |x: f64, s: f64| {
+            let mut m = crate::primitives::make_box(s, s, s, 1);
+            m.translate(Vec3::new(x, 0.0, 0.0));
+            m
+        };
+        let mut row = PolyMesh::new();
+        for k in 0..8 {
+            row.append_mesh(&piece(3.0 * k as f64, 1.0));
+        }
+        let parts = disjoint_tool_components(&row, BoolOp::Difference).expect("8 disjoint pieces split");
+        assert_eq!(parts.len(), 8);
+        let one = piece(0.0, 1.0);
+        assert!(parts.iter().all(|p| p.faces.len() == one.faces.len() && p.verts.len() == one.verts.len()));
+        assert!(disjoint_tool_components(&row, BoolOp::Intersect).is_none());
+        // A piece inside another piece's box (a cavity, or a nested shell) keeps the tool whole.
+        let mut nested = row.clone();
+        nested.append_mesh(&piece(21.0, 0.5));
+        assert!(disjoint_tool_components(&nested, BoolOp::Difference).is_none());
+        // Few pieces: one boolean as before.
+        let mut few = PolyMesh::new();
+        for k in 0..7 {
+            few.append_mesh(&piece(3.0 * k as f64, 1.0));
+        }
+        assert!(disjoint_tool_components(&few, BoolOp::Difference).is_none());
+    }
 
     #[test]
     fn point_in_tri_tolerance_is_a_distance_even_past_a_short_edge() {
