@@ -3185,7 +3185,7 @@ impl<'a> Parser<'a> {
                     tool.append_mesh(&inst);
                 }
             }
-            (mesh.clone(), tool)
+            (Arc::clone(&mesh), tool)
         });
         if placements.len() * others.len() > MAX_BATCH_POINTS {
             return Err(format!(
