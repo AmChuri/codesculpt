@@ -5,7 +5,7 @@ class Codesculpt < Formula
   desc "Code-first 3D modelling for makers and LLM agents (CLI + MCP server)"
   homepage "https://github.com/AmChuri/codesculpt"
   url "https://github.com/AmChuri/codesculpt/archive/refs/tags/v0.5.0.tar.gz"
-  sha256 "REPLACE_WITH_SHA256"
+  sha256 "15563a28702cc2d74786c2970dc5b33eabad2f90f8d167024da7937354eae6fc"
   license "GPL-3.0-or-later"
   head "https://github.com/AmChuri/codesculpt.git", branch: "main"
 
