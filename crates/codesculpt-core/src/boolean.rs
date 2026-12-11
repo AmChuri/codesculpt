@@ -2518,21 +2518,19 @@ fn assemble_clean_mesh(
     if bad > 0 {
         eliminate_t_junctions(&mut m, 1e-5, fz);
         cancel_opposing_and_dup_tris(&mut m);
-        conform_touching_edges(&mut m, fz);
-        cancel_opposing_and_dup_tris(&mut m);
-        split_touching_solids(&mut m);
-        bad = count_bad_or_unoriented_edges(&m, fz);
-        if bad > 0 {
-            repair_seam_micro_edges(&mut m, fz);
-            prune_folded_flaps(&mut m, fz);
-            m.compact_unused_verts();
-            bad = count_bad_or_unoriented_edges(&m, fz);
-            if bad > 0 && bad <= 24 && seal_micro_tri_holes(&mut m, fz) {
-                bad = count_bad_or_unoriented_edges(&m, fz);
-            }
-            if bad > 0 && count_bad_edges(&m, fz) == 0 {
-                fix_isolated_flipped_faces(&mut m);
-                bad = count_bad_or_unoriented_edges(&m, fz);
+        // Conforming touching edges (#190) helps where solids touch, but on an ordinary seam its
+        // extra splits can leave the micro-edge repairs below unable to close the result (a slot
+        // pocket next to a row of drilled holes). Keep the unconformed mesh and finish that too
+        // when the conformed one stays open, then take whichever closes better.
+        let unconformed = (count_bad_or_unoriented_edges(&m, fz) > 0).then(|| m.clone());
+        let conformed = conform_touching_edges(&mut m, fz);
+        bad = finish_seam_repair(&mut m, fz);
+        if bad > 0 && conformed {
+            if let Some(mut alt) = unconformed {
+                let alt_bad = finish_seam_repair(&mut alt, fz);
+                if alt_bad < bad {
+                    (m, bad) = (alt, alt_bad);
+                }
             }
         }
     }
@@ -3566,6 +3564,28 @@ fn cancel_opposing_and_dup_tris(mesh: &mut PolyMesh) {
     }
 }
 
+/// Cleanup after T-junction removal: cancel duplicates, separate touching solids (#190), then the
+/// seam micro-edge, folded-flap, micro-hole and flipped-face repairs. Returns the bad-edge count.
+fn finish_seam_repair(m: &mut PolyMesh, fz: &Frozen) -> usize {
+    cancel_opposing_and_dup_tris(m);
+    split_touching_solids(m);
+    let mut bad = count_bad_or_unoriented_edges(m, fz);
+    if bad > 0 {
+        repair_seam_micro_edges(m, fz);
+        prune_folded_flaps(m, fz);
+        m.compact_unused_verts();
+        bad = count_bad_or_unoriented_edges(m, fz);
+        if bad > 0 && bad <= 24 && seal_micro_tri_holes(m, fz) {
+            bad = count_bad_or_unoriented_edges(m, fz);
+        }
+        if bad > 0 && count_bad_edges(m, fz) == 0 {
+            fix_isolated_flipped_faces(m);
+            bad = count_bad_or_unoriented_edges(m, fz);
+        }
+    }
+    bad
+}
+
 /// Make edges where solids touch conform (#190): split a triangle edge whose half-edges do not
 /// balance (as many in each direction) at every vertex of another unbalanced edge that lies on it
 /// to round-off precision. `eliminate_t_junctions` works with a seam tolerance and so refuses to
@@ -3576,8 +3596,9 @@ fn cancel_opposing_and_dup_tris(mesh: &mut PolyMesh) {
 ///
 /// Seam edges of a localized boolean (see [`Frozen`]) are left alone: their twins live in the
 /// untouched rest of the part, so splitting one would open the seam.
-fn conform_touching_edges(mesh: &mut PolyMesh, fz: &Frozen) {
+fn conform_touching_edges(mesh: &mut PolyMesh, fz: &Frozen) -> bool {
     let fmask = fz.mask(&mesh.verts);
+    let mut any = false;
     for _ in 0..4 {
         let mut keys: Vec<(u64, i32)> = Vec::with_capacity(mesh.faces.len() * 3);
         for f in &mesh.faces {
@@ -3607,7 +3628,7 @@ fn conform_touching_edges(mesh: &mut PolyMesh, fz: &Frozen) {
             i = j;
         }
         if unbalanced.is_empty() || unbalanced.len() > 4096 {
-            return;
+            return any;
         }
         let mut cand: Vec<usize> = unbalanced
             .iter()
@@ -3669,9 +3690,11 @@ fn conform_touching_edges(mesh: &mut PolyMesh, fz: &Frozen) {
             }
         }
         if !did_split {
-            return;
+            return any;
         }
+        any = true;
     }
+    any
 }
 
 /// Separate solids that touch only along an edge or at a vertex (#190).
