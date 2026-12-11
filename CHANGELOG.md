@@ -101,6 +101,9 @@
 - `.bambu.3mf` is now one multi-colour file for Bambu Studio, OrcaSlicer (model_settings) and
   PrusaSlicer (Slic3r_PE_model.config), with 3MF colour groups for other readers; filament slots
   follow script order and the CLI prints the slot list and parts too big for the bed.
+- Your slicer projects are safe: CodeSculpt never overwrites an existing `.3mf` it did not write
+  itself, or one a slicer has saved since (print settings or G-code inside). Write to a new name,
+  or set `CODESCULPT_OVERWRITE_SLICER_3MF=1` to force. `slice` only reads its input from a copy.
 - Studio renders: `--render shot.studio.png` (or `--out shot.studio.png`, also from MCP export) path
   traces a product-style still: soft key light and softboxes, glossy part colours, a seamless floor
   that fades into the backdrop, an edge-aware denoiser and filmic tone mapping. About 3-10 s on a

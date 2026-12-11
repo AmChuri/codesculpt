@@ -818,6 +818,9 @@ fn main() {
                     }
                 } else if out.to_string_lossy().to_lowercase().ends_with(".bambu.3mf") {
                     // slicer project: also report the filament slots (and parts too big for the bed)
+                    if let Err(e) = codesculpt_core::overwrite_guard::check(out) {
+                        fail_output(e);
+                    }
                     match scene.export_bambu_3mf(export_scene, None) {
                         Ok((bytes, notes)) => {
                             if let Err(e) = std::fs::write(out, bytes) {

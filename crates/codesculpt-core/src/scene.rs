@@ -852,6 +852,7 @@ impl Scene {
     /// `.bambu.3mf`, `.studio.png`).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_scene_path(&self, path: &Path) -> Result<usize, SceneError> {
+        crate::overwrite_guard::check(path).map_err(SceneError::OpFailed)?;
         if path.to_string_lossy().to_lowercase().ends_with(".studio.png") {
             let bytes = self.render_studio_png_bytes(true, None, &crate::studio::StudioOpts::from_env())?;
             std::fs::write(path, &bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
@@ -1666,6 +1667,7 @@ impl Scene {
     }
 
     pub fn export(&self, path: &Path, part_opt: Option<&str>) -> Result<MeshInvariants, SceneError> {
+        crate::overwrite_guard::check(path).map_err(SceneError::OpFailed)?;
         if path.to_string_lossy().to_lowercase().ends_with(".studio.png") {
             let bytes = self.render_studio_png_bytes(false, part_opt, &crate::studio::StudioOpts::from_env())?;
             std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;

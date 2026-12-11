@@ -31,6 +31,7 @@ pub mod math;
 pub mod mesh;
 pub mod ops;
 pub mod orient;
+pub mod overwrite_guard;
 pub mod primitives;
 pub mod remesh;
 pub mod repair;

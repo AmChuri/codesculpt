@@ -223,6 +223,8 @@ fn scene_unit_flows_through_export_and_snapshots() {
     let dir = std::env::temp_dir();
     let p3 = dir.join("codesculpt_units_scene.3mf");
     let ps = dir.join("codesculpt_units_scene.step");
+    // a file left by an older build is not ours to overwrite (overwrite_guard)
+    let _ = std::fs::remove_file(&p3);
     s.export(&p3, None).unwrap();
     s.export(&ps, None).unwrap();
     assert!(model_xml(&std::fs::read(&p3).unwrap()).contains("<model unit=\"millimeter\""));

@@ -1240,6 +1240,13 @@ pub fn run(args: &[String]) {
 fn slice(o: &Opts, s: &Slicer, work: &Path, notes: &mut Vec<String>) -> Result<(Report, Option<PathBuf>), String> {
     let (bytes, generated) = model_3mf(&o.file)?;
     let out_abs = o.out.as_ref().map(|p| std::path::absolute(p).unwrap_or_else(|_| p.clone()));
+    if let Some(p) = &out_abs {
+        // the input is only ever read (sliced from a copy); never write over it or over a saved project
+        if std::path::absolute(&o.file).is_ok_and(|f| &f == p) {
+            return Err(format!("--out {} is the input file; pick a new name", p.display()));
+        }
+        codesculpt_core::overwrite_guard::check(p)?;
+    }
     if let Some(dir) = out_abs.as_ref().and_then(|p| p.parent()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
