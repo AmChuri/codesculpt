@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `outline()` honours SVG `fill-rule` (`evenodd`, `nonzero`, also from `style` and parent
+  groups), fills each shape on its own and unions the shapes, so a ring drawn as two same-way
+  circles keeps its hole and a separate shape inside it (a star in a ring logo) stays solid.
+  Without a fill-rule, same-way nested rings still become holes as before. Long traced paths
+  check crossings with a sweep instead of every pair.
+
 - Language, merged from open upstream Sculta pull requests (authors kept on each commit):
   #390 smooth profiles in `revolve()`: `bezier()` and `nurbs()` (aliases `bspline`, `spline`)
   take 2D points and return 2D points, so `revolve(spline([(20,0),(30,15),(12,40)]))` is a smooth

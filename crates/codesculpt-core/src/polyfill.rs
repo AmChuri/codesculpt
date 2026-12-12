@@ -44,25 +44,79 @@ fn key(p: Pt) -> (i64, i64) {
     ((p.0 * 1e7).round() as i64, (p.1 * 1e7).round() as i64)
 }
 
-/// True when any two edges of the rings cross (a ring with itself or with another).
-pub fn has_crossings(rings: &[Vec<Pt>]) -> bool {
-    let segs: Vec<(Pt, Pt)> = rings
-        .iter()
-        .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
-        .collect();
-    (0..segs.len()).any(|i| (i + 1..segs.len()).any(|j| seg_hit(segs[i].0, segs[i].1, segs[j].0, segs[j].1).is_some()))
+fn edges(rings: &[Vec<Pt>]) -> Vec<(Pt, Pt)> {
+    rings.iter().flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()]))).collect()
 }
 
-/// Boundary of the nonzero-filled region of `rings`: filled side always on the left (outer
+/// Every proper crossing `(i, j, t_i, t_j, point)` between edges, found with a sweep over the
+/// edges' x ranges (traced outlines have thousands of edges; testing all pairs is too slow).
+/// With `first_only` it stops at the first crossing.
+fn crossings(segs: &[(Pt, Pt)], first_only: bool) -> Vec<(usize, usize, f64, f64, Pt)> {
+    let mut order: Vec<usize> = (0..segs.len()).collect();
+    let lo = |k: usize| segs[k].0 .0.min(segs[k].1 .0);
+    let hi = |k: usize| segs[k].0 .0.max(segs[k].1 .0);
+    order.sort_by(|&a, &b| lo(a).total_cmp(&lo(b)));
+    let mut out = Vec::new();
+    let mut active: Vec<usize> = Vec::new();
+    for &i in &order {
+        let x = lo(i);
+        active.retain(|&k| hi(k) >= x);
+        let (ylo, yhi) = (segs[i].0 .1.min(segs[i].1 .1), segs[i].0 .1.max(segs[i].1 .1));
+        for &j in &active {
+            if segs[j].0 .1.max(segs[j].1 .1) < ylo || segs[j].0 .1.min(segs[j].1 .1) > yhi {
+                continue;
+            }
+            let (a, b) = if i < j { (i, j) } else { (j, i) };
+            if let Some((t, u, p)) = seg_hit(segs[a].0, segs[a].1, segs[b].0, segs[b].1) {
+                out.push((a, b, t, u, p));
+                if first_only {
+                    return out;
+                }
+            }
+        }
+        active.push(i);
+    }
+    out
+}
+
+/// True when any two edges of the rings cross (a ring with itself or with another).
+pub fn has_crossings(rings: &[Vec<Pt>]) -> bool {
+    !crossings(&edges(rings), true).is_empty()
+}
+
+/// SVG / PostScript fill rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FillRule {
+    /// Filled where the winding number is not zero (fonts, most editors).
+    NonZero,
+    /// Filled where a ray crosses the outline an odd number of times.
+    EvenOdd,
+}
+
+/// Boundary of the nonzero-filled region of `rings` (see [`fill_union`]).
+pub fn nonzero_union(rings: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
+    fill_union(rings, FillRule::NonZero)
+}
+
+/// Boundary of the region `rings` fill under `rule`: filled side always on the left (outer
 /// rings counter-clockwise, holes clockwise). When no edges cross (the cheap common case) the
 /// rings are only re-oriented.
-pub fn nonzero_union(rings: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
+pub fn fill_union(rings: &[Vec<Pt>], rule: FillRule) -> Vec<Vec<Pt>> {
     let rings: Vec<Vec<Pt>> = rings.iter().filter(|r| r.len() >= 3).cloned().collect();
+    let inside = |p: Pt| {
+        let w = winding(&rings, p);
+        match rule {
+            FillRule::NonZero => w != 0,
+            FillRule::EvenOdd => w % 2 != 0,
+        }
+    };
     if !has_crossings(&rings) {
+        // no crossings: each ring is a boundary or lies wholly inside or outside the fill. Probe
+        // both sides of its longest edge: filled left keeps it, filled right flips it, the same on
+        // both sides drops it (e.g. an inner ring wound like its outer ring under nonzero)
         return rings
             .iter()
-            .map(|r| {
-                // probe beside the longest edge: filled on the right means the ring runs backwards
+            .filter_map(|r| {
                 let n = r.len();
                 let i = (0..n)
                     .max_by(|&a, &b| {
@@ -73,28 +127,28 @@ pub fn nonzero_union(rings: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
                 let (p, q) = (r[i], r[(i + 1) % n]);
                 let len = (q.0 - p.0).hypot(q.1 - p.1).max(1e-12);
                 let e = (len * 1e-3).min(1e-4);
-                let m = ((p.0 + q.0) / 2.0 + (q.1 - p.1) / len * e, (p.1 + q.1) / 2.0 - (q.0 - p.0) / len * e);
+                let mid = ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
+                let nrm = (-(q.1 - p.1) / len * e, (q.0 - p.0) / len * e);
+                let left = inside((mid.0 + nrm.0, mid.1 + nrm.1));
+                let right = inside((mid.0 - nrm.0, mid.1 - nrm.1));
                 let mut r = r.clone();
-                if winding(&rings, m) != 0 {
-                    r.reverse();
+                match (left, right) {
+                    (true, false) => Some(r),
+                    (false, true) => {
+                        r.reverse();
+                        Some(r)
+                    }
+                    _ => None,
                 }
-                r
             })
             .collect();
     }
     // all edges, then every crossing point added to both edges it lies on
-    let segs: Vec<(Pt, Pt)> = rings
-        .iter()
-        .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
-        .collect();
+    let segs = edges(&rings);
     let mut cuts: Vec<Vec<(f64, Pt)>> = vec![Vec::new(); segs.len()];
-    for i in 0..segs.len() {
-        for j in i + 1..segs.len() {
-            if let Some((t, u, p)) = seg_hit(segs[i].0, segs[i].1, segs[j].0, segs[j].1) {
-                cuts[i].push((t, p));
-                cuts[j].push((u, p));
-            }
-        }
+    for (i, j, t, u, p) in crossings(&segs, false) {
+        cuts[i].push((t, p));
+        cuts[j].push((u, p));
     }
     // keep each piece with filled area on its left and empty space on its right
     let mut kept: Vec<(Pt, Pt)> = Vec::new();
@@ -113,8 +167,8 @@ pub fn nonzero_union(rings: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
             let m = ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
             let e = (len * 1e-3).min(1e-4);
             let nrm = (-(q.1 - p.1) / len * e, (q.0 - p.0) / len * e);
-            let left = winding(&rings, (m.0 + nrm.0, m.1 + nrm.1)) != 0;
-            let right = winding(&rings, (m.0 - nrm.0, m.1 - nrm.1)) != 0;
+            let left = inside((m.0 + nrm.0, m.1 + nrm.1));
+            let right = inside((m.0 - nrm.0, m.1 - nrm.1));
             let (s, t) = match (left, right) {
                 (true, false) => (p, q),
                 (false, true) => (q, p),
@@ -221,6 +275,17 @@ mod tests {
         assert!(!has_crossings(&u));
         let total: f64 = u.iter().map(|r| area(r)).sum();
         assert!(total > 17.0 && total < 19.5, "area {total}");
+    }
+
+    #[test]
+    fn even_odd_makes_same_winding_rings_a_ring() {
+        // two concentric squares wound the same way: nonzero fills the disc, evenodd a ring
+        let outer = vec![(0.0, 0.0), (6.0, 0.0), (6.0, 6.0), (0.0, 6.0)];
+        let inner = vec![(2.0, 2.0), (4.0, 2.0), (4.0, 4.0), (2.0, 4.0)];
+        let nz: f64 = fill_union(&[outer.clone(), inner.clone()], FillRule::NonZero).iter().map(|r| area(r)).sum();
+        let eo: f64 = fill_union(&[outer, inner], FillRule::EvenOdd).iter().map(|r| area(r)).sum();
+        assert!((nz - 36.0).abs() < 1e-9, "nonzero {nz}");
+        assert!((eo - 32.0).abs() < 1e-9, "evenodd {eo}");
     }
 
     #[test]

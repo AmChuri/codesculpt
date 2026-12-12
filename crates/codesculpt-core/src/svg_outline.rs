@@ -14,6 +14,7 @@
 use crate::boolean::{boolean_op, BoolOp};
 use crate::curves::make_extrude_2d_with_holes;
 use crate::mesh::PolyMesh;
+use crate::polyfill::FillRule;
 
 type Pt = (f64, f64);
 
@@ -59,8 +60,8 @@ pub fn parse_svg_rings(text: &str, tol_svg: f64) -> Result<Vec<Vec<Pt>>, String>
 fn parse_svg_rings_min(text: &str, tol_svg: f64, min_steps: usize) -> Result<Vec<Vec<Pt>>, String> {
     let fl = Flatten { tol: 0.0, min_steps: min_steps.max(1) };
     let mut rings: Vec<Vec<Pt>> = Vec::new();
-    // stack of (tag, transform, hidden)
-    let mut stack: Vec<(String, Affine, bool)> = vec![("#root".into(), Affine::IDENTITY, false)];
+    // stack of (tag, transform, hidden, fill rule)
+    let mut stack: Vec<(String, Affine, bool, Option<FillRule>)> = vec![("#root".into(), Affine::IDENTITY, false, None)];
     let bytes = text.as_bytes();
     let mut i = 0;
     while let Some(off) = text[i..].find('<') {
@@ -99,7 +100,7 @@ fn parse_svg_rings_min(text: &str, tol_svg: f64, min_steps: usize) -> Result<Vec
         if let Some(name) = tag_src.strip_prefix('/') {
             let name = name.trim();
             // pop to the matching open tag (tolerates unbalanced input)
-            if let Some(pos) = stack.iter().rposition(|(t, _, _)| t == name) {
+            if let Some(pos) = stack.iter().rposition(|(t, _, _, _)| t == name) {
                 if pos > 0 {
                     stack.truncate(pos);
                 }
@@ -111,7 +112,9 @@ fn parse_svg_rings_min(text: &str, tol_svg: f64, min_steps: usize) -> Result<Vec
         let name_end = body.find(|c: char| c.is_whitespace()).unwrap_or(body.len());
         let name = body[..name_end].to_string();
         let attrs = parse_attrs(&body[name_end..]);
-        let (_, parent_tf, parent_hidden) = stack.last().cloned().unwrap_or(("#root".into(), Affine::IDENTITY, false));
+        let (_, parent_tf, parent_hidden, parent_rule) =
+            stack.last().cloned().unwrap_or(("#root".into(), Affine::IDENTITY, false, None));
+        let rule = fill_rule(&attrs).or(parent_rule);
         let local_tf = match attr(&attrs, "transform") {
             Some(t) => parse_transform(t)?,
             None => Affine::IDENTITY,
@@ -155,15 +158,26 @@ fn parse_svg_rings_min(text: &str, tol_svg: f64, min_steps: usize) -> Result<Vec
                 ),
                 _ => Vec::new(),
             };
-            for r in local {
-                let pts: Vec<Pt> = r.into_iter().map(|p| tf.apply(p)).collect();
-                if let Some(c) = clean_ring(pts) {
+            // each shape is filled by its own fill rule; the result is simple rings, solids
+            // counter-clockwise and holes clockwise, so shapes combine correctly afterwards
+            let shape: Vec<Vec<Pt>> = local
+                .into_iter()
+                .filter_map(|r| clean_ring(r.into_iter().map(|p| tf.apply(p)).collect()))
+                .collect();
+            // no fill-rule given: rings that all wind the same way nest as holes (even-odd), which
+            // is what traced outlines that ignore winding mean; mixed windings follow nonzero
+            let eff = rule.unwrap_or_else(|| {
+                let signs: Vec<bool> = shape.iter().map(|r| area(r) > 0.0).collect();
+                if signs.len() > 1 && signs.iter().all(|&x| x == signs[0]) { FillRule::EvenOdd } else { FillRule::NonZero }
+            });
+            for c in crate::polyfill::fill_union(&shape, eff) {
+                if let Some(c) = clean_ring(c) {
                     rings.push(c);
                 }
             }
         }
         if !self_closing {
-            stack.push((name, tf, hidden));
+            stack.push((name, tf, hidden, rule));
         }
     }
     Ok(rings)
@@ -224,6 +238,23 @@ fn num_attr(attrs: &[(String, String)], key: &str) -> f64 {
         .map(|v| v.trim().trim_end_matches("px").trim_end_matches("mm"))
         .and_then(|v| v.parse::<f64>().ok())
         .unwrap_or(0.0)
+}
+
+/// `fill-rule` from the attribute or the `style` (None: inherit).
+fn fill_rule(attrs: &[(String, String)]) -> Option<FillRule> {
+    let from = |v: &str| match v.trim() {
+        "evenodd" => Some(FillRule::EvenOdd),
+        "nonzero" => Some(FillRule::NonZero),
+        _ => None,
+    };
+    attr(attrs, "fill-rule").and_then(from).or_else(|| {
+        attr(attrs, "style").and_then(|st| {
+            st.split(';').find_map(|kv| {
+                let mut it = kv.splitn(2, ':');
+                (it.next().map(str::trim) == Some("fill-rule")).then(|| it.next().and_then(from)).flatten()
+            })
+        })
+    })
 }
 
 fn fill_none(attrs: &[(String, String)]) -> bool {
@@ -694,8 +725,8 @@ pub fn outline_rings(svg: &str, o: &OutlineOpts) -> Result<Vec<Vec<Pt>>, String>
 /// Font glyphs and most editors wind holes opposite to their outline (SVG `nonzero` fill): when
 /// both windings occur, the winding of the largest ring marks solids and the other marks holes,
 /// which stays right where separate shapes overlap (Devanagari matras over the next letter).
-/// When every ring winds the same way, nesting decides (even-odd: a ring inside an odd number
-/// of others is a hole of the smallest ring around it; islands inside holes are solids again).
+/// The rings come from [`crate::polyfill::fill_union`] per shape (solids and holes wound
+/// opposite ways), so when every ring winds the same way they are all solids.
 fn classify(rings: &[Vec<Pt>]) -> Vec<(usize, Vec<usize>)> {
     let n = rings.len();
     let signed: Vec<f64> = rings.iter().map(|r| area(r)).collect();
@@ -735,8 +766,9 @@ fn classify(rings: &[Vec<Pt>]) -> Vec<(usize, Vec<usize>)> {
         let s = signed[big].signum();
         solid_of(&|i| signed[i].signum() == s, &|i| signed[i].signum() != s)
     } else {
-        let depth: Vec<usize> = (0..n).map(|a| (0..n).filter(|&b| inside(a, b)).count()).collect();
-        solid_of(&|i| depth[i] % 2 == 0, &|i| depth[i] % 2 == 1)
+        // every ring winds the same way: after fill-rule normalisation (polyfill) these are all
+        // solids, e.g. a star drawn on top of a disc as a separate shape (they are unioned)
+        solid_of(&|_| true, &|_| false)
     }
 }
 
@@ -790,6 +822,18 @@ mod tests {
 
     fn opts() -> OutlineOpts {
         OutlineOpts { z0: 0.0, z1: 1.0, scale: 1.0, width: None, height: None, center: false, tol: 0.01 }
+    }
+
+    #[test]
+    fn evenodd_ring_with_a_separate_star() {
+        // same-winding ring under fill-rule="evenodd", and a star drawn as its own shape in the hole
+        let svg = r#"<svg><path fill-rule="evenodd" d="M0 0 H10 V10 H0 Z M2 2 H8 V8 H2 Z"/><polygon points="4,4 6,4 6,6 4,6"/></svg>"#;
+        let m = outline_mesh(svg, &opts(), 0).unwrap();
+        let v = m.signed_volume().abs();
+        assert!((v - (100.0 - 36.0 + 4.0)).abs() < 1e-6, "vol {v}");
+        // explicit nonzero: the inner square is not a hole
+        let nz = r#"<svg><path fill-rule="nonzero" d="M0 0 H10 V10 H0 Z M2 2 H8 V8 H2 Z"/></svg>"#;
+        assert!((outline_mesh(nz, &opts(), 0).unwrap().signed_volume().abs() - 100.0).abs() < 1e-6);
     }
 
     #[test]
