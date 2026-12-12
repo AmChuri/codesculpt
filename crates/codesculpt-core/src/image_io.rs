@@ -24,28 +24,55 @@ pub fn decode(bytes: &[u8]) -> Result<Gray, String> {
 
 struct Bits<'a> {
     b: &'a [u8],
-    pos: usize, // bit position
+    pos: usize, // next byte to load into `buf`
+    buf: u64,   // unread bits, LSB first
+    cnt: u32,   // number of valid bits in `buf`
 }
 
 impl Bits<'_> {
-    fn bit(&mut self) -> Result<u32, String> {
-        let byte = *self.b.get(self.pos >> 3).ok_or("inflate: unexpected end of data")?;
-        let v = (byte >> (self.pos & 7)) & 1;
-        self.pos += 1;
-        Ok(u32::from(v))
+    fn refill(&mut self) {
+        while self.cnt <= 56 {
+            let Some(&byte) = self.b.get(self.pos) else { break };
+            self.buf |= u64::from(byte) << self.cnt;
+            self.cnt += 8;
+            self.pos += 1;
+        }
     }
     fn bits(&mut self, n: u32) -> Result<u32, String> {
-        let mut v = 0;
-        for i in 0..n {
-            v |= self.bit()? << i;
+        if n == 0 {
+            return Ok(0);
         }
+        if self.cnt < n {
+            self.refill();
+            if self.cnt < n {
+                return Err("inflate: unexpected end of data".into());
+            }
+        }
+        let v = (self.buf & ((1u64 << n) - 1)) as u32;
+        self.buf >>= n;
+        self.cnt -= n;
         Ok(v)
     }
+    fn bit(&mut self) -> Result<u32, String> {
+        self.bits(1)
+    }
+    /// Drop to a byte boundary; returns the index of the next unread input byte and empties the buffer.
+    fn align_take(&mut self) -> usize {
+        let i = self.pos - (self.cnt / 8) as usize;
+        self.buf = 0;
+        self.cnt = 0;
+        self.pos = i;
+        i
+    }
 }
+
+const FAST_BITS: u32 = 10;
 
 struct Huff {
     counts: [u16; 16],
     symbols: Vec<u16>,
+    /// next FAST_BITS input bits -> `symbol << 4 | length` (0 = longer code, use the slow path)
+    fast: Vec<u16>,
 }
 
 impl Huff {
@@ -66,9 +93,44 @@ impl Huff {
                 offs[l as usize] += 1;
             }
         }
-        Ok(Huff { counts, symbols })
+        // canonical codes (RFC 1951 3.2.2), bit-reversed into the fast table
+        let mut fast = vec![0u16; 1 << FAST_BITS];
+        let mut next = [0u32; 16];
+        let mut code = 0u32;
+        for l in 1..16 {
+            code = (code + u32::from(counts[l - 1])) << 1;
+            next[l] = code;
+        }
+        for (s, &l) in lengths.iter().enumerate() {
+            let l = u32::from(l);
+            if l == 0 || l > FAST_BITS {
+                continue;
+            }
+            let c = next[l as usize];
+            next[l as usize] += 1;
+            if c >= 1 << l {
+                continue; // over-subscribed code: leave it to the slow path's checks
+            }
+            let rev = c.reverse_bits() >> (32 - l);
+            let mut k = rev;
+            while k < 1 << FAST_BITS {
+                fast[k as usize] = (s as u16) << 4 | l as u16;
+                k += 1 << l;
+            }
+        }
+        Ok(Huff { counts, symbols, fast })
     }
     fn decode(&self, br: &mut Bits) -> Result<u16, String> {
+        if br.cnt < FAST_BITS {
+            br.refill();
+        }
+        let e = self.fast[(br.buf & ((1 << FAST_BITS) - 1)) as usize];
+        let len = u32::from(e & 15);
+        if e != 0 && len <= br.cnt {
+            br.buf >>= len;
+            br.cnt -= len;
+            return Ok(e >> 4);
+        }
         let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
         for len in 1..16 {
             code |= br.bit()? as i32;
@@ -101,19 +163,24 @@ pub fn inflate_zlib(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
     if data.len() < 2 || (u16::from(data[0]) << 8 | u16::from(data[1])) % 31 != 0 || data[0] & 0x0f != 8 {
         return Err("inflate: not a zlib deflate stream".into());
     }
-    let mut br = Bits { b: &data[2..], pos: 0 };
+    inflate_raw(&data[2..], limit)
+}
+
+/// Raw DEFLATE stream (RFC 1951, no zlib header) -> bytes, as stored in zip entries (`.3mf`).
+/// `limit` caps the output (decompression-bomb guard).
+pub fn inflate_raw(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
+    let mut br = Bits { b: data, pos: 0, buf: 0, cnt: 0 };
     let mut out: Vec<u8> = Vec::new();
     loop {
         let last = br.bit()?;
         match br.bits(2)? {
             0 => {
-                br.pos = (br.pos + 7) & !7;
-                let i = br.pos >> 3;
+                let i = br.align_take();
                 let s = br.b.get(i..i + 4).ok_or("inflate: truncated stored block")?;
                 let len = usize::from(u16::from_le_bytes([s[0], s[1]]));
                 let blk = br.b.get(i + 4..i + 4 + len).ok_or("inflate: truncated stored block")?;
                 out.extend_from_slice(blk);
-                br.pos = (i + 4 + len) * 8;
+                br.pos = i + 4 + len;
             }
             t @ (1 | 2) => {
                 let (lit, dist) = if t == 1 {
@@ -172,19 +239,23 @@ pub fn inflate_zlib(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
                             return Err("inflate: distance too far back".into());
                         }
                         let st = out.len() - d;
-                        for k in 0..len {
-                            out.push(out[st + k]);
+                        if d >= len {
+                            out.extend_from_within(st..st + len);
+                        } else {
+                            for k in 0..len {
+                                out.push(out[st + k]);
+                            }
                         }
                     }
                     if out.len() > limit {
-                        return Err("inflate: image data too large".into());
+                        return Err(format!("inflate: data too large (over {limit} bytes)"));
                     }
                 }
             }
             _ => return Err("inflate: bad block type".into()),
         }
         if out.len() > limit {
-            return Err("inflate: image data too large".into());
+            return Err(format!("inflate: data too large (over {limit} bytes)"));
         }
         if last == 1 {
             return Ok(out);
@@ -378,6 +449,21 @@ mod tests {
 
     /// Stored-block zlib PNG writer for tests (no compression).
     pub(crate) fn png_gray8(w: usize, h: usize, px: &[u8]) -> Vec<u8> {
+        let mut raw = Vec::new();
+        for y in 0..h {
+            raw.push(0);
+            raw.extend_from_slice(&px[y * w..(y + 1) * w]);
+        }
+        let mut z = vec![0x78, 0x01, 1];
+        z.extend_from_slice(&(raw.len() as u16).to_le_bytes());
+        z.extend_from_slice(&(!(raw.len() as u16)).to_le_bytes());
+        z.extend_from_slice(&raw);
+        z.extend_from_slice(&[0, 0, 0, 0]);
+        png_gray8_idat(w, h, &z)
+    }
+
+    /// 8-bit gray PNG around a ready zlib stream `z`.
+    fn png_gray8_idat(w: usize, h: usize, z: &[u8]) -> Vec<u8> {
         fn crc(data: &[u8]) -> u32 {
             let mut c = 0xffff_ffffu32;
             for &b in data {
@@ -395,23 +481,13 @@ mod tests {
             out.extend_from_slice(&tb);
             out.extend_from_slice(&crc(&tb).to_be_bytes());
         }
-        let mut raw = Vec::new();
-        for y in 0..h {
-            raw.push(0);
-            raw.extend_from_slice(&px[y * w..(y + 1) * w]);
-        }
-        let mut z = vec![0x78, 0x01, 1];
-        z.extend_from_slice(&(raw.len() as u16).to_le_bytes());
-        z.extend_from_slice(&(!(raw.len() as u16)).to_le_bytes());
-        z.extend_from_slice(&raw);
-        z.extend_from_slice(&[0, 0, 0, 0]);
         let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
         let mut ihdr = Vec::new();
         ihdr.extend_from_slice(&(w as u32).to_be_bytes());
         ihdr.extend_from_slice(&(h as u32).to_be_bytes());
         ihdr.extend_from_slice(&[8, 0, 0, 0, 0]);
         chunk(&mut out, b"IHDR", &ihdr);
-        chunk(&mut out, b"IDAT", &z);
+        chunk(&mut out, b"IDAT", z);
         chunk(&mut out, b"IEND", &[]);
         out
     }
@@ -433,5 +509,116 @@ mod tests {
         b.extend_from_slice(&[0, 128, 255]);
         let g = decode(&b).unwrap();
         assert!((g.v[2] - 1.0).abs() < 1e-12);
+    }
+
+    // zlib (Python `zlib.compress`) streams for the fast-table inflate: a dynamic-Huffman block
+    // with codes longer than the 10-bit table and overlapping matches, and a fixed-Huffman block.
+    const ZLIB_DYNAMIC: &str = concat!(
+        "78daed974d884e611cc5b3984c43931aa130bdbdca8266dce7fb79304acaf7020b8489c19b34d3e473cc4cc8d7cac246",
+        "525233d8281b0b2cb024f92a35424a214a362c1459a17bfeeaf69e5b3676afcd683acd99fb3b67defb3f3d3dfff66ffc",
+        "ec93b3c6cd3c34f973f3d66f4fde2f787af9e6840b7d871f6d9e134e4c7af9aef3c691530fd74e9ddefd66f4d2dbedd5",
+        "ca961767cf3c58f2e3ebdc91f5ab8e7eb972ee7efc30d6b4a7bdc55e5c966db8bb7365ffb3831b875e0d6f1a7cbe7f4d",
+        "efbd6df3d75d5d3cade3d8948fdf57bfbe767be2f9dade3bcbdb66ecf874fdd6cfe34b579c6e7dfcb8f5f48aa5c77fde",
+        "bafe69c78cb6e577f6d6ce4fbc7dedf5eaef1fa71ceb98b6f8eabaf9dbeef5aed9ff7c70d3f0aba18d079ff5afdc7977",
+        "43b6eca26d69dfd334f621de3f77e5cbd155eb47e67efdb1e4c199b32fb654aadbdf5e1a7dd33d7deada87a78edce87c",
+        "f772d2893067f3a3c37d1726dcbcfc74c1fb27dfb6367f9e7c68e6b8592767371efd3f3efac281dabe03b5c1ca605755",
+        "756a57ad0c75553b4ce7efff0c7755b3eabc452d0d4543d15034140dc53f290eecdbddd3bfabaf5619507fbe5519d0f9",
+        "1743052a17845ca04cbd42e70a657389f6f512934bb4ca2526d54b2c243197385d2f71b9c4b85ce25dbdc4e712ab7349",
+        "88f5920049c2af5baf88b9c2793c33f149b9c41bfc10e2a3803680ad5544237481d759a201df08be3e100d0027008e2c",
+        "481086843901302250cc0880153230cc08843542b0a4330a8c355270a4340a900d72f0a4351a902d8288244e0dc80e41",
+        "102b0dc64e6aceacc0d82307c3acc0380864521d0dca419a4ebaa38139027320ddd1c09c80399244b5608684280059fe",
+        "1a88910163851c0c313260ac918325dd31806c2407d21d03c8064104d21d03c8164144f68103c80e4128e605c80e4168",
+        "e605c85efacebc003948df49790c300770f6a43c169c233807521e0bce49fa4e22b5c2198fceac8059210acdace4f302",
+        "51186605cc1a5138521f0bcc065178521f0bcc065104521f0bcc1651302b50764842112b07ca4e1a4fac1c287b246149",
+        "7b1c28076076a43d0e98a3349eb4c7017394c693f638604ef2d14324f2e6c3933327405608423327405608c2b2d73028",
+        "6b04e1d87b18940d92f0a43c1e940d928824510fca1649302b4076d2776605c81e41186605c81e4158521e0fca41fa4e",
+        "cae38139027320e5f1c01c81399244bd7c32cb3b809c32d265044a9c02202b04618853900b0e4158529e20279c0441ca",
+        "1340d9208940ca1340d9228948120dd26524c1ac00d9c9d1c9ac00d9cbd5c9ace49093be93f24439e4e4ee24e589c01c",
+        "e5f024e58972c849df49a2510e39b93d999794198fceac40592109c3ac4059230947da13e59443129eb42702b3411481",
+        "b42702b355a53b23c92517cb9746924bce954f8d04ca5e976f8d24a75c2a1f1b494e395fbe36921ccca67c6e24604e59",
+        "e9de48a130c2e8de888519c6f6464ac51d46f746961597181d1c992a6e31ba38325d5c63747264a6b8c7a89b2d0e323a",
+        "3b3257dc64747764beb8cae8f0c8427196d1e591c5e22e63d34365a938ccd8f650b202659931375981aa7c7ca8bf2bb0",
+        "7c7c28598132ced8fa503203659db1f9a16409ca3c0b74bbfae23e630344c918fc3bd0982616079aa66ea938d1f215f2",
+        "0b8ca7ba1f",
+    );
+    const ZLIB_FIXED: &str = concat!(
+        "78014b4c240eb0ab352b33ca968bbce288ff72e691f5d9455bb967e5d49c8ad6326f12b8fe506f4b6dcbc94071e9d8bb",
+        "0b163e48525288b936b9efb8f38f0fdaf3c3bcebde2f9e7ad4e2c965d602392e9339ee06e17b52bcf22e944654dea88a",
+        "aab8521c907d24c12a6885a3846e83d8d3ef3eb756efe2999e5ab8db435826f9c5866dbf1add3cbbf84e9fe6ebf2746b",
+        "fcb56dc38b6419618fdd85a9d37976adbee5f3fda95883ae84e38a20ab8423d901c5572aa2aa6e5446945ec8f34ad913",
+        "6ee03ec7844bae80f5f2138ba35317bfaff30e9baffde187f3f1bec9d7621494921e2c5c7037565a3cf0644bed16bd87",
+        "d7059accb5a24fd5e4cce2debae8acf5a3335fe2395e8994cb322a37ab8d7a9d865eb7294b2d2a49ad50a8b05532d433",
+        "325552a8b455d235d60332aa6c950c94f4edb846558caa185531aa625405512a4a8a3213f3d2735215ca0c41420a6546",
+        "10ca18ab0243880273880243634c15461015862610254666984a8c214a8c0c214a8c2d3195984095584094981a612a31",
+        "8528313685283133c55462065162620451626e81a9c41caac412ea5c4c15161015a666503f63b1c712a2c4cc186a0816",
+        "7b0ca1416b0e0d5b13432c6a60a10b0d5e53132c6aa0e16b010d5f33732c6aa0016c090d600b6c11090d61a8126c3641",
+        "03181a0586d82c8206b021340e8cb159040d612368249860493386d0303682c68229964463080d6463683c9861493546",
+        "d040368146840596e8348206b2293422b05865040d63535832c76615348ccda0f1608ccd2a68189bc302194bd2318286",
+        "b2392ca563493b46d060b68006b33996b463040d664b68305b60895123583043956051010d64586ec0629131348c0da1",
+        "f1608cc5226368181b41e3c1044bda318606b2312c1eb0a41d6368201b4323c21c4bda318606b20934222cb01538d040",
+        "368546842136bba0816c0a8d08236c764103d90c96deb1d9050d6473587ac792788ca1c16c0e0d67332c89c7041ace16",
+        "d07036c792784ca0e16c094bef58a2d40416ce50af63b30a1acc86d0a830c26615acbc8046853136aba0c16c048d0a53",
+        "2cc9c7041accc6d0a830c3927c4ca0c16c0c8d0a732cc9c7041acc26d0a8c0661534944da1316188c52a5368289bc252",
+        "3c16ab4ca1a16c068d09132ca9c7141acae6d06036c5927a4ca1c16c014bf158528f2934982d60291e4bea318506b325",
+        "ace8c1a20456f3417d8ecd2668201b4223c2089b4dd0403684468409b66a181aca46d08830c5560f4343d9181a136658",
+        "128f1934948da13161812546cda0a16c028d096c564103d91496deb159050d643368441863b30a1ac866d08830c19278",
+        "cca0a16c0e4bef58128f1934982da0c16c8e25f1984183d9021acc165862d40c5632c3ea002c4d19585a864628169bcc",
+        "a1816c088d08632c3699c35a70d08830c19278cc614d38584460493ce6d0503686c6843996c4630e0d6513684c586089",
+        "5173585a86c60436aba0816c0a6b7462b30a1ac866b0562736ab600d39587ac792782c600d3958bb134be2b18006b305",
+        "ace18925f158c01a72b0f48e25462d600d3958db139b5db0c40cf53a36aba0a16c088d09636c564143d9081a13a65852",
+        "8f05ac29078d09332ca9c7021accc6d0a830c7927a2ca0c16c6288b39f61096bc959e0ee6958c25a72a6b8bb1a96d050",
+        "3633c2ddd7b08435e52c7177362c614d3933dcbd0d4b5883d9187777c3121acc960638fb1b96e6289d30acfd0d0b946e",
+        "18b6fe86a5256a3f0c6b7fc3c000b52786b5c3616088da17c3dae3303042ed8d61ed721818a3f6c7b0da6682da21c3da",
+        "ed303045ed9361ed771898a1f6cab0763c0ccc51bb65587b1e0616a8fd326c5d0f43034bd48e19b6be8721ac1708eb99",
+        "61b30dd60b34c4ddf93084f70271773e0c61bd4058e70c5befc310d60d84f5ceb0753f0c613d4158f7cc1c6bdfd50cb5",
+        "7f86ad036208eb0cc23b68d8d458a076d08cb0da6689da4583f442008ca7ba1f",
+    );
+    const PNG_IDAT_32X24: &str = concat!(
+        "78da6360e0109050d030b070f0088848c828a868e8983063c18a0d3b0e9cb870e3c18b0f3f18e8a0809557545655d7d4",
+        "d6d537343635b7b4b6b577eadca56bb7ee3d7af6eadda76fbffea587022e2129252d232b27afa0a8a4aca2aaa6ae49b3",
+        "16addab4ebd0a94bb71ebdfaf48b891e0af8c5e5d5f5cdedddfdc3e3d3f3cbebdbfba7cf5fbe7efbfee3e7afdf7ffefe",
+        "fb7f767a28109151d131b171f1098949c929a969e9993267c99a2d7b8e9cb972e7c99b2f7f5878e8a1405251d3d0d2d1",
+        "33303231b3b0b2b173e2cc852b37ee3c78f2e2cd872f3ffe64e414a483020004417d90",
+    );
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    /// The text both zlib vectors compress (same recipe as the generator).
+    fn inflate_sample() -> Vec<u8> {
+        let mut d = vec![b'a'; 40];
+        d.extend((0..600u64).map(|i| ((i * i * 31 + 7) % 251) as u8));
+        for _ in 0..40 {
+            d.extend_from_slice(b"<vertex x=\"1.25\" y=\"-3.5\" z=\"0\"/>\n");
+        }
+        for i in 0..120 {
+            d.extend_from_slice(format!("<triangle v1=\"{i}\" v2=\"{}\" v3=\"{}\"/>\n", i * 7 % 97, i * 13 % 89).as_bytes());
+        }
+        d
+    }
+
+    #[test]
+    fn inflate_dynamic_and_fixed_huffman() {
+        let want = inflate_sample();
+        for z in [ZLIB_DYNAMIC, ZLIB_FIXED] {
+            let z = unhex(z);
+            assert_eq!(inflate_zlib(&z, 1 << 20).unwrap(), want);
+            // raw deflate (zip entries) = the zlib stream without its 2-byte header
+            assert_eq!(inflate_raw(&z[2..], 1 << 20).unwrap(), want);
+            // bomb guard and truncation are clean errors
+            assert!(inflate_zlib(&z, 100).unwrap_err().contains("too large"));
+            assert!(inflate_zlib(&z[..z.len() / 2], 1 << 20).is_err());
+        }
+    }
+
+    #[test]
+    fn png_compressed_idat() {
+        let g = decode(&png_gray8_idat(32, 24, &unhex(PNG_IDAT_32X24))).unwrap();
+        assert_eq!((g.w, g.h), (32, 24));
+        for (y, x) in [(0, 0), (5, 7), (23, 31)] {
+            let want = f64::from(((x * 8 + (y / 4) * 5) % 256) as u8) / 255.0;
+            assert!((g.v[y * 32 + x] - want).abs() < 1e-12, "({x},{y})");
+        }
     }
 }

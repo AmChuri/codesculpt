@@ -11,6 +11,9 @@ fn inspect_reports_geometry_in_the_requested_unit() {
         ("glb", "m", 0.012, 9.60e-7),
         ("obj", "mm", 12.0, 960.0),
         ("stl", "mm", 12.0, 960.0),
+        // 3mf declares millimetres and converts to the requested unit
+        ("3mf", "mm", 12.0, 960.0),
+        ("3mf", "cm", 1.2, 0.96),
     ] {
         let path =
             std::env::temp_dir().join(format!("codesculpt-inspect-units-{}.{ext}", std::process::id()));

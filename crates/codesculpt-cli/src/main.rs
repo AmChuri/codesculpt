@@ -4,7 +4,7 @@
 //!   codesculpt eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--out FILE] [--render PNG] [--mode section|wire|scale] [--draw SVG] [file|-]
 //!   codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] --out preview.png [file|-]
 //!   codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]
-//!   codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>
+//!   codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|3mf|obj|stl)>
 //!   codesculpt spec [--dialect pipe|compact] [--topic TOPIC] [--gbnf]
 //!   codesculpt version | --version | -V
 
@@ -44,7 +44,7 @@ const USAGES: &[(&str, &str)] = &[
     ("view", view_cmd::USAGE),
     ("slice", slice_cmd::USAGE),
     ("draw", "codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]"),
-    ("inspect", "codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>"),
+    ("inspect", "codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|3mf|obj|stl)>"),
     ("spec", "codesculpt spec [--dialect pipe|compact] [--topic maker|deform|curves|uv|remesh|scene] [--gbnf]"),
     ("version", "codesculpt version | --version | -V"),
 ];
@@ -281,7 +281,7 @@ fn main() {
                 }
             }
             let Some(path_str) = mesh_file else {
-                eprintln!("ERR: `codesculpt inspect` requires a mesh file (.glb, .obj, or .stl)");
+                eprintln!("ERR: `codesculpt inspect` requires a mesh file (.glb, .3mf, .obj, or .stl)");
                 process::exit(2);
             };
             let path = PathBuf::from(&path_str);

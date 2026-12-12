@@ -27,6 +27,7 @@ pub mod heightmap;
 pub mod fs_roots;
 pub mod image_io;
 pub mod import;
+pub mod import_3mf;
 pub mod instancing;
 pub mod invariants;
 pub mod maker;

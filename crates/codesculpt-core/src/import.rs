@@ -1,4 +1,4 @@
-//! Pure-Rust, zero-external-crate 3D asset importers (`.glb`, `.obj`, `.stl`).
+//! Pure-Rust, zero-external-crate 3D asset importers (`.glb`, `.obj`, `.stl`; `.3mf` in `import_3mf`).
 //! Designed for fast, deterministic headless server item processing & CAD round-tripping.
 
 use crate::math::{Aabb, Vec3};
@@ -11,7 +11,7 @@ use std::path::Path;
 const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_IMPORT_FACES: usize = 200_000;
 
-fn ensure_outward_winding_if_closed(mesh: &mut PolyMesh) {
+pub(crate) fn ensure_outward_winding_if_closed(mesh: &mut PolyMesh) {
     let inv = crate::invariants::MeshInvariants::compute(mesh);
     if inv.boundary_edges == 0 && inv.signed_volume < 0.0 {
         mesh.flip_winding();
@@ -1026,22 +1026,25 @@ pub fn union_glb_parts(parts: Vec<(String, PolyMesh)>) -> Result<PolyMesh, Strin
     operands.try_fold(first, |out, shell| boolean_op(&out, &shell, BoolOp::Union, None, 0))
 }
 
-/// Import mesh bytes by format extension (`glb`, `obj`, `stl`) with optional `yup` override for `.glb`.
+/// Import mesh bytes by format extension (`glb`, `3mf`, `obj`, `stl`) with optional `yup` override
+/// for `.glb`. `.glb` and `.3mf` positions come back in metres (both formats carry a unit);
+/// `.obj`/`.stl` carry none and are returned as written.
 pub fn import_mesh_bytes_with_opts(bytes: &[u8], ext: &str, yup: Option<bool>) -> Result<PolyMesh, String> {
     match ext.trim_start_matches('.').to_lowercase().as_str() {
         "glb" => read_glb_bytes_with_opts(bytes, yup),
+        "3mf" => crate::import_3mf::read_3mf_mesh(bytes, crate::units::Unit::Meter),
         "obj" => read_obj_bytes(bytes),
         "stl" => read_stl_bytes(bytes),
-        other => Err(format!("unsupported import extension '.{other}' (supported: .glb, .obj, .stl)")),
+        other => Err(format!("unsupported import extension '.{other}' (supported: .glb, .3mf, .obj, .stl)")),
     }
 }
 
-/// Import mesh bytes by format extension (`glb`, `obj`, `stl`).
+/// Import mesh bytes by format extension (`glb`, `3mf`, `obj`, `stl`).
 pub fn import_mesh_bytes(bytes: &[u8], ext: &str) -> Result<PolyMesh, String> {
     import_mesh_bytes_with_opts(bytes, ext, None)
 }
 
-/// Import mesh file from disk by extension (`.glb`, `.obj`, `.stl`) with optional `yup` override for `.glb`.
+/// Import mesh file from disk by extension (`.glb`, `.3mf`, `.obj`, `.stl`) with optional `yup` override for `.glb`.
 pub fn import_mesh_with_opts(path: &Path, yup: Option<bool>) -> Result<PolyMesh, String> {
     let ext = path
         .extension()
@@ -1051,7 +1054,7 @@ pub fn import_mesh_with_opts(path: &Path, yup: Option<bool>) -> Result<PolyMesh,
     import_mesh_bytes_with_opts(&bytes, ext, yup)
 }
 
-/// Import mesh file from disk by extension (`.glb`, `.obj`, `.stl`).
+/// Import mesh file from disk by extension (`.glb`, `.3mf`, `.obj`, `.stl`).
 pub fn import_mesh(path: &Path) -> Result<PolyMesh, String> {
     import_mesh_with_opts(path, None)
 }

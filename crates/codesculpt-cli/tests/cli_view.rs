@@ -86,3 +86,32 @@ fn terse_output_is_short_for_healthy_parts() {
     assert!(!terse.contains("tags:") && !terse.contains("F="));
     assert!(terse.len() * 2 < full.len() + 40, "terse {} vs full {}", terse.len(), full.len());
 }
+
+#[test]
+fn view_and_inspect_read_a_bambu_3mf() {
+    let dir = std::env::temp_dir().join(format!("codesculpt_view_3mf_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let project = dir.join("pair.bambu.3mf");
+    let out = Command::new(bin())
+        .args(["eval", "--scene", "--out", project.to_str().unwrap(), "-"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            use std::io::Write;
+            c.stdin.take().unwrap().write_all(b"units(\"mm\")\nbase = box(20, 20, 4) | color(0.8, 0.2, 0.2)\npin = cyl(3, 10) | color(0.83, 0.64, 0.22)\n")?;
+            c.wait_with_output()
+        })
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let html = dir.join("pair.html");
+    let out = Command::new(bin()).args(["view", "-o", html.to_str().unwrap(), project.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let page = std::fs::read_to_string(&html).unwrap();
+    assert!(page.contains("\"name\":\"pair\""), "model named after the file without .bambu");
+    let out = Command::new(bin()).args(["inspect", "--unit", "mm", "--json", project.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let vol = report["invariants"]["volume"].as_f64().unwrap();
+    assert!(vol > 1600.0 && vol < 1600.0 + 300.0, "box 1600 mm^3 + pin ~280 mm^3: {vol}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

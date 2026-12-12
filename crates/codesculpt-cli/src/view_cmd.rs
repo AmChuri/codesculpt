@@ -1,5 +1,6 @@
 //! `codesculpt view [-o viewer.html] [--title T] [--unit mm] [--open] FILE...`: one self-contained
-//! HTML viewer for any mix of `.sculpt` scripts (every named part), `.glb`, `.stl` and `.obj` files.
+//! HTML viewer for any mix of `.sculpt` scripts (every named part), `.glb`, `.3mf` (every object,
+//! slicer filament colours), `.stl` and `.obj` files.
 //! Several files make a gallery.
 
 use codesculpt_core::{Scene, Unit};
@@ -8,22 +9,20 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 /// Usage line shared with `codesculpt --help` and `codesculpt view --help`.
-pub const USAGE: &str = "codesculpt view [-o viewer.html] [--title T] [--unit mm] [--open] FILE.(sculpt|glb|stl|obj)...";
+pub const USAGE: &str = "codesculpt view [-o viewer.html] [--title T] [--unit mm] [--open] FILE.(sculpt|glb|3mf|stl|obj)...";
 
 /// File types the viewer reads: `.sculpt` scripts plus meshes it can import.
-const SUPPORTED: &str = ".sculpt, .glb, .stl, .obj";
+const SUPPORTED: &str = ".sculpt, .glb, .3mf, .stl, .obj";
 
-/// Usage error for a file the viewer cannot read (a `.3mf` used to be evaluated as a script and
-/// failed with "stream did not contain valid UTF-8").
+/// Usage error for a file the viewer cannot read (an unknown extension used to be evaluated as a
+/// script and failed with "stream did not contain valid UTF-8").
 fn check_supported(path: &Path) -> Result<(), String> {
-    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or_default().to_lowercase();
     let ext = path.extension().and_then(|s| s.to_str()).map(str::to_lowercase).unwrap_or_default();
     match ext.as_str() {
-        "sculpt" | "glb" | "stl" | "obj" => Ok(()),
+        "sculpt" | "glb" | "3mf" | "stl" | "obj" => Ok(()),
         _ => {
-            let kind = if name.ends_with(".bambu.3mf") { ".bambu.3mf".to_string() } else if ext.is_empty() { "(no extension)".to_string() } else { format!(".{ext}") };
-            let hint = if ext == "3mf" { "; export a .glb or .stl next to it, e.g. `codesculpt eval --scene --out model.glb model.sculpt`" } else { "" };
-            Err(format!("`codesculpt view` cannot open '{}' ({kind} files are not supported); supported: {SUPPORTED}{hint}", path.display()))
+            let kind = if ext.is_empty() { "(no extension)".to_string() } else { format!(".{ext}") };
+            Err(format!("`codesculpt view` cannot open '{}' ({kind} files are not supported); supported: {SUPPORTED}", path.display()))
         }
     }
 }
@@ -39,6 +38,17 @@ fn build(path: &Path, default_unit: Unit) -> Result<Built, String> {
     let ext = path.extension().and_then(|s| s.to_str()).map(str::to_lowercase).unwrap_or_default();
     match ext.as_str() {
         "glb" => Ok(Built { name, glb: std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?, unit: Unit::Millimeter }),
+        "3mf" => {
+            // one part per build item, slicer filament colours as materials, in the file's unit -> mm
+            let mut scene = Scene::new();
+            scene.unit = Unit::Millimeter;
+            scene.max_faces_per_part = 0; // slicer meshes often pass 200k faces; the importer caps the total
+            for (part, mesh) in scene.load_glb_parts(&path.to_string_lossy(), None).map_err(|e| format!("{}: {e}", path.display()))? {
+                scene.set_part(part, mesh).map_err(|e| e.to_string())?;
+            }
+            let glb = scene.export_scene_glb_bytes(true).map_err(|e| e.to_string())?;
+            Ok(Built { name: name.trim_end_matches(".bambu").trim_end_matches(".gcode").to_string(), glb, unit: Unit::Millimeter })
+        }
         "stl" | "obj" => {
             let mut scene = Scene::new();
             scene.unit = Unit::Millimeter; // STL/OBJ carry no unit; slicers read them as mm

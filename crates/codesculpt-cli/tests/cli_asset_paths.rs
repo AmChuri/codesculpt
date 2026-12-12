@@ -122,9 +122,15 @@ fn view_rejects_unsupported_files() {
     for name in ["a.bambu.3mf", "b.3mf", "c.step"] {
         std::fs::write(tmp.join(name), [0x50u8, 0x4b, 0x03, 0x04, 0xff, 0xfe]).unwrap();
         let o = run(&tmp, &["view", name], None);
-        assert_eq!(o.status.code(), Some(2), "{name}: {}", err(&o));
         let e = err(&o);
-        assert!(e.contains(".sculpt, .glb, .stl, .obj"), "{e}");
+        if name.ends_with(".3mf") {
+            // .3mf is read now: a broken archive is a clean 3MF error, not a script parse
+            assert_eq!(o.status.code(), Some(1), "{name}: {e}");
+            assert!(e.contains("3MF"), "{e}");
+        } else {
+            assert_eq!(o.status.code(), Some(2), "{name}: {e}");
+            assert!(e.contains(".sculpt, .glb, .3mf, .stl, .obj"), "{e}");
+        }
         assert!(!e.contains("UTF-8"), "{e}");
     }
     let _ = std::fs::remove_dir_all(&tmp);

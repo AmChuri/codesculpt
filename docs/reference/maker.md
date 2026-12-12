@@ -630,6 +630,37 @@ Gotchas:
   `| repair()` to close it.
 - An index outside the point list is an error, for example `face 0 has index 1 (points: 1)`.
 
+## Slicer projects
+
+### `load("file.3mf")` and `load_scene("file.3mf")`
+
+Reads 3MF files: Bambu Studio, OrcaSlicer and PrusaSlicer projects, plain 3MF downloads from
+Printables or MakerWorld, and CodeSculpt's own `.3mf` and `.bambu.3mf`.
+
+- `part = load("project.3mf")` gives one mesh with every object of the build.
+- `load_scene("project.3mf")` makes one named part per object (build item), named as in the
+  slicer (`saraswati.stl` becomes `saraswati`; repeats get `_2`, `_3`). `load_solid()` unions them.
+- Each object keeps its placement: build item and component transforms, including Bambu's
+  `3D/Objects/*.model` files.
+- Coordinates are converted from the file's `unit` (millimetres if none) to the script's `units()`.
+- Colours become materials. A Bambu or OrcaSlicer part uses the colour of its filament slot
+  (`filament 2`, from the project's `filament_colour`); otherwise the 3MF `basematerials` or
+  `colorgroup` colour is used. Faces with no colour get the default material.
+- Modifier, negative and support-blocker volumes, `support` objects, MMU painting and textures
+  are skipped.
+- Objects on other plates stay where the slicer put them (beside the first plate), so `inspect`
+  and `view` show the whole build.
+- A sliced `.gcode.3mf` holds only G-code and gives an error; open the project `.3mf` instead.
+- Limits: 256 MB file, 2,000,000 triangles in total. A part over the scene's face budget (200,000
+  by default) needs `--max-faces`; `view` has no per-part budget.
+- In WASM (`codesculpt_session_insert_asset`) and `codesculpt-server` request assets, give the asset a
+  name ending in `.3mf` and `load()` it by that name.
+
+```
+units("mm")
+load_scene("kumkum_test_kit.3mf")   # base, lid, tile_top, ... as parts, in their filament colours
+```
+
 ## Print orientation
 
 ### `| lay_flat()`

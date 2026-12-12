@@ -378,6 +378,10 @@ impl Scene {
     /// with an optional explicit `yup` override for `.glb` imports.
     pub fn load_asset_mesh_with_opts(&self, path_or_key: &str, yup: Option<bool>) -> Result<PolyMesh, String> {
         let ext = Path::new(path_or_key).extension().and_then(|s| s.to_str());
+        if ext.is_some_and(|e| e.eq_ignore_ascii_case("3mf")) {
+            // every build item in one mesh, converted from the file's declared unit
+            return crate::import_3mf::read_3mf_mesh(&self.load_asset_bytes(path_or_key)?, self.unit);
+        }
         let mut mesh = if let Some(bytes) = self.assets.get(path_or_key) {
             crate::import::import_mesh_bytes_with_opts(bytes, ext.unwrap_or("glb"), yup)?
         } else {
@@ -450,8 +454,12 @@ impl Scene {
         ))
     }
 
-    /// Read a GLB as named, static CAD parts. Positions use the current scene's unit.
+    /// Read a GLB (or a `.3mf`: one part per build item, slicer colours as materials) as named,
+    /// static CAD parts. Positions use the current scene's unit.
     pub fn load_glb_parts(&self, path_or_key: &str, yup: Option<bool>) -> Result<Vec<(String, PolyMesh)>, String> {
+        if Path::new(path_or_key).extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf")) {
+            return crate::import_3mf::read_3mf_parts(&self.load_asset_bytes(path_or_key)?, self.unit);
+        }
         let mut parts = if let Some(bytes) = self.assets.get(path_or_key) {
             crate::import::read_glb_parts(bytes, yup)?
         } else {

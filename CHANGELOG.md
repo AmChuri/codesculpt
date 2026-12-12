@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- 3MF import: `load("x.3mf")`, `load_scene("x.3mf")`, `codesculpt view x.3mf` and
+  `codesculpt inspect x.3mf` read Bambu Studio, OrcaSlicer and PrusaSlicer projects, plain 3MF
+  downloads and CodeSculpt's own `.3mf` / `.bambu.3mf`. Components with `p:path` references
+  (`3D/Objects/*.model`), build item and component transforms, the model unit, object names, and
+  colours (Bambu filament slot colours, else `basematerials` / `colorgroup`) are kept; each build
+  item becomes a named part. Modifier and negative volumes are skipped. Stored and deflate zip
+  entries, zip64 sizes; no new dependencies.
+- Faster inflate (64-bit bit buffer, 10-bit Huffman lookup table): about 4x faster for large
+  `.3mf` entries, and for compressed PNGs in `heightmap()` / `displace()`.
+
 ## 0.5.0 — first CodeSculpt release
 
 - Forked from Sculta 0.4.6 and renamed to CodeSculpt: `codesculpt` / `codesculpt-mcp` binaries,

@@ -16,7 +16,8 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `render` | Yes | Yes | Evaluate a script and render a software PNG preview (`--out preview.png` required; pass `--scene` for all parts). |
 | `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic SVG blueprint (`--out blueprint.svg` required; pass `--scene` for all parts). |
 | `spec` | Yes | Yes | Print the compiled `CodeSculpt-Pipe` or `CodeSculpt-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
-| `view` | Yes | No | Build one self-contained HTML 3D viewer page from `.sculpt`, `.glb`, `.stl` and `.obj` files (see [`view`](#view)). |
+| `view` | Yes | No | Build one self-contained HTML 3D viewer page from `.sculpt`, `.glb`, `.3mf`, `.stl` and `.obj` files (see [`view`](#view)). |
+| `inspect` | Yes | No | Print the size, volume, watertightness and features of a `.glb`, `.3mf`, `.obj` or `.stl` file (see [`inspect`](#inspect)). |
 | `slice` | Yes | No | Slice a `.sculpt`, `.3mf` or `.stl` with an installed OrcaSlicer, Bambu Studio or PrusaSlicer, headless, and print the time, grams per filament slot, colour changes and layers (see [`slice`](#slice)). |
 | `mcp` | Separate binary (`codesculpt-mcp`) | Yes (`codesculpt mcp` / `codesculpt-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
 | `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`codesculpt 0.5.0`). |
@@ -78,14 +79,23 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 ### `view`
 
 - Native only: `codesculpt view [-o page.html] [--title T] [--unit mm] [--open] FILE...`
-- `FILE` can be any mix of `.sculpt` scripts (every named part is shown), `.glb`, `.stl` and `.obj` files. Several files make a gallery with a model list.
+- `FILE` can be any mix of `.sculpt` scripts (every named part is shown), `.glb`, `.3mf`, `.stl` and `.obj` files. Several files make a gallery with a model list.
+- A `.3mf` (Bambu Studio, OrcaSlicer or PrusaSlicer project, a plain 3MF download, or a CodeSculpt `.bambu.3mf`) shows every object on every plate as a named part, in the filament colours of the project. A sliced `.gcode.3mf` holds no meshes and is an error.
 - `-o`, `--out`: output page. Default: `<name>.html` for one file, `viewer.html` for several.
 - `--title`: page title. Default: the file name, or `CodeSculpt gallery`.
-- `--unit`: unit for scripts that do not call `units()`, and for the size readout (default `mm`). `.stl` and `.obj` files are read as millimetres.
+- `--unit`: unit for scripts that do not call `units()`, and for the size readout (default `mm`). `.stl` and `.obj` files are read as millimetres; `.3mf` files use the unit they declare.
 - `--open`: open the page in the default browser after writing it.
 - Each script is evaluated from its own folder, so relative asset paths resolve next to the script.
 - Prints `OK view: <file> (<n> models, <size> KB)`.
 - The page supports URL options after `#`, such as `#view=top&theme=dark&edges=1&explode=0.5&model=1&panel=0`. See [How to print and share](../how-to/print-and-share.md#share-an-offline-3d-viewer).
+
+### `inspect`
+
+- `codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] FILE.(glb|3mf|obj|stl)`
+- Loads the file as one mesh in `--unit` (default `m`) and prints its invariants (vertices, faces, watertight, non-manifold and boundary edges, genus, volume, bounding box) and features (size, symmetry, wall thickness).
+- `.glb` and `.3mf` are converted from the unit they carry; `.obj` and `.stl` are read as `--unit`.
+- A `.3mf` is read with every build item placed by its transform, so a multi-plate project reports the whole build.
+- `--json` prints one JSON object (`ok`, `unit`, `invariants`, `features`, `text`).
 
 ### `slice`
 
