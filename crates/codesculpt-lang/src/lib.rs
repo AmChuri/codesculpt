@@ -7,6 +7,7 @@
 
 mod bare_expr;
 pub mod compact;
+mod curve_profile;
 pub mod pipeline;
 mod repair;
 
@@ -200,22 +201,22 @@ pub const SPEC_PIPE: &str = r#"CodeSculpt-Pipe (Z-up, watertight, default m; sca
 name = expr | op (multi-line |; _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n)] (a mesh list pipes as its union; add/cut/union([..])); math +-*/ sqrt sin cos tan asin acos atan atan2 abs pi; a if c else b (lazy), < > <= >= == != and or not; list+list, str+str, xs[i], a, b = [..], len sum; last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
 Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz)):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r,segs=32,rings=) torus(R,r,segs=32,rings=) pipe(ro,ri,h)
-revolve([(r,z),...],segs=32) extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=)
+revolve(profile,segs=32) [(r,z) pairs or bezier/spline(...) of them] extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=)
 arc_tube(center=,rx=,rz=,start=-90,end=90,r=) tube([(x,y,z),...],r=) thread(r0,r1,pitch,turns) text3d("T",height=,depth=,font="x.ttf")
 Ops (| or op(m,...); add/cut take at=, fillet=r rounds their seam):
 add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
 bevel(edges,w,segs=1) fillet(edges,r) chamfer(edges,w) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,lay_flat) deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst)"#;
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,lay_flat) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
     match name {
         "solidify" => Some("solidify(t, offset=-1.0, open_top=false)"),
         "deform" => Some("deform(\"bend\"|\"twist\"|\"taper\", axis=x|y|z, angle=45, factor=0.5, subdivs=0) | deform(\"curve\", path=[(x,y,z),...], axis=x|y|z) | deform(\"lattice\", corners=[8 pts])"),
-        "bezier" => Some("bezier([(x,y,z),...], segs=24)"),
-        "nurbs" | "bspline" => Some("nurbs([(x,y,z),...], degree=3, segs=32, weights=)"),
+        "bezier" => Some("bezier(points2d_or_3d, segs=24)"),
+        "nurbs" | "bspline" | "spline" => Some("nurbs(points2d_or_3d, degree=3, segs=32, weights=)"),
         "sweep" => Some("sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)"),
         "unwrap" | "uv" => Some("unwrap(angle=45, margin=0.01)"),
         "vcolor" | "bake_color" => Some("vcolor(color=(r,g,b), low=, high=, axis=z, sun=(x,y,z), shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false)"),
@@ -266,8 +267,9 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
         ),
         "curves" => Ok(
             "CodeSculpt-Pipe // Curves & Sketch Holes:\n\
-             - `bezier([(x,y,z),...], segs=24)` -> returns 3D path list for `tube()`, `sweep()`, `deform(\"curve\")`\n\
-             - `nurbs([(x,y,z),...], degree=3, segs=32, weights=)` -> clamped Cox-de Boor NURBS 3D path\n\
+             - `bezier(points, segs=24)` -> samples a Bézier curve\n\
+             - `nurbs(points, degree=3, segs=32, weights=)` -> clamped Cox-de Boor NURBS curve. Aliases: `bspline`, `spline`.\n\
+             - Curves return the same point dimension as their inputs: 2D (r,z) pairs or planar 3D (r,z,0) / (r,0,z) points for a smooth `revolve()` profile (`revolve(spline([(20,0),(30,15),(12,40)]))`), 2D outlines for `extrude2d()`, 3D paths for `tube()`, `sweep()`, `deform(\"curve\")`\n\
              - `extrude2d(outer, z0, z1, holes=[[(x,y),...], ...])` -> watertight extrusion with inner holes (no booleans)\n\
              - `outline(\"file.svg\", z0, z1, scale=1, width=, height=, center=true, tol=)` -> extrude an SVG's filled shapes (path/polygon/rect/circle/ellipse, transforms; holes by nesting; y flipped to read as drawn)\n\
              - `heightmap(\"img.png|pgm\", width=|height=, depth=1, base=1, invert=false, res=200, smooth=0, center=true)` -> relief solid from a picture (bright = high, flat bottom at z=0)\n\

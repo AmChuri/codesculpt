@@ -7,6 +7,7 @@
 //!   call  := ID '(' [arg (',' arg)*] ')'
 //!   arg   := [ID '='] expr
 
+use crate::curve_profile;
 use codesculpt_core::boolean::BoolOp;
 use codesculpt_core::math::{Aabb, Vec3};
 use codesculpt_core::selector::{EdgeSelector, FaceSelector};
@@ -212,7 +213,7 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
 }
 
 #[derive(Debug, Clone)]
-enum Val {
+pub(crate) enum Val {
     Num(f64),
     Bool(bool),
     Str(String),
@@ -223,7 +224,7 @@ enum Val {
 }
 
 impl Val {
-    fn as_num(&self, ctx: &str) -> Result<f64, String> {
+    pub(crate) fn as_num(&self, ctx: &str) -> Result<f64, String> {
         match self {
             Val::Num(n) => Ok(*n),
             _ => Err(format!("{ctx}: expected number")),
@@ -269,7 +270,7 @@ impl Val {
             _ => Err(format!("{ctx}: expected RGB (r, g, b) or RGBA (r, g, b, a) tuple")),
         }
     }
-    fn as_vec3_list(&self, ctx: &str) -> Result<Vec<Vec3>, String> {
+    pub(crate) fn as_vec3_list(&self, ctx: &str) -> Result<Vec<Vec3>, String> {
         match self {
             Val::List(v) if v.len() == 3 && matches!(v[0], Val::Num(_)) => {
                 Ok(vec![self.as_vec3(ctx)?])
@@ -284,7 +285,7 @@ impl Val {
             _ => Err(format!("{ctx}: expected (x,y,z) or [(x,y,z), ...]")),
         }
     }
-    fn as_vec2_list(&self, ctx: &str) -> Result<Vec<(f64, f64)>, String> {
+    pub(crate) fn as_vec2_list(&self, ctx: &str) -> Result<Vec<(f64, f64)>, String> {
         match self {
             Val::List(items) => {
                 let mut out = Vec::with_capacity(items.len());
@@ -347,7 +348,7 @@ fn whole_count_named(v: f64, param: &str, ctx: &str) -> Result<usize, String> {
 }
 
 /// Count-like arguments (segs, levels, n, degree) must be whole non-negative integers.
-fn whole_count(v: f64, ctx: &str) -> Result<usize, String> {
+pub(crate) fn whole_count(v: f64, ctx: &str) -> Result<usize, String> {
     if v.is_finite() && v >= 0.0 && v.fract() == 0.0 && v <= 1.0e9 {
         Ok(v as usize)
     } else {
@@ -508,7 +509,7 @@ fn check_allowed_kwargs(kw: &HashMap<String, Val>, allowed: &[&str], ctx: &str) 
     }
 }
 
-fn warn_if_clamped(scene: &mut Scene, op: &str, param: &str, requested: usize, lo: usize, hi: usize) {
+pub(crate) fn warn_if_clamped(scene: &mut Scene, op: &str, param: &str, requested: usize, lo: usize, hi: usize) {
     if requested < lo || requested > hi {
         let clamped = requested.clamp(lo, hi);
         scene.push_warning(format!(
@@ -540,7 +541,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "magnet" => 2,
         "color_change" => 2,
         "bezier" => 2,
-        "nurbs" | "bspline" => 3,
+        "nurbs" | "bspline" | "spline" => 3,
         "clearance" | "section" => 2,
         "features" | "facts" => 1,
         "checkpoint" | "rollback" | "del" | "remove" | "units" | "unit" => 1,
@@ -628,7 +629,7 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "load_scene", "load_solid", "bezier", "nurbs",
-    "bspline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
+    "bspline", "spline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
 ];
 
@@ -732,7 +733,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "magnet" => &["d", "h", "fit", "rot", "rotate", "at"],
         "color_change" => &["z", "slot"],
         "bezier" => &["points", "pts", "segs", "segments"],
-        "nurbs" | "bspline" => &["points", "pts", "degree", "deg", "segs", "segments", "weights"],
+        "nurbs" | "bspline" | "spline" => &["points", "pts", "degree", "deg", "segs", "segments", "weights"],
         "clearance" => &["a", "b"],
         "section" => &["part", "p", "z"],
         "features" | "facts" => &["part", "p"],
@@ -2208,27 +2209,8 @@ impl<'a> Parser<'a> {
                 }
                 return Ok(Val::Num(check_finite(total, "sum")?));
             }
-            "bezier" => {
-                let ctrl = kw.get("points").or_else(|| kw.get("pts")).or_else(|| pos.first())
-                    .ok_or(format!("{ctx}: missing control points"))?.as_vec3_list(&ctx)?;
-                let segs = whole_count(get_num_any(1, &["segs", "segments"], Some(24.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "bezier", "segs", segs, 4, 128);
-                let pts = codesculpt_core::curves::eval_bezier_3d(&ctrl, segs).map_err(|e| format!("{ctx}: {e}"))?;
-                return Ok(Val::List(pts.into_iter().map(|p| Val::List(vec![Val::Num(p.x), Val::Num(p.y), Val::Num(p.z)])).collect()));
-            }
-            "nurbs" | "bspline" => {
-                let ctrl = kw.get("points").or_else(|| kw.get("pts")).or_else(|| pos.first())
-                    .ok_or(format!("{ctx}: missing control points"))?.as_vec3_list(&ctx)?;
-                let degree = whole_count(get_num_any(1, &["degree", "deg"], Some(3.0))?, &ctx)?;
-                let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "nurbs", "segs", segs, 4, 128);
-                let weights: Option<Vec<f64>> = kw.get("weights").map(|v| match v {
-                    Val::List(items) => items.iter().map(|it| it.as_num(&ctx)).collect::<Result<Vec<_>, _>>(),
-                    _ => Err(format!("{ctx}: weights must be list of numbers")),
-                }).transpose()?;
-                let pts = codesculpt_core::curves::eval_nurbs_3d(&ctrl, weights.as_deref(), degree, segs)
-                    .map_err(|e| format!("{ctx}: {e}"))?;
-                return Ok(Val::List(pts.into_iter().map(|p| Val::List(vec![Val::Num(p.x), Val::Num(p.y), Val::Num(p.z)])).collect()));
+            "bezier" | "nurbs" | "bspline" | "spline" => {
+                return curve_profile::eval_curve(self.scene, name, &pos, &kw, get_num_any, &ctx);
             }
             "clearance" => {
                 let (ma, a_name) = if let Some(v) = pos.first() {
@@ -2689,18 +2671,7 @@ impl<'a> Parser<'a> {
                 };
                 codesculpt_core::primitives::make_torus(maj, min, segs, rings, op_id)
             }
-            "revolve" => {
-                let prof_val = kw
-                    .get("profile")
-                    .or_else(|| kw.get("points"))
-                    .or_else(|| kw.get("pts"))
-                    .or_else(|| pos.first())
-                    .ok_or(format!("{ctx}: missing profile list"))?;
-                let prof = prof_val.as_vec2_list(&ctx)?;
-                let segs = whole_count(get_num_any(1, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "revolve", "segs", segs, 3, 128);
-                codesculpt_core::primitives::make_revolve(&prof, segs, op_id).map_err(|e| format!("{ctx}: {e}"))?
-            }
+            "revolve" => curve_profile::revolve(self.scene, &pos, &kw, get_num_any, op_id, &ctx)?,
             "arc_tube" => {
                 let center = if let Some(v) = kw.get("center").or_else(|| kw.get("at")).or_else(|| pos.first()) {
                     v.as_vec3(&ctx)?
