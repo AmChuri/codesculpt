@@ -18,10 +18,62 @@ Independent geometric verification, LLM benchmark harnesses, and archived evalua
 | `gate_verify.py` | End-to-end automated verification gate across all 12 canonical geometries, MCP token budget, binary footprint, and fuzz suite. |
 | `verify_tier1_parity.py` | Parity checks for deformers, curves, LSCM UV packing, QEM decimation, and Surface Nets remeshing against Blender. |
 | `eval_baseline.py` / `eval_ablation.py` / `eval_matrix.py` | Multi-model LLM evaluation harnesses (`bpy` vs `CodeSculpt-Pipe` / `CodeSculpt-DSL`). |
+| `maker_tasks.py` | Maker / 3D-printing suite (7 tasks: name tag with magnet pocket, slip-fit lidded box, textured pot, SVG-logo coaster, peg-and-hole joint, two-colour plaque, broken-STL repair): prompts, one reference solution per arm, automatic checks, neutral manifold3d reference meshes (`ref_maker/`) and assets (`maker_assets/`). |
+| `three_way.py` | Offline CodeSculpt vs Sculta 0.4.6 vs Blender run of the reference solutions: success, wall time, cold start, peak RSS, output size, script tokens, OrcaSlicer printability. |
+| `llm_three_way.py` | LLM loop for the same three arms (OpenRouter): Pass@1 / Pass@3, prompt / completion / tool-result tokens, turns, cost. Defaults to an offline fake model. |
 | `csg_bench.py` | CSG wall-time benchmark over `bench/csg/*.sculpt` (multi-hole plates, sequential milling cuts, boss unions, an agent-style bracket); median of `--reps` runs, every part checked for `WT=ok NM=0 B=0`, optional `--baseline <codesculpt binary>` comparison of time and per-part genus/volume. |
 | `csg_parity.py` | Result parity of two `codesculpt` binaries over every script corpus in the repository (`bench/csg`, `tests/e2e/fixtures`, `examples`, the stress matrices): status, WT/NM/B, genus, volume and bbox per part, plus `.glb` determinism. |
 
 Run scripts directly from the repository root (e.g. `python3 bench/gate_verify.py`).
+
+## Three-way maker benchmark (CodeSculpt vs Sculta vs Blender)
+
+Python needs `numpy`, `scipy`, `trimesh`, `shapely` and `manifold3d` (`tiktoken` optional: without it
+script / prompt tokens are a bytes/4 estimate and the reports say so). The scripts add `bench/` to
+`sys.path` themselves, so `python3 -I` works.
+
+```bash
+# one-off: test assets and the arm-neutral reference meshes (already committed)
+python3 -I bench/maker_tasks.py assets
+python3 -I bench/maker_tasks.py refs
+
+# offline: run every arm's reference solution, grade it and slice it with OrcaSlicer
+python3 -I bench/three_way.py                    # -> bench/results/three_way_<date>.json + .md
+python3 -I bench/three_way.py --arms codesculpt,sculta --tasks peg_joint --repeat 1 --no-slice
+
+# LLM loop: dry run with the offline fake model (no network, no cost)
+python3 -I bench/llm_three_way.py               # -> bench/results/llm_three_way_<date>_dryrun.*
+# live (paid) run: 4 model families, 3 trials, up to 3 turns per trial
+OPENROUTER_API_KEY=... python3 -I bench/llm_three_way.py --live \
+  --models anthropic/claude-opus-5.5,google/gemini-4-neon,openai/gpt-6.2-astra,tencent/hy4-flash
+```
+
+Arms and binaries:
+
+- **codesculpt**: `target/release/codesculpt` (`CODESCULPT_BIN` overrides; built only if missing).
+- **sculta**: upstream Sculta 0.4.6 at fork commit `ef4024e`. `SCULTA_BIN` points at a built binary;
+  otherwise the harness exports that commit with `git archive` from `SCULTA_REPO`
+  (default `~/work/projects/sculta`) into `$CODESCULPT_BENCH_CACHE` (default `$TMPDIR/codesculpt-bench`)
+  and builds it there. The Sculta working tree is never touched.
+- **blender**: `BLENDER_BIN`, `blender` on `PATH` or `/Applications/Blender.app`; the arm is skipped
+  with a message when none is found. The harness appends a footer that exports every visible mesh
+  object (1 Blender unit = 1 mm).
+
+Every arm writes one scene GLB; parts are matched by name and converted to Z-up millimetres. Checks
+per task: part names / count, watertight, dimensions within 0.1 mm, measured fit clearance (lid plug
+vs box cavity, pin vs hole, magnet pocket), floor / open top / wall / texture relief for the pot,
+logo area and orientation for the SVG coaster, colours for the plaque, volume and hole for the repair.
+IoU is exact (manifold3d booleans) against the neutral reference in `ref_maker/`; the `verify.py`
+24^3 winding-number IoU and Chamfer are recorded too (`iou_grid_verify_py`, `chamfer_mm`).
+Printability slices the produced parts as one STL with `codesculpt slice --slicer orca`
+(OrcaSlicer only; Bambu A1 0.4 mm, 0.20 mm Standard, PLA) and records print time and grams.
+"Cold start" is the first launch in the harness process (an empty OS file cache needs root).
+Meshes, scripts and G-code go to `--work-dir` (default under `$CODESCULPT_BENCH_CACHE`), not the repo.
+
+`llm_three_way.py` gives every arm the same user prompt, temperature, completion cap, turn cap and
+feedback format; the system prompt is the tool's own `spec` text (CodeSculpt: base + `maker`, `remesh`;
+Sculta: base + `curves`, `remesh`; Blender: a bpy contract) and its size is printed and capped by
+`--system-budget`. Paid calls need `--live`; trials are checkpointed to a `.jsonl` and resumed.
 
 ## CSG Booleans: Before / After
 

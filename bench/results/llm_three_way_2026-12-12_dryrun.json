@@ -1,0 +1,86 @@
+{
+  "meta": {
+    "date": "2026-12-12",
+    "dry_run": true,
+    "models": [
+      "fake"
+    ],
+    "arms": [
+      "codesculpt",
+      "sculta",
+      "blender"
+    ],
+    "tasks": [
+      "name_tag",
+      "lidded_box",
+      "textured_pot",
+      "svg_coaster",
+      "peg_joint",
+      "two_colour_plaque",
+      "repair_stl"
+    ],
+    "trials": 3,
+    "max_turns": 3,
+    "temperature": 0.0,
+    "max_tokens": 4000,
+    "token_method": "estimate bytes/4 (tiktoken not installed)",
+    "system_prompt_tokens": {
+      "codesculpt": 1396,
+      "sculta": 711,
+      "blender": 166
+    }
+  },
+  "summary": [
+    {
+      "model": "fake",
+      "arm": "blender",
+      "tasks": 7,
+      "trials": 21,
+      "pass@1": 1.0,
+      "pass@3": 1.0,
+      "first_turn_pass": 0.857,
+      "mean_turns": 1.14,
+      "mean_prompt_tokens": 569,
+      "mean_completion_tokens": 873,
+      "mean_tool_result_tokens": 26,
+      "system_prompt_tokens": 166,
+      "median_tool_ms": 1367.4,
+      "cost_usd": 0.0,
+      "cost_per_solved_usd": 0.0
+    },
+    {
+      "model": "fake",
+      "arm": "codesculpt",
+      "tasks": 7,
+      "trials": 21,
+      "pass@1": 0.857,
+      "pass@3": 0.857,
+      "first_turn_pass": 0.762,
+      "mean_turns": 1.38,
+      "mean_prompt_tokens": 2299,
+      "mean_completion_tokens": 76,
+      "mean_tool_result_tokens": 28,
+      "system_prompt_tokens": 1396,
+      "median_tool_ms": 18.2,
+      "cost_usd": 0.0,
+      "cost_per_solved_usd": 0.0
+    },
+    {
+      "model": "fake",
+      "arm": "sculta",
+      "tasks": 7,
+      "trials": 21,
+      "pass@1": 0.857,
+      "pass@3": 0.857,
+      "first_turn_pass": 0.714,
+      "mean_turns": 1.43,
+      "mean_prompt_tokens": 1366,
+      "mean_completion_tokens": 99,
+      "mean_tool_result_tokens": 22,
+      "system_prompt_tokens": 711,
+      "median_tool_ms": 27.6,
+      "cost_usd": 0.0,
+      "cost_per_solved_usd": 0.0
+    }
+  ]
+}
