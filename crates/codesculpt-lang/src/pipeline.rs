@@ -8,6 +8,7 @@
 //!   arg   := [ID '='] expr
 
 use crate::curve_profile;
+use crate::pipe_expr;
 use codesculpt_core::boolean::BoolOp;
 use codesculpt_core::math::{Aabb, Vec3};
 use codesculpt_core::selector::{EdgeSelector, FaceSelector};
@@ -41,6 +42,7 @@ enum Tok {
     Star,
     Percent,
     Slash,
+    SlashSlash,
     Lt,
     Gt,
     Le,
@@ -75,6 +77,7 @@ impl Tok {
             Tok::Star => "'*'".into(),
             Tok::Percent => "'%'".into(),
             Tok::Slash => "'/'".into(),
+            Tok::SlashSlash => "'//'".into(),
             Tok::Newline => "end of line".into(),
             Tok::Eof => "end of input".into(),
         }
@@ -149,8 +152,17 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             '+' => { out.push((Tok::Plus, line)); i += 1; }
             '-' => { out.push((Tok::Minus, line)); i += 1; }
             '*' => { out.push((Tok::Star, line)); i += 1; }
+            '/' if chars.get(i + 1) == Some(&'/') => { out.push((Tok::SlashSlash, line)); i += 2; }
             '/' => { out.push((Tok::Slash, line)); i += 1; }
             '%' => { out.push((Tok::Percent, line)); i += 1; }
+            ':' if depth == 0 => {
+                // `for x in xs:` written as a Python loop: point at list comprehensions.
+                let start = out.iter().rposition(|(t, _)| matches!(t, Tok::Newline)).map_or(0, |p| p + 1);
+                if matches!(out.get(start..start + 3), Some([(Tok::Ident(f), _), (Tok::Ident(_), _), (Tok::Ident(inkw), _)]) if f == "for" && inkw == "in") {
+                    return Err(pipe_expr::statement_for_error(line));
+                }
+                return Err(format!("line {line}: unexpected character ':'"));
+            }
             ';' => { out.push((Tok::Newline, line)); i += 1; }
             '"' | '\'' => {
                 let q = c;
@@ -356,14 +368,6 @@ pub(crate) fn whole_count(v: f64, ctx: &str) -> Result<usize, String> {
     }
 }
 
-/// Whole signed integer helper for `range(start, stop, step)` bounds.
-fn whole_int(v: f64, ctx: &str) -> Result<i64, String> {
-    if v.is_finite() && v.fract() == 0.0 && v.abs() <= 1.0e9 {
-        Ok(v as i64)
-    } else {
-        Err(format!("{ctx}: range bounds/step must be finite whole integers (got {v})"))
-    }
-}
 
 /// Orients a z-axis primitive (cyl/cone/pipe) along `axis=` x, y or z in any case (default z).
 /// Any other value is an error, never a silent z.
@@ -1033,6 +1037,12 @@ impl<'a> Parser<'a> {
         {
             return self.parse_def_stmt();
         }
+        if matches!(
+            self.toks.get(self.pos..self.pos + 3),
+            Some([(Tok::Ident(f), _), (Tok::Ident(_), _), (Tok::Ident(inkw), _)]) if f == "for" && inkw == "in"
+        ) {
+            return Err(pipe_expr::statement_for_error(stmt_line));
+        }
         // Check `a, b, c = expr` (a list on the right, one value per name)
         if matches!(self.peek(), Tok::Ident(_)) && matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Comma)) {
             let mut names = Vec::new();
@@ -1486,7 +1496,18 @@ impl<'a> Parser<'a> {
                     used_bool_op = true;
                 }
                 let (pos_args, kw_args) = args_res?;
+                // `[a, b] | union()` with no operand: the list's own union is the result.
+                let list_union = matches!(cur, Val::List(_))
+                    && pos_args.is_empty()
+                    && kw_args.is_empty()
+                    && matches!(op_name.as_str(), "add" | "union");
                 let base = self.mesh_or_union(cur, &format!("line {line}: pipe into '{op_name}'"))?;
+                if list_union {
+                    first_pipe = false;
+                    pipe_certs = None;
+                    cur = Val::Mesh(base);
+                    continue;
+                }
                 let in_certs = if first_pipe {
                     head_ident
                         .as_deref()
@@ -1526,16 +1547,29 @@ impl<'a> Parser<'a> {
             if op == Tok::Plus {
                 match (lhs, rhs) {
                     (Val::List(mut a), Val::List(b)) => {
+                        if a.len() + b.len() > pipe_expr::MAX_JOIN_LEN {
+                            return Err(format!(
+                                "{ctx}: joined list length ({}) exceeds limit ({})",
+                                a.len() + b.len(),
+                                pipe_expr::MAX_JOIN_LEN
+                            ));
+                        }
                         a.extend(b);
                         lhs = Val::List(a);
                         continue;
                     }
                     (Val::Str(mut a), Val::Str(b)) => {
+                        if a.len() + b.len() > 16 * pipe_expr::MAX_JOIN_LEN {
+                            return Err(format!("{ctx}: joined string is longer than {} bytes", 16 * pipe_expr::MAX_JOIN_LEN));
+                        }
                         a.push_str(&b);
                         lhs = Val::Str(a);
                         continue;
                     }
                     (a, b) => {
+                        if !(matches!(a, Val::Num(_)) && matches!(b, Val::Num(_))) {
+                            return Err(format!("{ctx}: '+' needs two numbers, two lists or two strings"));
+                        }
                         let r = a.as_num(&ctx)? + b.as_num(&ctx)?;
                         lhs = Val::Num(check_finite(r, &ctx)?);
                         continue;
@@ -1552,7 +1586,7 @@ impl<'a> Parser<'a> {
 
     fn parse_mul(&mut self) -> Result<Val, String> {
         let mut lhs = self.parse_unary()?;
-        while matches!(self.peek(), Tok::Star | Tok::Slash | Tok::Percent) {
+        while matches!(self.peek(), Tok::Star | Tok::Slash | Tok::SlashSlash | Tok::Percent) {
             let line = self.line();
             let op = self.bump();
             let rhs = self.parse_unary()?;
@@ -1562,6 +1596,7 @@ impl<'a> Parser<'a> {
             let r = match op {
                 Tok::Star => a * b,
                 Tok::Slash => a / b,
+                Tok::SlashSlash => pipe_expr::floored_div(a, b).ok_or_else(|| format!("{ctx}: '//' by zero"))?,
                 _ => floored_rem(a, b).ok_or_else(|| format!("{ctx}: '%' by zero"))?,
             };
             lhs = Val::Num(check_finite(r, &ctx)?);
@@ -1747,6 +1782,7 @@ impl<'a> Parser<'a> {
         None
     }
 
+    /// List comprehension `[expr for x in range(...)]` or `[expr for x in <list>]`.
     fn parse_list_comp(&mut self, body_start: usize, for_pos: usize, line: usize) -> Result<Val, String> {
         let ctx = format!("line {line}: list comprehension");
         if body_start == for_pos {
@@ -1766,64 +1802,34 @@ impl<'a> Parser<'a> {
             Tok::Ident(ref s) if s == "in" => {}
             other => return Err(format!("{ctx}: expected 'in' after '{var_name}', got {}", other.describe())),
         }
-        match self.bump() {
-            Tok::Ident(ref s) if s == "range" => {}
-            other => return Err(format!("{ctx}: expected 'range(...)' after 'in', got {}", other.describe())),
-        }
-        let (r_pos, r_kw) = self.parse_call_args()?;
-        if !r_kw.is_empty() {
-            return Err(format!("{ctx}: range() accepts positional arguments only"));
-        }
-        let (start, stop, step) = match r_pos.len() {
-            1 => (0i64, whole_int(r_pos[0].as_num(&ctx)?, &ctx)?, 1i64),
-            2 => (
-                whole_int(r_pos[0].as_num(&ctx)?, &ctx)?,
-                whole_int(r_pos[1].as_num(&ctx)?, &ctx)?,
-                1i64,
-            ),
-            3 => (
-                whole_int(r_pos[0].as_num(&ctx)?, &ctx)?,
-                whole_int(r_pos[1].as_num(&ctx)?, &ctx)?,
-                whole_int(r_pos[2].as_num(&ctx)?, &ctx)?,
-            ),
-            n => return Err(format!("{ctx}: range() takes 1 to 3 arguments, got {n}")),
-        };
-        if step == 0 {
-            return Err(format!("{ctx}: range() step must not be 0"));
-        }
-        self.expect(&Tok::RBracket)?;
-        let after_bracket = self.pos;
-
-        let count_i64: i64 = if step > 0 {
-            if stop <= start {
-                0
-            } else {
-                (stop - start + step - 1) / step
-            }
-        } else if stop >= start {
-            0
+        let items = if matches!(self.peek(), Tok::Ident(s) if s == "range")
+            && matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::LParen))
+        {
+            self.bump(); // 'range'
+            let (r_pos, r_kw) = self.parse_call_args()?;
+            self.expect(&Tok::RBracket)?;
+            pipe_expr::expand_range(r_pos, r_kw, MAX_COMP_ITERS, &ctx)?
         } else {
-            (start - stop + (-step) - 1) / (-step)
+            if matches!(self.peek(), Tok::RBracket) {
+                return Err(format!("{ctx}: expected 'range(...)' or list after 'in', got {}", self.peek().describe()));
+            }
+            let v = self.parse_expr()?;
+            self.expect(&Tok::RBracket)?;
+            pipe_expr::expect_comp_list(v, MAX_COMP_ITERS, &ctx)?
         };
-        if count_i64 as usize > MAX_COMP_ITERS {
-            return Err(format!(
-                "{ctx}: range count ({count_i64}) exceeds limit ({MAX_COMP_ITERS})"
-            ));
-        }
-        let count = count_i64 as usize;
+        let after_bracket = self.pos;
 
         let prev_var = self.vars.get(&var_name).cloned();
         let eval_res: Result<Vec<Val>, String> = (|| {
-            let mut out = Vec::with_capacity(count);
-            for idx in 0..count {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
                 self.comp_steps += 1;
                 if self.comp_steps > MAX_TOTAL_COMP_STEPS {
                     return Err(format!(
                         "{ctx}: total list comprehension iterations exceed limit ({MAX_TOTAL_COMP_STEPS})"
                     ));
                 }
-                let cur_val = start + (idx as i64) * step;
-                self.vars.insert(var_name.clone(), Val::Num(cur_val as f64));
+                self.vars.insert(var_name.clone(), item);
                 self.pos = body_start;
                 let item = self.parse_expr()?;
                 if self.pos != for_pos {

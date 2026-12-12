@@ -284,8 +284,12 @@ fn discarded_pipe(line: &str, err: &str) -> Option<Rewrite> {
     Some((format!("{indent}{name} = {body}"), None))
 }
 
-/// `// comment` → `# comment`.
-fn slash_comment(line: &str, _err: &str) -> Option<Rewrite> {
+/// `x = 1 // comment` → `x = 1 # comment`. `//` inside a line is floored division, so an
+/// arithmetic error (`1 // 0`) is left alone.
+fn slash_comment(line: &str, err: &str) -> Option<Rewrite> {
+    if err.contains("arithmetic") {
+        return None;
+    }
     let i = find_outside_strings(line, "//")?;
     Some((format!("{}#{}", &line[..i], &line[i + 2..]), None))
 }
@@ -836,9 +840,10 @@ mod tests {
             ""
         );
         assert_eq!(
-            rw("p = box(1,1,1) // base", "line 1: unexpected '/'"),
+            rw("p = box(1,1,1) // base", "line 1: unknown identifier 'base'"),
             "p = box(1,1,1) # base"
         );
+        assert_eq!(rw("v = 1 // 0", "line 1: arithmetic: '//' by zero"), "<none>");
         assert_eq!(
             rw(
                 "p = box(1,1,1) | fillet(0.1)",
