@@ -38,7 +38,8 @@ arg        ::= (ident ws "=" ws)? expr
 tuple-or-paren ::= "(" ws-nl (expr (ws-nl "," ws-nl expr)* (ws-nl ",")?)? ws-nl ")"
 list-lit       ::= "[" ws-nl (list-comp | expr (ws-nl "," ws-nl expr)* (ws-nl ",")?)? ws-nl "]"
 list-comp      ::= expr comp-for+
-comp-for       ::= [ \t\r\n]+ "for" [ \t\r\n]+ ident [ \t\r\n]+ "in" [ \t\r\n]+ ("range" "(" ws-nl range-args ws-nl ")" | expr)
+comp-for       ::= [ \t\r\n]+ "for" ([ \t\r\n]+ comp-names | ws "(" ws comp-names ws ")") [ \t\r\n]+ "in" [ \t\r\n]+ ("range" "(" ws-nl range-args ws-nl ")" | expr)
+comp-names     ::= ident (ws "," ws ident)*
 range-args     ::= expr (ws-nl "," ws-nl expr (ws-nl "," ws-nl expr)?)?
 
 pipe-op    ::= "add" | "union" | "cut" | "sub" | "diff" | "intersect"

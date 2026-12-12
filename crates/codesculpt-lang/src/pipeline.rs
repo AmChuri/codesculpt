@@ -1904,21 +1904,43 @@ impl<'a> Parser<'a> {
         if body_start == for_pos {
             return Err(format!("{ctx}: missing expression before 'for'"));
         }
-        // Clauses: (variable, first token of the iterable, token after it). Iterables are only
+        // Clauses: (loop names, first token of the iterable, token after it). Iterables are only
         // scanned here (to the next depth-0 `for` or the closing `]`) and evaluated per iteration.
-        let mut clauses: Vec<(String, usize, usize)> = Vec::new();
+        // Several names (`for (x, z) in pairs` or `for x, z in pairs`) unpack each item.
+        let mut clauses: Vec<(Vec<String>, usize, usize)> = Vec::new();
         self.pos = for_pos;
         loop {
             self.bump(); // 'for'
-            let var_name = match self.bump() {
-                Tok::Ident(s) if !matches!(s.as_str(), "for" | "in" | "def") => s,
-                other => {
-                    return Err(format!(
-                        "{ctx}: expected loop variable name after 'for', got {}",
-                        other.describe()
-                    ))
+            let paren = matches!(self.peek(), Tok::LParen);
+            if paren {
+                self.bump();
+            }
+            let mut names: Vec<String> = Vec::new();
+            loop {
+                match self.bump() {
+                    Tok::Ident(s) if !matches!(s.as_str(), "for" | "in" | "def") => {
+                        if names.contains(&s) {
+                            return Err(format!("{ctx}: loop variable '{s}' appears twice after 'for'"));
+                        }
+                        names.push(s)
+                    }
+                    other => {
+                        return Err(format!(
+                            "{ctx}: expected loop variable name after 'for', got {}",
+                            other.describe()
+                        ))
+                    }
                 }
-            };
+                if matches!(self.peek(), Tok::Comma) {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            if paren {
+                self.expect(&Tok::RParen)?;
+            }
+            let var_name = if paren || names.len() > 1 { format!("({})", names.join(", ")) } else { names[0].clone() };
             match self.bump() {
                 Tok::Ident(ref s) if s == "in" => {}
                 other => return Err(format!("{ctx}: expected 'in' after '{var_name}', got {}", other.describe())),
@@ -1939,7 +1961,7 @@ impl<'a> Parser<'a> {
             if self.pos == iter_start {
                 return Err(format!("{ctx}: expected 'range(...)' or list after 'in', got {}", self.peek().describe()));
             }
-            clauses.push((var_name, iter_start, self.pos));
+            clauses.push((names, iter_start, self.pos));
             if !matches!(self.peek(), Tok::Ident(s) if s == "for") {
                 break;
             }
@@ -1947,8 +1969,11 @@ impl<'a> Parser<'a> {
         self.expect(&Tok::RBracket)?;
         let after_bracket = self.pos;
 
-        let saved: Vec<(String, Option<Val>)> =
-            clauses.iter().map(|(name, _, _)| (name.clone(), self.vars.get(name).cloned())).collect();
+        let saved: Vec<(String, Option<Val>)> = clauses
+            .iter()
+            .flat_map(|(names, _, _)| names.iter())
+            .map(|name| (name.clone(), self.vars.get(name).cloned()))
+            .collect();
         let mut out = Vec::new();
         let eval_res = self.eval_comp_clauses(&clauses, 0, body_start, for_pos, &ctx, &mut out);
         for (name, prev) in saved.into_iter().rev() {
@@ -1968,7 +1993,7 @@ impl<'a> Parser<'a> {
 
     fn eval_comp_clauses(
         &mut self,
-        clauses: &[(String, usize, usize)],
+        clauses: &[(Vec<String>, usize, usize)],
         idx: usize,
         body_start: usize,
         for_pos: usize,
@@ -1988,7 +2013,8 @@ impl<'a> Parser<'a> {
             out.push(item);
             return Ok(());
         }
-        let (var_name, iter_start, iter_end) = &clauses[idx];
+        let (names, iter_start, iter_end) = &clauses[idx];
+        let var_name = if names.len() == 1 { names[0].clone() } else { format!("({})", names.join(", ")) };
         self.pos = *iter_start;
         let items = if matches!(self.peek(), Tok::Ident(s) if s == "range")
             && matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::LParen))
@@ -2007,14 +2033,32 @@ impl<'a> Parser<'a> {
                 self.peek().describe()
             ));
         }
-        for item in items {
+        for (i, item) in items.into_iter().enumerate() {
             self.comp_steps += 1;
             if self.comp_steps > MAX_TOTAL_COMP_STEPS {
                 return Err(format!(
                     "{ctx}: total list comprehension iterations exceed limit ({MAX_TOTAL_COMP_STEPS})"
                 ));
             }
-            self.vars.insert(var_name.clone(), item);
+            if names.len() == 1 {
+                self.vars.insert(names[0].clone(), item);
+            } else {
+                match item {
+                    Val::List(values) if values.len() == names.len() => {
+                        for (name, v) in names.iter().zip(values) {
+                            self.vars.insert(name.clone(), v);
+                        }
+                    }
+                    Val::List(values) => {
+                        return Err(format!(
+                            "{ctx}: for {var_name} in ...: item {i} has {} values, expected {}",
+                            values.len(),
+                            names.len()
+                        ))
+                    }
+                    _ => return Err(format!("{ctx}: for {var_name} in ...: item {i} is not a tuple")),
+                }
+            }
             self.eval_comp_clauses(clauses, idx + 1, body_start, for_pos, ctx, out)?;
         }
         Ok(())

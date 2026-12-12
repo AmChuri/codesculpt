@@ -1,5 +1,6 @@
 //! `//` floored division, line-start `//` comments, iterating any list in a comprehension,
-//! nested `for` clauses and the statement-level `for` hint.
+//! nested `for` clauses, tuple unpacking (`for (x, z) in pairs`, upstream issue #460) and the
+//! statement-level `for` hint.
 //! From upstream Sculta PRs #391 (Greg Lum) and #194 (lesterppo), adapted.
 
 use codesculpt_core::{MeshInvariants, Scene};
@@ -158,6 +159,26 @@ fn nested_comprehensions() {
 
     // the total iteration budget still applies
     assert!(err("v = [0 for x in range(512) for y in range(512)]").contains("exceed limit"));
+}
+
+#[test]
+fn comprehension_unpacks_tuples() {
+    // upstream issue #460: a table of placements read as (x, z) pairs
+    let s = run("pairs = [(0, 0), (1, 0), (0, 1.1), (1, 1.1)]\n\
+                 panes = box(0.9, 0.03, 1.0, at=[(x, 0, z) for (x, z) in pairs])\n\
+                 xs = [x + z for x, z in pairs]\nv = xs[3]")
+        .unwrap();
+    assert_eq!(MeshInvariants::compute(s.get_part("panes").unwrap()).components, 4);
+    assert_eq!(s.get_scalar("v"), Some(2.1));
+    // nested with a range, and the names do not leak
+    let s = run("x = 7\nv = [x * 10 + y + k for (x, y) in [(1, 2), (3, 4)] for k in range(2)]\nn = len(v)\nl = v[-1]\nw = x").unwrap();
+    assert_eq!(s.get_scalar("n"), Some(4.0));
+    assert_eq!(s.get_scalar("l"), Some(35.0));
+    assert_eq!(s.get_scalar("w"), Some(7.0));
+    let e = err("pairs = [(0, 0), (1, 0, 2)]\nv = [x for (x, z) in pairs]");
+    assert!(e.contains("item 1 has 3 values, expected 2"), "{e}");
+    assert!(err("v = [x for (x, z) in [1, 2]]").contains("item 0 is not a tuple"));
+    assert!(err("v = [x for (x, x) in [(1, 2)]]").contains("appears twice"));
 }
 
 #[test]
