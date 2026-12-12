@@ -90,6 +90,9 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
     let mut i = 0;
     let mut line = 1usize;
     let mut depth = 0i32;
+    // True while only whitespace has been seen since the last newline: a `//` there is a
+    // comment (C-style), while `a // b` inside a line is floored division.
+    let mut at_line_start = true;
 
     while i < chars.len() {
         let c = chars[i];
@@ -102,7 +105,7 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             line += 1;
             continue;
         }
-        if c == '#' {
+        if c == '#' || (at_line_start && c == '/' && chars.get(i + 1) == Some(&'/')) {
             while i < chars.len() && chars[i] != '\n' {
                 i += 1;
             }
@@ -111,6 +114,7 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
         if c == '\n' {
             line += 1;
             i += 1;
+            at_line_start = true;
             if depth == 0 {
                 // Consume the entire contiguous run of whitespace/newlines/comments in O(N) total
                 // time; if the next real character is '|', suppress the newline (multi-line pipe).
@@ -120,7 +124,7 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
                         i += 1;
                     } else if chars[i] == ' ' || chars[i] == '\t' || chars[i] == '\r' {
                         i += 1;
-                    } else if chars[i] == '#' {
+                    } else if chars[i] == '#' || (chars[i] == '/' && chars.get(i + 1) == Some(&'/')) {
                         while i < chars.len() && chars[i] != '\n' {
                             i += 1;
                         }
@@ -135,6 +139,7 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             }
             continue;
         }
+        at_line_start = false;
         match c {
             '(' => { depth += 1; out.push((Tok::LParen, line)); i += 1; }
             ')' => { depth -= 1; out.push((Tok::RParen, line)); i += 1; }
@@ -1782,78 +1787,129 @@ impl<'a> Parser<'a> {
         None
     }
 
-    /// List comprehension `[expr for x in range(...)]` or `[expr for x in <list>]`.
+    /// List comprehension with one or more `for var in <iterable>` clauses, where an iterable is
+    /// `range(...)` or any expression giving a list: `[(x, y, 0) for x in range(3) for y in xs]`.
+    /// Iterables are evaluated per outer iteration, so an inner one may use outer variables
+    /// (`for y in range(x)`).
     fn parse_list_comp(&mut self, body_start: usize, for_pos: usize, line: usize) -> Result<Val, String> {
         let ctx = format!("line {line}: list comprehension");
         if body_start == for_pos {
             return Err(format!("{ctx}: missing expression before 'for'"));
         }
-        self.pos = for_pos + 1; // past 'for'
-        let var_name = match self.bump() {
-            Tok::Ident(s) if !matches!(s.as_str(), "for" | "in" | "def") => s,
-            other => {
-                return Err(format!(
-                    "{ctx}: expected loop variable name after 'for', got {}",
-                    other.describe()
-                ))
+        // Clauses: (variable, first token of the iterable, token after it). Iterables are only
+        // scanned here (to the next depth-0 `for` or the closing `]`) and evaluated per iteration.
+        let mut clauses: Vec<(String, usize, usize)> = Vec::new();
+        self.pos = for_pos;
+        loop {
+            self.bump(); // 'for'
+            let var_name = match self.bump() {
+                Tok::Ident(s) if !matches!(s.as_str(), "for" | "in" | "def") => s,
+                other => {
+                    return Err(format!(
+                        "{ctx}: expected loop variable name after 'for', got {}",
+                        other.describe()
+                    ))
+                }
+            };
+            match self.bump() {
+                Tok::Ident(ref s) if s == "in" => {}
+                other => return Err(format!("{ctx}: expected 'in' after '{var_name}', got {}", other.describe())),
             }
-        };
-        match self.bump() {
-            Tok::Ident(ref s) if s == "in" => {}
-            other => return Err(format!("{ctx}: expected 'in' after '{var_name}', got {}", other.describe())),
+            let iter_start = self.pos;
+            let mut depth = 0usize;
+            loop {
+                match self.peek() {
+                    Tok::Eof | Tok::Newline => return Err(format!("{ctx}: missing ']' at the end")),
+                    Tok::LParen | Tok::LBracket => depth += 1,
+                    Tok::RParen | Tok::RBracket if depth > 0 => depth -= 1,
+                    Tok::RParen | Tok::RBracket => break,
+                    Tok::Ident(s) if depth == 0 && s == "for" => break,
+                    _ => {}
+                }
+                self.pos += 1;
+            }
+            if self.pos == iter_start {
+                return Err(format!("{ctx}: expected 'range(...)' or list after 'in', got {}", self.peek().describe()));
+            }
+            clauses.push((var_name, iter_start, self.pos));
+            if !matches!(self.peek(), Tok::Ident(s) if s == "for") {
+                break;
+            }
         }
+        self.expect(&Tok::RBracket)?;
+        let after_bracket = self.pos;
+
+        let saved: Vec<(String, Option<Val>)> =
+            clauses.iter().map(|(name, _, _)| (name.clone(), self.vars.get(name).cloned())).collect();
+        let mut out = Vec::new();
+        let eval_res = self.eval_comp_clauses(&clauses, 0, body_start, for_pos, &ctx, &mut out);
+        for (name, prev) in saved.into_iter().rev() {
+            match prev {
+                Some(v) => {
+                    self.vars.insert(name, v);
+                }
+                None => {
+                    self.vars.remove(&name);
+                }
+            }
+        }
+        self.pos = after_bracket;
+        eval_res?;
+        Ok(Val::List(out))
+    }
+
+    fn eval_comp_clauses(
+        &mut self,
+        clauses: &[(String, usize, usize)],
+        idx: usize,
+        body_start: usize,
+        for_pos: usize,
+        ctx: &str,
+        out: &mut Vec<Val>,
+    ) -> Result<(), String> {
+        if idx == clauses.len() {
+            self.pos = body_start;
+            let item = self.parse_expr()?;
+            if self.pos != for_pos {
+                return Err(format!(
+                    "line {}: unexpected {} before 'for' in list comprehension",
+                    self.line(),
+                    self.peek().describe()
+                ));
+            }
+            out.push(item);
+            return Ok(());
+        }
+        let (var_name, iter_start, iter_end) = &clauses[idx];
+        self.pos = *iter_start;
         let items = if matches!(self.peek(), Tok::Ident(s) if s == "range")
             && matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::LParen))
         {
             self.bump(); // 'range'
             let (r_pos, r_kw) = self.parse_call_args()?;
-            self.expect(&Tok::RBracket)?;
-            pipe_expr::expand_range(r_pos, r_kw, MAX_COMP_ITERS, &ctx)?
+            pipe_expr::expand_range(r_pos, r_kw, MAX_COMP_ITERS, ctx)?
         } else {
-            if matches!(self.peek(), Tok::RBracket) {
-                return Err(format!("{ctx}: expected 'range(...)' or list after 'in', got {}", self.peek().describe()));
-            }
             let v = self.parse_expr()?;
-            self.expect(&Tok::RBracket)?;
-            pipe_expr::expect_comp_list(v, MAX_COMP_ITERS, &ctx)?
+            pipe_expr::expect_comp_list(v, MAX_COMP_ITERS, ctx)?
         };
-        let after_bracket = self.pos;
-
-        let prev_var = self.vars.get(&var_name).cloned();
-        let eval_res: Result<Vec<Val>, String> = (|| {
-            let mut out = Vec::with_capacity(items.len());
-            for item in items {
-                self.comp_steps += 1;
-                if self.comp_steps > MAX_TOTAL_COMP_STEPS {
-                    return Err(format!(
-                        "{ctx}: total list comprehension iterations exceed limit ({MAX_TOTAL_COMP_STEPS})"
-                    ));
-                }
-                self.vars.insert(var_name.clone(), item);
-                self.pos = body_start;
-                let item = self.parse_expr()?;
-                if self.pos != for_pos {
-                    return Err(format!(
-                        "line {}: unexpected {} before 'for' in list comprehension",
-                        self.line(),
-                        self.peek().describe()
-                    ));
-                }
-                out.push(item);
-            }
-            Ok(out)
-        })();
-
-        match prev_var {
-            Some(v) => {
-                self.vars.insert(var_name, v);
-            }
-            None => {
-                self.vars.remove(&var_name);
-            }
+        if self.pos != *iter_end {
+            return Err(format!(
+                "line {}: unexpected {} after the list in 'for {var_name} in ...'",
+                self.line(),
+                self.peek().describe()
+            ));
         }
-        self.pos = after_bracket;
-        Ok(Val::List(eval_res?))
+        for item in items {
+            self.comp_steps += 1;
+            if self.comp_steps > MAX_TOTAL_COMP_STEPS {
+                return Err(format!(
+                    "{ctx}: total list comprehension iterations exceed limit ({MAX_TOTAL_COMP_STEPS})"
+                ));
+            }
+            self.vars.insert(var_name.clone(), item);
+            self.eval_comp_clauses(clauses, idx + 1, body_start, for_pos, ctx, out)?;
+        }
+        Ok(())
     }
 
     fn eval_macro_call(

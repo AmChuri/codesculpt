@@ -1,5 +1,6 @@
-//! `//` floored division, iterating any list in a comprehension and the statement-level
-//! `for` hint. From upstream Sculta PR #391 (Greg Lum), adapted.
+//! `//` floored division, line-start `//` comments, iterating any list in a comprehension,
+//! nested `for` clauses and the statement-level `for` hint.
+//! From upstream Sculta PRs #391 (Greg Lum) and #194 (lesterppo), adapted.
 
 use codesculpt_core::{MeshInvariants, Scene};
 use codesculpt_lang::{eval_script, Dialect, SPEC_PIPE, SPEC_PIPE_GBNF};
@@ -50,6 +51,18 @@ fn floor_division_semantics_and_precedence() {
     // `#` comments and strings holding `//` are unaffected.
     let s = run("v = 7 // 2 # 10 // 3\nm = box(1, 1, 1) | mat(\"a//b\")").unwrap();
     assert_eq!(s.get_scalar("v"), Some(3.0));
+}
+
+#[test]
+fn line_start_slash_comments() {
+    let s = run("// lamp base\n  // indented note\nw = 7 // 2\np = box(w, 1, 1)\n// trailing").unwrap();
+    assert!((MeshInvariants::compute(s.get_part("p").unwrap()).size[0] - 3.0).abs() < 1e-9);
+    // inside a multi-line list too
+    let s = run("pts = [\n  // corners\n  (0, 0), (4, 0),\n  // top\n  (4, 2), (0, 2)]\np = extrude2d(pts, 0, 1)").unwrap();
+    assert!((MeshInvariants::compute(s.get_part("p").unwrap()).volume - 8.0).abs() < 1e-9);
+    // before a continued pipe line
+    let s = run("p = box(2, 2, 2)\n// round it\n  | move(1, 0, 0)").unwrap();
+    assert!((MeshInvariants::compute(s.get_part("p").unwrap()).bbox_min[0] - 0.0).abs() < 1e-9);
 }
 
 #[test]
@@ -111,6 +124,40 @@ fn comprehension_iterates_any_list() {
     let big = format!("[{}]", vec!["0"; 513].join(", "));
     assert!(err(&format!("xs = [x for x in {big}]")).contains("exceeds limit (512)"));
     assert!(err("xs = [x for x in]").contains("expected 'range(...)' or list after 'in'"));
+}
+
+#[test]
+fn nested_comprehensions() {
+    // a 4 x 4 hole grid in one cut
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let obs = eval_script(
+        &mut s,
+        Dialect::Pipe,
+        "part = box(22,22,1,z0=0) | cut(cyl(0.6,2), at=[(x*2-9,y*2-9,0.5) for x in range(4) for y in range(4)])",
+    )
+    .unwrap();
+    assert!(obs.ok, "{}", obs.text);
+    assert_eq!(obs.parts["part"].genus, 16, "{}", obs.text);
+
+    // the inner range uses the outer variable: 0+1+2+3 = 6 cells
+    let s = run("pts = [(x, y) for x in range(4) for y in range(x)]\nn = len(pts)\nl = pts[-1][1]").unwrap();
+    assert_eq!(s.get_scalar("n"), Some(6.0));
+    assert_eq!(s.get_scalar("l"), Some(2.0));
+
+    // range and list clauses mix; order is outer then inner
+    let s = run("xs = [10, 20]\nv = [x + y for x in xs for y in range(3)]\na = v[0]\nb = v[3]\nn = len(v)").unwrap();
+    assert_eq!(s.get_scalar("a"), Some(10.0));
+    assert_eq!(s.get_scalar("b"), Some(20.0));
+    assert_eq!(s.get_scalar("n"), Some(6.0));
+
+    // a comprehension inside the iterable, and inside the body
+    let s = run("v = [y for y in [x * 2 for x in range(3)] for z in range(2)]\nn = len(v)\nw = [[i for i in range(j)] for j in range(4)]\nm = len(w[3])").unwrap();
+    assert_eq!(s.get_scalar("n"), Some(6.0));
+    assert_eq!(s.get_scalar("m"), Some(3.0));
+
+    // the total iteration budget still applies
+    assert!(err("v = [0 for x in range(512) for y in range(512)]").contains("exceed limit"));
 }
 
 #[test]
