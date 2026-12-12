@@ -399,6 +399,28 @@ fn orient_along_axis(m: &mut PolyMesh, axis: Option<&Val>, ctx: &str) -> Result<
     Ok(())
 }
 
+/// `a <op> b` for the comparison operators: numbers compare by value, strings and bools by
+/// `==`/`!=` only.
+fn compare_vals(lhs: &Val, rhs: &Val, op: &Tok, ctx: &str) -> Result<bool, String> {
+    Ok(match (lhs, rhs, op) {
+        (Val::Str(a), Val::Str(b), Tok::EqEq) => a == b,
+        (Val::Str(a), Val::Str(b), Tok::Ne) => a != b,
+        (Val::Bool(a), Val::Bool(b), Tok::EqEq) => a == b,
+        (Val::Bool(a), Val::Bool(b), Tok::Ne) => a != b,
+        _ => {
+            let (a, b) = (lhs.as_num(ctx)?, rhs.as_num(ctx)?);
+            match op {
+                Tok::Lt => a < b,
+                Tok::Gt => a > b,
+                Tok::Le => a <= b,
+                Tok::Ge => a >= b,
+                Tok::EqEq => a == b,
+                _ => a != b,
+            }
+        }
+    })
+}
+
 fn check_finite(v: f64, ctx: &str) -> Result<f64, String> {
     if v.is_finite() {
         Ok(v)
@@ -713,7 +735,7 @@ fn is_bare_selector_kw(id: &str) -> bool {
 fn is_builtin_name(name: &str) -> bool {
     CALL_NAMES.contains(&name)
         || PIPE_OP_NAMES.contains(&name)
-        || matches!(name, "def" | "for" | "in" | "range" | "if" | "else" | "and" | "or" | "not")
+        || matches!(name, "def" | "for" | "in" | "range" | "if" | "else" | "and" | "or" | "not" | "assert")
         || is_reserved_constant(name)
 }
 
@@ -1047,6 +1069,9 @@ impl<'a> Parser<'a> {
             Some([(Tok::Ident(f), _), (Tok::Ident(_), _), (Tok::Ident(inkw), _)]) if f == "for" && inkw == "in"
         ) {
             return Err(pipe_expr::statement_for_error(stmt_line));
+        }
+        if matches!(self.peek(), Tok::Ident(s) if s == "assert") && !matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Eq)) {
+            return self.parse_assert_stmt();
         }
         // Check `a, b, c = expr` (a list on the right, one value per name)
         if matches!(self.peek(), Tok::Ident(_)) && matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Comma)) {
@@ -1433,24 +1458,107 @@ impl<'a> Parser<'a> {
         let op = self.bump();
         let rhs = self.parse_pipe()?;
         let ctx = format!("line {line}: comparison");
-        let r = match (&lhs, &rhs, &op) {
-            (Val::Str(a), Val::Str(b), Tok::EqEq) => a == b,
-            (Val::Str(a), Val::Str(b), Tok::Ne) => a != b,
-            (Val::Bool(a), Val::Bool(b), Tok::EqEq) => a == b,
-            (Val::Bool(a), Val::Bool(b), Tok::Ne) => a != b,
-            _ => {
-                let (a, b) = (lhs.as_num(&ctx)?, rhs.as_num(&ctx)?);
-                match op {
-                    Tok::Lt => a < b,
-                    Tok::Gt => a > b,
-                    Tok::Le => a <= b,
-                    Tok::Ge => a >= b,
-                    Tok::EqEq => a == b,
-                    _ => a != b,
+        Ok(Val::Bool(compare_vals(&lhs, &rhs, &op, &ctx)?))
+    }
+
+    /// True when the rest of this statement (up to a top-level `,` or the end of the line) is
+    /// one comparison and nothing else at the top level, e.g. `clearance(a, b) >= 0.25`.
+    fn single_comparison_ahead(&self) -> bool {
+        let (mut depth, mut cmps) = (0usize, 0usize);
+        for (tok, _) in &self.toks[self.pos..] {
+            match tok {
+                Tok::Newline | Tok::Eof => break,
+                Tok::Comma if depth == 0 => break,
+                Tok::LParen | Tok::LBracket => depth += 1,
+                Tok::RParen | Tok::RBracket => depth = depth.saturating_sub(1),
+                Tok::Lt | Tok::Gt | Tok::Le | Tok::Ge | Tok::EqEq | Tok::Ne if depth == 0 => cmps += 1,
+                Tok::Ident(s) if depth == 0 && matches!(s.as_str(), "and" | "or" | "not" | "if" | "else") => return false,
+                _ => {}
+            }
+        }
+        cmps == 1
+    }
+
+    /// `assert cond [, "message"]`: a spatial or numeric contract, for example
+    /// `assert clearance(lid, base) >= 0.25, "lid fit"`. A false condition fails the script,
+    /// which rolls it back like any other error. From upstream Sculta PR #133 (Faris Basha TM),
+    /// on our comparison operators.
+    fn parse_assert_stmt(&mut self) -> Result<(), String> {
+        let line = self.line();
+        self.bump(); // 'assert'
+        let ctx = format!("line {line}: assert");
+        if matches!(self.peek(), Tok::Newline | Tok::Eof | Tok::Comma) {
+            return Err(format!("{ctx}: needs a condition, e.g. assert clearance(lid, base) >= 0.25, \"lid fit\""));
+        }
+        let start = self.pos;
+        let (ok, values) = if self.single_comparison_ahead() {
+            let lhs = self.parse_pipe()?;
+            let op = self.bump();
+            let rhs = self.parse_pipe()?;
+            let ok = compare_vals(&lhs, &rhs, &op, &ctx)?;
+            let values = match (&lhs, &rhs) {
+                (Val::Num(a), Val::Num(b)) => format!(" (left {a}, right {b})"),
+                _ => String::new(),
+            };
+            (ok, values)
+        } else {
+            match self.parse_expr()? {
+                Val::Bool(b) => (b, String::new()),
+                other => {
+                    return Err(format!(
+                        "{ctx}: expects a condition (a comparison < <= > >= == != or and/or/not), got {}",
+                        match other {
+                            Val::Num(n) => format!("number {n}"),
+                            Val::Str(_) => "a string".into(),
+                            Val::List(_) => "a list".into(),
+                            Val::Mesh(_) => "a mesh".into(),
+                            Val::Bool(_) => unreachable!(),
+                        }
+                    ))
                 }
             }
         };
-        Ok(Val::Bool(r))
+        let text = self.source_text(start, self.pos);
+        let message = if matches!(self.peek(), Tok::Comma) {
+            self.bump();
+            match self.parse_expr()? {
+                Val::Str(m) => Some(m),
+                _ => return Err(format!("{ctx}: the message after ',' must be a string")),
+            }
+        } else {
+            None
+        };
+        if !matches!(self.peek(), Tok::Newline | Tok::Eof) {
+            return Err(format!("{ctx}: unexpected {} after the condition", self.peek().describe()));
+        }
+        if ok {
+            return Ok(());
+        }
+        let msg = message.map(|m| format!(": {m}")).unwrap_or_default();
+        Err(format!("line {line}: assert failed{msg}: {text}{values}"))
+    }
+
+    /// Compact source text of tokens `[start, end)` for diagnostics.
+    fn source_text(&self, start: usize, end: usize) -> String {
+        let mut out = String::new();
+        for (tok, _) in &self.toks[start..end.min(self.toks.len())] {
+            let piece = match tok {
+                Tok::Ident(s) => {
+                    if out.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                        out.push(' ');
+                    }
+                    s.clone()
+                }
+                Tok::Num(n) => n.to_string(),
+                Tok::Str(s) => format!("\"{s}\""),
+                Tok::Comma => ", ".into(),
+                Tok::Newline | Tok::Eof => continue,
+                Tok::LParen | Tok::RParen | Tok::LBracket | Tok::RBracket => tok.describe().trim_matches('\'').to_string(),
+                other => format!(" {} ", other.describe().trim_matches('\'')),
+            };
+            out.push_str(&piece);
+        }
+        out
     }
 
     fn parse_pipe(&mut self) -> Result<Val, String> {
