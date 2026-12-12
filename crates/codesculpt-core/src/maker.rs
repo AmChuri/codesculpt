@@ -50,6 +50,8 @@ pub fn rrect(w: f64, d: f64, r: f64, segs: usize) -> Result<Vec<Pt>, String> {
 /// Smooth pot / vase / matki: `h` tall, widest `d` at `belly` (share of `h`), standing on a
 /// `base` diameter, closing to a `neck` diameter with a `lip` flare at the top. `wall` > 0 hollows
 /// it (open at the top, floor = wall thick); `wall` = 0 gives a solid (e.g. for vase-mode printing).
+/// `rim` > 0 rounds the top edge(s) of the lip with that radius, up to half the lip's width (a full
+/// bullnose); larger values are clamped to that.
 pub struct PotOpts {
     pub h: f64,
     pub d: f64,
@@ -59,6 +61,54 @@ pub struct PotOpts {
     pub belly: f64,
     pub wall: f64,
     pub segs: usize,
+    pub rim: f64,
+}
+
+/// x of an (r, z) polyline at height `z`, searching from its end at `from_top` (the top end).
+fn x_at(poly: &[Pt], z: f64, from_top: bool) -> Option<f64> {
+    let n = poly.len();
+    let idx: Vec<usize> = if from_top { (1..n).rev().collect() } else { (1..n).collect() };
+    for i in idx {
+        let (a, b) = if from_top { (poly[i], poly[i - 1]) } else { (poly[i - 1], poly[i]) };
+        let (lo, hi) = (a.1.min(b.1), a.1.max(b.1));
+        if z >= lo - 1e-12 && z <= hi + 1e-12 {
+            if (b.1 - a.1).abs() < 1e-12 {
+                return Some(a.0);
+            }
+            return Some(a.0 + (b.0 - a.0) * (z - a.1) / (b.1 - a.1));
+        }
+    }
+    None
+}
+
+/// Replace the top of an (r, z) pot profile with a rounded rim of radius `rim`: a quarter round
+/// on the outer wall and, when `inner` is given (it runs from the top down), one on the inner
+/// wall. Each round follows its wall (offset sideways from it), so it stays tangent to a
+/// flaring lip. Returns the outer part (bottom up, ending at the top) and the inner part (top down).
+fn round_pot_rim(outer: &[Pt], inner: Option<&[Pt]>, h: f64, rim: f64) -> Option<(Vec<Pt>, Vec<Pt>)> {
+    let zc = h - rim;
+    let n_arc = 12;
+    let mut out: Vec<Pt> = outer.iter().copied().filter(|p| p.1 < zc - 1e-9).collect();
+    for k in 0..=n_arc {
+        let a = k as f64 / n_arc as f64 * std::f64::consts::FRAC_PI_2;
+        let z = zc + rim * a.sin();
+        out.push((x_at(outer, z, true)? - rim * (1.0 - a.cos()), z));
+    }
+    let mut inn: Vec<Pt> = Vec::new();
+    if let Some(inner) = inner {
+        for k in (0..=n_arc).rev() {
+            let a = k as f64 / n_arc as f64 * std::f64::consts::FRAC_PI_2;
+            let z = zc + rim * a.sin();
+            let p = (x_at(inner, z, false)? + rim * (1.0 - a.cos()), z);
+            // a full bullnose: both rounds meet at the apex
+            if k == n_arc && out.last().is_some_and(|q| (q.0 - p.0).abs() < 1e-9) {
+                continue;
+            }
+            inn.push(p);
+        }
+        inn.extend(inner.iter().copied().filter(|p| p.1 < zc - 1e-9));
+    }
+    Some((out, inn))
 }
 
 fn hermite(p0: f64, m0: f64, p1: f64, m1: f64, t: f64) -> f64 {
@@ -95,7 +145,18 @@ pub fn pot(o: &PotOpts, op_id: u32) -> Result<PolyMesh, String> {
         outer.push((rn + (lip_r - rn) * (1.0 - (1.0 - t) * (1.0 - t)), neck_z + lip_h * t));
     }
     let mut profile: Vec<Pt> = vec![(0.0, 0.0)];
-    profile.extend(outer.iter().copied());
+    let rim = o.rim.max(0.0);
+    if rim > 0.0 && o.wall == 0.0 {
+        let top = outer.last().map_or(0.0, |p| p.0);
+        let rim = rim.min(top * 0.9).min(o.h * 0.5);
+        let (out, _) = round_pot_rim(&outer, None, o.h, rim).ok_or("pot: cannot round this rim")?;
+        profile.extend(out);
+        profile.push((0.0, o.h));
+        return make_revolve(&profile, o.segs.clamp(16, 128), op_id);
+    }
+    if rim == 0.0 {
+        profile.extend(outer.iter().copied());
+    }
     if o.wall > 0.0 {
         // inner wall: offset along the profile normal, down to a floor `wall` thick
         let w = o.wall;
@@ -114,7 +175,17 @@ pub fn pot(o: &PotOpts, op_id: u32) -> Result<PolyMesh, String> {
                 inner.push(p);
             }
         }
-        if let Some(&(r_top, _)) = inner.first() {
+        if rim > 0.0 {
+            // the inner wall from the top of the rim down, then round both edges of the lip
+            let r_top = inner.first().ok_or("pot: wall too thick for this shape")?.0;
+            let mut inner_full = vec![(r_top, o.h)];
+            inner_full.extend(inner.iter().copied());
+            let top_w = outer.last().map_or(0.0, |p| p.0) - r_top;
+            let rim = rim.min(top_w * 0.5).min((o.h - w) * 0.5);
+            let (out, inn) = round_pot_rim(&outer, Some(&inner_full), o.h, rim).ok_or("pot: cannot round this rim")?;
+            profile.extend(out);
+            inner = inn;
+        } else if let Some(&(r_top, _)) = inner.first() {
             // flat rim: from the outer top straight across to the inner wall
             profile.push((r_top, o.h));
         }
@@ -128,8 +199,27 @@ pub fn pot(o: &PotOpts, op_id: u32) -> Result<PolyMesh, String> {
     make_revolve(&profile, o.segs.clamp(16, 128), op_id)
 }
 
-/// Open tray / dish: rounded-rect footprint `w` x `d`, `h` tall, walls `wall`, floor `floor`.
-pub fn tray(w: f64, d: f64, h: f64, wall: f64, r: f64, floor: f64, op_id: u32) -> Result<PolyMesh, String> {
+/// Round the top rim of an open hollow part (both edges of every wall) with radius `rim`, at most
+/// half the wall: `rim = wall / 2` gives a full bullnose. `rim = 0` leaves it sharp.
+pub fn round_rim(m: PolyMesh, rim: f64, op_id: u32) -> Result<PolyMesh, String> {
+    if rim == 0.0 {
+        return Ok(m);
+    }
+    if !(rim > 0.0 && rim.is_finite()) {
+        return Err(format!("rim must be >= 0 (got {rim})"));
+    }
+    let segs = ((rim / 0.2).ceil() as usize).clamp(4, 12);
+    let (out, used) = crate::ops::round_top_rims(&m, rim, segs, op_id)?;
+    if let Some(u) = used {
+        return Err(format!("rim={rim} does not fit: a rim takes at most half the wall here (rim <= {:.2})", u / 0.99));
+    }
+    Ok(out)
+}
+
+/// Open tray / dish: rounded-rect footprint `w` x `d`, `h` tall, walls `wall`, floor `floor`,
+/// top rim rounded by `rim` (0 = sharp, `wall / 2` = bullnose).
+#[expect(clippy::too_many_arguments, reason = "mirrors the recipe parameters")]
+pub fn tray(w: f64, d: f64, h: f64, wall: f64, r: f64, floor: f64, rim: f64, op_id: u32) -> Result<PolyMesh, String> {
     if !(h > floor && floor > 0.0 && wall > 0.0 && 2.0 * wall < w.min(d)) {
         return Err("tray: need h > floor > 0 and 0 < 2*wall < min(w, d)".into());
     }
@@ -137,16 +227,18 @@ pub fn tray(w: f64, d: f64, h: f64, wall: f64, r: f64, floor: f64, op_id: u32) -
     let inner = rrect(w - 2.0 * wall, d - 2.0 * wall, (r - wall).max(0.0), 8)?;
     let base = make_extrude_2d(&outer, 0.0, floor, op_id)?;
     let walls = make_extrude_2d_with_holes(&outer, &[inner], floor - 0.01, h, op_id)?;
-    boolean_op(&base, &walls, BoolOp::Union, None, op_id)
+    let t = boolean_op(&base, &walls, BoolOp::Union, None, op_id)?;
+    round_rim(t, rim, op_id).map_err(|e| format!("tray: {e}"))
 }
 
 /// Box and lid. The lid is a plate with a plug ring that sits inside the box walls with `fit`
 /// clearance per side. `print = true` lays the lid upside down next to the box, ready for the
-/// plate; otherwise it sits on the box. Returns `[box, lid]`.
+/// plate; otherwise it sits on the box. `rim` rounds the box's top rim (0 = sharp, up to
+/// `wall / 2`). Returns `[box, lid]`.
 #[expect(clippy::too_many_arguments, reason = "mirrors the recipe parameters")]
-pub fn lidbox(w: f64, d: f64, h: f64, wall: f64, r: f64, lid: f64, fitc: f64, print: bool, op_id: u32) -> Result<(PolyMesh, PolyMesh), String> {
+pub fn lidbox(w: f64, d: f64, h: f64, wall: f64, r: f64, lid: f64, fitc: f64, print: bool, rim: f64, op_id: u32) -> Result<(PolyMesh, PolyMesh), String> {
     let floor = wall.max(1.2);
-    let bx = tray(w, d, h, wall, r, floor, op_id)?;
+    let bx = tray(w, d, h, wall, r, floor, rim, op_id).map_err(|e| e.replace("tray:", "lidbox:"))?;
     let plate_t = wall.max(1.6);
     let plug = (lid - plate_t).max(2.0);
     let ri = (r - wall).max(0.0);
@@ -299,7 +391,7 @@ mod tests {
 
     #[test]
     fn pot_hollow_and_solid() {
-        let o = PotOpts { h: 60.0, d: 70.0, base: 40.0, neck: 45.0, lip: 2.0, belly: 0.45, wall: 2.0, segs: 64 };
+        let o = PotOpts { h: 60.0, d: 70.0, base: 40.0, neck: 45.0, lip: 2.0, belly: 0.45, wall: 2.0, segs: 64, rim: 0.0 };
         let hollow = ok(&pot(&o, 1).unwrap());
         let solid = ok(&pot(&PotOpts { wall: 0.0, ..o }, 1).unwrap());
         assert!(hollow.volume < solid.volume * 0.35, "{} vs {}", hollow.volume, solid.volume);
@@ -308,8 +400,8 @@ mod tests {
 
     #[test]
     fn tray_lidbox_plaque_star_teardrop() {
-        ok(&tray(60.0, 40.0, 20.0, 2.0, 5.0, 1.6, 1).unwrap());
-        let (b, l) = lidbox(50.0, 50.0, 16.0, 2.0, 4.0, 6.0, 0.25, true, 1).unwrap();
+        ok(&tray(60.0, 40.0, 20.0, 2.0, 5.0, 1.6, 0.0, 1).unwrap());
+        let (b, l) = lidbox(50.0, 50.0, 16.0, 2.0, 4.0, 6.0, 0.25, true, 0.0, 1).unwrap();
         ok(&b);
         ok(&l);
         ok(&plaque(80.0, 30.0, 2.0, 3.0, 2.0, 1.0, 1).unwrap());

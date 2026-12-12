@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Rounded rims on hollow parts: `fillet(top_rim, r)` / `bottom_rim` on a tray, pot, lidbox, tube
+  or cut-out box rounds both edges of each wall, each up to half the wall (a bullnose), instead
+  of a 0.0002 - 0.14 mm chamfer; leaning walls (a pot's lip) are followed. No-selector
+  `fillet(r)` on these parts now rounds the top rim and bottom edge instead of leaving them
+  unchanged. New `rim=` on `tray`, `pot` and `lidbox`. A selector that finds no sharp edge
+  (`fillet(vertical, 2)` on a tray with rounded corners) warns and keeps the part instead of
+  failing with "matched 0 edges".
 - 3MF import: `load("x.3mf")`, `load_scene("x.3mf")`, `codesculpt view x.3mf` and
   `codesculpt inspect x.3mf` read Bambu Studio, OrcaSlicer and PrusaSlicer projects, plain 3MF
   downloads and CodeSculpt's own `.3mf` / `.bambu.3mf`. Components with `p:path` references

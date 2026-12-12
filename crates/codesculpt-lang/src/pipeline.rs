@@ -719,9 +719,9 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "len" | "sum" => &["xs", "list"],
         "fit" => &["kind"],
         "rrect" => &["w", "d", "r", "segs"],
-        "pot" => &["h", "d", "base", "neck", "lip", "belly", "wall", "segs", "rot", "rotate", "at", "z0"],
-        "tray" => &["w", "d", "h", "wall", "r", "floor", "rot", "rotate", "at", "z0"],
-        "lidbox" => &["w", "d", "h", "wall", "r", "lid", "fit", "print"],
+        "pot" => &["h", "d", "base", "neck", "lip", "belly", "wall", "segs", "rim", "rot", "rotate", "at", "z0"],
+        "tray" => &["w", "d", "h", "wall", "r", "floor", "rim", "rot", "rotate", "at", "z0"],
+        "lidbox" => &["w", "d", "h", "wall", "r", "lid", "fit", "print", "rim"],
         "plaque" => &["w", "d", "t", "r", "border", "border_h", "rot", "rotate", "at", "z0"],
         "star" => &["r", "h", "points", "inner", "rot", "rotate", "at", "z0"],
         "teardrop" => &["d", "len", "rot", "rotate", "at", "z0"],
@@ -2181,8 +2181,9 @@ impl<'a> Parser<'a> {
                     None => codesculpt_core::maker::fit("slip").unwrap_or(0.25),
                 };
                 let print = kw.get("print").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(true);
+                let rim = get_num(99, "rim", Some(0.0))?;
                 let op_id = self.scene.next_op();
-                let (b, l) = codesculpt_core::maker::lidbox(w, d, h, wall, r, lid, fitc, print, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+                let (b, l) = codesculpt_core::maker::lidbox(w, d, h, wall, r, lid, fitc, print, rim, op_id).map_err(|e| format!("{ctx}: {e}"))?;
                 return Ok(Val::List(vec![Val::Mesh(Arc::new(b)), Val::Mesh(Arc::new(l))]));
             }
             "len" | "sum" => {
@@ -2534,6 +2535,7 @@ impl<'a> Parser<'a> {
                     belly: get_num(99, "belly", Some(0.45))?,
                     wall,
                     segs: whole_count(get_num(99, "segs", Some(96.0))?, &ctx)?,
+                    rim: get_num(99, "rim", Some(0.0))?,
                 };
                 codesculpt_core::maker::pot(&o, op_id).map_err(|e| format!("{ctx}: {e}"))?
             }
@@ -2542,7 +2544,8 @@ impl<'a> Parser<'a> {
                 let d = get_num(1, "d", Some(w))?;
                 let h = get_num(2, "h", None)?;
                 let wall = get_num(99, "wall", Some(2.0))?;
-                codesculpt_core::maker::tray(w, d, h, wall, get_num(99, "r", Some(4.0))?, get_num(99, "floor", Some(wall))?, op_id)
+                let (r, floor, rim) = (get_num(99, "r", Some(4.0))?, get_num(99, "floor", Some(wall))?, get_num(99, "rim", Some(0.0))?);
+                codesculpt_core::maker::tray(w, d, h, wall, r, floor, rim, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
             }
             "plaque" => {
@@ -3380,9 +3383,12 @@ impl<'a> Parser<'a> {
                     let mut m = mesh.clone();
                     let mut done: Vec<&str> = Vec::new();
                     let mut warns: Vec<String> = Vec::new();
+                    // a rim clamped to half a thin wall (a bullnose) still counts as rounded: only a
+                    // rounding under a quarter of r and under 0.3 mm is a sliver
+                    let sliver = |w: &Option<String>| used_width(w).is_some_and(|u| u < r * 0.25 && u * unit_mm < 0.3);
                     for sel in ["vertical", "top_rim", "bottom_rim"] {
                         if let Some((out, warn)) = bev(&m, sel) {
-                            if !fell_back(&warn) && !tiny(&warn) {
+                            if !fell_back(&warn) && !sliver(&warn) {
                                 m = out;
                                 done.push(sel);
                                 warns.extend(warn);
@@ -3402,12 +3408,27 @@ impl<'a> Parser<'a> {
                         let squeezed = best_all.map(|u| format!(" (the edges leave room for only {u:.4})")).unwrap_or_default();
                         let msg = self.locate_warning(line, format!(
                             "fillet({r}): no edges of this part can be rounded by {r}{squeezed}, so it was left unchanged; \
-                             thin walls and hollow parts (tray, pot, lidbox) cannot take an all-edge fillet. Name the edges, \
-                             e.g. fillet(top_rim, r) or fillet(vertical, r), with r under half the wall, round the solid before \
-                             hollowing or cutting it, or use the shape's own corner radius (tray(..., r=), rrect)"
+                             a rim takes at most half its wall. Use fillet(top_rim, r) with r up to half the wall, the recipe's \
+                             own rim (tray(..., rim=), pot(..., rim=), lidbox(..., rim=)), round the solid before hollowing or \
+                             cutting it, or the shape's own corner radius (tray(..., r=), rrect)"
                         ));
                         self.scene.push_warning(msg);
                         return Ok(mesh);
+                    }
+                }
+                // a named selector that finds no sharp edge (e.g. vertical on a tray whose corners are
+                // already round): nothing to round, so say so and keep the part
+                if let Some(Val::Str(sel_s)) = kw.get("edges").or_else(|| pos.first()) {
+                    if let Ok(sel) = EdgeSelector::parse_simple(sel_s) {
+                        if sel.select(&mesh).is_empty() {
+                            let msg = self.locate_warning(line, format!(
+                                "{op_name}({sel_s}, {r}): this part has no sharp {sel_s} edges (they are already rounded or \
+                                 smooth), so it was left unchanged; for a rounder corner use the shape's own radius \
+                                 (tray(..., r=), rrect)"
+                            ));
+                            self.scene.push_warning(msg);
+                            return Ok(mesh);
+                        }
                     }
                 }
                 let pos2: Vec<Val> = pos.into_iter().take(2).collect();

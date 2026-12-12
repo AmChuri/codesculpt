@@ -429,6 +429,17 @@ fn bevel_edges_unchecked(
             }
             return Ok((beveled, join_warnings(warnings)));
         }
+        // Hollow and shelled parts (tray, pot, box | shell): round every rim loop of the cap,
+        // each clamped to under half its own wall, so a thin wall gets a bullnose.
+        if let Some((rounded, clamped_w)) = try_round_cap_rims(mesh, width, segments, do_top, do_bot, op_id) {
+            if let Some(w_used) = clamped_w {
+                warnings.push(format!(
+                    "bevel: width={width} clamped to {w_used:.4} to fit edge geometry (a rim takes at most half its wall, \
+                     or 0.9 of the height to the next ledge)"
+                ));
+            }
+            return Ok((rounded, join_warnings(warnings)));
+        }
     }
 
     if matches!(sel, EdgeSelector::All) && segments > 1 {
@@ -1835,6 +1846,729 @@ fn try_bevel_z_rims_footprint(
         return None;
     }
     Some((m, clamped_w))
+}
+
+/// Steepest wall (largest |normal.z|) the rim rounding follows; flatter faces count as ledges.
+const RIM_WALL_MAX_NZ: f64 = 0.6;
+/// Share of the local wall thickness one rim may take. Both rims of a wall at this share meet in
+/// a hair-thin flat: a bullnose.
+const RIM_BULLNOSE_SHARE: f64 = 0.495;
+
+/// Round (`segments > 1`) or chamfer every rim loop of the top and/or bottom cap of a solid whose
+/// walls run (near) vertically away from that cap: trays, boxes, pots, tubes, shelled parts,
+/// plates with holes. Each loop's width is clamped to just under half its distance to the other
+/// loops of the same cap (the local wall thickness), so the two rims of a thin wall meet as a
+/// bullnose instead of squeezing every edge to a sliver. Returns the smallest width used when a
+/// loop had to shrink noticeably.
+fn try_round_cap_rims(
+    mesh: &PolyMesh,
+    width: f64,
+    segments: usize,
+    do_top: bool,
+    do_bot: bool,
+    op_id: u32,
+) -> Option<(PolyMesh, Option<f64>)> {
+    let mut m = mesh.clone();
+    let mut used: Option<f64> = None;
+    if do_top {
+        let (out, u) = round_top_cap_rims(&m, width, segments, "top", op_id)?;
+        m = out;
+        used = u;
+    }
+    if do_bot {
+        // the bottom cap is the top cap of the mirrored part (mirroring flips the winding back)
+        m.scale(Vec3::new(1.0, 1.0, -1.0));
+        let (mut out, u) = round_top_cap_rims(&m, width, segments, "bottom", op_id)?;
+        out.scale(Vec3::new(1.0, 1.0, -1.0));
+        m = out;
+        if let Some(u) = u {
+            used = Some(used.map_or(u, |p| p.min(u)));
+        }
+    }
+    Some((m, used))
+}
+
+/// Round the rims of the top cap only (see [`try_round_cap_rims`]).
+pub fn round_top_rims(mesh: &PolyMesh, width: f64, segments: usize, op_id: u32) -> Result<(PolyMesh, Option<f64>), String> {
+    if !width.is_finite() || width <= 0.0 {
+        return Err(format!("rim: width must be finite and > 0 (got {width})"));
+    }
+    round_top_cap_rims(mesh, width, segments.clamp(1, 16), "top", op_id).ok_or_else(|| {
+        "rim: the top of this part is not a flat cap above (near) vertical walls, so its rim cannot be rounded".to_string()
+    })
+}
+
+/// A 2D segment (wall outline at one height).
+type Seg2 = ((f64, f64), (f64, f64));
+
+/// A rim loop of the top cap: its outline (cap orientation: material on the left), the cap loop
+/// group it belongs to (an outer loop and its holes) and whether it is an outer loop.
+struct CapLoop {
+    pts: Vec<(f64, f64)>,
+    group: usize,
+    outer: bool,
+}
+
+fn round_top_cap_rims(
+    mesh: &PolyMesh,
+    width: f64,
+    segments: usize,
+    cap_tag: &str,
+    op_id: u32,
+) -> Option<(PolyMesh, Option<f64>)> {
+    let bb = mesh.aabb();
+    if !bb.is_valid() || mesh.faces.is_empty() {
+        return None;
+    }
+    let size = bb.size();
+    let scale = size.x.max(size.y).max(size.z).max(1e-9);
+    let zmax = bb.max.z;
+    let cap_tol = 1e-6 * scale;
+
+    // 1. The flat top cap, and how far below it the first face that is neither cap nor wall sits.
+    let nf = mesh.faces.len();
+    let mut is_cap = vec![false; nf];
+    let mut z_feat = f64::NEG_INFINITY;
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        if f.verts.len() < 3 {
+            return None;
+        }
+        let n = mesh.face_normal(fi);
+        let ztop = f.verts.iter().map(|&v| mesh.verts[v].z).fold(f64::NEG_INFINITY, f64::max);
+        if n.z > 0.99 && f.verts.iter().all(|&v| (mesh.verts[v].z - zmax).abs() < cap_tol) {
+            is_cap[fi] = true;
+        } else if !(n.len_sq() > 0.5 && n.z.abs() <= RIM_WALL_MAX_NZ) {
+            z_feat = z_feat.max(ztop);
+        }
+    }
+    let room = zmax - z_feat;
+    if !is_cap.iter().any(|&c| c) || room.is_nan() || room <= 1e-9 * scale {
+        return None;
+    }
+
+    // 2. The cap's boundary loops (outer CCW, holes CW), grouped outer + its holes.
+    let mut cap_dir: HashSet<(usize, usize)> = HashSet::new();
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        if is_cap[fi] {
+            let k = f.verts.len();
+            for i in 0..k {
+                cap_dir.insert((f.verts[i], f.verts[(i + 1) % k]));
+            }
+        }
+    }
+    let mut next_v: HashMap<usize, usize> = HashMap::new();
+    for &(u, v) in &cap_dir {
+        if !cap_dir.contains(&(v, u)) && next_v.insert(u, v).is_some() {
+            return None;
+        }
+    }
+    let mut starts: Vec<usize> = next_v.keys().copied().collect();
+    starts.sort_unstable();
+    let mut seen: HashSet<usize> = HashSet::new();
+    let mut cap_loops: Vec<Vec<(f64, f64)>> = Vec::new();
+    for s in starts {
+        if seen.contains(&s) {
+            continue;
+        }
+        let mut lp = Vec::new();
+        let mut cur = s;
+        while seen.insert(cur) {
+            lp.push((mesh.verts[cur].x, mesh.verts[cur].y));
+            cur = *next_v.get(&cur)?;
+        }
+        if cur != s {
+            return None;
+        }
+        let lp = simplify_collinear_2d(&lp, 1e-9);
+        if lp.len() < 3 || poly_area_2d(&lp).abs() < 1e-12 * scale * scale {
+            return None;
+        }
+        cap_loops.push(lp);
+    }
+    if cap_loops.is_empty() {
+        return None;
+    }
+    let areas: Vec<f64> = cap_loops.iter().map(|l| poly_area_2d(l)).collect();
+    let mut loops: Vec<CapLoop> = Vec::with_capacity(cap_loops.len());
+    for (i, lp) in cap_loops.iter().enumerate() {
+        let group = if areas[i] > 0.0 {
+            i
+        } else {
+            (0..cap_loops.len())
+                .filter(|&o| areas[o] > 0.0 && point_in_poly_2d(lp[0], &cap_loops[o]))
+                .min_by(|&a, &b| areas[a].total_cmp(&areas[b]))?
+        };
+        loops.push(CapLoop { pts: lp.clone(), group, outer: areas[i] > 0.0 });
+    }
+
+    // 3. Per-loop width: under half the wall to the other loops of its group, and under the room
+    //    left above the next ledge.
+    let w0 = width.min(0.9 * room);
+    let mut w_loop = vec![w0; loops.len()];
+    for i in 0..loops.len() {
+        for j in (i + 1)..loops.len() {
+            if loops[i].group == loops[j].group {
+                let c = min_poly_clearance_2d(&loops[i].pts, &loops[j].pts);
+                w_loop[i] = w_loop[i].min(RIM_BULLNOSE_SHARE * c);
+                w_loop[j] = w_loop[j].min(RIM_BULLNOSE_SHARE * c);
+            }
+        }
+    }
+
+    // 4. Build; a group whose offset rings fold or touch is retried with narrower rims.
+    for _ in 0..10 {
+        if w_loop.iter().any(|&w| w.is_nan() || w <= 1e-7 * scale) {
+            return None;
+        }
+        match build_rounded_top_cap(mesh, &is_cap, &loops, &w_loop, zmax, segments, cap_tag, op_id) {
+            Ok(out) => {
+                let w_min = w_loop.iter().copied().fold(f64::INFINITY, f64::min);
+                return Some((out, (w_min < width * 0.98).then_some(w_min)));
+            }
+            Err(Some(g)) => {
+                for (i, l) in loops.iter().enumerate() {
+                    if l.group == g {
+                        w_loop[i] *= 0.7;
+                    }
+                }
+            }
+            Err(None) => return None,
+        }
+    }
+    None
+}
+
+/// Unit-inset displacement of each vertex of a closed loop (material on the left), skipping
+/// near-zero edges. `None` at a spike too sharp to offset cleanly.
+fn left_miters(pts: &[(f64, f64)], eps: f64) -> Option<Vec<(f64, f64)>> {
+    let n = pts.len();
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let c = pts[i];
+        let prev = (1..n).map(|k| pts[(i + n - k) % n]).find(|p| (p.0 - c.0).hypot(p.1 - c.1) > eps)?;
+        let next = (1..n).map(|k| pts[(i + k) % n]).find(|p| (p.0 - c.0).hypot(p.1 - c.1) > eps)?;
+        let (e1, e2) = ((c.0 - prev.0, c.1 - prev.1), (next.0 - c.0, next.1 - c.1));
+        let (l1, l2) = (e1.0.hypot(e1.1), e2.0.hypot(e2.1));
+        let n1 = (-e1.1 / l1, e1.0 / l1);
+        let n2 = (-e2.1 / l2, e2.0 / l2);
+        let denom = 1.0 + n1.0 * n2.0 + n1.1 * n2.1;
+        if denom <= 0.1 {
+            return None;
+        }
+        out.push(((n1.0 + n2.0) / denom, (n1.1 + n2.1) / denom));
+    }
+    Some(out)
+}
+
+/// Triangulate the ring between a CCW outer loop and one CW hole loop by zipping along both
+/// (always taking the shorter diagonal), as for a thin rim whose two loops run side by side.
+fn zip_annulus(o_pts: &[(f64, f64)], o_idx: &[usize], h_pts: &[(f64, f64)], h_idx: &[usize]) -> Option<Vec<[usize; 3]>> {
+    let (n, m) = (o_pts.len(), h_pts.len());
+    if n < 3 || m < 3 || o_idx.len() != n || h_idx.len() != m {
+        return None;
+    }
+    // walk the hole the same way round as the outline
+    let hp: Vec<(f64, f64)> = h_pts.iter().rev().copied().collect();
+    let hi: Vec<usize> = h_idx.iter().rev().copied().collect();
+    let d2 = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).powi(2) + (a.1 - b.1).powi(2);
+    let j0 = (0..m).min_by(|&a, &b| d2(o_pts[0], hp[a]).total_cmp(&d2(o_pts[0], hp[b])))?;
+    let mut tris = Vec::with_capacity(n + m);
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < n || j < m {
+        let (oi, oi1) = (i % n, (i + 1) % n);
+        let (hj, hj1) = ((j0 + j) % m, (j0 + j + 1) % m);
+        let advance_o = j >= m || (i < n && d2(o_pts[oi1], hp[hj]) <= d2(o_pts[oi], hp[hj1]));
+        if advance_o {
+            tris.push([o_idx[oi], o_idx[oi1], hi[hj]]);
+            i += 1;
+        } else {
+            tris.push([o_idx[oi], hi[hj1], hi[hj]]);
+            j += 1;
+        }
+    }
+    Some(tris)
+}
+
+/// For each vertex of a closed loop: the corner before it, the corner after it and its share of
+/// the way between them along the loop (`(j, j, 0)` for a corner itself). `None` if the loop
+/// has no corners.
+fn straight_runs(pts: &[(f64, f64)], eps: f64) -> Option<Vec<(usize, usize, f64)>> {
+    let n = pts.len();
+    let corner: Vec<bool> = (0..n)
+        .map(|i| {
+            let c = pts[i];
+            let prev = (1..n).map(|k| pts[(i + n - k) % n]).find(|p| (p.0 - c.0).hypot(p.1 - c.1) > eps);
+            let next = (1..n).map(|k| pts[(i + k) % n]).find(|p| (p.0 - c.0).hypot(p.1 - c.1) > eps);
+            let (Some(p), Some(q)) = (prev, next) else { return true };
+            let (e1, e2) = ((c.0 - p.0, c.1 - p.1), (q.0 - c.0, q.1 - c.1));
+            let (l1, l2) = (e1.0.hypot(e1.1), e2.0.hypot(e2.1));
+            (e1.0 * e2.1 - e1.1 * e2.0).abs() > 1e-7 * l1 * l2 || e1.0 * e2.0 + e1.1 * e2.1 <= 0.0
+        })
+        .collect();
+    let first = corner.iter().position(|&c| c)?;
+    let mut out = vec![(0usize, 0usize, 0.0f64); n];
+    let mut a = first;
+    loop {
+        let mut b = (a + 1) % n;
+        let mut len = vec![0.0];
+        while !corner[b] {
+            b = (b + 1) % n;
+        }
+        // cumulative length a -> b
+        let mut k = a;
+        while k != b {
+            let nk = (k + 1) % n;
+            let l = len.last().copied().unwrap_or(0.0) + (pts[nk].0 - pts[k].0).hypot(pts[nk].1 - pts[k].1);
+            len.push(l);
+            k = nk;
+        }
+        let total = len.last().copied().unwrap_or(0.0).max(1e-300);
+        out[a] = (a, a, 0.0);
+        for (s, l) in len.iter().enumerate().skip(1) {
+            let j = (a + s) % n;
+            if j != b {
+                out[j] = (a, b, l / total);
+            }
+        }
+        a = b;
+        if a == first {
+            break;
+        }
+    }
+    Some(out)
+}
+
+/// Cut `mesh` at `zmax - max(w)`, drop everything above and rebuild each rim loop as a stack of
+/// offset rings (a quarter round, or a chamfer for one segment) closed by a new flat cap.
+/// `Err(Some(group))`: that group's rings fold or touch (retry narrower); `Err(None)`: give up.
+#[expect(clippy::too_many_arguments, reason = "internal helper of round_top_cap_rims")]
+fn build_rounded_top_cap(
+    mesh: &PolyMesh,
+    is_cap: &[bool],
+    loops: &[CapLoop],
+    w_loop: &[f64],
+    zmax: f64,
+    segments: usize,
+    cap_tag: &str,
+    op_id: u32,
+) -> Result<PolyMesh, Option<usize>> {
+    let size = mesh.aabb().size();
+    let scale = size.x.max(size.y).max(size.z).max(1e-9);
+    let tol = 1e-9 * scale;
+    let w_max = w_loop.iter().copied().fold(0.0, f64::max);
+    let zc = zmax - w_max;
+    let side = |z: f64| -> i8 {
+        if z > zc + tol {
+            1
+        } else if z < zc - tol {
+            -1
+        } else {
+            0
+        }
+    };
+
+    // Split every face crossing z = zc, keep the part below; note the walls of the removed slab.
+    let mut out = mesh.clone();
+    let mut kept: Vec<Face> = Vec::with_capacity(mesh.faces.len());
+    let mut cut_vert: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut slab_walls: Vec<usize> = Vec::new();
+    let mut sloped = false;
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        let s: SmallVec<[i8; 8]> = f.verts.iter().map(|&v| side(mesh.verts[v].z)).collect();
+        let has_pos = s.iter().any(|&x| x > 0);
+        let has_neg = s.iter().any(|&x| x < 0);
+        if !has_pos {
+            kept.push(f.clone());
+            continue;
+        }
+        if !is_cap[fi] {
+            slab_walls.push(fi);
+            if mesh.face_normal(fi).z.abs() > 1e-9 {
+                sloped = true;
+            }
+        }
+        if !has_neg {
+            continue;
+        }
+        let signs: Vec<i8> = s.iter().copied().filter(|&x| x != 0).collect();
+        let changes = (0..signs.len()).filter(|&i| signs[i] != signs[(i + 1) % signs.len()]).count();
+        if changes != 2 {
+            return Err(None);
+        }
+        let k = f.verts.len();
+        let mut poly: SmallVec<[usize; 4]> = SmallVec::new();
+        for i in 0..k {
+            let (a, b) = (f.verts[i], f.verts[(i + 1) % k]);
+            if s[i] <= 0 {
+                poly.push(a);
+            }
+            if s[i] * s[(i + 1) % k] < 0 {
+                let idx = *cut_vert.entry(edge_key(a, b)).or_insert_with(|| {
+                    let (pa, pb) = (mesh.verts[a], mesh.verts[b]);
+                    let t = (zc - pa.z) / (pb.z - pa.z);
+                    let mut p = pa + (pb - pa) * t;
+                    p.z = zc;
+                    out.add_vert(p)
+                });
+                poly.push(idx);
+            }
+        }
+        if poly.len() < 3 {
+            return Err(None);
+        }
+        let mut nf = f.clone();
+        nf.verts = poly;
+        nf.uvs.clear();
+        nf.colors.clear();
+        kept.push(nf);
+    }
+
+    // The cut leaves one open loop per rim; walk them (in the kept faces' direction).
+    let mut dir: HashMap<(usize, usize), usize> = HashMap::new();
+    for (ki, f) in kept.iter().enumerate() {
+        let k = f.verts.len();
+        for i in 0..k {
+            dir.insert((f.verts[i], f.verts[(i + 1) % k]), ki);
+        }
+    }
+    let mut nxt: HashMap<usize, usize> = HashMap::new();
+    for &(u, v) in dir.keys() {
+        if !dir.contains_key(&(v, u)) && nxt.insert(u, v).is_some() {
+            return Err(None);
+        }
+    }
+    let mut starts: Vec<usize> = nxt.keys().copied().collect();
+    starts.sort_unstable();
+    let mut seen: HashSet<usize> = HashSet::new();
+    let mut cut_loops: Vec<Vec<usize>> = Vec::new();
+    for s in starts {
+        if seen.contains(&s) {
+            continue;
+        }
+        let mut lp = Vec::new();
+        let mut cur = s;
+        while seen.insert(cur) {
+            if (out.verts[cur].z - zc).abs() > 1e3 * tol {
+                return Err(None);
+            }
+            lp.push(cur);
+            cur = *nxt.get(&cur).ok_or(None)?;
+        }
+        if cur != s || lp.len() < 3 {
+            return Err(None);
+        }
+        lp.reverse(); // cap orientation: material on the left
+        cut_loops.push(lp);
+    }
+    if cut_loops.len() != loops.len() {
+        return Err(None);
+    }
+
+    // Match each cut loop to its cap rim loop (same orientation, nearest outline).
+    let dist_to_loop = |p: (f64, f64), l: &[(f64, f64)]| -> f64 {
+        let mut best = f64::INFINITY;
+        for j in 0..l.len() {
+            let (a, b) = (l[j], l[(j + 1) % l.len()]);
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let l2 = dx * dx + dy * dy;
+            let t = if l2 > 0.0 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+            best = best.min((p.0 - a.0 - dx * t).hypot(p.1 - a.1 - dy * t));
+        }
+        best
+    };
+    let mut owner = vec![usize::MAX; cut_loops.len()];
+    let mut taken = vec![false; loops.len()];
+    for (ci, cl) in cut_loops.iter().enumerate() {
+        let pts: Vec<(f64, f64)> = cl.iter().map(|&v| (out.verts[v].x, out.verts[v].y)).collect();
+        let outer = poly_area_2d(&pts) > 0.0;
+        let mut best = (f64::INFINITY, usize::MAX);
+        for (li, l) in loops.iter().enumerate() {
+            if l.outer == outer {
+                let d = pts.iter().map(|&p| dist_to_loop(p, &l.pts)).fold(0.0, f64::max);
+                if d < best.0 {
+                    best = (d, li);
+                }
+            }
+        }
+        if best.1 == usize::MAX || taken[best.1] || best.0 > w_max + 1e3 * tol {
+            return Err(None);
+        }
+        taken[best.1] = true;
+        owner[ci] = best.1;
+    }
+
+    // Wall outline at height z: the slab walls cut by that plane, as 2D segments.
+    let slice = |z: f64| -> Vec<Seg2> {
+        let mut segs = Vec::new();
+        for &fi in &slab_walls {
+            let fv = &mesh.faces[fi].verts;
+            let mut hits: SmallVec<[(f64, f64); 4]> = SmallVec::new();
+            for i in 0..fv.len() {
+                let (pa, pb) = (mesh.verts[fv[i]], mesh.verts[fv[(i + 1) % fv.len()]]);
+                let (da, db) = (pa.z - z, pb.z - z);
+                if da.abs() <= tol {
+                    hits.push((pa.x, pa.y));
+                } else if da * db < 0.0 && db.abs() > tol {
+                    let t = da / (da - db);
+                    hits.push((pa.x + (pb.x - pa.x) * t, pa.y + (pb.y - pa.y) * t));
+                }
+            }
+            for pair in hits.chunks(2) {
+                if pair.len() == 2 {
+                    segs.push((pair[0], pair[1]));
+                }
+            }
+        }
+        segs
+    };
+
+    // Ring heights and insets per loop; rims narrower than the widest first follow the wall up.
+    let levels_for = |w: f64| -> Vec<(f64, f64)> {
+        let mut lv = vec![(zc, 0.0)];
+        if w < w_max - 1e-12 * scale {
+            lv.push((zmax - w, 0.0));
+        }
+        if segments == 1 {
+            lv.push((zmax, w));
+        } else {
+            for s in 1..=segments {
+                let a = s as f64 / segments as f64 * PI * 0.5;
+                lv.push((zmax - w * (1.0 - a.sin()), w * (1.0 - a.cos())));
+            }
+        }
+        lv
+    };
+
+    struct Built {
+        /// ring 0 is the cut loop itself; rings 1.. hold one vertex per cluster of it
+        rings: Vec<Vec<usize>>,
+        /// for each vertex of the cut loop, its cluster's slot in rings 1..
+        slot: Vec<usize>,
+        final_pts: Vec<(f64, f64)>,
+    }
+    // cut points closer than this (boolean slivers, a wall split next to a corner) move as one
+    let eps_c = (1e-3 * w_max).max(1e3 * tol);
+    let mut built: Vec<Built> = Vec::with_capacity(cut_loops.len());
+    let mut slices: HashMap<u64, Vec<Seg2>> = HashMap::new();
+    for (ci, cl) in cut_loops.iter().enumerate() {
+        let li = owner[ci];
+        let g = loops[li].group;
+        let w = w_loop[li];
+        let pc: Vec<(f64, f64)> = cl.iter().map(|&v| (out.verts[v].x, out.verts[v].y)).collect();
+        let nc = pc.len();
+        let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) < eps_c;
+        let start = (0..nc).find(|&j| !near(pc[(j + nc - 1) % nc], pc[j])).ok_or(None)?;
+        let mut slot = vec![0usize; nc];
+        let mut keep: Vec<usize> = Vec::new();
+        for s in 0..nc {
+            let j = (start + s) % nc;
+            if s == 0 || !near(pc[(j + nc - 1) % nc], pc[j]) {
+                keep.push(j);
+            }
+            slot[j] = keep.len() - 1;
+        }
+        if keep.len() < 3 {
+            return Err(None);
+        }
+        let p0: Vec<(f64, f64)> = keep.iter().map(|&j| pc[j]).collect();
+        let miters = left_miters(&p0, eps_c).ok_or(Some(g))?;
+        let along = straight_runs(&p0, eps_c);
+        let mut rings = vec![cl.clone()];
+        let mut final_pts = p0.clone();
+        for &(z, d) in levels_for(w).iter().skip(1) {
+            let wall: Vec<(f64, f64)> = if sloped {
+                let zq = z.min(zmax - 1e-4 * w_max);
+                let segs = slices.entry(zq.to_bits()).or_insert_with(|| slice(zq));
+                let mut pts = Vec::with_capacity(p0.len());
+                for (j, &p) in p0.iter().enumerate() {
+                    let m = miters[j];
+                    let ml = m.0.hypot(m.1);
+                    let u = (m.0 / ml, m.1 / ml);
+                    let mut best: Option<f64> = None;
+                    for &(a, b) in segs.iter() {
+                        let e = (b.0 - a.0, b.1 - a.1);
+                        let den = u.0 * e.1 - u.1 * e.0;
+                        if den.abs() < 1e-15 {
+                            continue;
+                        }
+                        let ap = (a.0 - p.0, a.1 - p.1);
+                        let t = (ap.0 * e.1 - ap.1 * e.0) / den;
+                        let sp = (ap.0 * u.1 - ap.1 * u.0) / den;
+                        if (-1e-9..=1.0 + 1e-9).contains(&sp) && t.abs() <= 1.5 * w_max && best.is_none_or(|bt| t.abs() < bt.abs()) {
+                            best = Some(t);
+                        }
+                    }
+                    let t = best.ok_or(None)?;
+                    pts.push((p.0 + u.0 * t, p.1 + u.1 * t));
+                }
+                pts
+            } else {
+                p0.clone()
+            };
+            let mut ring_pts: Vec<(f64, f64)> =
+                wall.iter().zip(&miters).map(|(&q, &m)| (q.0 + m.0 * d, q.1 + m.1 * d)).collect();
+            // points in the middle of a straight run (extra cut points of a split wall) stay on
+            // the offset of that run, so a tiny edge next to a corner cannot fold over
+            if let Some(along) = &along {
+                for (j, &(a, b, t)) in along.iter().enumerate() {
+                    if a != j {
+                        let (pa, pb) = (ring_pts[a], ring_pts[b]);
+                        ring_pts[j] = (pa.0 + (pb.0 - pa.0) * t, pa.1 + (pb.1 - pa.1) * t);
+                    }
+                }
+            }
+            // no edge may turn over
+            let n = p0.len();
+            for j in 0..n {
+                let k = (j + 1) % n;
+                let e0 = (p0[k].0 - p0[j].0, p0[k].1 - p0[j].1);
+                let e1 = (ring_pts[k].0 - ring_pts[j].0, ring_pts[k].1 - ring_pts[j].1);
+                if e0.0 * e1.0 + e0.1 * e1.1 <= 0.0 {
+                    return Err(Some(g));
+                }
+            }
+            rings.push(ring_pts.iter().map(|&(x, y)| out.add_vert(Vec3::new(x, y, z))).collect());
+            final_pts = ring_pts;
+        }
+        built.push(Built { rings, slot, final_pts });
+    }
+
+    // The new cap outlines must stay simple, nested and apart.
+    for (ci, b) in built.iter().enumerate() {
+        let li = owner[ci];
+        let g = loops[li].group;
+        let clean = simplify_collinear_2d(&b.final_pts, 1e-12);
+        if clean.len() < 3 || poly_has_self_intersection_2d(&clean) || (poly_area_2d(&clean) > 0.0) != loops[li].outer {
+            return Err(Some(g));
+        }
+        if loops[li].outer {
+            continue;
+        }
+        let Some(oc) = (0..built.len()).find(|&o| loops[owner[o]].outer && loops[owner[o]].group == g) else {
+            return Err(None);
+        };
+        if !loops_disjoint_and_contained(&built[oc].final_pts, &b.final_pts) {
+            return Err(Some(g));
+        }
+        for (cj, other) in built.iter().enumerate() {
+            if cj != ci && !loops[owner[cj]].outer && loops[owner[cj]].group == g {
+                let (a, bb) = (&b.final_pts, &other.final_pts);
+                for i in 0..a.len() {
+                    for j in 0..bb.len() {
+                        if segs_properly_intersect(a[i], a[(i + 1) % a.len()], bb[j], bb[(j + 1) % bb.len()]) {
+                            return Err(Some(g));
+                        }
+                    }
+                }
+                if point_in_poly_2d(a[0], bb) {
+                    return Err(Some(g));
+                }
+            }
+        }
+    }
+
+    // Faces: rounded strips per loop, then one cap per group.
+    out.faces = kept;
+    let kept_mat = |out: &PolyMesh, a: usize, b: usize| -> u16 {
+        dir.get(&(b, a)).map_or(0, |&ki| out.faces[ki].mat_id)
+    };
+    let cap_face = (0..mesh.faces.len()).find(|&fi| is_cap[fi]).ok_or(None)?;
+    let cap_mat = mesh.faces[cap_face].mat_id;
+    let cap_tags: Vec<Tag> = {
+        let mut t: Vec<Tag> = mesh.faces[cap_face].tags.iter().filter(|t| &***t != "top" && &***t != "bottom").cloned().collect();
+        t.push(Tag::from(cap_tag));
+        t
+    };
+    for b in &built {
+        let (n0, n1) = (b.rings[0].len(), b.rings[1].len());
+        let clustered = n0 != n1;
+        // the cut-loop edge each upper slot starts at (for its material)
+        let mut slot_edge = vec![0usize; n1];
+        for j in (0..n0).rev() {
+            slot_edge[b.slot[j]] = j;
+        }
+        for r in 0..b.rings.len() - 1 {
+            let (lo, hi) = (&b.rings[r], &b.rings[r + 1]);
+            let vertical_band = r == 0 && b.rings.len() > 2 && {
+                let (pa, pb) = (out.verts[lo[slot_edge[0]]], out.verts[hi[0]]);
+                (pa.x - pb.x).hypot(pa.y - pb.y) <= eps_c
+            };
+            let tag = if vertical_band { "side" } else { "bevel" };
+            let n = lo.len();
+            for j in 0..n {
+                let k = (j + 1) % n;
+                // lower and upper slots of this edge
+                let (lj, lk, uj, uk) = if r == 0 { (lo[j], lo[k], hi[b.slot[j]], hi[b.slot[k]]) } else { (lo[j], lo[k], hi[j], hi[k]) };
+                let e0 = if r == 0 { j } else { slot_edge[j] };
+                let mat = kept_mat(&out, b.rings[0][e0], b.rings[0][(e0 + 1) % n0]);
+                let quads: SmallVec<[SmallVec<[usize; 4]>; 2]> = if uj == uk {
+                    smallvec![smallvec![lj, lk, uj]]
+                } else if sloped || (clustered && r == 0) {
+                    smallvec![smallvec![lj, lk, uk], smallvec![lj, uk, uj]]
+                } else {
+                    smallvec![smallvec![lj, lk, uk, uj]]
+                };
+                for q in quads {
+                    let fi = out.add_face(q, op_id, Some(tag));
+                    out.faces[fi].mat_id = mat;
+                }
+            }
+        }
+    }
+    for (oc, b) in built.iter().enumerate() {
+        if !loops[owner[oc]].outer {
+            continue;
+        }
+        let g = loops[owner[oc]].group;
+        let top_idx = b.rings.last().ok_or(None)?;
+        let holes: Vec<crate::curves::HoleLoop2d> = built
+            .iter()
+            .enumerate()
+            .filter(|&(ci, _)| !loops[owner[ci]].outer && loops[owner[ci]].group == g)
+            .map(|(_, h)| (h.final_pts.clone(), h.rings.last().cloned().unwrap_or_default()))
+            .collect();
+        let tris: Vec<SmallVec<[usize; 4]>> = if holes.is_empty() {
+            vec![top_idx.iter().copied().collect()]
+        } else {
+            // a thin rim between one outline and one hole: zip the two rings; otherwise (or if
+            // zipping folds) ear-clip. Either way the triangles must tile the cap exactly.
+            let pos_of = |i: usize| -> (f64, f64) { (out.verts[i].x, out.verts[i].y) };
+            let cap_area = poly_area_2d(&b.final_pts) + holes.iter().map(|h| poly_area_2d(&h.0)).sum::<f64>();
+            let tiles = |t: &[[usize; 3]]| -> bool {
+                let mut sum = 0.0;
+                for &[a, b, c] in t {
+                    let ar = poly_area_2d(&[pos_of(a), pos_of(b), pos_of(c)]);
+                    if ar <= 0.0 {
+                        return false;
+                    }
+                    sum += ar;
+                }
+                !t.is_empty() && (sum - cap_area).abs() <= 1e-6 * cap_area.abs().max(1e-12)
+            };
+            let zipped = (holes.len() == 1).then(|| zip_annulus(&b.final_pts, top_idx, &holes[0].0, &holes[0].1)).flatten();
+            let t = match zipped.filter(|t| tiles(t)) {
+                Some(t) => t,
+                None => {
+                    let t = triangulate_polygon_with_holes_2d(&b.final_pts, top_idx, &holes);
+                    if !tiles(&t) {
+                        return Err(Some(g));
+                    }
+                    t
+                }
+            };
+            t.into_iter().map(|[a, b, c]| smallvec![a, b, c]).collect()
+        };
+        for t in tris {
+            let fi = out.add_face_with_tags(t, op_id, None, &cap_tags);
+            out.faces[fi].mat_id = cap_mat;
+        }
+    }
+    out.compact_unused_verts();
+    let inv = MeshInvariants::compute(&out);
+    if !inv.is_valid_solid() || out.signed_volume() <= 0.0 {
+        return Err(None);
+    }
+    Ok(out)
 }
 
 /// Sector-based general polyhedral chamfer for arbitrary selected edges.

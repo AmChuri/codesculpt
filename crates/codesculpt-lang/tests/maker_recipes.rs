@@ -119,15 +119,35 @@ fn fillet_auto_segments_and_hollow_parts() {
     assert!(!w.iter().any(|w| w.contains("clamped")), "{w:?}");
     let v = s.get_invariants("b").unwrap().volume;
     assert!((v - (4000.0 - 4.0 * (9.0 - 9.0 * std::f64::consts::PI / 4.0) * 10.0)).abs() < 3.0, "{v}");
-    // a thin-walled tray cannot take an all-edge fillet: no sliver chamfer, a warning that says
-    // which fillet to use instead, and the tray left as it was
+    // a thin-walled tray: fillet(r) rounds the top rim to a bullnose (half the wall) and the
+    // bottom edge, instead of a 0.0002 sliver chamfer or leaving it unchanged
     let mut s = Scene::new();
     s.strict_manifold = true;
     eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nt = tray(60,40,20)\nf = tray(60,40,20) | fillet(2)").unwrap();
     let w = s.take_warnings().join("\n");
-    assert!(w.contains("fillet(top_rim, r)") && w.contains("fillet(vertical, r)") && !w.contains("0.0002 to fit"), "{w}");
+    assert!(w.contains("clamped to 0.9") && !w.contains("0.0002") && !w.contains("left unchanged"), "{w}");
     let (t, f) = (s.get_invariants("t").unwrap(), s.get_invariants("f").unwrap());
-    assert!(f.watertight && (f.volume - t.volume).abs() < 1e-6, "{} vs {}", f.volume, t.volume);
+    assert!(f.watertight && f.volume < t.volume - 100.0 && (f.size[2] - 20.0).abs() < 1e-9, "{} vs {}", f.volume, t.volume);
+    // named rims on hollow parts, the recipes' own rim, and a selector with nothing to round
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let src = "units(\"mm\")\n\
+        a = tray(60,40,20) | fillet(top_rim, 0.5)\n\
+        b = tray(60,40,20, rim=1)\n\
+        c = pot(40,45, rim=1)\n\
+        d = pot(40,45) | fillet(2)\n\
+        e, _lid = lidbox(50,40,16, rim=1)\n\
+        g = tray(60,40,20) | fillet(vertical, 2)";
+    eval_script(&mut s, Dialect::Pipe, src).unwrap();
+    let w = s.take_warnings().join("\n");
+    assert!(w.contains("no sharp vertical edges") && !w.contains("fell back"), "{w}");
+    for p in ["a", "b", "c", "d", "e"] {
+        let inv = s.get_invariants(p).unwrap();
+        assert!(inv.watertight && inv.volume > 0.0, "{p}: {inv:?}");
+    }
+    let mut s = Scene::new();
+    let e = eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nb = tray(60,40,20, rim=1.5)").unwrap_err();
+    assert!(e.contains("half the wall"), "{e}");
     // a plain box still rounds every edge
     let mut s = Scene::new();
     s.strict_manifold = true;

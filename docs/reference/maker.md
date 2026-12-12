@@ -85,7 +85,7 @@ Gotchas:
 
 ## Everyday objects
 
-### `pot(h, d, base=0.6*d, neck=0.65*d, lip=max(wall, 1.5), belly=0.45, wall=2, segs=96)`
+### `pot(h, d, base=0.6*d, neck=0.65*d, lip=max(wall, 1.5), belly=0.45, wall=2, segs=96, rim=0)`
 
 A smooth pot, matki or vase made by revolving a curved profile. `h` is the height and `d` the
 widest diameter, reached at `belly` (a share of the height). The profile closes from the `base`
@@ -93,8 +93,11 @@ diameter at the bottom to the `neck` diameter, then flares out by `lip` at the t
 
 - `wall > 0`: hollow, open at the top, floor `wall` thick.
 - `wall = 0`: a solid body, for vase-mode printing or as a blank to texture.
+- `rim > 0`: rounds the top of the lip in the profile itself, both edges for a hollow pot. The
+  round follows the flaring lip, so it stays smooth. It is clamped to half the lip's top width (a
+  full bullnose); the default pot's lip is about 1 mm wide on top, so `rim=1` gives about 0.5.
 
-Keywords: `h, d, base, neck, lip, belly, wall, segs, rot, at, z0`. Positional: `h, d`.
+Keywords: `h, d, base, neck, lip, belly, wall, segs, rim, rot, at, z0`. Positional: `h, d`.
 
 Returns: one solid on `z = 0`.
 
@@ -119,12 +122,13 @@ Gotchas:
   `pot: wall must be >= 0 and well under the neck and base widths`.
 - Only two positional arguments are accepted; pass `wall=` and the rest by name.
 
-### `tray(w, d=w, h, wall=2, r=4, floor=wall)`
+### `tray(w, d=w, h, wall=2, r=4, floor=wall, rim=0)`
 
 An open box or dish with a rounded-rectangle footprint `w` x `d`, height `h`, side walls `wall`
-and a floor `floor` thick. `r` is the outer corner radius.
+and a floor `floor` thick. `r` is the outer corner radius. `rim` rounds both top edges of the
+wall: `rim = wall / 2` gives a full bullnose, more than that is an error.
 
-Keywords: `w, d, h, wall, r, floor, rot, at, z0`. Positional: `w, d, h`.
+Keywords: `w, d, h, wall, r, floor, rim, rot, at, z0`. Positional: `w, d, h`.
 
 Returns: one solid on `z = 0`.
 
@@ -147,8 +151,27 @@ Gotchas:
 
 - Needs `h > floor > 0` and `0 < 2 * wall < min(w, d)`.
 - The inner corner radius is `r - wall`, so with `r <= wall` the inside corners are sharp.
+- `tray(80, 50, 15, rim=1.5)` (more than half the 2 mm wall) fails with
+  `tray: rim=1.5 does not fit: a rim takes at most half the wall here (rim <= 1.00)`.
 
-### `lidbox(w, d=w, h, wall=2, r=4, lid=6, fit="slip", print=true)`
+Rounded rims:
+
+```python
+units("mm")
+dish = tray(80, 50, 15, rim=1)
+bowl = pot(50, 60, rim=1) | move(0, 70, 0)
+edge = tray(80, 50, 15) | fillet(top_rim, 0.6) | move(90, 0, 0)
+```
+
+```text
+OK [96.31ms] parts=3 unit=mm
+- bowl ok size=[60,60,50] at=[-30,40,0] vol=18367.711
+- dish ok size=[80,50,15] at=[-40,-25,0] vol=14277.842
+- edge ok size=[80,50,15] at=[50,-25,0] vol=14342.404
+diff: +bowl (vol=18367.711); +dish (vol=14277.842); +edge (vol=14342.404)
+```
+
+### `lidbox(w, d=w, h, wall=2, r=4, lid=6, fit="slip", print=true, rim=0)`
 
 A box (a `tray` with floor `max(wall, 1.2)`) and a matching plug lid. The lid is a plate
 `max(wall, 1.6)` thick with a ring that fits inside the box walls with `fit` clearance per side.
@@ -157,6 +180,8 @@ A box (a `tray` with floor `max(wall, 1.2)`) and a matching plug lid. The lid is
 - `print=true` (default): the lid lies plate-down next to the box (`w + 6` mm along +X), ready
   for the print bed.
 - `print=false`: the lid sits closed on the box, for checking the fit.
+- `rim`: rounds the box's top rim as in `tray` (up to `wall / 2`). The inner round also eases
+  the lid's plug in.
 
 Keywords: `w, d, h, wall, r, lid, fit, print`. Positional: `w, d, h`.
 
@@ -841,7 +866,14 @@ flat face. Pass `segs=` to choose the segment count yourself.
 
 Without a selector, `fillet(r)` and `chamfer(w)` work on every edge, the way CadQuery does. For
 `fillet(r)`: a box gets every edge rounded; a cylinder or an extruded outline (`star`, `plaque`,
-`extrude2d`) gets its vertical edges and both rims rounded.
+`extrude2d`) gets its vertical edges and both rims rounded. A hollow part (`tray`, `pot`,
+`lidbox`, a cut-out box, a tube) gets its top rim and bottom edge rounded.
+
+On a thin wall `top_rim` rounds both edges of the wall (outside and inside), each up to half the
+wall, so `tray(60, 40, 20) | fillet(top_rim, 1)` gives a full bullnose on the 2 mm wall. A larger
+radius is clamped to that with a `WARN: ... clamped to 0.99 ...` line. Walls that lean (a pot's
+lip, up to about 37 degrees) are followed. A rim also stops at 0.9 of the height to the next
+ledge, such as the floor of a tray for `bottom_rim`.
 
 Keywords: `edges, r` (aliases `radius`, `w`, `width`), `segs` (alias `segments`). Positional:
 `edges, r, segs`.
@@ -874,9 +906,13 @@ Gotchas:
 - Bevel supports at most 8 segments. The automatic count for a fillet above about 2.8 mm asks
   for more, so you get a warning such as `WARN: bevel: segs=9 clamped to 8 (supported range 1..=8)`.
   The part is still built; pass `segs=8` to silence it.
-- The no-selector form is for boxes, cylinders and extruded outlines. On other shapes, such as a
-  `tray` (a box with a pocket), bevel falls back to a tiny chamfer and says so in a `WARN:` line.
-  Use a selector there, or read the warnings.
+- On other shapes, where neither every edge nor the rims can be rounded, the part is left
+  unchanged with a `WARN:` line that says what to use instead.
+- A selector that finds no sharp edge, such as `fillet(vertical, 2)` on a `tray` whose corners
+  are already rounded by `r`, leaves the part unchanged with a warning
+  (`this part has no sharp vertical edges`). Make the corners rounder with the shape's own `r=`.
+- `tray(60, 40, 20) | fillet(2)` warns twice: the top rim is clamped to 0.99 (half the wall) and
+  the bottom edge to 1.8 (0.9 of the 2 mm floor).
 
 ## Surface texture
 

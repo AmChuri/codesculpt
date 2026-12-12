@@ -239,9 +239,9 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
     match topic.trim().to_lowercase().as_str() {
         "maker" | "recipes" => Ok(
             "CodeSculpt-Pipe // Maker recipes (mm; whole printable parts in one call, on z=0, centred):\n\
-             - `pot(h, d, base=0.6d, neck=0.65d, lip=, belly=0.45, wall=2, segs=96)` — smooth matki/vase; wall=0 = solid (vase mode)\n\
-             - `tray(w, d, h, wall=2, r=4, floor=wall)` — open rounded box/dish\n\
-             - `base, lid = lidbox(w, d, h, wall=2, r=4, lid=6, fit=\"slip\", print=true)` — box + plug lid (print=true lays the lid beside it, plate down)\n\
+             - `pot(h, d, base=0.6d, neck=0.65d, lip=, belly=0.45, wall=2, segs=96, rim=0)` — smooth matki/vase; wall=0 = solid (vase mode); rim= rounds the lip\n\
+             - `tray(w, d, h, wall=2, r=4, floor=wall, rim=0)` — open rounded box/dish; rim=wall/2 = bullnose top edge\n\
+             - `base, lid = lidbox(w, d, h, wall=2, r=4, lid=6, fit=\"slip\", print=true, rim=0)` — box + plug lid (print=true lays the lid beside it, plate down)\n\
              - `plaque(w, d, t=2.4, r=3, border=0, border_h=1)` — tag/sign plate, optional raised border\n\
              - `star(r, h, points=5, inner=0.382)` — star prism, point up\n\
              - `teardrop(d, len)` — horizontal hole cutter along +y, point up (prints without support); add 0.3 to d for a pin\n\
