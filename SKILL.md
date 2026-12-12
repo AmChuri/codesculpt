@@ -106,12 +106,12 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
 - **Parametric helpers:**
   - Persistent scalars across MCP `eval` calls (`m = 2.0`, `h = 8.0`; rolled back by `tx`).
   - Macros: `def name(p1, p2=default) = expr`
-  - List comprehensions: `[expr for i in range(n)]` (`range(stop)`, `range(start, stop)`, `range(start, stop, step)`).
+  - List comprehensions: `[expr for i in range(n)]` (`range(stop)`, `range(start, stop)`, `range(start, stop, step)`), over any list `[expr for p in pts]`, nested `[(x, y, 0) for x in range(4) for y in range(4)]`, unpacking `[(x, 0, z) for (x, z) in pairs]`.
   - A list of meshes acts as its boolean union wherever a mesh is expected: `[cyl(0.1, 1, at=(i, 0, 0)) for i in range(5)] | flat()`, `union([a, b, c])`, `plate | cut(_holes)` with `_holes` a list of different cutters.
   - Local mesh helpers: `_tmp = ...` stays local to the script and is excluded from `scene.parts` and `scene: true` exports.
   - Delete named part: `del("name")`.
-  - Variants and lists: `a if cond else b` (only the chosen branch is built; chains), `< > <= >= == !=`, `and`/`or`/`not`, `xs[i]` (`xs[-1]` is the last), `a, b = [x, y]` or `a, b = lidbox(...)`, `[..] + [..]` and `"a" + "b"` join, `len(xs)`, `sum(xs)`, string escapes `\n \t`.
-- **Math:** `+ - * / % sqrt sin cos tan asin acos atan atan2 abs pi floor ceil round min max clamp pow rand(i, seed=0)`; `%` is floored as in Python (`-1 % 3` is `2`) and `rand` is a seeded hash in `[0, 1)` of whole numbers (loop index, literal seed), so `at=[(i % 3, floor(i / 3), 0) for i in range(12)]` is a grid and `at=[(rand(i, 1), rand(i, 2), 0) for i in range(n)]` a repeatable scatter.
+  - Variants and lists: `a if cond else b` (only the chosen branch is built; chains), `< > <= >= == !=`, `and`/`or`/`not`, `xs[i]` (`xs[-1]` is the last), `a, b = [x, y]` or `a, b = lidbox(...)`, `[..] + [..]` and `"a" + "b"` join, `len(xs)`, `sum(xs)`, string escapes `\n \t`, `assert clearance(lid, base) >= 0.25, "lid fit"` (fails the run).
+- **Math:** `+ - * / // % sqrt sin cos tan asin acos atan atan2 abs pi floor ceil round min max clamp pow rand(i, seed=0)`; `%` is floored as in Python (`-1 % 3` is `2`) and `rand` is a seeded hash in `[0, 1)` of whole numbers (loop index, literal seed), so `at=[(i % 3, floor(i / 3), 0) for i in range(12)]` is a grid and `at=[(rand(i, 1), rand(i, 2), 0) for i in range(n)]` a repeatable scatter.
 - **Common primitive kwargs:** `at=(x,y,z)` or `at=[(x,y,z), ...]` (batch), `z0=Z`, `rot=(rx,ry,rz)`.
 
 ### Primitives
@@ -125,7 +125,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
 | `pipe(ro, ri, h)` | Hollow cylindrical tube (`segs=32`, 3..128) |
 | `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0)` | Involute spur gear (tooth 0 on `+X`; mesh pair at center distance `m*(z1+z2)/2` with gear 2 rotated `180/z2` deg if `z2` is even, `0` deg if `z2` is odd) |
 | `extrude2d([(x,y), ...], z0, z1, holes=)` | Extrude closed 2D polygon with optional inner holes |
-| `revolve([(r,z), ...], segs=32)` | Lathe profile around Z (auto-closes at `r=0`; `segs` 3..128, so `segs=5` is a five-sided solid) |
+| `revolve([(r,z), ...], segs=32)` | Lathe profile around Z (auto-closes at `r=0`; `segs` 3..128, so `segs=5` is a five-sided solid); `revolve(spline([(r,z), ...]))` for a smooth profile |
 | `loft([(z, [(x,y), ...]), ...], segs=24)` | Multi-section smooth loft (`segs` 8..128; warns if clamped) |
 | `thread(r0, r1, pitch, turns)` | Watertight helical screw thread |
 | `arc_tube(center=(x,y,z), rx=, rz=, start=-90, end=90, r=0.08)` | Curved handle / arc sweep |

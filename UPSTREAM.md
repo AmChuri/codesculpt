@@ -150,10 +150,10 @@ Small, self-contained, with tests. "Repro" = checked against our binary.
 | PR | Title | Size | Value for CodeSculpt | Risk |
 |---|---|---|---|---|
 | upstream main series | Boolean speed rewrite (section 1) | ~+7k | 5-16x faster hole patterns and chained cuts | Medium-high, one dedicated branch |
-| #390 | spline/bspline/nurbs/bezier profiles in `revolve()` | +287 -50 | Smooth pot and vase profiles (`revolve(bezier([(r,z),...]))`); today `bezier()` demands 3D points | Low-medium (new `curve_profile.rs`, small pipeline.rs hooks) |
-| #391 | `//` floor division, list concat, list iteration in comprehensions | +415 -92 | `[f(x) for x in pts]` over any list; for-loop hint. We already have list `+`; take iteration and `//` | Medium: overlaps our expression work and #194; adapt |
-| #194 (parts) | Nested comprehensions, `**`, `%` euclidean, line-start `//` comments, remesh pinch fix, `load(union=true)`, clearance CONTACT vs INTERSECTING, PART_INTERSECTION lint to Info | +701 -134 (grab-bag) | Nested comprehensions give one-line hole grids (`for x in range() for y in range()` errors today). Lint change answers issue #396 | Medium; cherry-pick pieces, do not merge whole (it also re-does #136, #263, torus and batch-size changes we have or will get elsewhere) |
-| #133 | `assert` statements (draft) | +195 | `assert clearance(lid, base) >= 0.25` makes print fits self-checking for an agent | Medium; we now have comparison operators, so a simpler version is possible |
+| #390 | spline/bspline/nurbs/bezier profiles in `revolve()` | +287 -50 | Smooth pot and vase profiles (`revolve(bezier([(r,z),...]))`); today `bezier()` demands 3D points | **Ported** 2026-12-12 (`curve_profile.rs`, test `revolve_spline.rs`). |
+| #391 | `//` floor division, list concat, list iteration in comprehensions | +415 -92 | `[f(x) for x in pts]` over any list; for-loop hint. We already have list `+`; take iteration and `//` | **Ported** 2026-12-12: `//`, iterating any list, `for x in xs:` hint, `[..] \| union()`. Our list `+` kept, capped at 65536 items (not 512). |
+| #194 (parts) | Nested comprehensions, `**`, `%` euclidean, line-start `//` comments, remesh pinch fix, `load(union=true)`, clearance CONTACT vs INTERSECTING, PART_INTERSECTION lint to Info | +701 -134 (grab-bag) | Nested comprehensions give one-line hole grids. Lint change answers issue #396 | **Partly ported** 2026-12-12: nested `for` clauses (also over lists) and line-start `//` comments. Still open: `**`, `load(union=true)`, clearance CONTACT, PART_INTERSECTION to Info (#396), remesh pinch, units warning. `%` was already floored. |
+| #133 | `assert` statements (draft) | +195 | `assert clearance(lid, base) >= 0.25` makes print fits self-checking for an agent | **Ported** 2026-12-12 on our comparison operators: `assert cond[, "msg"]`, any condition (and/or/not), left/right values shown for a single comparison. |
 | #389 | Hidden-line removal for the isometric SVG blueprint | +702 -200 | Cleaner `draw` output (issue #146 item 3) | Medium (moves blueprint code into `render/blueprint.rs`; our render.rs differs) |
 | #383 | `render --camera-path` frame sequence export | +585 -47 | Turntables (issue #140); our HTML viewer covers interactive viewing already | Low-medium (cli main.rs) |
 | #387 | Security hardening: HTTP framing, bounded reads, `--root` existence oracle, blend tempfiles | +374 -101 | Server/MCP safety | Medium, many crates |
@@ -165,6 +165,7 @@ Small, self-contained, with tests. "Repro" = checked against our binary.
 |---|---|
 | #21 #51 #136 #164 #208 #237 #263 #303 #313 #314 #315 #320 #321 #322 #336 #348 #353 #356 #366 #371 #377 | Ported (CHANGELOG 0.5.0). See 2.4 for head check. |
 | #402 #401 #284 #47 (test only) #399 #388 #400 (#394/#395 parts) | Ported 2026-12-10, one `port:` commit each (`9823e91`..`b9537d0`). See 2.4. |
+| #390 #391 #194 (nested comprehensions, `//` comments) #133 | Ported 2026-12-12, one `port:` commit each. Issue #460 (tuple unpacking in comprehensions) done on top. |
 | #202 #203 #283 #316 #147 | Already in upstream at the fork point. |
 | #46 restore checkpoints/undo after failed scripts | `Scene::with_transaction` already restores parts and the whole `history` on error. |
 | #200 exact results for touching solids | Superseded by #377 (same issue #190, 800/800 fuzz). |
@@ -185,6 +186,7 @@ Head commit we merged vs current head (from the `integrate` branch in the upstre
 | #336 | `1736bcc` | `d87a713` | Rebased onto `00e8244` only. `git range-diff` shows the commit is identical. Nothing to do. |
 | #21 #51 #136 #164 #208 #237 #263 #303 #313 #314 #315 #320 #321 #322 #348 #353 #356 #366 #371 #377 | | same | No. #313-#323 show a 2026-12-10 update date but their heads did not move (review comments and labels only). |
 | #402 / #401 / #284 / #47 / #399 / #388 / #400 | `27890d9` / `c14fd57` / `0a86c11` / `a5f4ec0` / `a42ddcf` / `ee43af0` / `1f0f5ed` | (check next time) | Taken 2026-12-10. |
+| #390 / #391 / #194 / #133 | `8a5135b` / `545a356` / `7d517fc` / `fe1f33a` | (check next time) | Taken 2026-12-12. |
 
 Notes from reviews: on #321 the maintainer is happy to merge after a rebase (it changes every
 unbored gear: our `gear(20) | subsurf(1)` keeps vol 42.3 vs 30.2 upstream). On #323 the maintainer
@@ -222,7 +224,7 @@ numbers, the commit messages do not.
 3. ~~#399 loft corners, #388 discarded statements, #400 (#394/#395 parts only)~~ (done 2026-12-10).
 4. #359 and the npm batch #403-#412 (only if the npm package stays).
 5. Upstream main boolean series on its own branch, keeping #377 (fixed), #320 and #21 on top.
-6. Language: #390 spline revolve, then #391 and the nested-comprehension part of #194, then #133 assert.
+6. ~~Language: #390 spline revolve, then #391 and the nested-comprehension part of #194, then #133 assert~~ (done 2026-12-12).
 7. Output extras: #389 hidden lines, #383 camera path, #369 STEP, #387 security.
 
 ---
@@ -258,9 +260,10 @@ numbers, the commit messages do not.
 
 | Issue | Request | CodeSculpt |
 |---|---|---|
-| #340 | spline/bspline profiles in `revolve()` | Missing; #390 |
-| #247 | list expressions, curve helpers | Partly: list `+`, indexing, multi-assign, conditionals. Missing: nested comprehensions, iterating a list; #391/#194 |
-| #132 | `assert` statements | Missing; #133 |
+| #340 | spline/bspline profiles in `revolve()` | Done (#390 port) |
+| #247 | list expressions, curve helpers | Done: list `+`, indexing, multi-assign, conditionals, iterating a list, nested comprehensions, tuple unpacking (#391/#194 ports, issue #460) |
+| #132 | `assert` statements | Done (#133 port) |
+| #460 | unpack tuples in a comprehension (`for (x, z) in pairs`) | Done: `for (x, z) in pairs` and `for x, z in pairs`, with an error naming both lengths |
 | #140 | turntable / camera-path frames | Missing; #383 (we have the HTML viewer) |
 | #354 | convex hull and 2D polygon offset | Missing (our hint even says "no hull op") |
 | #135 #337 | organic blending / sculpting | Partly: `fillet=` on booleans (#21), `displace()`, `heightmap()` |

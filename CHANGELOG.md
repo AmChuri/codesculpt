@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Language, merged from open upstream Sculta pull requests (authors kept on each commit):
+  #390 smooth profiles in `revolve()`: `bezier()` and `nurbs()` (aliases `bspline`, `spline`)
+  take 2D points and return 2D points, so `revolve(spline([(20,0),(30,15),(12,40)]))` is a smooth
+  pot or vase; planar 3D (r, z, 0) / (r, 0, z) profiles work too (Greg Lum);
+  #391 `a // b` floored division as in Python, `[e for x in xs]` over any list (points, numbers,
+  meshes), `[..] | union()`, and a `for x in xs:` loop now points at comprehensions (Greg Lum);
+  #194 (parts) nested comprehensions `[(x, y, 0) for x in range(4) for y in range(x)]` (one-line
+  hole grids) and `//` comments at the start of a line (lesterppo);
+  #133 `assert cond[, "msg"]`: `assert clearance(lid, base) >= 0.25, "lid fit"` fails and rolls
+  back the run, showing both values (Faris Basha TM).
+  Also (upstream issue #460): `for (x, z) in pairs` / `for x, z in pairs` unpack tuples. List
+  and string `+` are capped (65536 items) so doubling cannot exhaust memory.
 - Print check (`eval --print`, MCP `eval(print=)`): knife edges and tips (faces meeting at 12
   degrees or more that thicken away from the edge, such as an 18 degree chamfered rim) no longer
   read as thin walls, while even or slowly tapering fins still do; colours are counted over the
