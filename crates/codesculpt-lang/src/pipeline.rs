@@ -3557,7 +3557,19 @@ impl<'a> Parser<'a> {
                 mesh.scale(Vec3::new(sx, sy, sz));
                 Ok(mesh)
             }
-            "lay_flat" => Ok(codesculpt_core::orient::lay_flat(&mesh).0),
+            "lay_flat" => {
+                let (m, info) = codesculpt_core::orient::lay_flat(&mesh);
+                if info.curved {
+                    let mm2 = (self.scene.unit.meters_per_unit() * 1000.0).powi(2);
+                    let touch = info.contact_area * mm2 + 0.0;
+                    let touch = if touch < 0.05 { "only at points or along an edge".to_string() } else { format!("with {touch:.1} mm²") };
+                    self.scene.push_note(format!(
+                        "lay_flat: no flat face to rest on; turned to the least overhang ({:.0} mm² facing down), touching the bed {touch} (add a flat base, or use a brim)",
+                        info.overhang_area * mm2
+                    ));
+                }
+                Ok(m)
+            }
             "align_z0" => {
                 let z = pos.first().map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0);
                 let bb = mesh.aabb();

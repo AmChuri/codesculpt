@@ -42,6 +42,11 @@ pub struct DfmOptions {
     pub skip_wall_thickness: bool,
     pub plate_center_xy: bool,
     pub slice_step_mm: Option<f64>,
+    /// Ignore thin-wall readings at knife edges and tips (surfaces meeting at 12 deg or more that
+    /// thicken away from the edge): slicers print those feathered. Off for `check`, on for the
+    /// one-line print brief.
+    #[serde(default)]
+    pub ignore_knife_edges: bool,
 }
 
 impl Default for DfmOptions {
@@ -58,6 +63,7 @@ impl Default for DfmOptions {
             skip_wall_thickness: false,
             plate_center_xy: true,
             slice_step_mm: None,
+            ignore_knife_edges: false,
         }
     }
 }
@@ -249,6 +255,7 @@ const LEDGE_NOZZLES: f64 = 3.5;
 /// `below_z` (stops early once it exceeds `stop_at`).
 fn ceiling_reach_2d(
     mesh: &PolyMesh,
+    slicer: &SliceIndex,
     cluster: &[usize],
     cache: &mut HashMap<i64, Vec<SliceLoop>>,
     below_z: f64,
@@ -256,7 +263,7 @@ fn ceiling_reach_2d(
 ) -> f64 {
     let loops = cache
         .entry((below_z * 1e4).round() as i64)
-        .or_insert_with(|| extract_slice_loops(mesh, below_z));
+        .or_insert_with(|| extract_slice_loops(slicer, below_z));
     if loops.is_empty() {
         return f64::INFINITY;
     }
@@ -289,6 +296,7 @@ fn ceiling_reach_2d(
 )]
 fn small_overhang_regions(
     mesh: &PolyMesh,
+    slicer: &SliceIndex,
     adj: &EdgeAdjacency,
     is_cand: &[bool],
     normals: &[Vec3],
@@ -352,7 +360,7 @@ fn small_overhang_regions(
             let below_z = (z0 - 0.5 * layer_h).max(z_min + 0.25 * layer_h);
             let loops = slice_cache
                 .entry((below_z * 1e4).round() as i64)
-                .or_insert_with(|| extract_slice_loops(mesh, below_z));
+                .or_insert_with(|| extract_slice_loops(slicer, below_z));
             let mut r = 0.0f64;
             'verts: for &fi in &region {
                 for &vi in &mesh.faces[fi].verts {
@@ -477,6 +485,7 @@ pub fn audit_mesh(
     let inv = MeshInvariants::compute(mesh);
     let adj = mesh.build_adjacency();
     let n_faces = mesh.faces.len();
+    let slicer = SliceIndex::build(mesh);
 
     let mut face_normals = Vec::with_capacity(n_faces);
     let mut face_areas = Vec::with_capacity(n_faces);
@@ -1103,7 +1112,7 @@ pub fn audit_mesh(
         // than a few extrusion widths, so FDM prints it without support.
         if is_unsupported
             && printer.tech == Tech::Fdm
-            && ceiling_reach_2d(mesh, &cluster, &mut ceiling_slice_cache, z_c - 0.5 * layer_h, ledge_mm) <= ledge_mm
+            && ceiling_reach_2d(mesh, &slicer, &cluster, &mut ceiling_slice_cache, z_c - 0.5 * layer_h, ledge_mm) <= ledge_mm
         {
             is_unsupported = false;
             span_mm = 0.0;
@@ -1206,6 +1215,7 @@ pub fn audit_mesh(
             let regions = |cand: &[bool]| {
                 small_overhang_regions(
                     mesh,
+                    &slicer,
                     &adj,
                     cand,
                     &face_normals,
@@ -1379,7 +1389,7 @@ pub fn audit_mesh(
                     let key = (below_z * 1e4).round() as i64;
                     let loops = slice_below_cache
                         .entry(key)
-                        .or_insert_with(|| extract_slice_loops(mesh, below_z));
+                        .or_insert_with(|| extract_slice_loops(&slicer, below_z));
                     p_verts.iter().any(|&vi| {
                         let p = mesh.verts[vi];
                         dist_to_slice_solid((p.x, p.y), loops) <= ledge_mm
@@ -1445,13 +1455,13 @@ pub fn audit_mesh(
             let support_tol = (0.5 * nozzle_mm).max(0.15);
             let mut prev_z = dedup_z.first().copied().unwrap_or(z_min);
             let mut prev_loops: Vec<SliceLoop> = if let Some(&z0) = dedup_z.first() {
-                extract_slice_loops(mesh, z0)
+                extract_slice_loops(&slicer, z0)
             } else {
                 Vec::new()
             };
 
             for &zk in dedup_z.iter().skip(1) {
-                let cur_loops = extract_slice_loops(mesh, zk);
+                let cur_loops = extract_slice_loops(&slicer, zk);
                 let mut refine_loops_cache: Option<Vec<SliceLoop>> = None;
                 for lp in &cur_loops {
                     if lp.is_hole || lp.pts.len() < 3 {
@@ -1460,7 +1470,7 @@ pub fn audit_mesh(
                     if !is_loop_supported_by_prev(lp, &cur_loops, &prev_loops, support_tol) {
                         let ref_loops: &[SliceLoop] = if zk - prev_z > layer_h + 1e-6 {
                             let z_ref = (zk - layer_h).max(z_min + 0.25 * layer_h);
-                            refine_loops_cache.get_or_insert_with(|| extract_slice_loops(mesh, z_ref))
+                            refine_loops_cache.get_or_insert_with(|| extract_slice_loops(&slicer, z_ref))
                         } else {
                             &prev_loops
                         };
@@ -1524,16 +1534,17 @@ pub fn audit_mesh(
         checks.insert("wall_thickness".into(), DfmCheckStatus::Skipped);
     } else {
         let bvh = TriBvh::build(mesh);
+        let (patches, face_to_patch) =
+            build_planar_patches(mesh, &adj, &face_normals, &face_areas);
         let cone_angle = 12.0f64.to_radians();
         let cos_a = cone_angle.cos();
         let sin_a = cone_angle.sin();
         let cos_20 = 20.0f64.to_radians().cos();
         let edge_margin = 1.05 * min_wall;
         let large_face_area_thresh = (4.0 * min_wall).powi(2);
+        let tiny_patch_area = (2.0 * min_wall).powi(2);
         let mut extra_sample_budget = 4096usize;
 
-        let (patches, face_to_patch) =
-            build_planar_patches(mesh, &adj, &face_normals, &face_areas);
 
         let mut vert_faces: Vec<Vec<usize>> = vec![Vec::new(); mesh.verts.len()];
         for (fi, f) in mesh.faces.iter().enumerate() {
@@ -1554,28 +1565,32 @@ pub fn audit_mesh(
             }
         }
 
-        let mut t_face_min = vec![f64::INFINITY; n_faces];
+        // Vertices whose faces all lie within 30 deg of each other (smooth or textured surface).
+        let cos_30 = 30.0f64.to_radians().cos();
+        let smooth_verts: Vec<bool> = vert_faces
+            .iter()
+            .map(|inc| {
+                inc.iter().enumerate().all(|(k, &fa)| {
+                    inc[k + 1..].iter().all(|&fb| face_normals[fa].dot(face_normals[fb]) > cos_30)
+                })
+            })
+            .collect();
         let mut sample_pts: Vec<(Vec3, usize)> = Vec::with_capacity(32);
+        // Samples are placed patch by patch, then all rays are cast in one batch (in parallel on
+        // big meshes; the per-face minimum does not depend on the order).
+        let mut probes: Vec<WallProbe> = Vec::new();
 
         for (patch_idx, patch) in patches.iter().enumerate() {
             let n_out = patch.normal;
             if !n_out.is_finite() || n_out.len_sq() < 0.5 || patch.area < 1e-6 {
                 continue;
             }
-            let inward = -n_out;
-            let (u, v) = ortho_basis(inward);
-            let dirs = [
-                inward,
-                (inward * cos_a + u * sin_a).normalized(),
-                (inward * cos_a - u * sin_a).normalized(),
-                (inward * cos_a + v * sin_a).normalized(),
-                (inward * cos_a - v * sin_a).normalized(),
-            ];
 
             let patch_tris = collect_patch_triangles(mesh, patch);
             if patch_tris.is_empty() {
                 continue;
             }
+            let is_tiny_patch = patch.area < tiny_patch_area;
 
             sample_pts.clear();
 
@@ -1658,7 +1673,10 @@ pub fn audit_mesh(
                     continue;
                 }
                 let direct_razor = n_out.dot(face_normals[af]) <= -cos_20;
+                // a gentle fold between two small facets is a smooth or textured surface, not a blade cap
+                let gentle_fold = is_tiny_patch && n_out.dot(face_normals[af]) > cos_30;
                 let blunt_razor = !direct_razor
+                    && !gentle_fold
                     && is_blunt_razor_boundary_edge(
                         mesh,
                         &patches,
@@ -1698,6 +1716,7 @@ pub fn audit_mesh(
                 mesh,
                 patch_idx,
                 patch,
+                is_tiny_patch.then_some(&smooth_verts[..]),
                 &patch_tris,
                 &vert_faces,
                 &vert_neighbors,
@@ -1709,46 +1728,24 @@ pub fn audit_mesh(
                 &mut sample_pts,
             );
 
-            for &(origin, owner_fi) in &sample_pts {
-                for dir in dirs {
-                    if let Some(hit) = bvh.raycast_min_t(origin, dir, 1e-7, Some(owner_fi)) {
-                        if hit.face_idx < n_faces && face_to_patch[hit.face_idx] == patch_idx {
-                            continue;
-                        }
-                        if dir.dot(hit.normal) <= 0.25 || n_out.dot(hit.normal) >= -0.25 {
-                            continue;
-                        }
-                        if hit.t < min_wall
-                            && is_watertight_ok
-                            && inv.signed_volume > 0.0
-                            && n_out.dot(hit.normal) > -cos_20
-                            && (is_convex_corner_self_hit(
-                                mesh,
-                                &patches,
-                                &face_to_patch,
-                                patch_idx,
-                                origin,
-                                &hit,
-                                min_wall,
-                            ) || is_convex_apex_self_hit(
-                                mesh,
-                                &patches,
-                                &face_to_patch,
-                                patch_idx,
-                                origin,
-                                &hit,
-                                min_wall,
-                            ))
-                        {
-                            continue;
-                        }
-                        if hit.t < t_face_min[owner_fi] {
-                            t_face_min[owner_fi] = hit.t;
-                        }
-                    }
-                }
-            }
+            // A facet much smaller than a wall (a texture or a fine tessellation) is probed along
+            // its normal only: its neighbours' normals already fan out like the 12 deg cone does.
+            let n_dirs = if is_tiny_patch { 1 } else { 5 };
+            probes.extend(sample_pts.iter().map(|&(origin, owner_fi)| WallProbe { origin, owner_fi, patch_idx, n_dirs }));
         }
+
+        let probe_ctx = WallProbeCtx {
+            mesh,
+            bvh: &bvh,
+            patches: &patches,
+            face_to_patch: &face_to_patch,
+            min_wall,
+            cos_20,
+            cone: (cos_a, sin_a),
+            corner_guard: is_watertight_ok && inv.signed_volume > 0.0,
+            knife_edges: options.ignore_knife_edges,
+        };
+        let t_face_min = cast_wall_probes(&probe_ctx, &probes, n_faces);
 
         let mut thin_crit_faces = Vec::new();
         let mut thin_warn_faces = Vec::new();
@@ -2030,6 +2027,149 @@ pub fn audit_mesh(
         stats,
         face_severities,
     }
+}
+
+/// One wall-thickness sample: a point on a planar patch, probed inward along 1 or 5 rays.
+#[derive(Clone, Copy)]
+struct WallProbe {
+    origin: Vec3,
+    owner_fi: usize,
+    patch_idx: usize,
+    n_dirs: usize,
+}
+
+/// Read-only data the wall probes share (so they can run on several threads).
+struct WallProbeCtx<'a> {
+    mesh: &'a PolyMesh,
+    bvh: &'a TriBvh,
+    patches: &'a [PlanarPatch],
+    face_to_patch: &'a [usize],
+    min_wall: f64,
+    cos_20: f64,
+    /// (cos, sin) of the 12 deg probe cone.
+    cone: (f64, f64),
+    /// Watertight, positive volume: skip self-hits across convex corners and apexes.
+    corner_guard: bool,
+    knife_edges: bool,
+}
+
+/// Below this many probes threads cost more than they save.
+const PARALLEL_PROBES: usize = 4096;
+
+/// Thinnest wall seen from each face (infinity where no probe measured one).
+fn cast_wall_probes(ctx: &WallProbeCtx, probes: &[WallProbe], n_faces: usize) -> Vec<f64> {
+    let mut t_face_min = vec![f64::INFINITY; n_faces];
+    let threads = if probes.len() < PARALLEL_PROBES {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, std::num::NonZero::get).clamp(1, 8)
+    };
+    if threads == 1 {
+        for p in probes {
+            let t = probe_min_t(ctx, p);
+            if t < t_face_min[p.owner_fi] {
+                t_face_min[p.owner_fi] = t;
+            }
+        }
+        return t_face_min;
+    }
+    let chunk = probes.len().div_ceil(threads);
+    let parts: Vec<Vec<(usize, f64)>> = std::thread::scope(|sc| {
+        let handles: Vec<_> = probes
+            .chunks(chunk)
+            .map(|ps| {
+                sc.spawn(move || {
+                    ps.iter()
+                        .filter_map(|p| {
+                            let t = probe_min_t(ctx, p);
+                            t.is_finite().then_some((p.owner_fi, t))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+    });
+    for (fi, t) in parts.into_iter().flatten() {
+        if t < t_face_min[fi] {
+            t_face_min[fi] = t;
+        }
+    }
+    t_face_min
+}
+
+/// Shortest valid wall reading of one probe (infinity if none).
+fn probe_min_t(ctx: &WallProbeCtx, p: &WallProbe) -> f64 {
+    let patch = &ctx.patches[p.patch_idx];
+    let n_out = patch.normal;
+    let inward = -n_out;
+    let (u, v) = ortho_basis(inward);
+    let (cos_a, sin_a) = ctx.cone;
+    let dirs = [
+        inward,
+        (inward * cos_a + u * sin_a).normalized(),
+        (inward * cos_a - u * sin_a).normalized(),
+        (inward * cos_a + v * sin_a).normalized(),
+        (inward * cos_a - v * sin_a).normalized(),
+    ];
+    let mut best = f64::INFINITY;
+    for &dir in &dirs[..p.n_dirs.min(dirs.len())] {
+        let Some(hit) = ctx.bvh.raycast_min_t(p.origin, dir, 1e-7, Some(p.owner_fi)) else {
+            continue;
+        };
+        if hit.face_idx < ctx.face_to_patch.len() && ctx.face_to_patch[hit.face_idx] == p.patch_idx {
+            continue;
+        }
+        if dir.dot(hit.normal) <= 0.25 || n_out.dot(hit.normal) >= -0.25 {
+            continue;
+        }
+        if hit.t >= best {
+            continue;
+        }
+        if hit.t < ctx.min_wall
+            && ctx.corner_guard
+            && n_out.dot(hit.normal) > -ctx.cos_20
+            && (is_convex_corner_self_hit(ctx.mesh, ctx.patches, ctx.face_to_patch, p.patch_idx, p.origin, &hit, ctx.min_wall)
+                || is_convex_apex_self_hit(ctx.mesh, ctx.patches, ctx.face_to_patch, p.patch_idx, p.origin, &hit, ctx.min_wall))
+        {
+            continue;
+        }
+        if hit.t < ctx.min_wall && ctx.knife_edges && is_knife_edge_reading(ctx.bvh, p.origin, dir, n_out, &hit, ctx.min_wall) {
+            continue;
+        }
+        best = hit.t;
+    }
+    best
+}
+
+/// Smallest angle between the two faces of a knife edge whose thin readings are ignored (12 deg:
+/// the part thinner than a 0.4 mm line is under 2 mm long and prints as a slightly blunted edge).
+const KNIFE_MIN_ANGLE_DEG: f64 = 12.0;
+
+/// True when a thin reading only comes from the probe sitting near a sharp convex edge or tip:
+/// the two surfaces meet at `KNIFE_MIN_ANGLE_DEG` or more and the solid gets steadily thicker
+/// away from where they meet (a chamfered rim, a cone's tip). A fin or wall of even thickness
+/// (parallel faces), or a thin shell with a bumpy face, is not one.
+fn is_knife_edge_reading(bvh: &TriBvh, origin: Vec3, dir: Vec3, n1: Vec3, hit: &crate::bvh::RayHit, min_wall: f64) -> bool {
+    let n2 = hit.normal;
+    let sin_phi = n1.cross(n2).len();
+    if !sin_phi.is_finite() || sin_phi < KNIFE_MIN_ANGLE_DEG.to_radians().sin() {
+        return false;
+    }
+    // Along face 1, `toward` points to where the two faces meet.
+    let toward = (n2 - n1 * n1.dot(n2)) * (1.0 / sin_phi);
+    let t_perp = hit.t * (-dir.dot(n1)).max(0.0);
+    // Step back far enough that a wedge should have grown by about one minimum wall.
+    let step = (min_wall / sin_phi).min(8.0 * min_wall);
+    let q = origin + dir * (0.5 * hit.t) - toward * step;
+    let thickness_along = |d: Vec3| -> Option<f64> {
+        let h = bvh.raycast_min_t(q, d, 1e-7, None)?;
+        (h.normal.dot(d) > 0.0).then_some(h.t)
+    };
+    let (Some(a), Some(b)) = (thickness_along(n1), thickness_along(-n1)) else {
+        return false;
+    };
+    a + b >= t_perp + 0.5 * step * sin_phi
 }
 
 pub fn audit_scene(
@@ -3433,10 +3573,9 @@ fn is_blunt_razor_boundary_edge(
 
     let edge_len = (mesh.verts[be.v] - mesh.verts[be.u]).len();
     let mut nearby_normals = vec![n_out];
-    let mut visited = BTreeSet::new();
+    // at most ~18 entries: a Vec beats a tree set here (this runs for every convex edge)
+    let mut visited: Vec<usize> = vec![patch_idx, ap];
     let mut queue = std::collections::VecDeque::new();
-    visited.insert(patch_idx);
-    visited.insert(ap);
     queue.push_back(ap);
 
     while let Some(cur_pid) = queue.pop_front() {
@@ -3466,7 +3605,7 @@ fn is_blunt_razor_boundary_edge(
                 }
             }
             if visited.len() < 16 {
-                visited.insert(opp_p);
+                visited.push(opp_p);
                 queue.push_back(opp_p);
             }
         }
@@ -3596,6 +3735,7 @@ fn collect_patch_vertex_tip_samples(
     mesh: &PolyMesh,
     patch_idx: usize,
     patch: &PlanarPatch,
+    skip_smooth: Option<&[bool]>,
     patch_tris: &[PatchTri],
     vert_faces: &[Vec<usize>],
     vert_neighbors: &[Vec<(usize, f64)>],
@@ -3642,7 +3782,9 @@ fn collect_patch_vertex_tip_samples(
         while j < stubs.len() && stubs[j].vert == v_idx {
             j += 1;
         }
-        if j - i == 2 && stubs[i].is_out != stubs[i + 1].is_out {
+        // a vertex on a smooth stretch of surface is no tip
+        let smooth = skip_smooth.is_some_and(|sm| sm.get(v_idx).copied().unwrap_or(false));
+        if !smooth && j - i == 2 && stubs[i].is_out != stubs[i + 1].is_out {
             let (d_out, v2) = if stubs[i].is_out {
                 (stubs[i].dir, stubs[i].pos2)
             } else {
@@ -3992,14 +4134,68 @@ struct SliceLoop {
     face_indices: Vec<usize>,
 }
 
-fn extract_slice_loops(mesh: &PolyMesh, z: f64) -> Vec<SliceLoop> {
-    let mut segs: Vec<SliceSeg> = Vec::new();
-    for fi in 0..mesh.faces.len() {
-        for [ia, ib, ic] in mesh.triangulate_face(fi) {
-            if ia >= mesh.verts.len() || ib >= mesh.verts.len() || ic >= mesh.verts.len() {
-                continue;
+/// Triangles of a mesh bucketed by height, so each horizontal slice only visits the triangles
+/// that can cross it (the audit slices the same mesh up to a few hundred times).
+struct SliceIndex {
+    tris: Vec<([Vec3; 3], usize)>,
+    z0: f64,
+    inv_dz: f64,
+    bins: Vec<Vec<u32>>,
+}
+
+impl SliceIndex {
+    fn build(mesh: &PolyMesh) -> Self {
+        let mut tris = Vec::with_capacity(mesh.faces.len() * 2);
+        let (mut z0, mut z1) = (f64::INFINITY, f64::NEG_INFINITY);
+        for fi in 0..mesh.faces.len() {
+            for [ia, ib, ic] in mesh.triangulate_face(fi) {
+                if ia >= mesh.verts.len() || ib >= mesh.verts.len() || ic >= mesh.verts.len() {
+                    continue;
+                }
+                let v = [mesh.verts[ia], mesh.verts[ib], mesh.verts[ic]];
+                for p in &v {
+                    z0 = z0.min(p.z);
+                    z1 = z1.max(p.z);
+                }
+                tris.push((v, fi));
             }
-            let v = [mesh.verts[ia], mesh.verts[ib], mesh.verts[ic]];
+        }
+        let n_bins = (tris.len() / 16).clamp(1, 2048);
+        let span = if z1 > z0 { z1 - z0 } else { 1.0 };
+        let inv_dz = n_bins as f64 / span;
+        let mut bins: Vec<Vec<u32>> = vec![Vec::new(); n_bins];
+        if z0.is_finite() {
+            for (ti, (v, _)) in tris.iter().enumerate() {
+                let lo = v[0].z.min(v[1].z).min(v[2].z);
+                let hi = v[0].z.max(v[1].z).max(v[2].z);
+                let b0 = (((lo - z0) * inv_dz).floor().max(0.0) as usize).min(n_bins - 1);
+                let b1 = (((hi - z0) * inv_dz).floor().max(0.0) as usize).min(n_bins - 1);
+                for bin in &mut bins[b0..=b1] {
+                    bin.push(ti as u32);
+                }
+            }
+        }
+        Self { tris, z0, inv_dz, bins }
+    }
+
+    /// Triangles (in mesh order) whose z-range may include `z`.
+    fn candidates(&self, z: f64) -> &[u32] {
+        if !self.z0.is_finite() || !z.is_finite() || self.bins.is_empty() {
+            return &[];
+        }
+        let b = (z - self.z0) * self.inv_dz;
+        if b < -1e-9 || b > self.bins.len() as f64 + 1e-9 {
+            return &[];
+        }
+        &self.bins[(b.floor().max(0.0) as usize).min(self.bins.len() - 1)]
+    }
+}
+
+fn extract_slice_loops(index: &SliceIndex, z: f64) -> Vec<SliceLoop> {
+    let mut segs: Vec<SliceSeg> = Vec::new();
+    for &ti in index.candidates(z) {
+        let (v, fi) = index.tris[ti as usize];
+        {
             let d = [v[0].z - z, v[1].z - z, v[2].z - z];
             let above = [d[0] >= 0.0, d[1] >= 0.0, d[2] >= 0.0];
             let cnt = above.iter().filter(|&&b| b).count();

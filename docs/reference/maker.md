@@ -697,6 +697,12 @@ part keeps its current orientation unless another is clearly better, and its XY 
 centre stays where it was. A part that already lies on its best face is only moved down to the
 bed.
 
+A part with no usable flat face (no flat face covering at least 1% of its surface, such as a ball,
+an egg or a torus) is instead turned onto the facet of its convex hull that leaves the least
+overhang while it still stands (centre of mass over the footprint, footprint not tiny next to the
+height: `sphere(10) | scale(1, 1, 2) | lay_flat()` lies on its side). The report then carries a note such as
+`lay_flat: no flat face to rest on; turned to the least overhang (431 mm² facing down), touching the bed with 7.6 mm² (add a flat base, or use a brim)`.
+
 Use it on parts that were modelled standing up or upside down, and when the `--print` line says
 `rests on a point or edge`, `tips over`, `overhang` or `unsupported ceiling` with `lay_flat` in
 the advice.
@@ -732,8 +738,8 @@ PRINT a1/pla: 2 issues: overhang 68° 673 mm² on 'cap' (chamfer to 45° or lay_
 
 Gotchas:
 
-- It only picks among flat faces. A part with none (a ball) just rolls onto a facet; cut a flat
-  base instead: `sphere(10) | cut(box(30, 30, 10, z0=-17)) | align_z0()`.
+- A part without a flat face still touches the bed with very little. For a print that sticks,
+  cut a flat base: `sphere(10) | cut(box(30, 30, 10, z0=-17)) | align_z0()`.
 - It turns each part on its own. Apply it to the finished part, not to pieces before an `add()`,
   and not to letters or inlays that must stay registered on a base (turn the whole group by hand
   with `rot()`).

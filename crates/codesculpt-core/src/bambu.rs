@@ -43,6 +43,11 @@ fn part_color(m: &PolyMesh) -> [f32; 3] {
     [c[0], c[1], c[2]]
 }
 
+/// The filament colour a part gets in the project (`#RRGGBB`): one slot per distinct colour.
+pub fn part_slot_colour(m: &PolyMesh) -> String {
+    hex(part_color(m))
+}
+
 fn hex(c: [f32; 3]) -> String {
     format!("#{:02X}{:02X}{:02X}", (c[0].clamp(0.0, 1.0) * 255.0).round() as u8, (c[1].clamp(0.0, 1.0) * 255.0).round() as u8, (c[2].clamp(0.0, 1.0) * 255.0).round() as u8)
 }

@@ -132,11 +132,17 @@ the plate the way a slicer would see it:
 - **Unsupported ceilings**: flat faces facing down with nothing under them.
 - **Bridges** longer than the printer can span (20 mm on the Bambu A1).
 - **Thin walls** below two perimeters for the material (0.84 mm for PLA with a 0.4 mm nozzle).
+  Knife edges and tips are left out: where two faces meet at 12 degrees or more and the part
+  thickens away from the edge (a chamfered rim, a cone's point), the slicer just prints the edge
+  slightly blunted. A fin or wall that stays thin is still reported.
 - **Bed contact**: parts that rest on a point or an edge, touch the bed with a tiny area, or tip
   over.
 - **Bed fit**: a part, or the whole plate, bigger than the printer's bed.
 - **Floating parts** that start above the bed.
 - **Gaps** between separate parts so small that they may fuse.
+- **Colours**: more part colours on the plate than the printer has filament slots (4 on an A1 with
+  the AMS lite), counted the way the `.bambu.3mf` export assigns slots, plus any higher
+  `color_change()` slot.
 
 Parts that touch or overlap, such as letters sitting in a plaque or a handle on a mug, print as
 one body, so they are checked together. Textures and text do not raise false alarms.
@@ -242,7 +248,7 @@ MCP server do not have the print check.
 
 | The line says | What to do |
 | --- | --- |
-| `rests on a point or edge`, `touches the bed with only N mm²`, `tips over` | Add `\| lay_flat()` so the part lies on its best flat face. If it has no flat face (a ball), cut one: `\| cut(box(...))` under it, then `\| align_z0()`. A brim in the slicer helps with small contact. |
+| `rests on a point or edge`, `touches the bed with only N mm²`, `tips over` | Add `\| lay_flat()` so the part lies on its best flat face. A part with no flat face (a ball, an egg) is turned onto the side that leaves the least overhang while it still stands, with the note `lay_flat: no flat face to rest on; ...`; it still touches the bed with very little, so cut a flat base: `\| cut(box(...))` under it, then `\| align_z0()`. A brim in the slicer helps with small contact. |
 | `overhang N° ...` | Turn the part with `\| lay_flat()`, or add a 45 degree chamfer under the overhanging part (a `cone()` or `\| chamfer(...)`), or turn on supports in the slicer. |
 | `unsupported ceiling ... from z=N` | Same as an overhang: `\| lay_flat()` to put the ceiling on the bed, a 45 degree chamfer under the edge, or supports. |
 | `bridge N mm > M at z=...` | Shorten the span, add a pillar in the middle, or print the part on its side. |
@@ -250,6 +256,7 @@ MCP server do not have the print check.
 | `floats N mm above the bed` | Move the part down (`\| align_z0()`), or onto the part it should sit on. For letters on a plaque, set them 0.01 mm into the plate. |
 | `does not fit ...`, `plate ... exceeds ... bed` | Scale down, split the part, or put parts on separate plates. |
 | `gap N mm between 'a' and 'b' < M (may fuse)` | Move the parts apart, or join them on purpose. |
+| `N colours > M AMS slots` | Give some parts the same colour, or put them on separate plates. |
 
 An example with an overhang: a stand with a wide lip on top (`lip.sculpt`).
 

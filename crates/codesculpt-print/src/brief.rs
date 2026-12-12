@@ -7,7 +7,7 @@
 //! overhangs, purge waste, modest bed contact) are left to `codesculpt-print check`.
 
 use crate::dfm::{audit_mesh, DfmIssue, DfmOptions, DfmReport, FaceSeverity};
-use crate::profiles::{get_material, get_printer, default_material_for_printer, MaterialProfile, PrinterProfile};
+use crate::profiles::{default_material_for_printer, get_material, get_printer, MaterialProfile, PrinterProfile, Tech};
 use codesculpt_core::boolean::{boolean_batch, BoolOp};
 use codesculpt_core::math::{Aabb, Vec3};
 use codesculpt_core::spatial::clearance;
@@ -71,6 +71,9 @@ pub fn print_brief(scene: &Scene, spec: &str) -> Result<PrintBrief, String> {
     let helpers = scene.consumed_helper_names();
     let mut parts: Vec<(String, PolyMesh)> = Vec::new();
     let mut groups: Vec<Option<String>> = Vec::new();
+    // filament slots the plate needs: one per distinct part colour (as the .bambu.3mf assigns them)
+    // or up to the highest color_change() slot
+    let mut colours: Vec<String> = Vec::new();
     for node in scene.placed_nodes() {
         if helpers.contains(&node.name) {
             continue;
@@ -81,6 +84,10 @@ pub fn print_brief(scene: &Scene, spec: &str) -> Result<PrintBrief, String> {
         }
         if (to_mm - 1.0).abs() > 1e-12 {
             m.scale(Vec3::splat(to_mm));
+        }
+        let c = codesculpt_core::bambu::part_slot_colour(&m);
+        if !colours.contains(&c) {
+            colours.push(c);
         }
         parts.push((node.name.to_string(), m));
         groups.push(node.group.map(str::to_string));
@@ -93,8 +100,9 @@ pub fn print_brief(scene: &Scene, spec: &str) -> Result<PrintBrief, String> {
             notes: Vec::new(),
         });
     }
+    let slots_needed = scene.bambu_changes.iter().map(|c| c.slot).fold(colours.len(), usize::max);
     let (bodies, overlap_notes) = merge_touching(parts, &groups);
-    let mut brief = brief_bodies(&bodies, printer, material, &label, overlap_notes);
+    let mut brief = brief_bodies(&bodies, printer, material, &label, overlap_notes, slots_needed);
     brief.line = brief.line.trim_end().to_string();
     Ok(brief)
 }
@@ -185,9 +193,20 @@ fn brief_bodies(
     material: &MaterialProfile,
     label: &str,
     mut notes: Vec<String>,
+    slots_needed: usize,
 ) -> PrintBrief {
     let mut issues: Vec<String> = Vec::new();
-    let opts = DfmOptions::default();
+    // Colours are counted over the whole plate: each body alone may well fit the AMS.
+    let slots = usize::from(printer.multi_material_slots.max(1));
+    if printer.tech == Tech::Fdm && slots_needed > slots {
+        let kind = if printer.id.starts_with("bambu_") { "AMS" } else { "filament" };
+        issues.push(format!(
+            "{slots_needed} colours > {slots} {kind} slot{} (merge colours or split plates)",
+            if slots == 1 { "" } else { "s" }
+        ));
+    }
+    // knife edges and tips print feathered: the brief only reports walls that are thin throughout
+    let opts = DfmOptions { ignore_knife_edges: true, ..DfmOptions::default() };
     let bed_z = bodies.iter().map(|b| b.bb.min.z).fold(f64::INFINITY, f64::min);
     let mut any_body_oversize = false;
 
@@ -355,6 +374,8 @@ fn summarize_body(name: &str, rep: &DfmReport, printer: &PrinterProfile, issues:
                 if i.message.contains("exclusion") { "exclusion zone" } else { "scale down or split" }
             )),
             ("material_and_swaps", _) if i.message.contains("purge") => {}
+            // slots are counted per plate in `brief_bodies`
+            ("material_and_swaps", _) if i.message.contains("multi-material slot") => {}
             ("material_and_swaps", true) => issues.push(i.message.clone()),
             ("material_and_swaps", false) => notes.push(i.message.replace("mesh uses", &format!("'{name}' uses"))),
             (_, true) => issues.push(format!("{} on '{name}': {}", i.check, i.message)),
@@ -407,6 +428,12 @@ mod tests {
             "units(\"mm\")\nbase, lid = lidbox(46, 46, 18, fit=\"slip\")",
             "units(\"mm\")\nt = tray(80, 60, 20)",
             "units(\"mm\")\nv = pot(70, 50, neck=30) | displace(\"ribs\", depth=0.7, repeat=(24, 1))",
+            "units(\"mm\")\nb = pot(60, 70, belly=0.5, wall=2.4) | displace(\"weave\", depth=0.8, repeat=(18, 8))",
+            "units(\"mm\")\ns = star(10, 6)",
+            "units(\"mm\")\nc = cyl(14, 3, z0=0, segs=96) | fillet(top_rim, 0.8)",
+            "units(\"mm\")\ng = gear(20, m=2, h=6, bore=5)",
+            "units(\"mm\")\nb = box(30, 20, 15) | align_z0() | cut(teardrop(5, 40) | move(0, 0, 7))",
+            "units(\"mm\")\nb = box(40, 20, 3) | align_z0() | add(box(3, 20, 30) | align_z0())",
         ] {
             let b = brief(src, "a1");
             assert!(b.ok, "{src}\n{}", b.line);
@@ -437,6 +464,45 @@ mod tests {
         assert!(b.line.contains("overhang"), "{}", b.line);
         assert!(b.line.contains("rests on a point or edge"), "{}", b.line);
         assert!(!b.line.contains("tips over") && !b.line.contains("slender"), "said once: {}", b.line);
+    }
+
+    #[test]
+    fn knife_edges_are_not_thin_walls_but_fins_are() {
+        // 18 deg rim of a wide cone, upright and laid on its rim; a 30 deg spire
+        for src in [
+            "units(\"mm\")\nc = cone(20, 5, 5, segs=64)",
+            "units(\"mm\")\nc = cone(5, 20, 5, segs=64) | rot(180, 0, 0) | lay_flat()",
+            "units(\"mm\")\nc = cone(5, 0, 20, segs=64)",
+            "units(\"mm\")\nw = extrude2d([(-2.6, 0), (2.6, 0), (0, 20)], 0, 20) | rot(90, 0, 0) | align_z0()",
+        ] {
+            let b = brief(src, "a1");
+            assert!(!b.line.contains("wall"), "{src}\n{}", b.line);
+        }
+        // even 0.3 mm fin, a fin tapering 1.0 -> 0.3 mm, and a needle (11 deg) stay flagged
+        for src in [
+            "units(\"mm\")\nb = box(20, 20, 2) | align_z0() | add(box(0.3, 15, 10) | align_z0())",
+            "units(\"mm\")\nb = box(20, 20, 2) | align_z0() | add(loft([(1.9, [(-0.5, -7.5), (0.5, -7.5), (0.5, 7.5), (-0.5, 7.5)]), (12, [(-0.15, -7.5), (0.15, -7.5), (0.15, 7.5), (-0.15, 7.5)])]))",
+            "units(\"mm\")\nc = cone(2, 0, 20, segs=32)",
+        ] {
+            let b = brief(src, "a1");
+            assert!(b.issues.iter().any(|i| i.starts_with("wall ")), "{src}\n{}", b.line);
+        }
+    }
+
+    #[test]
+    fn colours_are_counted_over_the_whole_plate() {
+        let mut src = String::from("units(\"mm\")\n");
+        for (i, c) in ["1, 0, 0", "0, 0, 1", "0, 0.5, 0", "1, 1, 0", "1, 1, 1"].iter().enumerate() {
+            src.push_str(&format!("p{i} = box(10, 10, 5) | align_z0() | move({}, 0, 0) | color({c})\n", 20 * i));
+        }
+        let b = brief(&src, "a1");
+        assert_eq!(b.issues, vec!["5 colours > 4 AMS slots (merge colours or split plates)".to_string()], "{}", b.line);
+        assert!(brief(&src, "h2d").ok, "16 slots");
+        // four colours fit; a color_change() slot counts too
+        let four: String = src.lines().take(5).map(|l| format!("{l}\n")).collect();
+        assert!(brief(&four, "a1").ok, "{}", brief(&four, "a1").line);
+        let b = brief(&format!("{four}color_change(2, 5)\n"), "a1");
+        assert!(b.line.contains("5 colours > 4 AMS slots"), "{}", b.line);
     }
 
     #[test]

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Print check (`eval --print`, MCP `eval(print=)`): knife edges and tips (faces meeting at 12
+  degrees or more that thicken away from the edge, such as an 18 degree chamfered rim) no longer
+  read as thin walls, while even or slowly tapering fins still do; colours are counted over the
+  whole plate against the printer's filament slots (`5 colours > 4 AMS slots`); about 2.6x faster
+  on textured parts (`examples/maker/shelf.sculpt` 1.8 s -> 0.7 s): rays cast in parallel, one
+  probe ray per tiny facet, no tip probes on smooth facets, height-bucketed slicing.
+  `| lay_flat()` turns a part without a usable flat face (a ball, an egg) onto the convex-hull
+  facet with the least overhang that still stands, and says so in a note.
 - Rounded rims on hollow parts: `fillet(top_rim, r)` / `bottom_rim` on a tray, pot, lidbox, tube
   or cut-out box rounds both edges of each wall, each up to half the wall (a bullnose), instead
   of a 0.0002 - 0.14 mm chamfer; leaning walls (a pot's lip) are followed. No-selector
