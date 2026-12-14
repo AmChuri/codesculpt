@@ -1239,6 +1239,18 @@ impl Scene {
         Arc::ptr_eq(&cp.mesh, arc).then_some(cp.certs)
     }
 
+    /// The instance set that already exports a node called `name`: a one-member set is
+    /// named `set`, a larger one `set_0`, `set_1`, ...
+    fn instance_set_with_node<'a>(&'a self, name: &'a str) -> Option<&'a str> {
+        if self.instances.get(name).is_some_and(|members| members.len() == 1) {
+            return Some(name);
+        }
+        let (set, index) = name.rsplit_once('_')?;
+        let index: usize = index.parse().ok()?;
+        let (set, members) = self.instances.get_key_value(set)?;
+        (members.len() > 1 && index < members.len()).then_some(set.as_str())
+    }
+
     pub fn set_part(&mut self, name: impl Into<String>, mesh: PolyMesh) -> Result<MeshInvariants, SceneError> {
         self.set_part_certified(name, mesh, None)
     }
@@ -1253,6 +1265,12 @@ impl Scene {
         known_certs: Option<(bool, bool)>,
     ) -> Result<MeshInvariants, SceneError> {
         let name = name.into();
+        if let Some(set) = self.instance_set_with_node(&name) {
+            return Err(SceneError::OpFailed(format!(
+                "part '{name}' has the name of a node of instance set '{set}'; \
+                 pick another part name or another inst(..., name=)"
+            )));
+        }
         if self.max_faces_per_part > 0 && mesh.faces.len() > self.max_faces_per_part {
             return Err(SceneError::OpFailed(format!(
                 "part '{name}' has {} faces, exceeding safety budget ({})",
@@ -1409,6 +1427,13 @@ impl Scene {
         let name = name.into();
         if transforms.is_empty() {
             return Err(SceneError::OpFailed(format!("inst '{name}' requires at least 1 transform")));
+        }
+        let node_name = |i: usize| if transforms.len() == 1 { name.clone() } else { format!("{name}_{i}") };
+        if let Some(taken) = (0..transforms.len()).map(node_name).find(|n| self.parts.contains_key(n)) {
+            return Err(SceneError::OpFailed(format!(
+                "inst '{name}' would export a node '{taken}', which is already a part; \
+                 pick another name= or rename the part"
+            )));
         }
         if self.max_faces_per_part > 0 && proto.faces.len() > self.max_faces_per_part {
             return Err(SceneError::OpFailed(format!(

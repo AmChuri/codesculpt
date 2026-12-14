@@ -576,6 +576,26 @@ inst(_stud,
 }
 
 #[test]
+fn an_instance_member_and_a_part_cannot_share_a_node_name() {
+    let pegs = "_p = cyl(0.5, 2)\ninst(_p, at=[(0, 0, 1.5), (2, 0, 1.5)], name=\"peg\")";
+    let mut s = Scene::new();
+    let err = eval_script(&mut s, Dialect::Pipe, &format!("peg_0 = box(1, 1, 1, at=(5, 5, 5))\n{pegs}")).unwrap_err();
+    assert!(err.contains("'peg_0'") && err.contains("is already a part"), "part first: {err}");
+    let mut s = Scene::new();
+    let err = eval_script(&mut s, Dialect::Pipe, &format!("{pegs}\npeg_1 = box(1, 1, 1, at=(5, 5, 5))")).unwrap_err();
+    assert!(err.contains("'peg_1'") && err.contains("instance set 'peg'"), "instances first: {err}");
+    let mut s = Scene::new();
+    let one = "lamp = box(1, 1, 1)\n_q = sphere(0.3)\ninst(_q, at=[(3, 0, 0)], name=\"lamp\")";
+    let err = eval_script(&mut s, Dialect::Pipe, one).unwrap_err();
+    assert!(err.contains("'lamp'") && err.contains("is already a part"), "one member: {err}");
+
+    // A set named after its prototype part keeps working: its nodes are tree_0 and tree_1.
+    let (s, obs) = eval_strict(&format!("tree = cone(1, 0, 2)\ninst(tree, at=[(3, 0, 0), (6, 0, 0)])\n{pegs}\npeg_2 = box(1, 1, 1, at=(9, 9, 9))"));
+    assert!(s.get_part("tree").is_ok() && s.get_part("peg_2").is_ok(), "{}", obs.text);
+    assert!(obs.text.contains("insts=4"), "{}", obs.text);
+}
+
+#[test]
 fn gpu_batch_round_trip_preserves_each_world_space_box() {
     use codesculpt_core::{import::read_glb_parts, instancing::GlbSceneOptions};
     let (scene, _) = eval_strict(
