@@ -3203,7 +3203,11 @@ impl<'a> Parser<'a> {
             if let Some(at) = kw.get("at").or_else(|| if name == "outline" || name == "heightmap" { None } else { kw.get("center") }) {
                 let pts = at.as_vec3_list(&ctx)?;
                 if pts.len() > MAX_BATCH_POINTS {
-                    return Err(format!("{ctx}: at=[...] count {} exceeds limit ({MAX_BATCH_POINTS})", pts.len()));
+                    return Err(format!(
+                        "{ctx}: at=[...] count {} exceeds limit ({MAX_BATCH_POINTS}); \
+                         for many copies of one shape use inst(shape, at=[...])",
+                        pts.len()
+                    ));
                 }
                 if pts.len() == 1 {
                     mesh.translate(pts[0]);
