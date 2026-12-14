@@ -535,3 +535,39 @@ fn mcp_root_limits_reads_writes_and_load() {
     assert_eq!(typo.status.code(), Some(2));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn curved_step_roundtrips_preserve_topology_and_volume() {
+    for shape in [
+        "torus(10, 3)",
+        "torus(18, 5) | rot(11, 31, 21) | move(4, -1, 20)",
+        "sphere(15) | cut(cyl(5, 40))",
+        // The sphere center lies outside this bore. A short arc can
+        // give a closed mesh with less than a fifth of the right volume.
+        "sphere(15) | cut(cyl(5, 40), at=(7, 0, 0))",
+        "box(30, 20, 8) | cut(cyl(4, 20)) | rot(15, 25, 0)",
+        "cone(6, 3, 10) | rot(15, 25, 0)",
+        "cone(6, 0, 10) | rot(15, 25, 0)",
+        "pipe(6, 4, 10) | rot(15, 25, 0)",
+    ] {
+        let mut src = Scene::new();
+        src.strict_manifold = true;
+        let script = format!("units(\"mm\")\np = {shape}");
+        eval_script(&mut src, Dialect::Pipe, &script).unwrap();
+        let before = src.get_invariants("p").unwrap();
+        let step = src.export_scene_bytes("step").unwrap();
+        let imported = import_step_bytes(&step).unwrap();
+        assert!(
+            imported.is_watertight(),
+            "{shape}: {:?}",
+            imported.defect_summary()
+        );
+        let after = imported.scene.get_invariants("p").unwrap();
+        assert_eq!(after.components, before.components, "{shape}");
+        assert_eq!(after.genus, before.genus, "{shape}");
+        let mesh = imported.scene.get_part("p").unwrap();
+        assert!(!codesculpt_core::boolean::has_self_intersections(mesh), "{shape}");
+        let drift = (after.volume / before.volume - 1.0).abs();
+        assert!(drift < 0.02, "{shape}: volume drift {drift}");
+    }
+}
