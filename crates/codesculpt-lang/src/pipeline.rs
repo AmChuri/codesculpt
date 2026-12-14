@@ -3093,14 +3093,19 @@ impl<'a> Parser<'a> {
                     .ok_or_else(|| format!("{ctx}: missing GLB path or asset"))?.as_str(&ctx)?;
                 let yup = kw.get("yup").or_else(|| pos.get(1))
                     .map(|value| value.as_bool(&ctx)).transpose()?;
-                let parts = self.scene.load_glb_parts(path, yup)
+                let parts = self.scene.load_glb_parts_with_groups(path, yup)
                     .map_err(|e| format!("{ctx}: {e}"))?;
                 if name == "load_solid" {
+                    let parts = parts.into_iter().map(|(part, _, mesh)| (part, mesh)).collect();
                     codesculpt_core::import::union_glb_parts(parts).map_err(|e| format!("{ctx}: {e}"))?
                 } else {
                     let tx = self.scene.begin_transaction();
-                    for (part, mesh) in parts {
-                        if let Err(err) = self.scene.set_part(part.clone(), mesh) {
+                    for (part, group, mesh) in parts {
+                        // Keep the file's parent nodes as the part's group path, so export rebuilds them.
+                        let placed = self.scene.set_part(part.clone(), mesh).and_then(|_| {
+                            if group.is_empty() { Ok(()) } else { self.scene.set_part_group(&part, &group) }
+                        });
+                        if let Err(err) = placed {
                             self.scene.abort_transaction(tx);
                             return Err(self.map_scene_err(&ctx, err));
                         }

@@ -425,13 +425,22 @@ pub fn read_glb_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
 pub fn read_glb_bytes_with_opts(bytes: &[u8], yup_override: Option<bool>) -> Result<PolyMesh, String> {
     read_glb_geometry(bytes, yup_override, false)?
         .pop()
-        .map(|(_, mesh)| mesh)
+        .map(|(_, _, mesh)| mesh)
         .ok_or_else(|| "GLB contained no triangle meshes".into())
 }
 
 /// Read the active glTF scene as named static geometry in world coordinates.
 /// Collision and lower-detail nodes are excluded from the CAD view.
 pub fn read_glb_parts(bytes: &[u8], yup_override: Option<bool>) -> Result<Vec<(String, PolyMesh)>, String> {
+    Ok(read_glb_parts_with_groups(bytes, yup_override)?.into_iter().map(|(name, _, mesh)| (name, mesh)).collect())
+}
+
+/// Like [`read_glb_parts`], plus each part's group path: the names of its ancestor nodes joined
+/// with `/` (empty at the scene root; unnamed ancestors are skipped), as `Scene::set_part_group` takes it.
+pub fn read_glb_parts_with_groups(
+    bytes: &[u8],
+    yup_override: Option<bool>,
+) -> Result<Vec<(String, String, PolyMesh)>, String> {
     read_glb_geometry(bytes, yup_override, true)
 }
 
@@ -446,7 +455,7 @@ fn read_glb_geometry(
     bytes: &[u8],
     yup_override: Option<bool>,
     separate_parts: bool,
-) -> Result<Vec<(String, PolyMesh)>, String> {
+) -> Result<Vec<(String, String, PolyMesh)>, String> {
     if bytes.len() < 20 {
         return Err("GLB too short".into());
     }
@@ -518,7 +527,8 @@ fn read_glb_geometry(
         .and_then(|v| v.as_array())
         .and_then(|arr| arr.get(active_scene_idx).or_else(|| arr.first()));
     if let Some(nodes) = gltf.get("nodes").and_then(|v| v.as_array()) {
-        let mut stack: Vec<(usize, [[f64; 4]; 4], usize)> = Vec::new();
+        // (node, parent world matrix, depth, names of the named ancestors joined with '/')
+        let mut stack: Vec<(usize, [[f64; 4]; 4], usize, String)> = Vec::new();
         if let Some(root_nodes) = active_scene
             .and_then(|sc| sc.get("nodes"))
             .and_then(|v| v.as_array())
@@ -526,7 +536,7 @@ fn read_glb_geometry(
             for rn in root_nodes.iter().rev() {
                 if let Some(ri) = rn.as_u64().map(|x| x as usize) {
                     if ri < nodes.len() {
-                        stack.push((ri, mat4_identity(), 0));
+                        stack.push((ri, mat4_identity(), 0, String::new()));
                     }
                 }
             }
@@ -546,14 +556,14 @@ fn read_glb_geometry(
             }
             for (i, &hp) in has_parent.iter().enumerate() {
                 if !hp {
-                    stack.push((i, mat4_identity(), 0));
+                    stack.push((i, mat4_identity(), 0, String::new()));
                 }
             }
         }
         const MAX_GLB_NODE_VISITS: usize = 16_384;
         const MAX_GLB_MESH_INSTANCES: usize = 4_096;
         let mut visits = 0usize;
-        while let Some((ni, parent_m, depth)) = stack.pop() {
+        while let Some((ni, parent_m, depth, group)) = stack.pop() {
             if depth > 64 || ni >= nodes.len() {
                 continue;
             }
@@ -577,17 +587,22 @@ fn read_glb_geometry(
                 if let Some(ext) = nodes[ni]["extensions"].get("EXT_mesh_gpu_instancing") {
                     let remaining = MAX_GLB_MESH_INSTANCES - mesh_instances.len();
                     for transform in gpu_instance_matrices(ext, accessors, buffer_views, bin, remaining)? {
-                        mesh_instances.push((mesh_idx, mat4_mul(&world, &transform), name));
+                        mesh_instances.push((mesh_idx, mat4_mul(&world, &transform), name, group.clone()));
                     }
                 } else {
-                    mesh_instances.push((mesh_idx, world, name));
+                    mesh_instances.push((mesh_idx, world, name, group.clone()));
                 }
             }
             if let Some(ch) = nodes[ni].get("children").and_then(|v| v.as_array()) {
+                let child_group = match nodes[ni].get("name").and_then(Value::as_str).map(str::trim) {
+                    Some(own) if !own.is_empty() && group.is_empty() => own.to_owned(),
+                    Some(own) if !own.is_empty() => format!("{group}/{own}"),
+                    _ => group,
+                };
                 for c in ch {
                     if let Some(ci) = c.as_u64() {
                         if let Ok(ci_usize) = usize::try_from(ci) {
-                            stack.push((ci_usize, world, depth + 1));
+                            stack.push((ci_usize, world, depth + 1, child_group.clone()));
                         }
                     }
                 }
@@ -599,7 +614,7 @@ fn read_glb_geometry(
             return Err("selected GLB scene contains no triangle meshes".into());
         }
         for (i, mesh) in meshes_arr.iter().enumerate() {
-            mesh_instances.push((i, mat4_identity(), mesh.get("name").and_then(Value::as_str)));
+            mesh_instances.push((i, mat4_identity(), mesh.get("name").and_then(Value::as_str), String::new()));
         }
     }
 
@@ -612,7 +627,7 @@ fn read_glb_geometry(
     let mut names = HashSet::new();
     let mut face_count = 0;
     let mut vertex_count = 0;
-    for (mesh_idx, world_m, name) in mesh_instances {
+    for (mesh_idx, world_m, name, group) in mesh_instances {
         if separate_parts && name.is_some_and(is_helper_node) {
             continue;
         }
@@ -935,7 +950,7 @@ fn read_glb_geometry(
                 }
                 drop_unused_default_slot(&mut out);
                 ensure_outward_winding_if_closed(&mut out);
-                parts.push((unique, std::mem::take(&mut out)));
+                parts.push((unique, group, std::mem::take(&mut out)));
             } else {
                 out = PolyMesh::new();
             }
@@ -947,7 +962,7 @@ fn read_glb_geometry(
     if !separate_parts && !out.faces.is_empty() {
         drop_unused_default_slot(&mut out);
         ensure_outward_winding_if_closed(&mut out);
-        parts.push((String::new(), out));
+        parts.push((String::new(), String::new(), out));
     }
     if parts.is_empty() {
         return Err(if separate_parts { "GLB contained no visual triangle meshes" } else { "GLB contained no triangle meshes" }.into());
@@ -967,12 +982,20 @@ fn drop_unused_default_slot(out: &mut PolyMesh) {
 }
 
 pub fn read_glb_parts_file(path: &Path, yup: Option<bool>) -> Result<Vec<(String, PolyMesh)>, String> {
+    Ok(read_glb_parts_with_groups_file(path, yup)?.into_iter().map(|(name, _, mesh)| (name, mesh)).collect())
+}
+
+/// File form of [`read_glb_parts_with_groups`], with the same bounded read as single-part imports.
+pub fn read_glb_parts_with_groups_file(
+    path: &Path,
+    yup: Option<bool>,
+) -> Result<Vec<(String, String, PolyMesh)>, String> {
     use std::io::Read;
     let file = std::fs::File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let mut bytes = Vec::new();
     file.take(MAX_IMPORT_BYTES as u64 + 1).read_to_end(&mut bytes)
         .map_err(|e| format!("read {}: {e}", path.display()))?;
-    read_glb_parts(&bytes, yup)
+    read_glb_parts_with_groups(&bytes, yup)
 }
 
 /// Convert named static geometry into the explicit boolean union of its solids.

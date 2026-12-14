@@ -477,22 +477,37 @@ impl Scene {
     /// Read a GLB (or a `.3mf`: one part per build item, slicer colours as materials) as named,
     /// static CAD parts. Positions use the current scene's unit.
     pub fn load_glb_parts(&self, path_or_key: &str, yup: Option<bool>) -> Result<Vec<(String, PolyMesh)>, String> {
+        Ok(self
+            .load_glb_parts_with_groups(path_or_key, yup)?
+            .into_iter()
+            .map(|(name, _, mesh)| (name, mesh))
+            .collect())
+    }
+
+    /// Like [`Scene::load_glb_parts`], plus each part's group path from its ancestor GLB nodes
+    /// (see [`crate::import::read_glb_parts_with_groups`]); `.3mf` and `.blend` parts have none.
+    pub fn load_glb_parts_with_groups(
+        &self,
+        path_or_key: &str,
+        yup: Option<bool>,
+    ) -> Result<Vec<(String, String, PolyMesh)>, String> {
+        let no_groups = |parts: Vec<(String, PolyMesh)>| parts.into_iter().map(|(n, m)| (n, String::new(), m)).collect();
         if Path::new(path_or_key).extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf")) {
-            return crate::import_3mf::read_3mf_parts(&self.load_asset_bytes(path_or_key)?, self.unit);
+            return crate::import_3mf::read_3mf_parts(&self.load_asset_bytes(path_or_key)?, self.unit).map(no_groups);
         }
         if crate::blender::is_blend_path(path_or_key) {
-            return self.load_blend_parts(path_or_key);
+            return self.load_blend_parts(path_or_key).map(no_groups);
         }
         let mut parts = if let Some(bytes) = self.assets.get(path_or_key) {
-            crate::import::read_glb_parts(bytes, yup)?
+            crate::import::read_glb_parts_with_groups(bytes, yup)?
         } else {
             let path = self.resolve_import_path(path_or_key)?;
             // Use the same bounded file read as single-part imports.
-            crate::import::read_glb_parts_file(&path, yup)?
+            crate::import::read_glb_parts_with_groups_file(&path, yup)?
         };
         let scale = 1.0 / self.unit.meters_per_unit();
         if scale != 1.0 {
-            for (_, mesh) in &mut parts {
+            for (_, _, mesh) in &mut parts {
                 mesh.scale(Vec3::new(scale, scale, scale));
             }
         }

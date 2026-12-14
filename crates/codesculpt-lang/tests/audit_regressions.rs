@@ -914,3 +914,72 @@ fn gpu_instance_rotation_uses_accessor_stride_and_parent_transform() {
     assert_eq!(parts[0].1.aabb().max.x, 12.0);
     assert_eq!(parts[1].1.aabb().min.x, 8.0);
 }
+
+/// Every mesh node of a GLB as "ancestor/.../name", read from the glTF JSON chunk.
+fn glb_mesh_node_paths(glb: &[u8]) -> Option<Vec<String>> {
+    let len = u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize;
+    let doc: serde_json::Value = serde_json::from_slice(glb.get(20..20 + len)?).ok()?;
+    let nodes = doc["nodes"].as_array()?;
+    let mut out = Vec::new();
+    let mut stack = Vec::new();
+    for n in doc["scenes"][0]["nodes"].as_array()? {
+        stack.push((n.as_u64()? as usize, String::new()));
+    }
+    while let Some((i, prefix)) = stack.pop() {
+        let path = format!("{prefix}{}", nodes.get(i)?["name"].as_str().unwrap_or("?"));
+        if nodes[i].get("mesh").is_some() {
+            out.push(path.clone());
+        }
+        for c in nodes[i]["children"].as_array().into_iter().flatten() {
+            stack.push((c.as_u64()? as usize, format!("{path}/")));
+        }
+    }
+    out.sort();
+    Some(out)
+}
+
+#[test]
+fn load_scene_keeps_the_group_parents_of_each_part() {
+    let mut source = Scene::new();
+    eval_script(
+        &mut source,
+        Dialect::Pipe,
+        "_p = box(1,2,1)\na = _p | group(\"house/floor\")\nb = _p | move(3,0,0)\ngroup(\"house/roof\", [\"b\"])\nc = box(1,1,1, at=(6,0,0))",
+    )
+    .unwrap();
+    let exported = source.export_scene_glb_bytes(true).unwrap();
+    assert_eq!(glb_mesh_node_paths(&exported).unwrap(), ["c", "house/floor/a", "house/roof/b"]);
+
+    // Loading the scene back and exporting it again keeps every parent node.
+    let mut reloaded = Scene::new();
+    reloaded.insert_asset("house.glb", exported);
+    eval_script(&mut reloaded, Dialect::Pipe, "load_scene(\"house.glb\")").unwrap();
+    assert_eq!(reloaded.part_group("a"), Some("house/floor"), "load_scene dropped the parent nodes");
+    assert_eq!(reloaded.part_group("b"), Some("house/roof"));
+    assert_eq!(reloaded.part_group("c"), None);
+    let again = reloaded.export_scene_glb_bytes(true).unwrap();
+    assert_eq!(glb_mesh_node_paths(&again).unwrap(), ["c", "house/floor/a", "house/roof/b"]);
+
+    // A file from another tool: named ancestors form the path, an unnamed one is skipped, and its
+    // translation still reaches the world-space geometry.
+    let positions = [0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect::<Vec<_>>();
+    let json = r#"{
+        "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,4]}],
+        "nodes":[{"name":"Scene","children":[1]},{"translation":[5,0,0],"children":[2]},
+                 {"name":"arm","children":[3]},{"name":"hand","mesh":0},{"name":"free","mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+        "buffers":[{"byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}]
+    }"#;
+    let mut other = Scene::new();
+    other.strict_manifold = false; // one open triangle
+    other.insert_asset("arm.glb", make_glb(json, &positions));
+    eval_script(&mut other, Dialect::Pipe, "load_scene(\"arm.glb\", yup=false)").unwrap();
+    assert_eq!(other.part_group("hand"), Some("Scene/arm"));
+    assert_eq!(other.part_group("free"), None);
+    assert_eq!(other.get_part("hand").unwrap().aabb().min.x, 5.0);
+    assert_eq!(glb_mesh_node_paths(&other.export_scene_glb_bytes(true).unwrap()).unwrap(), ["Scene/arm/hand", "free"]);
+}
