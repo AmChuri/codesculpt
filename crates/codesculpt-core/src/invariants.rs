@@ -746,6 +746,9 @@ impl LintReport {
 
 /// Invariant-only compatibility entry point. Without mesh access it keeps the legacy
 /// `wall_proxy` THIN_WALL fallback; use `Scene::lint` for measured local `p01` checks.
+///
+/// Every shell counts as a body here; `Scene::lint` also leaves out sealed cavities, which
+/// needs the mesh.
 pub fn lint_part_invariants(
     name: &str,
     inv: &MeshInvariants,
@@ -753,12 +756,17 @@ pub fn lint_part_invariants(
     opts: LintOptions,
     out: &mut Vec<LintFinding>,
 ) {
-    lint_part_invariants_with_wall(name, inv, total_parts, opts, None, None, out);
+    lint_part_invariants_with_wall(name, inv, 0, total_parts, opts, None, None, out);
 }
 
+/// [`lint_part_invariants`] with measured walls, where `sealed_cavities` of `inv.components` are
+/// the inner boundary of a void sealed inside the part's own material and so are not floating
+/// shells.
+#[expect(clippy::too_many_arguments, reason = "per-part lint inputs gathered by Scene::lint")]
 pub(crate) fn lint_part_invariants_with_wall(
     name: &str,
     inv: &MeshInvariants,
+    sealed_cavities: usize,
     total_parts: usize,
     opts: LintOptions,
     wall: Option<&crate::features::WallThicknessReport>,
@@ -782,14 +790,14 @@ pub(crate) fn lint_part_invariants_with_wall(
         return;
     }
     let is_pure_text = inv.faces > 0 && inv.tags.get("text").copied() == Some(inv.faces);
-    if inv.components > 1 && !is_pure_text {
+    let bodies = inv.components.saturating_sub(sealed_cavities);
+    if bodies > 1 && !is_pure_text {
         out.push(LintFinding {
             severity: LintSeverity::Warn,
             code: "FLOATING_SHELL".into(),
             part: name.into(),
             message: format!(
-                "{} disconnected shells in one part (overlap/union or split into named parts)",
-                inv.components
+                "{bodies} disconnected shells in one part (overlap/union or split into named parts)"
             ),
         });
     }
@@ -933,6 +941,7 @@ mod tests {
         lint_part_invariants_with_wall(
             "plate",
             &inv,
+            0,
             1,
             LintOptions {
                 wall_proxy_min: 0.02,

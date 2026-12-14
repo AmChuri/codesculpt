@@ -343,9 +343,14 @@ fn ray_tri_intersect(orig: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3) -> Ray
 /// (Van Oosterom & Strackee; sum over a closed mesh equals `2*PI * winding_number`).
 #[inline]
 fn tri_half_solid_angle(t: &Tri, p: Vec3) -> f64 {
-    let a = t.v[0] - p;
-    let b = t.v[1] - p;
-    let c = t.v[2] - p;
+    half_solid_angle(&t.v, p)
+}
+
+#[inline]
+fn half_solid_angle(v: &[Vec3; 3], p: Vec3) -> f64 {
+    let a = v[0] - p;
+    let b = v[1] - p;
+    let c = v[2] - p;
     let la = a.len();
     let lb = b.len();
     let lc = c.len();
@@ -6317,6 +6322,54 @@ pub(crate) fn connected_face_groups(mesh: &PolyMesh) -> Vec<Vec<usize>> {
 /// (e.g. closed `shell(..., open_top=false)`) whose triangles do not intersect the outer shell.
 pub fn has_overlapping_components(mesh: &PolyMesh) -> bool {
     check_overlapping_components(mesh) == OverlapCheck::Overlap
+}
+
+/// Shells of `mesh` that bound a sealed void inside its own material, as
+/// `box(4, 4, 4) | cut(box(2, 2, 2))` leaves: inward-facing (negative signed volume) and
+/// enclosed by the other shells (their winding number at one of its vertices is about 1).
+/// They belong to the body around them, so lint does not count them as floating shells.
+pub(crate) fn count_sealed_cavities(mesh: &PolyMesh) -> usize {
+    let groups = connected_face_groups(mesh);
+    if groups.len() < 2 {
+        return 0;
+    }
+    let shells: Vec<(Vec<[Vec3; 3]>, Aabb)> = groups
+        .iter()
+        .map(|faces| {
+            let mut bounds = Aabb::empty();
+            let tris = faces
+                .iter()
+                .flat_map(|&fi| mesh.triangulate_face(fi))
+                .map(|[a, b, c]| {
+                    let t = [mesh.verts[a], mesh.verts[b], mesh.verts[c]];
+                    t.iter().for_each(|&v| bounds.include(v));
+                    t
+                })
+                .collect();
+            (tris, bounds)
+        })
+        .collect();
+    (0..shells.len())
+        .filter(|&ci| {
+            let Some(&[p, _, _]) = shells[ci].0.first() else {
+                return false;
+            };
+            // Signed volume about one of the shell's own vertices: no far-origin precision loss.
+            let vol6: f64 = shells[ci].0.iter().map(|t| (t[0] - p).dot((t[1] - p).cross(t[2] - p))).sum();
+            if vol6 >= 0.0 {
+                return false;
+            }
+            // A closed shell has winding number 0 outside its bounds, so only those around `p` count.
+            let angle: f64 = shells
+                .iter()
+                .enumerate()
+                .filter(|&(cj, (_, b))| cj != ci && b.overlaps(&Aabb { min: p, max: p }, 0.0))
+                .flat_map(|(_, (tris, _))| tris)
+                .map(|t| half_solid_angle(t, p))
+                .sum();
+            angle / (2.0 * PI) > 0.5
+        })
+        .count()
 }
 
 /// Multi-shell overlap check in near-linear time: shells are labelled by union-find, then a

@@ -45,6 +45,7 @@ struct CachedPart {
     certs: (bool, bool),
     overlap: OnceLock<OverlapCheck>,
     self_ix: OnceLock<OverlapCheck>,
+    sealed_cavities: OnceLock<usize>,
     features: OnceLock<MeshFeatures>,
     wall: OnceLock<Option<WallThicknessReport>>,
     /// Creation order (scene revision when the name was first set; kept on reassignment), so
@@ -74,6 +75,7 @@ impl CachedPart {
             certs,
             overlap: overlap_cell,
             self_ix: self_ix_cell,
+            sealed_cavities: OnceLock::new(),
             features: OnceLock::new(),
             wall: OnceLock::new(),
             seq: 0,
@@ -101,6 +103,16 @@ impl CachedPart {
                 crate::boolean::check_overlapping_components(&self.mesh)
             } else {
                 OverlapCheck::Clear
+            }
+        })
+    }
+
+    fn sealed_cavities(&self) -> usize {
+        *self.sealed_cavities.get_or_init(|| {
+            if self.inv.components > 1 {
+                crate::boolean::count_sealed_cavities(&self.mesh)
+            } else {
+                0
             }
         })
     }
@@ -2047,6 +2059,7 @@ impl Scene {
             lint_part_invariants_with_wall(
                 name,
                 &entry.inv,
+                entry.sealed_cavities(),
                 total_objs,
                 opts,
                 wall,
@@ -2077,6 +2090,11 @@ impl Scene {
         for (inst_name, list) in &self.instances {
             if let Some(first) = list.first() {
                 let inv = MeshInvariants::compute(&first.mesh);
+                let cavities = if inv.components > 1 {
+                    crate::boolean::count_sealed_cavities(&first.mesh)
+                } else {
+                    0
+                };
                 let prototype_wall = if inv.is_valid_solid() {
                     self.instance_walls
                         .get(inst_name)
@@ -2105,6 +2123,7 @@ impl Scene {
                 lint_part_invariants_with_wall(
                     inst_name,
                     &inv,
+                    cavities,
                     total_objs,
                     opts,
                     prototype_wall.as_ref(),
@@ -2274,6 +2293,30 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lint_tells_a_sealed_void_from_an_inside_out_shell_outside_the_body() {
+        let body = crate::primitives::make_box(2.0, 2.0, 2.0, 0);
+        let mut void = crate::primitives::make_box(1.0, 1.0, 1.0, 0);
+        void.flip_winding();
+        let mut hollow = body.clone();
+        hollow.append_mesh(&void);
+        // Same inward-facing shell, but outside the body: no material around it, so not a void.
+        let mut stray = body;
+        void.translate(Vec3::new(5.0, 0.0, 0.0));
+        stray.append_mesh(&void);
+        for (mesh, floating) in [(hollow, false), (stray, true)] {
+            let mut s = Scene::new();
+            s.set_part("p", mesh).unwrap();
+            let report = s.lint(crate::invariants::LintOptions::default());
+            assert_eq!(
+                report.findings.iter().any(|f| f.code == "FLOATING_SHELL"),
+                floating,
+                "{:?}",
+                report.findings
+            );
+        }
+    }
 
     #[test]
     fn cached_part_persists_across_snapshots_and_unverified_still_checks_self_ix() {

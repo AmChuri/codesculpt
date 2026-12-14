@@ -310,6 +310,40 @@ fn thin_wall_uses_local_p01_and_optional_absolute_threshold() {
 }
 
 #[test]
+fn sealed_cavities_are_not_floating_shells() {
+    // One body each, with one or two voids sealed inside it; the last is an instanced prototype.
+    for code in [
+        "carton = box(70, 40, 120) | cut(box(69, 39, 119))",
+        "block = box(4, 4, 4) | cut(sphere(1))",
+        "block = box(4, 4, 4) | cut(box(1, 1, 1, at=(-1, 0, 0))) | cut(box(1, 1, 1, at=(1, 0, 0)))",
+        "_hollow = box(4, 4, 4) | cut(box(2, 2, 2))\ninst(_hollow, at=[(0, 0, 0), (10, 0, 0)])",
+    ] {
+        let report = eval_clean_scene(code).lint(LintOptions::default());
+        let floating: Vec<_> = report.findings.iter().filter(|f| f.code == "FLOATING_SHELL").collect();
+        assert!(floating.is_empty(), "{code}: {floating:?}");
+    }
+
+    // A second lump of material is still a floating shell, and the void is not counted as one.
+    for code in [
+        "two = box(1, 1, 1) | add(box(1, 1, 1, at=(4, 0, 0)))",
+        "two = box(4, 4, 4) | cut(box(2, 2, 2)) | add(box(1, 1, 1, at=(6, 0, 0)))",
+    ] {
+        let report = eval_clean_scene(code).lint(LintOptions::default());
+        let floating: Vec<&str> = report
+            .findings
+            .iter()
+            .filter(|f| f.code == "FLOATING_SHELL")
+            .map(|f| f.message.as_str())
+            .collect();
+        assert_eq!(
+            floating,
+            ["2 disconnected shells in one part (overlap/union or split into named parts)"],
+            "{code}"
+        );
+    }
+}
+
+#[test]
 fn contacts_cover_transformed_instances_and_large_assemblies() {
     let mut code = String::from("body=box(3,3,3,at=(5,0,0))\n_pin=box(1,1,1)\ninst(_pin, at=(5,0,0), name=\"pin\")\n");
     for i in 0..64 {
