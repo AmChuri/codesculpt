@@ -1058,6 +1058,10 @@ pub fn import_mesh_bytes_with_opts(bytes: &[u8], ext: &str, yup: Option<bool>) -
         "3mf" => crate::import_3mf::read_3mf_mesh(bytes, crate::units::Unit::Meter),
         "obj" => read_obj_bytes(bytes),
         "stl" => read_stl_bytes(bytes),
+        // STEP export is in core, STEP import is only in the opt-in codesculpt-cad: name the way there.
+        ext @ ("step" | "stp") => Err(format!(
+            "unsupported import extension '.{ext}' (supported: .glb, .3mf, .obj, .stl); STEP import is in the opt-in codesculpt-cad: codesculpt-cad import-step part.{ext} --out part.glb, then load the .glb"
+        )),
         other => Err(format!("unsupported import extension '.{other}' (supported: .glb, .3mf, .obj, .stl)")),
     }
 }
