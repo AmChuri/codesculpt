@@ -1050,15 +1050,22 @@ impl Scene {
     }
 
     pub fn commit_transaction(&mut self, tx: SceneTransaction) {
-        if self.revision > tx.pre_revision
-            || self.unit != tx.pre_snapshot.unit
-            || self.export_settings != tx.pre_snapshot.export_settings
-        {
+        // Each undo pops a snapshot and advances the revision. Compare with
+        // the last state restored by undo, or the starting state for a plain eval.
+        let remaining = self.history.undo_stack.len();
+        let popped = tx.history.undo_stack.len().saturating_sub(remaining);
+        let baseline = tx.history.undo_stack.get(remaining).unwrap_or(&tx.pre_snapshot);
+        let settings_changed = self.unit != baseline.unit || self.export_settings != baseline.export_settings;
+        let edits = self.revision - tx.pre_revision > popped as u64
+            || settings_changed
+            || self.scalars != baseline.scalars;
+
+        if self.revision > tx.pre_revision || settings_changed {
             self.revision = tx.pre_revision + 1;
         }
-        // Push the pre-eval snapshot onto undo_stack unless the script already shrank undo_stack
-        // (e.g. standalone `eval("undo()")`), in which case preserve the user's explicit undo.
-        if self.history.undo_stack.len() >= tx.history.undo_stack.len() {
+        // Queries and standalone undo calls leave no new frame. An edit
+        // following an undo must still be reversible as a single eval.
+        if edits {
             // A scripted rollback may already have pushed one or more frames.
             // Commit the whole eval as one edit, even when history was at capacity.
             self.history.undo_stack = tx.history.undo_stack;

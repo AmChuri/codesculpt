@@ -184,7 +184,10 @@ fn eval_script_core(
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     #[cfg(target_arch = "wasm32")]
     let ms = 0.0;
-    Ok(scene.observe(ms, Some(&prev)))
+    let obs = scene.observe(ms, Some(&prev));
+    scene.take_notes();
+    scene.take_warnings();
+    Ok(obs)
 }
 
 /// Returns true when an `eval_script` error string originated from a strict manifold/invariant
