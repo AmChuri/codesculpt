@@ -7,7 +7,7 @@ D = os.environ.get("PORT_DIR", "/tmp/codesculpt-port"); os.makedirs(D, exist_ok=
 subs = [("raw.githubusercontent.com/wrong-nebula/sculta/", "raw.githubusercontent.com/AmChuri/codesculpt/"),
         ("github.com/wrong-nebula/sculta", "github.com/AmChuri/codesculpt"), ("wrong-nebula/sculta", "AmChuri/codesculpt"),
         ("sculta-3d", "codesculpt"), ("Sculta-Pipe", "CodeSculpt-Pipe"), ("Sculta-DSL", "CodeSculpt-DSL")]
-ext = re.compile(r"(?<=[A-Za-z0-9_\-*])\.sculta\b")
+ext = re.compile(r"(?<=[A-Za-z0-9_\-*])\.sculta(?![-\w])")
 def ren(t):
     for a, b in subs: t = t.replace(a, b)
     t = ext.sub(".sculpt", t)
