@@ -151,6 +151,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - `on(base)` (rests cleanly on top of `base`) | `align(x|y|z, min|center|max, val)` | `align_z0(z)`
 - **Materials, State & Spatial Queries:**
   - `mat("name", color=(r,g,b[,a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r,g,b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)` | `color(r,g,b[,a], alpha=)`
+    - `mat("wood")` creates a default grey material. Repeat the original arguments to reuse its appearance. CodeSculpt warns if both definitions remain on scene faces.
     - Colors are display **sRGB** (`0..1`) and automatically converted to linear RGB in glTF `.glb` export (matching CodeSculpt's PNG preview).
     - Use `alpha=0.25` (or `opacity=0.25` / 4-tuple `color=(1,1,1,0.25)`) for translucent steam/smoke/tinted glass (`alphaMode: "BLEND"` in `.glb`), `transmission=0.85, ior=1.33` for refractive water/glass (`KHR_materials_transmission`), and `emissive=(1.0, 0.78, 0.45), emissive_strength=2.0` for glowing lamps/shoji/screens.
   - `del("name")` — remove a named part from the scene.

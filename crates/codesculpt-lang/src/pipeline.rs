@@ -873,6 +873,13 @@ struct MacroDef {
     body_end: usize,
 }
 
+struct NameOnlyMaterial {
+    line: usize,
+    material: codesculpt_core::Material,
+    used: bool,
+    other_owner: Option<String>,
+}
+
 struct Parser<'a> {
     toks: Vec<(Tok, usize)>,
     pos: usize,
@@ -892,6 +899,8 @@ struct Parser<'a> {
     consumed_reads: Vec<String>,
     refined_reads: Vec<String>,
     invariant_err: Option<crate::LangError>,
+    /// First name-only assignment for each material in this evaluation.
+    name_only_mats: HashMap<String, NameOnlyMaterial>,
 }
 
 #[inline]
@@ -1001,7 +1010,64 @@ impl<'a> Parser<'a> {
                 "line {line}: '{name} = {sel}' evaluates to selector keyword '{sel}', not a part; exporting '{fallback}'"
             ));
         }
+        self.warn_name_only_mats();
         Ok(())
+    }
+
+    /// Only warn when both definitions are used by faces in the final scene.
+    /// A part can be replaced or deleted later in the script, and its palette
+    /// can retain unused entries after reassignment.
+    fn warn_name_only_mats(&mut self) {
+        let mut checks = std::mem::take(&mut self.name_only_mats);
+        if checks.is_empty() {
+            return;
+        }
+        let mut previous = None;
+        for node in self.scene.placed_nodes() {
+            // Consecutive instances share their prototype.
+            if previous.is_some_and(|mesh| Arc::ptr_eq(mesh, node.mesh)) {
+                continue;
+            }
+            previous = Some(node.mesh);
+            let materials = &node.mesh.materials;
+            if !materials.iter().any(|m| checks.contains_key(&m.name)) {
+                continue;
+            }
+            let mut used = vec![false; materials.len()];
+            for face in &node.mesh.faces {
+                if let Some(slot) = used.get_mut(face.mat_id as usize) {
+                    *slot = true;
+                }
+            }
+            for (mat, active) in materials.iter().zip(used) {
+                if !active {
+                    continue;
+                }
+                let Some(check) = checks.get_mut(&mat.name) else {
+                    continue;
+                };
+                if *mat == check.material {
+                    check.used = true;
+                } else if check.other_owner.is_none() {
+                    check.other_owner = Some(node.name.to_owned());
+                }
+            }
+        }
+        let mut conflicts: Vec<_> = checks
+            .into_iter()
+            .filter_map(|(name, check)| {
+                check
+                    .other_owner
+                    .filter(|_| check.used)
+                    .map(|owner| (check.line, name, owner))
+            })
+            .collect();
+        conflicts.sort_unstable();
+        for (line, name, owner) in conflicts {
+            self.scene.push_warning(format!(
+                "line {line}: mat(\"{name}\") with only a name creates a default material. To reuse the material on {owner}, repeat its arguments."
+            ));
+        }
     }
 
     fn map_scene_err(&mut self, ctx: &str, err: codesculpt_core::SceneError) -> String {
@@ -3879,6 +3945,20 @@ impl<'a> Parser<'a> {
                     ior: ior.clamp(1.0, 3.0),
                     double_sided,
                 };
+                if (pos.len() == 1 || (pos.is_empty() && kw.contains_key("name")))
+                    && kw
+                        .keys()
+                        .all(|k| matches!(k.as_str(), "name" | "faces" | "tag"))
+                {
+                    self.name_only_mats
+                        .entry(mat.name.clone())
+                        .or_insert_with(|| NameOnlyMaterial {
+                            line,
+                            material: mat.clone(),
+                            used: false,
+                            other_owner: None,
+                        });
+                }
                 mesh.assign_material(mat, tag_filter);
                 Ok(mesh)
             }
@@ -4140,6 +4220,7 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         consumed_reads: Vec::new(),
         refined_reads: Vec::new(),
         invariant_err: None,
+        name_only_mats: HashMap::new(),
     };
     p.run().map_err(|msg| p.invariant_err.take().unwrap_or(crate::LangError::Message(msg)))
 }

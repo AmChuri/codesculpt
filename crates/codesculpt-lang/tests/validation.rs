@@ -722,3 +722,80 @@ right2 = box(192.96, 70, 126, at=(0, 35, 63)) | scale(-1, 1, 1) | cut(_scoop) | 
         assert!((part.volume - left.volume).abs() <= 1e-8 * left.volume);
     }
 }
+
+#[test]
+fn pipe_warns_when_mat_with_only_a_name_does_not_reuse_the_material() {
+    let eval = |s: &mut Scene, src: &str| {
+        eval_script(s, Dialect::Pipe, src)
+            .unwrap()
+            .warnings
+            .join(" | ")
+    };
+    let wood = "a = box(1,1,1) | mat(\"wood\", color=(0.6,0.4,0.2))";
+
+    // mat("wood") with only the name makes a second, grey "wood"; the export would carry both.
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let w = eval(
+        &mut s,
+        &format!("{wood}\nb = box(1,1,1, at=(2,0,0)) | mat(\"wood\")"),
+    );
+    assert!(w.contains("line 2: mat(\"wood\") with only a name creates a default material. To reuse the material on a"), "{w}");
+    assert_eq!(
+        s.part_names(),
+        vec!["a".to_string(), "b".to_string()],
+        "a warning, not an error"
+    );
+
+    // In either order, on one part, in the call form, and in a later eval of the same scene.
+    for (setup, src, owner) in [
+        ("", "b = box(1,1,1) | mat(\"wood\")\na = box(1,1,1, at=(2,0,0)) | mat(\"wood\", color=(0.6,0.4,0.2))", "on a"),
+        ("", "c = box(1,1,1) | mat(\"wood\", color=(1,0,0), faces=\"top\") | mat(\"wood\", faces=\"side\")", "on c"),
+        ("", "a = box(1,1,1) | mat(\"wood\", color=(0.6,0.4,0.2))\nb = mat(box(1,1,1, at=(2,0,0)), \"wood\")", "on a"),
+        (wood, "b = box(1,1,1, at=(2,0,0)) | mat(\"wood\")", "on a"),
+    ] {
+        let mut s = Scene::new();
+        if !setup.is_empty() {
+            eval(&mut s, setup);
+        }
+        let w = eval(&mut s, src);
+        assert!(w.contains("with only a name") && w.contains(owner), "{src:?} -> {w}");
+    }
+
+    let repeated =
+        format!("{wood}\nb = box(1,1,1) | mat(\"wood\")\nc = box(1,1,1) | material(name=\"wood\")");
+    let w = eval(&mut Scene::new(), &repeated);
+    assert_eq!(w.matches("with only a name").count(), 1, "{w}");
+
+    // Only definitions referenced by final faces count.
+    for edit in [
+        r#"mat("wood") | mat("steel")"#,
+        r#"mat("wood", faces="missing")"#,
+        "mat(\"wood\")\ndel(\"b\")",
+        "mat(\"wood\")\na = box(1,1,1)",
+    ] {
+        let w = eval(
+            &mut Scene::new(),
+            &format!("{wood}\nb = box(1,1,1) | {edit}"),
+        );
+        assert!(!w.contains("with only a name"), "{edit:?} -> {w}");
+    }
+
+    // Repeated arguments, name-only twice, other names, a redefined part and palette
+    // variants of one name (a macro taking a colour) stay quiet.
+    for src in [
+        "a = box(1,1,1) | mat(\"mat\", color=(1,0,0))\nb = box(1,1,1) | mat()",
+        "a = box(1,1,1) | mat(\"wood\", color=(0.6,0.4,0.2))\nb = box(1,1,1, at=(2,0,0)) | mat(\"wood\", color=(0.6,0.4,0.2))",
+        "a = box(1,1,1) | mat(\"wood\")\nb = box(1,1,1, at=(2,0,0)) | mat(\"wood\")",
+        "a = box(1,1,1) | mat(\"wood\", color=(0.6,0.4,0.2))\nb = box(1,1,1, at=(2,0,0)) | mat(\"steel\")",
+        "a = box(1,1,1) | mat(\"wood\", color=(0.6,0.4,0.2))\na = box(1,1,1) | mat(\"wood\")",
+        "def book(c) = box(1,1,1) | mat(\"book\", color=c)\nb1 = book((1,0,0))\nb2 = book((0,0,1)) | move(2,0,0)",
+    ] {
+        let w = eval(&mut Scene::new(), src);
+        assert!(!w.contains("mat("), "{src:?} -> {w}");
+    }
+
+    // A later eval that assigns no material does not repeat the warning.
+    let w = eval(&mut s, "d = sphere(0.5, at=(4,0,0))");
+    assert!(!w.contains("mat("), "{w}");
+}
