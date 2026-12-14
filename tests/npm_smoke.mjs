@@ -86,6 +86,23 @@ section(flange, 0.0)
 
   // Stateful session + tx checkpoint/rollback
   const engine = await loadCodeSculpt();
+  const preview = engine.createSession();
+  try {
+    preview.eval("p = box(1,2,3)");
+    preview.exportBytes("png", { size: 64 });
+    for (const scene of [false, true]) {
+      preview.eval("p = p | move(1,0,0)");
+      assert.equal(preview.syncStatus().stale_render, true);
+      preview.exportViewPngBytes({ scene, view: "iso", size: 64, markRendered: false });
+      assert.equal(preview.syncStatus().stale_render, true, "deferred preview waits for the write");
+      if (scene) preview.exportScenePngBytes(64, "iso");
+      else preview.exportBytes("png", { size: 64, view: "iso" });
+      assert.equal(preview.syncStatus().stale_render, false, "named preview refreshes the render");
+    }
+  } finally {
+    preview.free();
+  }
+
   const s = engine.createSession();
   s.eval("a = box(2, 2, 2)", { strict: true });
   assert.ok(s.tx("checkpoint", "v1").includes("OK checkpoint"));

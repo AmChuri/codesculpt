@@ -983,3 +983,48 @@ fn load_scene_keeps_the_group_parents_of_each_part() {
     assert_eq!(other.get_part("hand").unwrap().aabb().min.x, 5.0);
     assert_eq!(glb_mesh_node_paths(&other.export_scene_glb_bytes(true).unwrap()).unwrap(), ["Scene/arm/hand", "free"]);
 }
+
+#[test]
+fn default_part_follows_surviving_assignments_across_history() {
+    let mut s = Scene::new();
+    eval_script(
+        &mut s,
+        Dialect::Pipe,
+        "z = box(1,1,1)\na = box(2,2,2)\ntmp = box(3,3,3)",
+    ).unwrap();
+    s.checkpoint("before");
+    eval_script(&mut s, Dialect::Pipe, r#"del("tmp")"#).unwrap();
+    assert_eq!(s.last_part_name(), Some("a"));
+    eval_script(&mut s, Dialect::Pipe, "z = box(4,4,4)").unwrap();
+    assert_eq!(s.last_part_name(), Some("z"));
+    s.undo().unwrap();
+    assert_eq!(s.last_part_name(), Some("a"));
+    s.rollback("before").unwrap();
+    assert_eq!(s.last_part_name(), Some("tmp"));
+    let mut mapped = s.map_world_vertices(|v| v);
+    for (name, expected) in [("tmp", Some("a")), ("a", Some("z")), ("z", None)] {
+        mapped.remove_part(name).unwrap();
+        assert_eq!(mapped.last_part_name(), expected);
+    }
+}
+
+#[test]
+fn one_undo_per_eval_even_with_scripted_rollbacks() {
+    for (dialect, rollback) in [
+        (Dialect::Pipe, "rollback(\"empty\")\nrollback(\"empty\")"),
+        (Dialect::Compact, "rb empty\nrb empty"),
+    ] {
+        let mut s = Scene::new();
+        s.checkpoint("empty");
+        for i in 1..=64 {
+            eval_script(&mut s, Dialect::Pipe, &format!("p = box({i},1,1)")).unwrap();
+        }
+        eval_script(&mut s, dialect, rollback).unwrap();
+        assert!(s.part_names().is_empty());
+        for i in (1..=64).rev() {
+            s.undo().unwrap();
+            assert!((s.get_invariants("p").unwrap().volume - f64::from(i)).abs() < 1e-9);
+        }
+        assert!(s.undo().is_err());
+    }
+}
