@@ -1371,3 +1371,30 @@ fn issue_398_loft_preserves_profile_corners() {
         assert!(mixed.verts.iter().any(|v| (v.x - x).abs() < 1e-9 && (v.y - y).abs() < 1e-9 && (v.z - 5.0).abs() < 1e-9));
     }
 }
+
+#[test]
+fn relief_band_keeps_both_cut_planes() {
+    use codesculpt_core::boolean::{boolean_op, BoolOp};
+    use codesculpt_core::import::read_obj_bytes;
+    use codesculpt_core::primitives::make_box;
+
+    // #455. One seam left open edges, the other produced a closed but displaced band.
+    let tile = read_obj_bytes(include_bytes!("fixtures/relief-grid.obj")).unwrap();
+    for z in [12.893, 12.933, 13.1] {
+        let mut tool = make_box(152.0, 152.0, 4.0, 1);
+        tool.translate(Vec3::new(75.0, 75.0, z + 2.0));
+        let band = boolean_op(&tile, &tool, BoolOp::Intersect, None, 2).unwrap();
+        let inv = MeshInvariants::compute(&band);
+        assert!(inv.watertight && inv.consistent_winding, "z={z}");
+        assert!(
+            (inv.bbox_min[2] - z).abs() < 1e-8,
+            "z={z}, min={:?}",
+            inv.bbox_min
+        );
+        assert!(
+            (inv.bbox_max[2] - (z + 4.0)).abs() < 1e-8,
+            "z={z}, max={:?}",
+            inv.bbox_max
+        );
+    }
+}

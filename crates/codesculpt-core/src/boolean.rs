@@ -5440,6 +5440,55 @@ fn boolean_op_unchecked(
     Ok((res, prov))
 }
 
+/// An axis-aligned box (8 corners on its bounds, 6 quads along box edges) with each quad started
+/// one corner later. Both diagonals of a rectangular face have equal length, so this flips the
+/// triangulator's tie break without moving any plane or changing the winding or corner attributes.
+fn alternate_box_diagonals(mesh: &PolyMesh) -> Option<PolyMesh> {
+    if mesh.verts.len() != 8 || mesh.faces.len() != 6 {
+        return None;
+    }
+    let bounds = mesh.aabb();
+    let (lo, hi) = (bounds.min.to_array(), bounds.max.to_array());
+    // The three bits of a corner say which coordinates lie on the high planes.
+    let mut corners = [0usize; 8];
+    let mut seen = 0u8;
+    for (i, p) in mesh.verts.iter().enumerate() {
+        for (axis, x) in p.to_array().into_iter().enumerate() {
+            if x == hi[axis] {
+                corners[i] |= 1 << axis;
+            } else if x != lo[axis] {
+                return None;
+            }
+        }
+        seen |= 1 << corners[i];
+    }
+    if seen != u8::MAX {
+        return None;
+    }
+    for face in &mesh.faces {
+        let &[a, b, c, d] = face.verts.as_slice() else {
+            return None;
+        };
+        let (a, b, c, d) = (*corners.get(a)?, *corners.get(b)?, *corners.get(c)?, *corners.get(d)?);
+        // A box edge changes one bit, a face diagonal two.
+        let (u, v) = (a ^ b, a ^ d);
+        if !u.is_power_of_two() || !v.is_power_of_two() || u == v || c != (a ^ u ^ v) {
+            return None;
+        }
+    }
+    let mut alt = mesh.clone();
+    for face in &mut alt.faces {
+        face.verts.rotate_left(1);
+        if !face.uvs.is_empty() {
+            face.uvs.rotate_left(1);
+        }
+        if !face.colors.is_empty() {
+            face.colors.rotate_left(1);
+        }
+    }
+    Some(alt)
+}
+
 fn boolean_op_unchecked_core(
     a_op: OperandA<'_>,
     b: &PolyMesh,
@@ -5689,21 +5738,34 @@ fn boolean_op_unchecked_core(
         (PolyMesh::new(), usize::MAX)
     } else {
         let mut prep_a = make_global_prep(arrangement);
-        let global_exact = |prep_a: &mut PreparedCsgA| {
-            let (res, mut bad) = prep_a.run(b_ref, op, tag_str.as_deref(), op_id);
+        let global_exact = |prep_a: &mut PreparedCsgA, tool: &PolyMesh| {
+            let (res, mut bad) = prep_a.run(tool, op, tag_str.as_deref(), op_id);
             if bad == 0 && !res.faces.is_empty() {
                 // Edge counts miss pinched (bow-tie) vertices; those deserve the retries too.
                 bad = pinched_vertex_count(&res, None);
             }
             (res, bad)
         };
-        let (mut r, mut b0) = global_exact(&mut prep_a);
+        let (mut r, mut b0) = global_exact(&mut prep_a, b_ref);
         if b0 != 0 && arrangement {
             // The exact split hands what it cannot prove to the plane splitter triangle by
             // triangle; where the two meet badly, plane-split everything (and keep doing so for
             // the global retries below).
             prep_a.arrangement = false;
-            (r, b0) = global_exact(&mut prep_a);
+            (r, b0) = global_exact(&mut prep_a, b_ref);
+        }
+        // A relief edge can graze a box face's internal diagonal (#455).
+        // Retry that seam before perturbation moves the requested cut planes.
+        if b0 != 0 && op == BoolOp::Intersect {
+            if let Some(alt) = alternate_box_diagonals(b_ref) {
+                prep_a.arrangement = arrangement;
+                let (candidate, bad) = global_exact(&mut prep_a, &alt);
+                prep_a.arrangement = false;
+                if bad == 0 && !candidate.faces.is_empty() {
+                    r = candidate;
+                    b0 = 0;
+                }
+            }
         }
         if b0 == 0 && !r.faces.is_empty() {
             return Ok((
