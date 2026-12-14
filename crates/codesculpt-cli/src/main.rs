@@ -57,7 +57,7 @@ const KEY_OPTIONS: &str = "KEY OPTIONS:\n\
   --scene               Export/render/draw ALL named parts together\n\
                         (default without --scene exports ONLY the last-modified part)\n\
   --out, -o FILE        Export (.glb .obj .stl .3mf .step .blend, .bambu.3mf multi-colour project for Bambu/Orca/Prusa,\n\
-                        .html 3D viewer, .studio.png photo); repeat for several files\n\
+                        .html 3D viewer, .studio.png photo, .png preview); repeat for several files\n\
   --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
   --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
   --size PX             Preview PNG size in pixels (default: 512)\n\
@@ -152,6 +152,23 @@ fn set_once(slot: &mut Option<PathBuf>, flag: &str, path: &str) {
     *slot = Some(PathBuf::from(path));
 }
 
+// A following flag cannot be an option value. Leave negative numbers and "-" alone.
+fn option_value(args: &[String], i: usize) -> Option<&str> {
+    let value = args.get(i + 1)?;
+    if value.starts_with("--") || matches!(value.as_bytes(), [b'-', c] if c.is_ascii_alphabetic()) {
+        return None;
+    }
+    Some(value)
+}
+
+fn set_input_file(input: &mut Option<String>, arg: &str) {
+    if input.is_some() {
+        eprintln!("ERR: unexpected extra input file '{arg}' (only one script file is accepted)");
+        process::exit(2);
+    }
+    *input = Some(arg.to_string());
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
@@ -184,7 +201,7 @@ fn main() {
             while i < args.len() {
                 match args[i].as_str() {
                     "--dialect" | "-d" => {
-                        if i + 1 >= args.len() {
+                        if option_value(&args, i).is_none() {
                             eprintln!("ERR: --dialect requires value (pipe|compact)");
                             process::exit(2);
                         }
@@ -195,7 +212,7 @@ fn main() {
                         i += 2;
                     }
                     "--topic" | "-t" => {
-                        if i + 1 >= args.len() {
+                        if option_value(&args, i).is_none() {
                             eprintln!("ERR: --topic requires value (maker|deform|curves|uv|remesh|scene)");
                             process::exit(2);
                         }
@@ -249,7 +266,7 @@ fn main() {
             while i < args.len() {
                 match args[i].as_str() {
                     "--unit" | "-u" => {
-                        if i + 1 >= args.len() {
+                        if option_value(&args, i).is_none() {
                             eprintln!("ERR: --unit requires value (m|cm|mm|um|in|ft)");
                             process::exit(2);
                         }
@@ -408,12 +425,21 @@ fn main() {
     let mut preset_option = false;
     let mut in_file: Option<String> = None;
     let mut print_spec: Option<String> = None;
+    let mut options_ended = false;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
+            "--" if !options_ended => {
+                options_ended = true;
+                i += 1;
+            }
+            arg if options_ended => {
+                set_input_file(&mut in_file, arg);
+                i += 1;
+            }
             "--dialect" | "-d" => {
-                if i + 1 >= args.len() {
+                if option_value(&args, i).is_none() {
                     eprintln!("ERR: --dialect requires value (pipe|compact)");
                     process::exit(2);
                 }
@@ -424,7 +450,7 @@ fn main() {
                 i += 2;
             }
             "--unit" | "-u" => {
-                if i + 1 >= args.len() {
+                if option_value(&args, i).is_none() {
                     eprintln!("ERR: --unit requires value (m|cm|mm|um|in|ft)");
                     process::exit(2);
                 }
@@ -435,7 +461,7 @@ fn main() {
                 i += 2;
             }
             "--out" | "-o" => {
-                if i + 1 >= args.len() {
+                if option_value(&args, i).is_none() {
                     eprintln!("ERR: --out requires path");
                     process::exit(2);
                 }
@@ -455,7 +481,7 @@ fn main() {
                 i += 2;
             }
             "--render" => {
-                if i + 1 >= args.len() {
+                if option_value(&args, i).is_none() {
                     eprintln!("ERR: --render requires PNG path");
                     process::exit(2);
                 }
@@ -463,7 +489,7 @@ fn main() {
                 i += 2;
             }
             "--draw" => {
-                if i + 1 >= args.len() {
+                if option_value(&args, i).is_none() {
                     eprintln!("ERR: --draw requires SVG path");
                     process::exit(2);
                 }
@@ -471,7 +497,7 @@ fn main() {
                 i += 2;
             }
             "--camera" if is_render_cmd => {
-                camera_path = Some(PathBuf::from(args.get(i + 1).unwrap_or_else(|| {
+                camera_path = Some(PathBuf::from(option_value(&args, i).unwrap_or_else(|| {
                     eprintln!("ERR: --camera requires a JSON file");
                     process::exit(2)
                 })));
@@ -479,14 +505,14 @@ fn main() {
             }
             "--size" => {
                 preset_option = true;
-                if i + 1 >= args.len() {
+                if option_value(&args, i).is_none() {
                     eprintln!("ERR: --size requires pixel integer");
                     process::exit(2);
                 }
-                render_size = args[i + 1].parse().unwrap_or_else(|_| {
-                    eprintln!("ERR: invalid --size '{}': expected positive integer", args[i + 1]);
+                render_size = args[i + 1].parse::<u32>().unwrap_or_else(|_| {
+                    eprintln!("ERR: invalid --size '{}': expected positive integer up to 4294967295", args[i + 1]);
                     process::exit(2);
-                });
+                }) as usize;
                 if render_size == 0 {
                     eprintln!("ERR: invalid --size '0': expected positive integer");
                     process::exit(2);
@@ -495,7 +521,7 @@ fn main() {
             }
             "--view" => {
                 preset_option = true;
-                if i + 1 >= args.len() {
+                if option_value(&args, i).is_none() {
                     eprintln!("ERR: --view requires value (quad|front|back|right|left|top|iso)");
                     process::exit(2);
                 }
@@ -512,7 +538,7 @@ fn main() {
                 i += 2;
             }
             "--mode" => {
-                if i + 1 >= args.len() {
+                if option_value(&args, i).is_none() {
                     eprintln!("ERR: --mode requires value (section|wire|scale)");
                     process::exit(2);
                 }
@@ -546,7 +572,7 @@ fn main() {
                 i += 2;
             }
             "--max-faces" => {
-                if i + 1 >= args.len() {
+                if option_value(&args, i).is_none() {
                     eprintln!("ERR: --max-faces requires face count integer");
                     process::exit(2);
                 }
@@ -557,7 +583,7 @@ fn main() {
                 i += 2;
             }
             "--allow-import-dir" | "--fs-root" => {
-                if i + 1 >= args.len() {
+                if option_value(&args, i).is_none() {
                     eprintln!("ERR: {} requires a directory path", args[i]);
                     process::exit(2);
                 }
@@ -569,7 +595,7 @@ fn main() {
                 i += 1;
             }
             "--profile" => {
-                if i + 1 >= args.len() {
+                if option_value(&args, i).is_none() {
                     eprintln!("ERR: --profile requires value (general|mechanical|print)");
                     process::exit(2);
                 }
@@ -585,7 +611,7 @@ fn main() {
                 i += 1;
             }
             "--contact-tolerance" => {
-                if i + 1 >= args.len() {
+                if option_value(&args, i).is_none() {
                     eprintln!("ERR: --contact-tolerance requires a length in model units");
                     process::exit(2);
                 }
@@ -602,7 +628,7 @@ fn main() {
                 i += 2;
             }
             "--min-wall" => {
-                if i + 1 >= args.len() {
+                if option_value(&args, i).is_none() {
                     eprintln!("ERR: --min-wall requires a length in model units");
                     process::exit(2);
                 }
@@ -631,7 +657,7 @@ fn main() {
                 i += 1;
             }
             "--pivot" => {
-                if i + 1 >= args.len() {
+                if option_value(&args, i).is_none() {
                     eprintln!("ERR: --pivot requires value (origin|center|base)");
                     process::exit(2);
                 }
@@ -673,11 +699,7 @@ fn main() {
                 process::exit(2);
             }
             arg => {
-                if in_file.is_some() {
-                    eprintln!("ERR: unexpected extra input file '{arg}' (only one script file is accepted)");
-                    process::exit(2);
-                }
-                in_file = Some(arg.to_string());
+                set_input_file(&mut in_file, arg);
                 i += 1;
             }
         }
@@ -849,11 +871,16 @@ fn main() {
                     .render_studio_png_bytes(export_scene, None, &studio_opts)
                     .and_then(|b| std::fs::write(png, b).map_err(|e| codesculpt_core::SceneError::OpFailed(e.to_string())))
             };
+            // `--out x.png` renders the same preview as `--render x.png` (upstream #518).
+            let is_studio = |p: &Path| p.to_string_lossy().to_lowercase().ends_with(".studio.png");
+            let direct_png = |p: &Path| !is_studio(p) && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
             for out in &out_paths {
-                if out.to_string_lossy().to_lowercase().ends_with(".studio.png") {
+                if is_studio(out) {
                     if let Err(e) = write_studio(out) {
                         fail_output(format!("studio render failed: {e}"));
                     }
+                } else if direct_png(out) {
+                    // written with the --render previews below
                 } else if out.to_string_lossy().to_lowercase().ends_with(".bambu.3mf") {
                     // slicer project: also report the filament slots (and parts too big for the bed)
                     if let Err(e) = codesculpt_core::overwrite_guard::check(out) {
@@ -878,8 +905,8 @@ fn main() {
                     fail_output(format!("export failed: {e}"));
                 }
             }
-            if let Some(ref png) = render_path {
-                let res = if png.to_string_lossy().to_lowercase().ends_with(".studio.png") {
+            for png in out_paths.iter().filter(|p| direct_png(p)).chain(render_path.iter()) {
+                let res = if is_studio(png) {
                     // path-traced studio still (spp from --spp or CODESCULPT_SPP)
                     write_studio(png)
                 } else if let Some(ref path) = camera_path {

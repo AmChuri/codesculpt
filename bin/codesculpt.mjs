@@ -71,10 +71,11 @@ function usageErr(msg) {
 }
 
 function requireVal(args, i, flag, hint) {
-  if (i + 1 >= args.length) {
+  const value = args[i + 1];
+  if (value === undefined || /^(?:--|-[A-Za-z]$)/.test(value)) {
     usageErr(`${flag} requires ${hint}`);
   }
-  return args[i + 1];
+  return value;
 }
 
 async function readStdin() {
@@ -156,9 +157,19 @@ async function main() {
   let renderSize = 512;
   let renderView = "quad";
   let inFile = null;
+  let optionsEnded = false;
 
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
+    if (!optionsEnded && a === "--") {
+      optionsEnded = true;
+      continue;
+    }
+    if (optionsEnded) {
+      if (inFile !== null) usageErr(`unexpected extra input file '${a}' (only one script file is accepted)`);
+      inFile = a;
+      continue;
+    }
     if (a === "--dialect" || a === "-d") {
       dialect = requireVal(args, i++, a, "value (pipe|compact)");
     } else if (a === "--unit" || a === "-u") {
@@ -179,8 +190,8 @@ async function main() {
     } else if (a === "--size") {
       const raw = requireVal(args, i++, a, "positive pixel integer");
       const parsed = Number.parseInt(raw, 10);
-      if (!Number.isFinite(parsed) || parsed <= 0 || String(parsed) !== raw.trim()) {
-        usageErr(`invalid --size '${raw}': expected positive integer`);
+      if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 0xffffffff || String(parsed) !== raw.trim()) {
+        usageErr(`invalid --size '${raw}': expected positive integer up to 4294967295`);
       }
       renderSize = parsed;
     } else if (a === "--view") {
