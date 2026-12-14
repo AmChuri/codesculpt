@@ -326,6 +326,98 @@ fn cli_binary_fit_and_hardware_json_succeed() {
 }
 
 #[test]
+fn step_import_reports_skipped_faces_and_open_solids() {
+    let mut scene = Scene::new();
+    eval_script(
+        &mut scene,
+        Dialect::Pipe,
+        "units(\"mm\")\nb = box(20, 30, 40)",
+    )
+    .expect("eval script");
+    let good = String::from_utf8(scene.export_scene_bytes("step").expect("export STEP")).unwrap();
+
+    let clean = import_step_bytes(good.as_bytes()).expect("import STEP");
+    assert!(clean.is_watertight(), "{:?}", clean.defect_summary());
+    assert!(clean.skipped_faces.is_empty() && clean.open_parts.is_empty());
+
+    // Swap one PLANE for a surface kind the importer cannot tessellate.
+    let at = good.find("=PLANE(").expect("PLANE entity");
+    let end = at + good[at..].find(';').expect("statement end");
+    let bad = format!(
+        "{}=SURFACE_OF_LINEAR_EXTRUSION('',#999998,#999999){}",
+        &good[..at],
+        &good[end..]
+    );
+    let lossy = import_step_bytes(bad.as_bytes()).expect("import STEP");
+    assert!(!lossy.is_watertight());
+    assert_eq!(
+        lossy.skipped_faces,
+        BTreeMap::from([("SURFACE_OF_LINEAR_EXTRUSION".to_string(), 1)])
+    );
+    assert_eq!(lossy.open_parts, lossy.scene.part_names());
+    let note = lossy.defect_summary().expect("defect summary");
+    assert!(note.contains("SURFACE_OF_LINEAR_EXTRUSION=1"), "{note}");
+
+    // A second solid with a missing shell must not silently disappear from an assembly.
+    let missing = good.replace(
+        "ENDSEC;\nEND-ISO-10303-21;",
+        "#999997=MANIFOLD_SOLID_BREP('lost',#999998);\nENDSEC;\nEND-ISO-10303-21;",
+    );
+    let partial = import_step_bytes(missing.as_bytes()).unwrap();
+    assert_eq!(partial.open_parts, ["lost"]);
+    assert!(!partial.is_watertight());
+
+    // MCP reports the same defects.
+    let req = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "cad_import_step", "arguments": { "input": bad } } });
+    let resp = mcp::handle_request(&req).expect("cad_import_step response");
+    let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+    let body: serde_json::Value = serde_json::from_str(text).expect("JSON result");
+    assert_eq!(body["watertight"], json!(false), "{text}");
+    assert_eq!(body["skipped_faces"]["SURFACE_OF_LINEAR_EXTRUSION"], 1);
+    assert_eq!(body["open_parts"].as_array().map(Vec::len), Some(1));
+
+    // CLI: strict by default (exit 3, nothing written); --no-strict warns and exports.
+    let base = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("cad_step_skipped_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(base.join("good.step"), &good).unwrap();
+    std::fs::write(base.join("bad.step"), &bad).unwrap();
+    let run = |step: &str, out: &str, extra: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_codesculpt-cad"))
+            .arg("import-step")
+            .arg(base.join(step))
+            .arg("--out")
+            .arg(base.join(out))
+            .arg("--json")
+            .args(extra)
+            .output()
+            .expect("run codesculpt-cad import-step")
+    };
+
+    let ok = run("good.step", "good.glb", &[]);
+    assert_eq!(ok.status.code(), Some(0));
+    assert!(base.join("good.glb").is_file());
+
+    let strict = run("bad.step", "strict.glb", &[]);
+    assert_eq!(strict.status.code(), Some(3));
+    assert!(!base.join("strict.glb").exists());
+    let stderr = String::from_utf8_lossy(&strict.stderr);
+    assert!(stderr.contains("SURFACE_OF_LINEAR_EXTRUSION=1"), "{stderr}");
+    let payload: serde_json::Value = serde_json::from_slice(&strict.stdout).expect("valid JSON");
+    assert_eq!(payload["watertight"], json!(false));
+    assert_eq!(payload["skipped_faces"]["SURFACE_OF_LINEAR_EXTRUSION"], 1);
+    assert!(payload["exported"].is_null());
+
+    let loose = run("bad.step", "loose.glb", &["--no-strict"]);
+    assert_eq!(loose.status.code(), Some(0));
+    assert!(base.join("loose.glb").is_file());
+    assert!(String::from_utf8_lossy(&loose.stderr).contains("warning: incomplete STEP import"));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn mcp_root_limits_reads_writes_and_load() {
     use std::path::PathBuf;
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
