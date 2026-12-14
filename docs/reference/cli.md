@@ -137,6 +137,8 @@ Issues on the `--print` line do not change the exit code: a model that evaluates
 
 `codesculpt lint`, `eval --critique`, MCP `inspect({ lint: true })` and JS `session.lint()` report these codes.
 Thresholds are given for the `general` (default), `mechanical` and `print` profiles (`--profile`).
+No profile checks overhangs, bridges, cantilevers or bed adhesion, so `--profile print` passes a part with an unsupported shelf.
+The printability check [`eval --print`](../how-to/print-and-share.md) (and the opt-in `codesculpt-print check`) reports those.
 
 | Code | Severity | Reported when |
 | --- | --- | --- |
