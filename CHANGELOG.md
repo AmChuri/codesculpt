@@ -24,6 +24,38 @@
   Without a fill-rule, same-way nested rings still become holes as before. Long traced paths
   check crossings with a sweep instead of every pair.
 
+- Merged from upstream Sculta pull requests (authors kept on each commit; Tadeu Tupinambá
+  unless named):
+  #492 vertex colours survive booleans (interpolated on split faces), `mirror()` and
+  `decimate()`; #489 `deform()` cuts a part only at `subdivs - 1` planes across its axis, so a
+  twisted gear stays light and `subdivs=` counts slabs; #487 a part and an instance may not
+  export the same node name; #454 `bevel(vertical, r)` reaches half the shortest edge (a
+  stadium end); #439 a void sealed inside a part is no longer a `FLOATING_SHELL`; #442
+  `load_scene("x.glb")` keeps the file's parent nodes as `group()` paths; #441 `inspect` checks
+  each node of a multi-node GLB on its own and lists them; #438 the MCP servers start in the
+  first `--root` when launched outside every root, so `out: ["b.glb"]` lands there; #486 with
+  strict mode off an invalid solid names its bad edges; #485 the nesting-limit error says how
+  deep a script can nest; #484 an `at=` list over 512 points to `inst()`; #483 `--help` gives the
+  real `--contact-tolerance` default; #482 unknown-function errors list each name once; #448 an
+  open imported surface points to `| solidify(t)`; #452 a `WT=BAD` line says why (`NMV=`,
+  `CW=BAD`, `NaN=`); #457 `load()` of a `.step` names `codesculpt-cad import-step`; #468
+  `camera()`/`light()` point to the render step; #469 a GLB needing Draco or meshopt says so;
+  #470 `.fbx` export names the `.glb` route; #451 `undo()` with nothing to undo explains it
+  steps back a whole eval; #453 the WASM checkpoint text names the revision; #443 the
+  last-part-only export note is in the `--json` warnings; #440 the overlapping-shells hint
+  names options that exist. Speed: #477 dual-tree self-intersection check (upstream measured
+  `subsurf(4)` strict eval about 40% faster), #488 disjoint shells skipped in the overlap check,
+  #491 the self-intersection pass runs past its probe when a sample says it fits, #475 shared
+  sort helpers (its release-profile change is not taken). Print: #496 Anycubic Kobra 3 V2 profile
+  `kobra_3_v2` (Luca Tiengo). Lint: #494 `codesculpt lint` of an empty scene reports
+  `EMPTY_SCENE` instead of passing, and docs/reference/cli.md lists every lint code with its
+  thresholds (a test keeps the list in step); #495 says the lint profiles do not check
+  overhangs. Docs: #449, #450.
+  Issues: upstream #455 (a box `intersect` of a relief could nudge both cut planes by a few um):
+  the intersect is retried with the box's other face diagonals first (upstream #520,
+  wrong-nebula). Upstream #462: the `quad` preview swaps a panel that would only show an edge
+  (more than 8:1) for an isometric from another corner, `ISO-B`, `ISO-L`, `ISO-F`; also in
+  `--mode section|wire|scale` (upstream #534, Sukhpal Gill, and #590).
 - Language, merged from open upstream Sculta pull requests (authors kept on each commit):
   #390 smooth profiles in `revolve()`: `bezier()` and `nurbs()` (aliases `bspline`, `spline`)
   take 2D points and return 2D points, so `revolve(spline([(20,0),(30,15),(12,40)]))` is a smooth

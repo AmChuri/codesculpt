@@ -7,19 +7,88 @@ CodeSculpt forked, and what is worth bringing over.
 
 | | |
 |---|---|
-| Date | 2026-12-10 |
+| Date | 2026-12-14 |
 | Fork point | `ef4024e` (Sculta 0.4.6) |
-| upstream/main head | `00e82449f6bc806a746f0d839e329c84250fed1c` (merge of PR #397) |
-| Open PRs | 113, highest PR number seen **#412** |
-| Open issues | 48, highest issue number seen **#398** |
-| CodeSculpt binary tested | `target/release/codesculpt` 0.5.0 (HEAD `592f0aa`, built 2026-12-10) |
+| upstream/main head | `ad920b892b0e4db71b7876c4367418a1d02ffeca` (merge of PR #664) |
+| Open PRs | 189; highest number seen on GitHub **#749** (PRs and issues share numbers) |
+| Open issues | 56 |
+| Triaged this pass | PRs **#413-#496** (the candidate list in section 0), issues #455 and #462 |
+| CodeSculpt binary tested | `target/release/codesculpt` 0.5.0 (HEAD after the section 0 ports, built 2026-12-14) |
 
-Next check: `git fetch upstream && git log --oneline 00e8244..upstream/main`, then look at PRs and
-issues numbered above #412, and at the "head" column in section 2.4 to see whether a ported PR
-changed again.
+Next check: `git fetch upstream && git log --oneline --first-parent 739a894..upstream/main` (101
+merges between 2026-12-11 and 2026-12-13, not triaged yet: mostly the maintainer's `codex/*`
+fix branches, several of which integrate the PRs ported in section 0, plus tupizz PRs such as
+#467 and #493), then PRs and issues numbered above #496, and the "head" columns in sections 0
+and 2.4 to see whether a ported PR changed again.
 
-Scripts used for the checks below are in the session scratch folder (`upstream-agent/`); the short
-ones are quoted inline so they can be rerun.
+Scripts used for the 2026-12-14 ports are in the session scratch folder (`ports2/`: `fetch.py`
+renames and fetches a PR diff, `merge3.py` three-way merges it file by file with
+`git merge-file` against the renamed upstream base blob, `commit.py` commits with the PR author).
+The rename rule now leaves `.sculta-core` alone (`\.sculta\b(?!-)`), so a Cargo profile key such
+as `package.sculta-core` becomes `package.codesculpt-core`, not `package.sculpt-core`.
+
+---
+
+## 0. Ports of 2026-12-14 (PRs #413-#496, issues #455 and #462)
+
+One `port:` commit per PR on `main`, upstream author kept, committer Amay, no tool-attribution
+lines. Most of these PRs are by tupizz (Tadeu Tupinambá) and were merged upstream between
+2026-12-11 and 2026-12-13.
+
+**Deferred: upstream/main commit `bcdb155`** (merged with #424, 2026-12-11), "Phase 1-3
+photorealism geometry pipeline" (weighted normals grouping, tangents, decal anchors, boolean seam
+tags, micro-displacement), about 6000 lines across mesh.rs, render.rs, boolean.rs and the
+pipeline. Not ported: large, aimed at game/film shading, and it is the reason several PRs below
+no longer apply to our files as written (their context has the per-face `op_id` tag table and
+the weighted-normal grouping from it). Revisit only if we want its tangents/decals.
+
+| PR | Title (short) | Head | Status |
+|---|---|---|---|
+| #492 | keep vertex colors through booleans, mirror, decimate | `98ebbe8` | **Ported** `dd6aad5`. Our tag table has no per-face `op_id` (bcdb155), so only the `ColorSrc` parts were taken. |
+| #489 | deform cuts only at planes across the axis | `6f79351` | **Ported** `856679b`. `subdivs=` now sets the slab count; a twisted gear stays light. |
+| #487 | refuse a part and an instance with the same node name | `dcc5863` | **Ported** `37dfe03` |
+| #454 | vertical bevel up to half the edge (stadium ends) | `5c1355f` | **Ported** `8620423` |
+| #439 | sealed cavity is not a FLOATING_SHELL | `5b511d6` | **Ported** `3190902`, through our `lint_part_invariants_with_wall` (#348). |
+| #442 | `load_scene` keeps GLB group parents | `cf94ad5` | **Ported** `797a3a0`; `.3mf`/`.blend` parts get no group. |
+| #441 | `inspect` checks each GLB node on its own | `67feed7` | **Ported** `d463262` |
+| #438 | MCP starts in the first `--root` when launched outside every root | `63a58ec` | **Ported** `ddda14a` (native and npm). Relative `out` paths now land in the root. |
+| #486 | name the bad edges of an invalid solid with strict off | `df6a0e8` | **Ported** `d4b53fe` |
+| #485 | nesting-limit error says how deep | `3c62a5f` | **Ported** `098197b` |
+| #484 | `at=` count over 512 points to `inst()` | `2f7e671` | **Ported** `a47c5f9` |
+| #483 | real `--contact-tolerance` default in `--help` | `fb08442` | **Ported** `2d09e40` (our shared `KEY_OPTIONS` text). |
+| #482 | each accepted name once in unknown-function errors | `64f9a5f` | **Ported** `cfd3c99` (test uses a name with no suggestion, since we show a verified fix otherwise). |
+| #448 | open imported surface points to `solidify` | `d84042f` | **Ported** `8431d9c` |
+| #452 | say why a part line is WT=BAD (`NMV=`, `CW=BAD`, `NaN=`) | `f3fef1c` | **Ported** `c1320ad` |
+| #457 | `load()` of a STEP file names `codesculpt-cad import-step` | `0d45e67` | **Ported** `14f7ddb` (supported list keeps `.3mf`). |
+| #468 | `camera()`/`light()` point to the render step | `d4c9e7a` | **Ported** `6b7c7e0`, pointing at `--render x.studio.png` instead of upstream's Jolteon. |
+| #469 | name a required Draco/meshopt extension on GLB import | `3333b0a` | **Ported** `71583e2` |
+| #470 | `.fbx` export names the `.glb` route | `ff4bad1` | **Ported** `aa95c0b` (lists keep `.html`). |
+| #451 | `undo()` with nothing to undo explains it reverts a whole eval | `96842c7` | **Ported** `27d84e3` |
+| #453 | WASM tx checkpoint text names the revision | `c5a9d93` | **Ported** `288693d` |
+| #443 | last-part-only export note in `--json` warnings | `641cd34` | **Ported** `045c900` |
+| #440 | overlapping-shells hint names options that exist | `2bb7ab8` | **Ported** `0a8d8aa` |
+| #475 | shared sort helpers, release profiles | `df8f98e` (open) | **Partly ported** `3bbf300`: `sort_util.rs` and the `wasm-opt --converge` flags. **Not** the profile change (fat LTO, `opt-level = "s"` outside core): we keep thin LTO at opt-level 3, since the print checks and renderer live outside `codesculpt-core` and fat LTO slows every release build. |
+| #477 | dual-tree Bvh4 self-intersection traversal | `f550970` (open) | **Ported** `96f796f` |
+| #488 | skip disjoint shells in the overlap check | `0723e97` (open) | **Ported** `5813e66` (`adversarial_soundness` 17 s -> 1.2 s) |
+| #491 | self-intersection world pass runs past its probe when a sample fits | `8c9b558` (open) | **Ported** `61e7cd9`, adapted onto #477's traversal. |
+| #476 | array adjacency in corner normals, compact `RenderTri` | `efa7712` (open) | **Skipped**: 12 conflicting hunks in render.rs and mesh.rs. Upstream's versions carry the bcdb155 weighted-normal grouping and per-corner colour blending; ours has the prepared-mesh cache and #356 critique modes. Redo by hand if corner normals show up in a profile. |
+| #496 | Anycubic Kobra 3 V2 printer profile (Luca Tiengo) | `e798bfa` (open) | **Ported** `0108240`; counts go to 20 (we already had the A2L), row added to the `--print` printer table. The PR's AI co-author line is not carried. |
+| #449 | round-trip table: vertex colour and normals rows | `b0f7e32` | **Ported** `d3ebd94`, adapted (we write no tangents; `--smooth DEG` named). |
+| #450 | SKILL.md/llms.txt: `sheet`, `group`, `inst`, `vcolor` | `c1337cc` | **Ported** `9affb62`, adapted (no `tangents()` here). The installed copy at `~/.claude/skills/codesculpt/SKILL.md` is a copy, not a link; resync it. |
+| #494 | lint codes table + `EMPTY_SCENE` + doc test | `4c6eaa1` | **Ported** `0606859`; the table lists our codes and thresholds (measured `THIN_WALL` p01, `--min-wall`; no `BOOLEAN_APPROXIMATE`). `lint_codes_doc.rs` keeps docs and code in step. |
+| #495 | lint profiles do not check overhangs | `120fa63` | **Ported** `8e82950`, pointing at `eval --print` too. |
+| #520 | (fixes issue #455) retry a box intersect with the other face diagonals | `7c9e13c` | **Ported** `014ec56`, box check written inline (no `boolean/boxes.rs` here); Tear test and wasm left out. |
+| #534 + #590 | (fixes issue #462) swap edge-on quad panels for alternate isometrics | `45d12f6` / `513d05d` | **Ported** `39da6a6` (author of #534, Sukhpal Gill), also for the `--mode` quad; docs line from #590. |
+
+**Issue #455** (intersect leaves a 4-edge sliver hole at one height): did **not** reproduce as a
+failure in CodeSculpt. On the issue's `relief.obj`, 201 band cuts at z = 12.800..13.800 (step
+0.005) were all watertight before the port, but three came back with both planes nudged by up to
+2.5 um (12.91, 13.065, 13.265); after #520 only 12.91 is still nudged, by 0.05 um (bottom plane
+12.909949). Upstream's own fix for the hole was #507, not ported (our #377 handles it).
+
+**Issue #462** (quad preview of a flat part spends two panels on its edge): reproduced (fixed
+F/R/T/ISO panels); fixed by the #534 port. A 100 x 60 x 3 mm plaque now renders ISO-B / ISO-L /
+T / ISO.
 
 ---
 
