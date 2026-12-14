@@ -3,7 +3,9 @@
 //! Catmull-Clark subdivision, shell/hollow, mirror, linear/radial/grid arrays, and relational placement.
 
 use crate::analytic::{AnalyticSurface, SurfaceRef};
-use crate::boolean::{boolean_op, BoolOp};
+use crate::boolean::{
+    boolean_op, check_self_intersections, BoolOp, CollapseIndex, OverlapCheck, SELF_INTERSECTION_BUDGET,
+};
 use crate::curves::{
     make_extrude_2d_with_holes, poly_area_2d, segs_properly_intersect,
     triangulate_polygon_with_holes_2d,
@@ -3604,16 +3606,32 @@ pub fn array_radial(
 
 /// Topology-preserving Quadric Error Metric (QEM) mesh decimation with Edelsbrunner Link-Condition.
 /// Reduces face count toward `target_ratio` (in `(0.05..=1.0]`) or `target_faces` while keeping
-/// watertight manifold solids watertight (`NM=0`) and preventing normal flips.
+/// watertight manifold solids watertight (`NM=0`) and preventing normal flips. On inputs
+/// cleared by the strict self-intersection check, only return a cleared simplification.
 pub fn decimate_mesh(
     mesh: &PolyMesh,
     target_ratio: f64,
     target_faces: Option<usize>,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
-    use std::cmp::Ordering;
-    use std::collections::{BinaryHeap, HashSet};
+    let out = decimate_guarded(mesh, target_ratio, target_faces, op_id)?;
+    // A valid edge link does not prevent independent shells from crossing.
+    // Keep the original when a simplification cannot preserve shell separation.
+    use crate::boolean::check_overlapping_components;
+    if check_overlapping_components(&out) != OverlapCheck::Clear
+        && check_overlapping_components(mesh) == OverlapCheck::Clear
+    {
+        return Ok(mesh.clone());
+    }
+    Ok(out)
+}
 
+fn decimate_guarded(
+    mesh: &PolyMesh,
+    target_ratio: f64,
+    target_faces: Option<usize>,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err("decimate: empty mesh".into());
     }
@@ -3623,9 +3641,47 @@ pub fn decimate_mesh(
         ));
     }
     let ratio = target_ratio.clamp(0.05, 1.0);
-    // Triangulate into working mesh
-    let mut verts: Vec<Vec3> = mesh.verts.clone();
-    let mut tris: Vec<([usize; 3], u16, SmallVec<[Tag; 2]>)> = Vec::new();
+    let mut tris = decimation_triangles(mesh);
+    let orig_tris = tris.len();
+    let mut goal = target_faces
+        .map(|tf| tf.max(4))
+        .unwrap_or_else(|| ((orig_tris as f64) * ratio).round().max(4.0) as usize);
+    if orig_tris <= goal {
+        return Ok(mesh.clone());
+    }
+
+    let clean = check_self_intersections(mesh, SELF_INTERSECTION_BUDGET) == OverlapCheck::Clear;
+    loop {
+        let index = if clean {
+            CollapseIndex::new(mesh.aabb(), &mesh.verts, tris.iter().map(|t| t.0))
+        } else {
+            None
+        };
+        let mut out = decimate_to_goal(mesh, tris, goal, op_id, index);
+        if !clean {
+            return Ok(out);
+        }
+        if check_self_intersections(&out, SELF_INTERSECTION_BUDGET) == OverlapCheck::Clear {
+            out.add_certificates(true, false);
+            return Ok(out);
+        }
+        // Compaction can change the validator's normalization, choice of frame or
+        // candidate budget. In that rare case try a shorter prefix of safe collapses.
+        let collapses = (orig_tris - out.faces.len()) / 2;
+        if collapses <= 1 {
+            let mut original = mesh.clone();
+            original.add_certificates(true, false);
+            return Ok(original);
+        }
+        goal = orig_tris - 2 * (collapses / 2);
+        tris = decimation_triangles(mesh);
+    }
+}
+
+type DecimationTri = ([usize; 3], u16, SmallVec<[Tag; 2]>);
+
+fn decimation_triangles(mesh: &PolyMesh) -> Vec<DecimationTri> {
+    let mut tris = Vec::new();
     for (fi, f) in mesh.faces.iter().enumerate() {
         for tri in mesh.triangulate_face(fi) {
             if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
@@ -3633,14 +3689,37 @@ pub fn decimate_mesh(
             }
         }
     }
-    let orig_tris = tris.len();
-    let goal = target_faces
-        .map(|tf| tf.max(4))
-        .unwrap_or_else(|| ((orig_tris as f64) * ratio).round().max(4.0) as usize);
-    if orig_tris <= goal {
-        return Ok(mesh.clone());
-    }
+    tris
+}
 
+fn preserves_incident_normal(t: [usize; 3], verts: &[Vec3], u: usize, v: usize, p: Vec3) -> bool {
+    if t.contains(&u) && t.contains(&v) {
+        return true; // This triangle disappears.
+    }
+    let [a, b, c] = t.map(|i| verts[i]);
+    let old = (b - a).cross(c - a);
+    let old_len = old.len();
+    if old_len < 1e-12 {
+        return true;
+    }
+    let [a, b, c] = t.map(|i| if i == u || i == v { p } else { verts[i] });
+    let new = (b - a).cross(c - a);
+    let new_len = new.len();
+    new_len >= 1e-12 && old.dot(new) / (old_len * new_len) >= 0.25
+}
+
+fn decimate_to_goal(
+    mesh: &PolyMesh,
+    mut tris: Vec<DecimationTri>,
+    goal: usize,
+    op_id: u32,
+    mut index: Option<CollapseIndex>,
+) -> PolyMesh {
+    use std::cmp::Ordering;
+    use std::collections::{BinaryHeap, HashSet};
+
+    let mut verts = mesh.verts.clone();
+    let orig_tris = tris.len();
     // Per-vertex 4x4 symmetric Quadric Error Matrix stored as 10 upper-triangular floats
     #[derive(Clone, Copy, Default)]
     struct Quadric([f64; 10]);
@@ -3859,34 +3938,21 @@ pub fn decimate_mesh(
             continue;
         }
 
-        // Normal-flip & degeneracy check on all surviving incident triangles
-        let new_p = item.best_pt;
-        if !new_p.is_finite() {
+        let incident = v_tris[u].iter().chain(&v_tris[v])
+            .copied().filter(|&ti| alive_tri[ti]).map(|ti| (ti, tris[ti].0));
+        // On a guarded edge an endpoint may keep a thin wall intact even when
+        // the QEM optimum crosses it. Apply the same normal check to each point.
+        let endpoints = [verts[u], verts[v]];
+        let fallback = if index.is_some() { &endpoints[..] } else { &[] };
+        let mut candidates = std::iter::once(item.best_pt)
+            .chain(fallback.iter().copied().filter(|&p| p != item.best_pt));
+        let Some(new_p) = candidates.find(|&p| {
+            p.is_finite()
+                && incident.clone().all(|(_, t)| preserves_incident_normal(t, &verts, u, v, p))
+                && index.as_mut().is_none_or(|idx| idx.try_collapse(u, v, p, &verts, incident.clone()))
+        }) else {
             continue;
-        }
-        let mut bad = false;
-        for &ti in v_tris[u].iter().chain(v_tris[v].iter()) {
-            if !alive_tri[ti] { continue; }
-            let t = tris[ti].0;
-            if (t[0] == u || t[1] == u || t[2] == u) && (t[0] == v || t[1] == v || t[2] == v) {
-                continue; // collapsed triangle
-            }
-            let old_n = (verts[t[1]] - verts[t[0]]).cross(verts[t[2]] - verts[t[0]]);
-            let old_l = old_n.len();
-            if old_l < 1e-12 { continue; }
-            let p0 = if t[0] == u || t[0] == v { new_p } else { verts[t[0]] };
-            let p1 = if t[1] == u || t[1] == v { new_p } else { verts[t[1]] };
-            let p2 = if t[2] == u || t[2] == v { new_p } else { verts[t[2]] };
-            let new_n = (p1 - p0).cross(p2 - p0);
-            let new_l = new_n.len();
-            if new_l < 1e-12 || (old_n.dot(new_n) / (old_l * new_l)) < 0.25 {
-                bad = true;
-                break;
-            }
-        }
-        if bad {
-            continue;
-        }
+        };
 
         // Perform collapse: merge v into u at new_p
         verts[u] = new_p;
@@ -3955,16 +4021,7 @@ pub fn decimate_mesh(
         field.paint(&mut out);
     }
     out.ensure_outward_winding();
-    // A valid edge link does not prevent independent shells from crossing.
-    // Keep the original when a simplification cannot preserve shell separation.
-    use crate::boolean::{check_overlapping_components, OverlapCheck};
-    let result_overlap = check_overlapping_components(&out);
-    if result_overlap != OverlapCheck::Clear
-        && check_overlapping_components(mesh) == OverlapCheck::Clear
-    {
-        return Ok(mesh.clone());
-    }
-    Ok(out)
+    out
 }
 
 /// Parameters for painting or baking per-face-corner vertex colors (`COLOR_0` in glTF 2.0).

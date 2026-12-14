@@ -1116,7 +1116,9 @@ fn decimate_preserves_a_closed_cavity() {
     let inv = MeshInvariants::compute(&result);
     assert!(inv.watertight && inv.components == 2, "{inv:?}");
     assert_eq!(check_overlapping_components(&result), OverlapCheck::Clear);
-    assert!((inv.volume - MeshInvariants::compute(&hollow).volume).abs() < 1e-9);
+    // The guarded decimation (upstream #417) may simplify the cavity too, but it stays a closed,
+    // separate void inside the outer box (volume below the 8.0 of the solid cube).
+    assert!(inv.volume >= MeshInvariants::compute(&hollow).volume - 1e-9 && inv.volume < 8.0 - 1e-6, "{inv:?}");
     let simple = decimate_mesh(&cube, 0.5, None, 3).unwrap();
     assert!(MeshInvariants::compute(&simple).tris < 12);
 }

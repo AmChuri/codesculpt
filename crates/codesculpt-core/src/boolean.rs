@@ -6987,6 +6987,39 @@ pub(crate) enum SiVerdict {
 /// AABB padding (in the unit-extent frame) of the self-intersection candidate search.
 const SI_AABB_EPS: f64 = 1e-6;
 
+/// Unit-extent transform shared by the strict validator and the collapse guard.
+#[derive(Clone, Copy)]
+struct SiFrame {
+    shift: Vec3,
+    inv_scale: f64,
+}
+
+impl SiFrame {
+    fn new(bb: Aabb) -> Option<Self> {
+        let size = bb.size();
+        let extent = size.x.max(size.y).max(size.z);
+        if !extent.is_finite() || extent <= 0.0 {
+            return None;
+        }
+        let center = bb.center();
+        let shift = if center.x.abs().max(center.y.abs()).max(center.z.abs()) > 2.0 * extent {
+            center
+        } else {
+            Vec3::ZERO
+        };
+        Some(Self { shift, inv_scale: 1.0 / extent })
+    }
+
+    fn point(self, p: Vec3) -> Vec3 {
+        (p - self.shift) * self.inv_scale
+    }
+
+    fn triangle(self, points: [Vec3; 3]) -> Option<Tri> {
+        let [a, b, c] = points.map(|p| self.point(p));
+        Tri::from_verts_rel(a, b, c)
+    }
+}
+
 /// The pair predicate of the self-intersection check, shared by the full pass and the
 /// incremental certifier so both reach the same verdict on every pair: triangles sharing a
 /// vertex index or a coincident (unwelded) vertex position are adjacent, not intersecting.
@@ -7014,6 +7047,239 @@ fn si_pair_overlaps(vi: [usize; 3], ti: &Tri, vj: [usize; 3], tj: &Tri) -> bool 
         }
     }
     tris_overlap_3d(ti, tj, 1.0, false)
+}
+
+#[derive(Clone, Copy)]
+struct IndexedSiTri {
+    id: usize,
+    verts: [usize; 3],
+    tri: Tri,
+}
+
+impl IndexedSiTri {
+    fn overlaps(&self, other: &Self) -> bool {
+        // Match the full pass's argument order, including on nearly coplanar pairs.
+        let (a, b) = if self.id < other.id { (self, other) } else { (other, self) };
+        si_pair_overlaps(a.verts, &a.tri, b.verts, &b.tri)
+    }
+}
+
+/// Inclusive ranges in the collapse grid. Geometry outside the original box
+/// maps to its boundary cells so a moving triangle can never escape the index.
+#[derive(Clone, Copy)]
+struct SiCells {
+    lo: [usize; 3],
+    hi: [usize; 3],
+}
+
+impl SiCells {
+    fn indices(self, dims: [usize; 3], offset: usize) -> impl Iterator<Item = usize> {
+        (self.lo[2]..=self.hi[2]).flat_map(move |z| {
+            (self.lo[1]..=self.hi[1]).flat_map(move |y| {
+                let row = offset + (z * dims[1] + y) * dims[0];
+                (row + self.lo[0])..=(row + self.hi[0])
+            })
+        })
+    }
+
+    fn count(self) -> usize {
+        (0..3).map(|i| self.hi[i] - self.lo[i] + 1).product()
+    }
+
+    fn coarse(self) -> Self {
+        Self { lo: self.lo.map(|v| v / 4), hi: self.hi.map(|v| v / 4) }
+    }
+}
+
+const FINE_CELL_LIMIT: usize = 64;
+
+/// Small faces occupy fine buckets and a coarse directory for large queries.
+/// Wide faces only occupy the second set of coarse buckets. Both query sizes
+/// can thus find both face sizes without enumerating a large fine-cell volume.
+struct CollapseGrid {
+    origin: Vec3,
+    scale: [f64; 3],
+    fine: [usize; 3],
+    coarse: [usize; 3],
+    small_offset: usize,
+    wide_offset: usize,
+    global: usize,
+}
+
+impl CollapseGrid {
+    fn new(frame: SiFrame, bb: Aabb, faces: usize) -> Self {
+        let size = bb.size() * frame.inv_scale;
+        let spans = [size.x, size.y, size.z];
+        let width = (faces as f64).cbrt().ceil().clamp(1.0, 64.0) as usize;
+        let fine = spans.map(|span| if span > SI_AABB_EPS { width } else { 1 });
+        let scale = std::array::from_fn(|i| {
+            if fine[i] == 1 { 0.0 } else { fine[i] as f64 / spans[i] }
+        });
+        let coarse = fine.map(|n| n.div_ceil(4));
+        let small_offset = fine.iter().product();
+        let coarse_len: usize = coarse.iter().product();
+        let wide_offset = small_offset + coarse_len;
+        let global = wide_offset + coarse_len;
+        Self { origin: frame.point(bb.min), scale, fine, coarse, small_offset, wide_offset, global }
+    }
+
+    fn cells(&self, bb: Aabb, padding: f64) -> SiCells {
+        let cell = |p: Vec3| {
+            let q = p - self.origin;
+            let coords = [q.x, q.y, q.z];
+            std::array::from_fn(|i| {
+                ((coords[i] * self.scale[i]) as usize).min(self.fine[i] - 1)
+            })
+        };
+        let pad = Vec3::splat(padding);
+        SiCells { lo: cell(bb.min - pad), hi: cell(bb.max + pad) }
+    }
+
+    fn storage_buckets(&self, bb: Aabb) -> impl Iterator<Item = usize> {
+        let fine = self.cells(bb, 0.0);
+        let coarse = fine.coarse();
+        let small = fine.count() <= FINE_CELL_LIMIT;
+        // Even a cap spanning an entire plane fits in <= 16 * 16 coarse cells.
+        let global = coarse.count() > 512;
+        let offset = if small { self.small_offset } else { self.wide_offset };
+        let dims = self.fine;
+        let coarse_dims = self.coarse;
+        small.then_some(fine).into_iter().flat_map(move |c| c.indices(dims, 0))
+            .chain((!global).then_some(coarse).into_iter().flat_map(move |c| c.indices(coarse_dims, offset)))
+            .chain(global.then_some(self.global))
+    }
+
+    fn query_buckets(&self, bb: Aabb, padding: f64) -> impl Iterator<Item = usize> {
+        let fine = self.cells(bb, padding);
+        let coarse = fine.coarse();
+        let small_faces = if fine.count() <= FINE_CELL_LIMIT {
+            fine.indices(self.fine, 0)
+        } else {
+            coarse.indices(self.coarse, self.small_offset)
+        };
+        small_faces.chain(coarse.indices(self.coarse, self.wide_offset))
+            .chain(std::iter::once(self.global))
+    }
+}
+
+/// Each membership links a bucket slot to a face slot and vice versa, so a
+/// swap-removal can repair the displaced face's link in constant time.
+pub(crate) struct CollapseIndex {
+    frame: SiFrame,
+    grid: CollapseGrid,
+    faces: Vec<Option<IndexedSiTri>>,
+    buckets: Vec<Vec<(usize, usize)>>,
+    memberships: Vec<Vec<(usize, usize)>>,
+    visited: Vec<u64>,
+    query: u64,
+}
+
+impl CollapseIndex {
+    pub(crate) fn new(
+        bb: Aabb,
+        points: &[Vec3],
+        triangles: impl ExactSizeIterator<Item = [usize; 3]>,
+    ) -> Option<Self> {
+        let frame = SiFrame::new(bb)?;
+        let len = triangles.len();
+        let grid = CollapseGrid::new(frame, bb, len);
+        let mut index = Self {
+            frame,
+            buckets: vec![Vec::new(); grid.global + 1],
+            grid,
+            faces: vec![None; len],
+            memberships: vec![Vec::new(); len],
+            visited: vec![0; len],
+            query: 0,
+        };
+        for (id, verts) in triangles.enumerate() {
+            if let Some(tri) = frame.triangle(verts.map(|vi| points[vi])) {
+                index.replace(id, Some(IndexedSiTri { id, verts, tri }));
+            }
+        }
+        Some(index)
+    }
+
+    fn hits_unchanged(&mut self, face: &IndexedSiTri, u: usize, v: usize) -> bool {
+        let pad = 2.0 * SI_AABB_EPS;
+        self.query = self.query.wrapping_add(1);
+        if self.query == 0 {
+            self.visited.fill(0);
+            self.query = 1;
+        }
+        for cell in self.grid.query_buckets(face.tri.aabb, pad) {
+            for &(id, _) in &self.buckets[cell] {
+                if self.visited[id] == self.query {
+                    continue;
+                }
+                self.visited[id] = self.query;
+                if let Some(old) = &self.faces[id] {
+                    if !old.verts.contains(&u) && !old.verts.contains(&v)
+                        && old.tri.aabb.overlaps(&face.tri.aabb, pad) && face.overlaps(old)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn replace(&mut self, id: usize, face: Option<IndexedSiTri>) {
+        while let Some((cell, slot)) = self.memberships[id].pop() {
+            let bucket = &mut self.buckets[cell];
+            bucket.swap_remove(slot);
+            if let Some(&(moved, link)) = bucket.get(slot) {
+                self.memberships[moved][link].1 = slot;
+            }
+        }
+        if let Some(new) = &face {
+            let links = &mut self.memberships[id];
+            for cell in self.grid.storage_buckets(new.tri.aabb) {
+                let bucket = &mut self.buckets[cell];
+                bucket.push((id, links.len()));
+                links.push((cell, bucket.len() - 1));
+            }
+        }
+        self.faces[id] = face;
+    }
+
+    /// Check the patch against unchanged geometry before committing it. Every
+    /// surviving patch face shares u, so the validator skips intra-patch pairs.
+    pub(crate) fn try_collapse(
+        &mut self,
+        u: usize,
+        v: usize,
+        new_p: Vec3,
+        points: &[Vec3],
+        incident: impl Iterator<Item = (usize, [usize; 3])>,
+    ) -> bool {
+        let mut patch: Vec<IndexedSiTri> = Vec::new();
+        let mut removed = SmallVec::<[usize; 2]>::new();
+        for (id, verts) in incident {
+            if verts.contains(&u) && verts.contains(&v) {
+                if !removed.contains(&id) {
+                    removed.push(id);
+                }
+                continue;
+            }
+            let verts = verts.map(|vi| if vi == v { u } else { vi });
+            let coords = verts.map(|vi| if vi == u { new_p } else { points[vi] });
+            let Some(tri) = self.frame.triangle(coords) else { return false };
+            let face = IndexedSiTri { id, verts, tri };
+            if self.hits_unchanged(&face, u, v) {
+                return false;
+            }
+            patch.push(face);
+        }
+        for id in removed {
+            self.replace(id, None);
+        }
+        for face in patch {
+            self.replace(face.id, Some(face));
+        }
+        true
+    }
 }
 
 /// Exact-geometry signature of one face for [`certify_from_operand`]: a triangle is keyed
@@ -7326,23 +7592,11 @@ fn self_intersection_pass_up_to(
     if mesh.faces.len() < 2 {
         return (OverlapCheck::Clear, None);
     }
-    let bb = mesh.aabb();
-    if !bb.is_valid() {
+    let Some(unit) = SiFrame::new(mesh.aabb()) else {
         return (OverlapCheck::Clear, None);
-    }
-    let extent = bb.size().x.max(bb.size().y).max(bb.size().z);
-    if !extent.is_finite() || extent <= 0.0 {
-        return (OverlapCheck::Clear, None);
-    }
-    let center = (bb.min + bb.max) * 0.5;
-    let shift = if center.x.abs().max(center.y.abs()).max(center.z.abs()) > 2.0 * extent {
-        center
-    } else {
-        Vec3::ZERO
     };
-    let inv_scale = 1.0 / extent;
     let xf = |p: Vec3| -> Vec3 {
-        let q = (p - shift) * inv_scale;
+        let q = unit.point(p);
         match &frame {
             Some(f) => Vec3::new(q.dot(f[0]), q.dot(f[1]), q.dot(f[2])),
             None => q,
