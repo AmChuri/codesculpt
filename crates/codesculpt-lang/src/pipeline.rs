@@ -3003,7 +3003,13 @@ impl<'a> Parser<'a> {
                     .map(|v| v.as_bool(&ctx))
                     .transpose()?
                     .unwrap_or(true);
-                warn_if_clamped(self.scene, "loft", "segs", segs, 8, 128);
+                // Equal-size profiles connect corner to corner, so `segs` is unused and not clamped.
+                let same_count = sections.first().is_some_and(|(_, p0)| {
+                    p0.len() >= 3 && sections.iter().all(|(_, p)| p.len() == p0.len())
+                });
+                if !same_count {
+                    warn_if_clamped(self.scene, "loft", "segs", segs, 8, 128);
+                }
                 codesculpt_core::primitives::make_loft_ext(&sections, segs, thickness, align, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
             }

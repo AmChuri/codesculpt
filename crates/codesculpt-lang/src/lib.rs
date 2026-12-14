@@ -338,11 +338,21 @@ mod tests {
         let err3 = eval_script(&mut s, Dialect::Pipe, "p = box(1, 1, 1) | bevel(vertical, 0.1, wdth=0.2)").unwrap_err();
         assert!(err3.contains("did you mean 'width'"), "err3={err3}");
 
-        // Clamped segs emits WARN without failing valid geometry
+        // Equal counts connect directly, so there is no resampling clamp.
         let obs = eval_script(
             &mut s,
             Dialect::Pipe,
             "p = loft([(0, [(-1,-1),(1,-1),(1,1),(-1,1)]), (2, [(-0.5,-0.5),(0.5,-0.5),(0.5,0.5),(-0.5,0.5)])], segs=200)",
+        )
+        .unwrap();
+        assert!(obs.ok);
+        assert!(obs.warnings.is_empty(), "{:?}", obs.warnings);
+
+        // Mixed counts require resampling and must warn about the clamp.
+        let obs = eval_script(
+            &mut s,
+            Dialect::Pipe,
+            "p = loft([(0, [(-1,-1),(1,-1),(1,1),(-1,1)]), (2, [(-0.5,-0.5),(0.5,-0.5),(0,0.5)])], segs=200)",
         )
         .unwrap();
         assert!(obs.ok);
