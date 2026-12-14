@@ -451,6 +451,73 @@ fn is_helper_node(name: &str) -> bool {
     })
 }
 
+/// Optional per-vertex `TEXCOORD_0` (glTF 2.0 "Vertex Attributes": VEC2 as float32, unorm8 or unorm16),
+/// flipped to CodeSculpt's V-up convention so the GLB writer's `1 - v` gives back the file's values.
+/// A layout this reader does not handle (another type, a count that is not POSITION's, no bufferView) drops the UVs.
+fn read_texcoord0(
+    prim: &Value,
+    accessors: &[Value],
+    buffer_views: &[Value],
+    bin: &[u8],
+    pos_count: usize,
+) -> Result<Option<Vec<[f32; 2]>>, String> {
+    let Some(acc_i) = prim.get("attributes").and_then(|a| a.get("TEXCOORD_0")).and_then(|v| v.as_u64()) else {
+        return Ok(None);
+    };
+    let acc = accessors.get(acc_i as usize).ok_or("GLB TEXCOORD_0 accessor OOB")?;
+    // No bufferView means zeros or sparse data (glTF 2.0 "Accessors"): nothing worth keeping.
+    let Some(bv_i) = acc.get("bufferView").and_then(|v| v.as_u64()) else {
+        return Ok(None);
+    };
+    let bv = buffer_views.get(bv_i as usize).ok_or("GLB TEXCOORD_0 bufferView OOB")?;
+    let count = usize::try_from(acc.get("count").and_then(|v| v.as_u64()).unwrap_or(0))
+        .map_err(|_| "GLB TEXCOORD_0 count overflow")?;
+    let normalized = acc.get("normalized").and_then(|v| v.as_bool()).unwrap_or(false);
+    let comp_sz: usize = match (acc.get("componentType").and_then(|v| v.as_u64()), normalized) {
+        (Some(5126), _) => 4,
+        (Some(5121), true) => 1,
+        (Some(5123), true) => 2,
+        _ => return Ok(None),
+    };
+    if count != pos_count || acc.get("type").and_then(|v| v.as_str()) != Some("VEC2") {
+        return Ok(None);
+    }
+    let elem_sz = 2 * comp_sz;
+    let bv_off = usize::try_from(bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0))
+        .map_err(|_| "GLB TEXCOORD_0 bufferView offset overflow")?;
+    let acc_off = usize::try_from(acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0))
+        .map_err(|_| "GLB TEXCOORD_0 accessor offset overflow")?;
+    let off = bv_off.checked_add(acc_off).ok_or("GLB TEXCOORD_0 offset overflow")?;
+    let stride = usize::try_from(bv.get("byteStride").and_then(|v| v.as_u64()).unwrap_or(elem_sz as u64))
+        .map_err(|_| "GLB TEXCOORD_0 stride overflow")?;
+    let end = count
+        .checked_sub(1)
+        .and_then(|last| last.checked_mul(stride))
+        .and_then(|span| off.checked_add(span))
+        .and_then(|e| e.checked_add(elem_sz));
+    if stride < elem_sz || end.is_none_or(|e| e > bin.len()) {
+        return Ok(None);
+    }
+    let comp = |o: usize| -> f32 {
+        match comp_sz {
+            1 => bin[o] as f32 / 255.0,
+            2 => u16::from_le_bytes([bin[o], bin[o + 1]]) as f32 / 65535.0,
+            _ => {
+                let v = f32::from_le_bytes([bin[o], bin[o + 1], bin[o + 2], bin[o + 3]]);
+                if v.is_finite() { v } else { 0.0 }
+            }
+        }
+    };
+    Ok(Some(
+        (0..count)
+            .map(|i| {
+                let base = off + i * stride;
+                [comp(base), 1.0 - comp(base + comp_sz)]
+            })
+            .collect(),
+    ))
+}
+
 fn read_glb_geometry(
     bytes: &[u8],
     yup_override: Option<bool>,
@@ -797,6 +864,8 @@ fn read_glb_geometry(
                 None
             };
 
+            let local_uvs = read_texcoord0(prim, accessors, buffer_views, bin, pos_count)?;
+
             // Optional PBR material
             let mat_slot: Option<u16> = prim
                 .get("material")
@@ -944,6 +1013,9 @@ fn read_glb_geometry(
                     }
                     if let Some(ref cols) = local_colors {
                         out.faces[fi].colors = vec![cols[col_ord[0]], cols[col_ord[1]], cols[col_ord[2]]];
+                    }
+                    if let Some(ref uvs) = local_uvs {
+                        out.faces[fi].uvs = vec![uvs[col_ord[0]], uvs[col_ord[1]], uvs[col_ord[2]]];
                     }
                 }
             }

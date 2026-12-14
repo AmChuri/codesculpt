@@ -382,6 +382,115 @@ fn test_glb_omits_unused_texcoord0_and_welds_smooth_vertices_without_45deg_split
     assert_eq!(mpos, muv, "mixed-UV primitive TEXCOORD_0 count must match POSITION count");
 }
 
+/// Every (POSITION, TEXCOORD_0) pair of the first primitive, rounded so welding order does not matter.
+fn position_uv_pairs(glb: &[u8]) -> Vec<[i64; 5]> {
+    let (json, bin) = parse_glb(glb);
+    let attrs = &json["meshes"][0]["primitives"][0]["attributes"];
+    let read = |acc_i: &serde_json::Value, comps: usize| -> Vec<f32> {
+        let acc = &json["accessors"][acc_i.as_u64().expect("accessor index") as usize];
+        let bv = &json["bufferViews"][acc["bufferView"].as_u64().expect("bufferView") as usize];
+        let off = (bv["byteOffset"].as_u64().unwrap_or(0) + acc["byteOffset"].as_u64().unwrap_or(0)) as usize;
+        let n = acc["count"].as_u64().expect("count") as usize * comps;
+        (0..n)
+            .map(|i| f32::from_le_bytes(bin[off + 4 * i..off + 4 * i + 4].try_into().expect("4-byte float")))
+            .collect()
+    };
+    let pos = read(&attrs["POSITION"], 3);
+    let uv = read(&attrs["TEXCOORD_0"], 2);
+    let mut pairs: Vec<[i64; 5]> = pos
+        .chunks_exact(3)
+        .zip(uv.chunks_exact(2))
+        .map(|(p, t)| [p[0], p[1], p[2], t[0], t[1]].map(|x| (x as f64 * 1e4).round() as i64))
+        .collect();
+    pairs.sort_unstable();
+    pairs.dedup();
+    pairs
+}
+
+/// A GLB from a glTF JSON document and its binary chunk.
+fn assemble_glb(json: &serde_json::Value, bin: &[u8]) -> Vec<u8> {
+    let mut json_bytes = serde_json::to_vec(json).expect("json");
+    while json_bytes.len() % 4 != 0 {
+        json_bytes.push(b' ');
+    }
+    let total = 12 + 8 + json_bytes.len() + 8 + bin.len();
+    let mut glb = Vec::with_capacity(total);
+    glb.extend_from_slice(b"glTF");
+    glb.extend_from_slice(&2u32.to_le_bytes());
+    glb.extend_from_slice(&u32::try_from(total).expect("GLB size").to_le_bytes());
+    glb.extend_from_slice(&u32::try_from(json_bytes.len()).expect("JSON size").to_le_bytes());
+    glb.extend_from_slice(b"JSON");
+    glb.extend_from_slice(&json_bytes);
+    glb.extend_from_slice(&u32::try_from(bin.len()).expect("BIN size").to_le_bytes());
+    glb.extend_from_slice(b"BIN\0");
+    glb.extend_from_slice(bin);
+    glb
+}
+
+#[test]
+fn test_glb_import_keeps_texcoord0_through_a_round_trip() {
+    // glTF 2.0 "Vertex Attributes": TEXCOORD_n is VEC2 float32, unorm8 or unorm16. An imported UV
+    // layout is the artist's: it has to come back out unchanged, not be dropped or regenerated.
+    let mut uv_box = make_box(1.0, 1.0, 1.0, 3);
+    unwrap_lscm(&mut uv_box, 45.0, 0.01).expect("unwrap box");
+    let glb = write_glb_bytes(&uv_box, true).expect("export unwrapped box");
+    let imported = read_glb_bytes(&glb).expect("import unwrapped box");
+    assert!(
+        imported.faces.iter().all(|f| f.uvs.len() == f.verts.len()),
+        "every imported face keeps one UV per corner"
+    );
+    let again = write_glb_bytes(&imported, true).expect("re-export imported box");
+    let (json, _) = parse_glb(&again);
+    assert!(
+        json["meshes"][0]["primitives"][0]["attributes"].get("TEXCOORD_0").is_some(),
+        "re-export writes TEXCOORD_0"
+    );
+    assert_eq!(position_uv_pairs(&glb), position_uv_pairs(&again), "UVs survive the round trip");
+
+    // unorm16 texture coordinates (normalized UNSIGNED_SHORT) decode to value / 65535.
+    let (mut json, bin) = parse_glb(&glb);
+    let uv_acc_i = json["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"].as_u64().expect("uv accessor") as usize;
+    let bin_bytes = bin.to_vec();
+    let floats_acc = json["accessors"][uv_acc_i].clone();
+    let bv = &json["bufferViews"][floats_acc["bufferView"].as_u64().expect("uv bufferView") as usize];
+    let off = (bv["byteOffset"].as_u64().unwrap_or(0) + floats_acc["byteOffset"].as_u64().unwrap_or(0)) as usize;
+    let count = floats_acc["count"].as_u64().expect("uv count") as usize;
+    let mut unorm = Vec::with_capacity(count * 4);
+    for i in 0..count * 2 {
+        let f = f32::from_le_bytes(bin_bytes[off + 4 * i..off + 4 * i + 4].try_into().expect("uv float"));
+        unorm.extend_from_slice(&((f.clamp(0.0, 1.0) * 65535.0).round() as u16).to_le_bytes());
+    }
+    let mut new_bin = bin_bytes;
+    let unorm_off = new_bin.len();
+    new_bin.extend_from_slice(&unorm);
+    while new_bin.len() % 4 != 0 {
+        new_bin.push(0);
+    }
+    let bv_count = json["bufferViews"].as_array().expect("bufferViews").len();
+    json["bufferViews"].as_array_mut().expect("bufferViews").push(serde_json::json!({
+        "buffer": 0, "byteOffset": unorm_off, "byteLength": unorm.len()
+    }));
+    json["buffers"][0]["byteLength"] = serde_json::json!(new_bin.len());
+    json["accessors"][uv_acc_i] = serde_json::json!({
+        "bufferView": bv_count, "componentType": 5123, "normalized": true, "count": count, "type": "VEC2"
+    });
+    let unorm_glb = assemble_glb(&json, &new_bin);
+    let from_unorm = read_glb_bytes(&unorm_glb).expect("import unorm16 UVs");
+    let unorm_again = write_glb_bytes(&from_unorm, true).expect("re-export unorm16 import");
+    let a = position_uv_pairs(&glb);
+    let b = position_uv_pairs(&unorm_again);
+    assert_eq!(a.len(), b.len(), "same welded vertices");
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!(x[..3], y[..3], "same positions");
+        assert!((x[3] - y[3]).abs() <= 1 && (x[4] - y[4]).abs() <= 1, "unorm16 UV within one step: {x:?} {y:?}");
+    }
+
+    // An accessor without a bufferView holds zeros or sparse data: the mesh loads, without UVs.
+    json["accessors"][uv_acc_i].as_object_mut().expect("uv accessor object").remove("bufferView");
+    let no_view = read_glb_bytes(&assemble_glb(&json, &new_bin)).expect("import UVs without a bufferView");
+    assert!(no_view.faces.iter().all(|f| f.uvs.is_empty()), "no bufferView: no UVs, no error");
+}
+
 #[test]
 fn test_auto_smooth_default_propagation_and_smooth_render() {
     use codesculpt_core::boolean::{boolean_op, BoolOp};
