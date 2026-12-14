@@ -494,7 +494,7 @@ mod tests {
         let m = builtin_text_mesh("Hello 8B, é ₹?", 10.0, 2.0, 0.02, 1).unwrap();
         let inv = crate::MeshInvariants::compute(&m);
         assert!(inv.watertight && inv.non_manifold_edges == 0 && !crate::boolean::has_self_intersections(&m), "{inv:?}");
-        assert!(inv.genus >= 3, "holes in e, o, 8, B: g={}", inv.genus);
+        assert!(inv.genus >= 3, "holes in B, 8, O: g={}", inv.genus);
         let h = builtin_text_mesh("H", 10.0, 1.0, 0.02, 1).unwrap();
         assert!((crate::MeshInvariants::compute(&h).size[1] - 10.0).abs() < 0.05);
         assert!(builtin_text_mesh("नमस्ते", 10.0, 1.0, 0.02, 1).unwrap_err().contains("outline()"));
@@ -514,11 +514,12 @@ mod tests {
     fn system_font_text_if_available() {
         for p in ["/System/Library/Fonts/Supplemental/Arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"] {
             if let Ok(b) = std::fs::read(p) {
-                let m = text_mesh(&b, 0, "Hello 8B", 10.0, 2.0, 0.02, 1).unwrap();
+                // capitals and digits only: lowercase ascenders (l, h) rise above H in some fonts (DejaVu)
+                let m = text_mesh(&b, 0, "HEB 8O", 10.0, 2.0, 0.02, 1).unwrap();
                 let inv = crate::MeshInvariants::compute(&m);
                 assert!(inv.watertight && inv.non_manifold_edges == 0, "{inv:?}");
                 assert!((inv.size[1] - 10.0).abs() < 0.6, "height {}", inv.size[1]); // H = 10, no descenders here
-                assert!(inv.genus >= 3, "holes in e, o, 8, B: g={}", inv.genus);
+                assert!(inv.genus >= 3, "holes in B, 8, O: g={}", inv.genus);
                 return;
             }
         }

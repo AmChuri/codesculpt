@@ -1059,7 +1059,7 @@ These make one parametric script cover several variants.
 | Destructuring | `a, b = [x, y]` | The counts must match. Recipes that return pairs use this. |
 | `len(xs)` | `len([1, 2, 3])`, `len("abc")` | Lists and strings. |
 | `sum(xs)` | `sum([10, 20, 30])` | Lists of numbers. |
-| String escapes | `"Line 1\nLine 2"` | `\n \t \\ \" \'`. Other backslashes are kept, so `"C:\Users\me\logo.svg"` works. |
+| String escapes | `"Line 1\nLine 2"` | `\n \t \\ \" \'`. Other backslashes are kept, so `"D:\art\logo.svg"` works. |
 
 ```python
 units("mm")

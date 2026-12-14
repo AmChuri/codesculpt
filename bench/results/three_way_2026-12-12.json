@@ -7,7 +7,7 @@
   "slicer": "orca (codesculpt slice --slicer orca)",
   "arms": {
     "codesculpt": {
-      "exe": "/Users/amay/work/projects/codesculpt/target/release/codesculpt",
+      "exe": "./target/release/codesculpt",
       "version": "codesculpt 0.5.0",
       "install_bytes": 4235616,
       "cold_start_ms": 16.8,
@@ -16,7 +16,7 @@
       "startup_ok": true
     },
     "sculta": {
-      "exe": "/private/tmp/claude-501/-Users-amay-work-3dprint-models/9f88fcab-2bc0-427b-a07c-4f4d4d6d36a5/scratchpad/bench-agent/sculta-target/release/sculta",
+      "exe": "<scratch>/sculta-target/release/sculta",
       "version": "sculta 0.4.6",
       "install_bytes": 3398272,
       "commit": "ef4024e",
