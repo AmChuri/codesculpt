@@ -1861,8 +1861,12 @@ impl Scene {
             } else if !inv.watertight || !inv.consistent_winding || inv.non_manifold_edges > 0 || inv.nan_verts > 0 || inv.has_negligible_volume() {
                 all_manifold = false;
                 part_has_issue = true;
+                // Same edge diagnosis strict mode gives when it rolls the part back.
+                let diag = crate::boolean::diagnose_bad_edges(&entry.mesh)
+                    .map(|d| format!("; {d}"))
+                    .unwrap_or_default();
                 warnings.push(format!(
-                    "part '{name}' invalid solid (WT={} CW={} NM={} B={} vol={:.3e})",
+                    "part '{name}' invalid solid (WT={} CW={} NM={} B={} vol={:.3e}){diag}",
                     inv.watertight, inv.consistent_winding, inv.non_manifold_edges, inv.boundary_edges, inv.volume
                 ));
             }
