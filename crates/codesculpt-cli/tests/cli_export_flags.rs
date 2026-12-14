@@ -64,3 +64,37 @@ fn invalid_export_flag_values_exit_2() {
         assert_eq!(code, 2, "{args:?} should be a usage error: {err}");
     }
 }
+
+#[test]
+fn json_output_says_when_only_the_last_part_was_written() {
+    let eval_json = |extra: &[&str], tag: &str| {
+        let out = tmp_glb(tag);
+        let mut args = vec!["eval", "--json", "--out", out.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        args.push("-");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_codesculpt"))
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn codesculpt binary");
+        child
+            .stdin
+            .as_mut()
+            .expect("test setup")
+            .write_all(b"a = box(1,1,1)\nb = box(1,1,1, at=(3,0,0))\n")
+            .expect("test setup");
+        let res = child.wait_with_output().expect("test setup");
+        let _ = std::fs::remove_file(&out);
+        assert_eq!(res.status.code(), Some(0));
+        let json: serde_json::Value = serde_json::from_slice(&res.stdout).expect("one JSON object");
+        json["warnings"].as_array().expect("warnings array").clone()
+    };
+    let warnings = eval_json(&[], "last_part");
+    assert!(
+        warnings.iter().any(|w| w.as_str().is_some_and(|w| w.contains("only the last part ('b')"))),
+        "a --json caller must learn that only 'b' was exported: {warnings:?}"
+    );
+    assert!(eval_json(&["--scene"], "whole_scene").is_empty());
+}

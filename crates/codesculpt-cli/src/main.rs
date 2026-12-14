@@ -797,14 +797,19 @@ fn main() {
     }
 
     match result {
-        Ok(obs) => {
+        Ok(mut obs) => {
             let total_objs = scene.part_names().len() + scene.total_instance_count();
             let wrote_any = !out_paths.is_empty() || render_path.is_some() || draw_path.is_some();
             if !export_scene && wrote_any && total_objs > 1 {
                 let last = scene.last_part_name().unwrap_or("last");
-                eprintln!(
-                    "NOTE: scene has {total_objs} objects, but exported/rendered only the last part ('{last}') because --scene was not set. Pass --scene to export/render all {total_objs} objects together."
+                let note = format!(
+                    "scene has {total_objs} objects, but exported/rendered only the last part ('{last}') because --scene was not set. Pass --scene to export/render all {total_objs} objects together."
                 );
+                eprintln!("NOTE: {note}");
+                // A caller that reads only the JSON on stdout must see it too.
+                if as_json {
+                    obs.warnings.push(note);
+                }
             }
             if export_scene && wrote_any {
                 let helpers = scene.consumed_helper_names();
