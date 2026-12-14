@@ -1481,6 +1481,25 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
     }
 
     #[test]
+    fn inspect_lint_on_an_empty_scene_is_not_a_pass() {
+        let mut scene = Scene::new();
+        let empty = handle_tool_call(&mut scene, "inspect", &json!({ "lint": true }));
+        assert!(!empty.is_error, "{}", empty.text);
+        assert!(!empty.text.contains("OK lint"), "{}", empty.text);
+        assert!(empty.text.contains("EMPTY_SCENE"), "{}", empty.text);
+
+        // A scalar-only eval still costs 0 lint tokens.
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": "w = 5" }));
+        assert!(!r.is_error, "{}", r.text);
+        assert!(!r.text.contains("lint"), "{}", r.text);
+
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": "b = box(w, 1, 1)" }));
+        assert!(!r.is_error, "{}", r.text);
+        let clean = handle_tool_call(&mut scene, "inspect", &json!({ "lint": true }));
+        assert_eq!(clean.text, "OK lint: 0 findings");
+    }
+
+    #[test]
     fn inspect_lint_reports_contacts_and_defects() {
         let schema = tools_schema();
         let tools = schema.as_array().unwrap();

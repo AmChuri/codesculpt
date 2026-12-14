@@ -702,12 +702,10 @@ impl LintReport {
     }
 
     /// Compact critique string for `--critique` / `eval` output: returns `None` (0 tokens!) when clean.
+    /// `EMPTY_SCENE` is left out: the eval observation already says `parts=0`.
     pub fn critique_text(&self) -> Option<String> {
-        if self.findings.is_empty() {
-            return None;
-        }
         let mut lines = Vec::with_capacity(self.findings.len());
-        for f in &self.findings {
+        for f in self.findings.iter().filter(|f| f.code != "EMPTY_SCENE") {
             lines.push(format!(
                 "lint[{}|{}]: {}: {}",
                 f.severity.as_str(),
@@ -716,7 +714,7 @@ impl LintReport {
                 f.message
             ));
         }
-        Some(lines.join("\n"))
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     /// Full formatted report for explicit `codesculpt lint` / MCP `inspect(lint=true)` calls.

@@ -488,3 +488,29 @@ fn dag_provenance_profiles_and_text3d_zero_false_positives() {
     );
     assert!(s_gears.lint(LintOptions::default()).clean);
 }
+
+#[test]
+fn lint_of_an_empty_scene_says_nothing_was_checked() {
+    // Scalars only, and a `_` helper only: neither leaves a part or instance to check.
+    for code in ["w = 5", "_h = box(1, 1, 1)"] {
+        let report = eval_clean_scene(code).lint(LintOptions::default());
+        assert!(!report.clean, "empty scene read as clean for '{code}'");
+        assert!(
+            report.findings.iter().any(|f| f.code == "EMPTY_SCENE" && f.part == "scene"),
+            "{code}: {:?}",
+            report.findings
+        );
+        let text = report.full_text();
+        assert!(!text.starts_with("OK"), "{code}: {text}");
+        assert!(text.contains("EMPTY_SCENE"), "{code}: {text}");
+        // `eval` already prints parts=0, so its auto-critique stays at 0 tokens.
+        assert!(report.critique_text().is_none(), "{code}: {:?}", report.critique_text());
+    }
+
+    // One part, or one instance and nothing else, is something to check.
+    for code in ["b = box(1, 1, 1)", "_p = box(1, 1, 1)\ninst(_p, at=(0, 0, 0))"] {
+        let report = eval_clean_scene(code).lint(LintOptions::default());
+        assert!(report.clean, "{code}: {:?}", report.findings);
+        assert_eq!(report.full_text(), "OK lint: 0 findings", "{code}");
+    }
+}
