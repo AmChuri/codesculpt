@@ -596,6 +596,10 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   const mcpPng = join(tmp, "nested", "mcp.png");
   const mcpIsoPng = join(tmp, "mcp-iso.png");
   const mcpSvg = join(tmp, "mcp-scene.svg");
+  const completedExport = join(tmp, "partial-export.glb");
+  const failedExport = join(tmp, "blocked-export.glb");
+  const skippedExport = join(tmp, "skipped-export.glb");
+  mkdirSync(failedExport);
   const mcpLog = join(tmp, "mcp-session.jsonl");
   const requests = [
     { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
@@ -626,6 +630,7 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
     { jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "eval", arguments: { code: "bad = box(1,1,1) | solidify()" } } },
     { jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "eval", arguments: { code: "extra = box(1,1,1, at=(12,0,0))", out: [join(tmp, "bad.xyz")], scene: true } } },
     { jsonrpc: "2.0", id: 13, method: "tools/call", params: { name: "eval", arguments: { code: "tiny = box(0.012,0.01,0.008)", out: [join(tmp, "tiny.glb")] } } },
+    { jsonrpc: "2.0", id: 14, method: "tools/call", params: { name: "export", arguments: { paths: [completedExport, failedExport, skippedExport] } } },
   ];
   const mcpResponses = await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs"), "--log", mcpLog], {
@@ -697,9 +702,15 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   const partialText = mcpResponses[11].result.content[0].text;
   assert.ok(partialText.includes("- extra:") && partialText.includes("failed after eval succeeded (scene at r"), partialText);
   assert.match(mcpResponses[12].result.content[0].text, /OK exported [^\n]+ vol=9\.60e-7/);
+  const failedBatch = mcpResponses.find(({ id }) => id === 14).result;
+  assert.equal(failedBatch.isError, true);
+  assert.ok(statSync(completedExport).size > 200);
+  assert.equal(existsSync(skippedExport), false);
+  assert.ok(failedBatch.content[0].text.includes(`OK exported '${completedExport}'`), failedBatch.content[0].text);
+  assert.ok(failedBatch.content[0].text.includes(`ERR: export '${failedExport}' failed`), failedBatch.content[0].text);
   // Verify JSONL session journal
   const journal = readFileSync(mcpLog, "utf-8").trim().split("\n").map((l) => JSON.parse(l));
-  assert.equal(journal.length, 11);
+  assert.equal(journal.length, 12);
   assert.equal(journal[0].rec, "r1");
   assert.equal(journal[4].stale_render, true);
   assert.equal(journal[5].stale_render, false);
@@ -754,6 +765,29 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
     assert.ok(n2.includes("lint[WARN|PART_INTERSECTION]"), `native missing clash:\n${n2}`);
     assert.equal(w3, nativeParity[3].result.content[0].text, "native/WASM tx checkpoint text");
   }
+  const invalidPreview = join(tmp, "invalid-preview.png");
+  const invalidPreviewGlb = join(tmp, "invalid-preview.glb");
+  const renderOptionsRun = spawnSync(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs")], {
+    encoding: "utf-8",
+    input: [
+      ["eval", { code: "base = box(1,1,1)" }],
+      ["eval", { code: "extra = box(2,2,2)", view: "typo", out: [invalidPreviewGlb, invalidPreview] }],
+      ["export", { size: 0x1_0000_0080, path: invalidPreview }],
+      ["inspect", {}],
+    ].map(([name, args], index) => JSON.stringify({
+      jsonrpc: "2.0", id: index + 1, method: "tools/call", params: { name, arguments: args },
+    })).join("\n") + "\n",
+  });
+  assert.equal(renderOptionsRun.status, 0, renderOptionsRun.stderr);
+  const [, badView, badSize, afterBadView] = renderOptionsRun.stdout.trim().split("\n").map((line) => JSON.parse(line));
+  assert.equal(badView.result.isError, true);
+  assert.match(badView.result.content[0].text, /must name a preview angle/);
+  assert.equal(badSize.result.isError, true);
+  assert.match(badSize.result.content[0].text, /32-bit integer/);
+  assert.doesNotMatch(afterBadView.result.content[0].text, /extra:/);
+  assert.equal(existsSync(invalidPreviewGlb), false);
+  assert.equal(existsSync(invalidPreview), false);
+
   // Issue #144, #168, #171: tagless rollback, stale render preserved on PNG write error, clamped preview size text
   const mcpRegDir = join(tmp, "mcp-regressions");
   mkdirSync(mcpRegDir, { recursive: true });

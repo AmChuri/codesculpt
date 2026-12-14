@@ -34,6 +34,37 @@ fn check_out_paths(paths: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+// Validate the whole request before eval can mutate the scene or any path is written.
+fn render_options<'a>(args: &'a Value, paths: &[String]) -> Result<(usize, &'a str), String> {
+    if !paths.iter().any(|p| {
+        Path::new(p)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+    }) {
+        return Ok((512, "quad"));
+    }
+    let size = match args.get("size") {
+        None | Some(Value::Null) => 512,
+        Some(v) => v
+            .as_f64()
+            .filter(|n| n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(n))
+            .ok_or_else(|| "ERR: 'size' must be a non-negative 32-bit integer".to_string())?
+            as usize,
+    };
+    let view = match args.get("view") {
+        None | Some(Value::Null) => "quad",
+        Some(v) => v.as_str().unwrap_or_default().trim(),
+    };
+    match view.to_ascii_lowercase().as_str() {
+        "quad" | "all" | "front" | "f" | "back" | "b" | "right" | "r" | "left" | "l" | "top"
+        | "t" | "iso" | "hero" => Ok((size, view)),
+        _ => Err(
+            "ERR: 'view' must name a preview angle: quad, front, back, right, left, top, or iso"
+                .into(),
+        ),
+    }
+}
+
 struct ToolCallResult {
     is_error: bool,
     text: String,
@@ -380,6 +411,50 @@ fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResu
     }
 }
 
+fn export_paths(
+    scene: &mut Scene,
+    args: &Value,
+    paths: &[String],
+    (size, view): (usize, &str),
+    mut lines: Vec<String>,
+) -> Result<ToolOk, String> {
+    let after_eval = !lines.is_empty();
+    let part = args
+        .get("part")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let is_scene = args.get("scene").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut pngs = Vec::new();
+    for p in paths {
+        match export_single_path(scene, p, part, is_scene, size, view) {
+            Ok((msg, maybe_png)) => {
+                lines.push(msg);
+                if let Some(bytes) = maybe_png {
+                    pngs.push(bytes);
+                }
+            }
+            Err(e) => {
+                let detail = e.strip_prefix("ERR: ").unwrap_or(&e);
+                let context = if after_eval {
+                    format!(" after eval succeeded (scene at r{})", scene.revision())
+                } else {
+                    String::new()
+                };
+                lines.push(format!("ERR: export '{p}' failed{context}: {detail}"));
+                return Err(lines.join("\n"));
+            }
+        }
+    }
+    if let Some(note) = multi_part_single_export_note(scene, part, is_scene) {
+        lines.push(note);
+    }
+    if let Some(note) = consumed_helper_export_note(scene, is_scene) {
+        lines.push(note);
+    }
+    Ok(ToolOk::with_pngs(lines.join("\n"), pngs))
+}
+
 fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Result<ToolOk, String> {
     match name {
         "eval" => {
@@ -389,6 +464,7 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                 .ok_or_else(|| "ERR: missing 'code' string".to_string())?;
             let out_paths = collect_eval_out_paths(args)?;
             check_out_paths(&out_paths)?;
+            let options = render_options(args, &out_paths)?;
             scene.strict_manifold = args.get("strict").and_then(|v| v.as_bool()).unwrap_or(true);
             let obs = eval_script(scene, Dialect::Pipe, code).map_err(|e| format!("ERR: {e}"))?;
             let mut lines = vec![obs.text];
@@ -410,45 +486,7 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             if out_paths.is_empty() {
                 return Ok(ToolOk::text(lines.join("\n")));
             }
-            let part = args
-                .get("part")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let is_scene = args.get("scene").and_then(|v| v.as_bool()).unwrap_or(false);
-            let size = args.get("size").and_then(|v| v.as_u64()).unwrap_or(512) as usize;
-            let view = args
-                .get("view")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("quad");
-            let mut pngs = Vec::new();
-            for p in &out_paths {
-                match export_single_path(scene, p, part, is_scene, size, view) {
-                    Ok((msg, maybe_png)) => {
-                        lines.push(msg);
-                        if let Some(bytes) = maybe_png {
-                            pngs.push(bytes);
-                        }
-                    }
-                    Err(e) => {
-                        let detail = e.strip_prefix("ERR: ").unwrap_or(&e);
-                        lines.push(format!(
-                            "ERR: export '{p}' failed after eval succeeded (scene at r{}): {detail}",
-                            scene.revision()
-                        ));
-                        return Err(lines.join("\n"));
-                    }
-                }
-            }
-            if let Some(note) = multi_part_single_export_note(scene, part, is_scene) {
-                lines.push(note);
-            }
-            if let Some(note) = consumed_helper_export_note(scene, is_scene) {
-                lines.push(note);
-            }
-            Ok(ToolOk::with_pngs(lines.join("\n"), pngs))
+            export_paths(scene, args, &out_paths, options, lines)
         }
         "inspect" => {
             if let Some(topic) = args
@@ -538,36 +576,8 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
         "export" => {
             let paths = collect_export_paths(args)?;
             check_out_paths(&paths)?;
-            let part = args
-                .get("part")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let is_scene = args.get("scene").and_then(|v| v.as_bool()).unwrap_or(false);
-            let size = args.get("size").and_then(|v| v.as_u64()).unwrap_or(512) as usize;
-            let view = args
-                .get("view")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("quad");
-
-            let mut messages = Vec::with_capacity(paths.len() + 2);
-            let mut pngs = Vec::new();
-            for p in &paths {
-                let (msg, maybe_png) = export_single_path(scene, p, part, is_scene, size, view)?;
-                messages.push(msg);
-                if let Some(bytes) = maybe_png {
-                    pngs.push(bytes);
-                }
-            }
-            if let Some(note) = multi_part_single_export_note(scene, part, is_scene) {
-                messages.push(note);
-            }
-            if let Some(note) = consumed_helper_export_note(scene, is_scene) {
-                messages.push(note);
-            }
-            Ok(ToolOk::with_pngs(messages.join("\n"), pngs))
+            let options = render_options(args, &paths)?;
+            export_paths(scene, args, &paths, options, Vec::new())
         }
         other => Err(format!(
             "ERR: unknown tool '{other}' (valid: eval, inspect, tx, export)"
@@ -1033,6 +1043,63 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn preview_preflight_and_partial_export_receipts() {
+        let dir = std::env::temp_dir().join(format!("codesculpt-mcp-partial-{}", std::process::id()));
+        let first = dir.join("first.glb");
+        let blocked = dir.join("blocked.stl");
+        let last = dir.join("last.PNG");
+        std::fs::create_dir_all(&blocked).unwrap();
+        let mut scene = Scene::new();
+        let rev = scene.revision();
+        scene.strict_manifold = true;
+        for mut args in [
+            json!({"view":"sideways"}),
+            json!({"size":-1}),
+            json!({"size":1.5}),
+            json!({"size":4294967296_u64}),
+        ] {
+            args["code"] = json!("extra = box(2,2,2)");
+            args["strict"] = json!(false);
+            args["out"] = json!([first, last]);
+            let result = handle_tool_call(&mut scene, "eval", &args);
+            assert!(result.is_error, "{}", result.text);
+            assert_eq!(scene.revision(), rev);
+            assert!(scene.strict_manifold && !first.exists() && !last.exists());
+        }
+        let init = handle_tool_call(&mut scene, "eval", &json!({"code":"a = box(1,1,1)"}));
+        assert!(!init.is_error, "{}", init.text);
+        let bad = handle_tool_call(
+            &mut scene,
+            "export",
+            &json!({"paths":[first,last],"view":false}),
+        );
+        assert!(bad.is_error && !first.exists());
+        let partial = handle_tool_call(
+            &mut scene,
+            "export",
+            &json!({"paths":[first,blocked,last],"view":" HERO "}),
+        );
+        assert!(
+            partial.is_error && first.exists() && !last.exists(),
+            "{}",
+            partial.text
+        );
+        assert!(partial
+            .text
+            .contains(&format!("OK exported '{}'", first.display())));
+        assert!(partial
+            .text
+            .contains(&format!("ERR: export '{}' failed", blocked.display())));
+        let mesh = handle_tool_call(
+            &mut scene,
+            "export",
+            &json!({"path":first,"view":"unused","size":-1}),
+        );
+        assert!(!mesh.is_error, "{}", mesh.text);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

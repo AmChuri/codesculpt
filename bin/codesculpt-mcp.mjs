@@ -381,6 +381,23 @@ async function preloadLocalAssets(session, code) {
   }
 }
 
+const renderViews = new Set(["quad", "all", "front", "f", "back", "b", "right", "r", "left", "l", "top", "t", "iso", "hero"]);
+
+function renderOptions(args, paths) {
+  if (!paths.some((path) => extname(path).toLowerCase() === ".png")) {
+    return { size: 512, view: "quad" };
+  }
+  const size = args.size ?? 512;
+  if (!Number.isInteger(size) || size < 0 || size > 0xffffffff) {
+    throw new Error("'size' must be a non-negative 32-bit integer");
+  }
+  const view = args.view ?? "quad";
+  if (typeof view !== "string" || !renderViews.has(view.trim().toLowerCase())) {
+    throw new Error("'view' must name a preview angle: quad, front, back, right, left, top, or iso");
+  }
+  return { size, view: view.trim() };
+}
+
 async function handleToolCall(engine, session, name, args) {
   try {
     if (name === "eval") {
@@ -389,6 +406,7 @@ async function handleToolCall(engine, session, name, args) {
       }
       const outPaths = collectEvalOutPaths(args);
       for (const p of outPaths) assertInsideRoots(p, "output path");
+      const { size, view } = renderOptions(args, outPaths);
       const strict = args.strict == null ? true : Boolean(args.strict);
       await preloadLocalAssets(session, args.code);
       const obs = session.eval(args.code, { strict });
@@ -402,9 +420,7 @@ async function handleToolCall(engine, session, name, args) {
       }
       const part = typeof args.part === "string" ? args.part.trim() : "";
       const isScene = args.scene === true;
-      const size = Number.isInteger(args.size) && args.size >= 0 ? args.size : 512;
-      const view =
-        typeof args.view === "string" && args.view.trim().length > 0 ? args.view.trim() : "quad";
+
       const pngs = [];
       for (const p of outPaths) {
         try {
@@ -451,15 +467,19 @@ async function handleToolCall(engine, session, name, args) {
       for (const p of paths) assertInsideRoots(p, "output path");
       const part = typeof args.part === "string" ? args.part.trim() : "";
       const isScene = args.scene === true;
-      const size = Number.isInteger(args.size) && args.size >= 0 ? args.size : 512;
-      const view =
-        typeof args.view === "string" && args.view.trim().length > 0 ? args.view.trim() : "quad";
+      const { size, view } = renderOptions(args, paths);
       const lines = [];
       const pngs = [];
       for (const p of paths) {
-        const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view });
-        lines.push(msg);
-        if (pngBytes) pngs.push(pngBytes);
+        try {
+          const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view });
+          lines.push(msg);
+          if (pngBytes) pngs.push(pngBytes);
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err);
+          lines.push(`ERR: export '${p}' failed: ${detail}`);
+          return [true, lines.join("\n"), []];
+        }
       }
       const note = multiPartSingleExportNote(session, part, isScene);
       if (note) lines.push(note);
