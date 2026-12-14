@@ -135,10 +135,12 @@ pub fn read_stl_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
         let n_tris = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
         // A well-formed binary STL that is only too large must say so, not fall through to the
         // ASCII parser and report a misleading "neither valid binary nor UTF-8" error.
-        if n_tris > MAX_IMPORT_FACES && 84 + n_tris * 50 == bytes.len() {
+        // A header count can overflow a 32-bit byte length (wasm32): compare in 64 bits.
+        let exact_binary = 84 + (n_tris as u64) * 50 == bytes.len() as u64;
+        if n_tris > MAX_IMPORT_FACES && exact_binary {
             return Err(format!("STL exceeds max face budget ({MAX_IMPORT_FACES}); got {n_tris} triangles"));
         }
-        if n_tris > 0 && n_tris <= MAX_IMPORT_FACES && 84 + n_tris * 50 == bytes.len() {
+        if n_tris > 0 && n_tris <= MAX_IMPORT_FACES && exact_binary {
             let mut raw_pts: Vec<[Vec3; 3]> = Vec::with_capacity(n_tris);
             let mut bb = Aabb::empty();
             for i in 0..n_tris {
