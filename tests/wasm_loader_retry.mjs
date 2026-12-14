@@ -14,6 +14,14 @@ try {
   const [first, second] = await Promise.all([loadCodeSculpt(), loadCodeSculpt()]);
   assert.equal(first, second);
   assert.match(first.spec(), /CodeSculpt-Pipe/);
+
+  const path = join(root, "engine #1.wasm");
+  await copyFile(join(root, "wasm", "codesculpt.wasm"), path);
+  const url = pathToFileURL(path);
+  for (const source of [path, url, url.href]) {
+    const engine = await loadCodeSculpt(source);
+    assert.equal(engine.spec(), first.spec());
+  }
 } finally {
   await rm(root, { recursive: true, force: true });
 }
