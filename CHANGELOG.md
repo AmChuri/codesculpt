@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - `codesculpt from-blender FILE.blend [-o x.sculpt] [--assets DIR] [--unit mm] [--scale K]
   [--blender PATH]` converts a Blender scene into a readable CodeSculpt script with a local
