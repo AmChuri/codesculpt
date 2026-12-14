@@ -182,11 +182,22 @@ pub fn read_stl_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "STL is neither valid binary nor UTF-8 ASCII".to_string())?;
     let mut raw_tris: Vec<[Vec3; 3]> = Vec::new();
     let mut bb = Aabb::empty();
-    let mut cur: Vec<Vec3> = Vec::with_capacity(3);
+    // Collect whole facets only: never borrow vertices from the next facet to complete a
+    // truncated triangle (upstream #49). Welding happens once the bounds are known.
+    let mut facet: Option<SmallVec<[Vec3; 3]>> = None;
     for line in text.lines() {
-        let l = line.trim();
-        if let Some(rest) = l.strip_prefix("vertex") {
-            let mut nums = rest.split_whitespace();
+        let mut nums = line.split_whitespace();
+        let Some(keyword) = nums.next() else { continue };
+        if keyword.eq_ignore_ascii_case("facet") {
+            if facet.is_some() {
+                return Err("ASCII STL facet is missing endfacet".into());
+            }
+            facet = Some(SmallVec::new());
+        } else if keyword.eq_ignore_ascii_case("vertex") {
+            let vertices = facet.as_mut().ok_or("ASCII STL vertex outside facet")?;
+            if vertices.len() == 3 {
+                return Err("ASCII STL facet must contain three vertices".into());
+            }
             let x: f64 = nums.next().ok_or("ASCII STL vertex x")?.parse().map_err(|e| format!("STL x: {e}"))?;
             let y: f64 = nums.next().ok_or("ASCII STL vertex y")?.parse().map_err(|e| format!("STL y: {e}"))?;
             let z: f64 = nums.next().ok_or("ASCII STL vertex z")?.parse().map_err(|e| format!("STL z: {e}"))?;
@@ -195,15 +206,24 @@ pub fn read_stl_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
             }
             let p = Vec3::new(x, y, z);
             bb.include(p);
-            cur.push(p);
-            if cur.len() == 3 {
-                if raw_tris.len() >= MAX_IMPORT_FACES {
-                    return Err(format!("STL exceeds max face budget ({MAX_IMPORT_FACES})"));
-                }
-                raw_tris.push([cur[0], cur[1], cur[2]]);
-                cur.clear();
+            vertices.push(p);
+        } else if keyword.eq_ignore_ascii_case("endfacet") {
+            let vertices = facet.take().ok_or("ASCII STL endfacet without facet")?;
+            if vertices.len() != 3 {
+                return Err("ASCII STL facet must contain three vertices".into());
             }
+            if raw_tris.len() >= MAX_IMPORT_FACES {
+                return Err(format!("STL exceeds max face budget ({MAX_IMPORT_FACES})"));
+            }
+            raw_tris.push([vertices[0], vertices[1], vertices[2]]);
+        } else if facet.is_some()
+            && (keyword.eq_ignore_ascii_case("solid") || keyword.eq_ignore_ascii_case("endsolid"))
+        {
+            return Err("ASCII STL facet is missing endfacet".into());
         }
+    }
+    if facet.is_some() {
+        return Err("ASCII STL facet is missing endfacet".into());
     }
     let quant = weld_quant_from_aabb(&bb);
     let mut mesh = PolyMesh::new();
