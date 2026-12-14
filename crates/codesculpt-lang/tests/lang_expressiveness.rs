@@ -639,6 +639,70 @@ fn gpu_batch_round_trip_preserves_each_world_space_box() {
 }
 
 #[test]
+fn inst_rejects_only_ambiguous_triples_for_three_instances() {
+    fn scales(script: &str) -> Vec<[f64; 3]> {
+        let (scene, _) = eval_strict(script);
+        scene.placed_nodes().map(|node| node.trs.scale).collect()
+    }
+    let uniform = |values: &[f64]| values.iter().map(|&s| [s, s, s]).collect::<Vec<_>>();
+    let script = |n: usize, scale: &str| {
+        format!("_r = box(1, 1, 1)\ninst(_r, at=[(2*k, 0, 0) for k in range({n})], scale={scale}, name=\"rock\")")
+    };
+
+    // A list of numbers gives one uniform scale per instance, at two and at four instances.
+    assert_eq!(
+        scales(&script(2, "[0.5 + 0.25*k for k in range(2)]")),
+        uniform(&[0.5, 0.75])
+    );
+    assert_eq!(
+        scales(&script(4, "[0.5 + 0.25*k for k in range(4)]")),
+        uniform(&[0.5, 0.75, 1.0, 1.25])
+    );
+
+    // At exactly three instances the same list must not turn into one shared (sx, sy, sz).
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let e = eval_script(
+        &mut s,
+        Dialect::Pipe,
+        &script(3, "[0.5 + 0.25*k for k in range(3)]"),
+    )
+    .expect_err("three numbers for three instances must not silently become one vector");
+    assert!(
+        e.contains("ambiguous") && e.contains("[(s, s, s), ...]") && e.contains("[(sx, sy, sz)]"),
+        "{e}"
+    );
+    assert_eq!(
+        s.total_instance_count(),
+        0,
+        "a rejected inst() leaves the scene unchanged"
+    );
+
+    // Each explicit form still works at three instances, and equal numbers mean the same either way.
+    assert_eq!(
+        scales(&script(
+            3,
+            "[(0.5 + 0.25*k, 0.5 + 0.25*k, 0.5 + 0.25*k) for k in range(3)]"
+        )),
+        uniform(&[0.5, 0.75, 1.0])
+    );
+    assert_eq!(scales(&script(3, "[(1, 2, 3)]")), vec![[1.0, 2.0, 3.0]; 3]);
+    assert_eq!(scales(&script(3, "(2, 2, 2)")), vec![[2.0, 2.0, 2.0]; 3]);
+    assert_eq!(scales(&script(3, "0.5")), vec![[0.5, 0.5, 0.5]; 3]);
+    // One (sx, sy, sz) is still shared at every other count.
+    assert_eq!(scales(&script(4, "(1, 2, 3)")), vec![[1.0, 2.0, 3.0]; 4]);
+
+    // Invalid scales should still receive the specific positivity diagnostic.
+    let e = eval_script(&mut s, Dialect::Pipe, &script(3, "[1, 0, 2]")).unwrap_err();
+    assert!(e.contains("positive"), "{e}");
+
+    // Positional arguments go through the same check as keyword arguments.
+    let positional = "_p = box(1,1,1)\ninst(_p, [(0,0,0),(2,0,0),(4,0,0)], (0,0,0), (1,2,3))";
+    let e = eval_script(&mut s, Dialect::Pipe, positional).unwrap_err();
+    assert!(e.contains("ambiguous"), "{e}");
+}
+
+#[test]
 fn test_mesh_list_acts_as_union() {
     // A comprehension of meshes can be piped: the list is unioned first.
     let (s, _) = eval_strict(

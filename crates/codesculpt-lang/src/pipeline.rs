@@ -2726,6 +2726,13 @@ impl<'a> Parser<'a> {
                 };
                 let scales: Vec<Vec3> = if let Some(sv) = kw.get("scale").or_else(|| pos.get(3)) {
                     if let Ok(one) = parse_scale_item(sv) {
+                        // A flat triple is also one number per instance at n = 3.
+                        // Scalars and equal triples give the same result either way.
+                        if n == 3 && (one.x != one.y || one.y != one.z) {
+                            return Err(format!(
+                                "{ctx}: three scale numbers for 3 instances are ambiguous. Use [(s, s, s), ...] for one scale per instance or [(sx, sy, sz)] for one shared scale"
+                            ));
+                        }
                         vec![one; n]
                     } else if let Val::List(items) = sv {
                         let mut out = Vec::with_capacity(items.len());
