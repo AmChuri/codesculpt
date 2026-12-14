@@ -194,6 +194,7 @@ codesculpt eval --strict --terse --print=mk4s ball.sculpt
 | Prusa MK4S, CORE One, XL | `mk4s`, `core_one`, `xl` |
 | Voron 2.4 (250, 300, 350 mm) | `voron_24_250`, `voron_24_300`, `voron_24_350` |
 | Creality K1C, K2 Plus | `k1c`, `k2_plus` |
+| Anycubic Kobra 3 V2 | `kobra_3_v2` |
 | Resin and powder printers | `mars_5_ultra`, `saturn_4_ultra`, `form_4`, `fuse_1p` |
 
 Materials: `pla`, `petg`, `abs`, `asa`, `tpu`, `pa_cf`, `resin`, `tough_resin`, `pa12`. A
