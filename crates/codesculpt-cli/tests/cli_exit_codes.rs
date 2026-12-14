@@ -3,8 +3,11 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn run_codesculpt(args: &[&str], stdin_data: &str) -> (i32, String, String) {
-    let bin = env!("CARGO_BIN_EXE_codesculpt");
-    let mut child = Command::new(bin)
+    run_command(&mut Command::new(env!("CARGO_BIN_EXE_codesculpt")), args, stdin_data)
+}
+
+fn run_command(cmd: &mut Command, args: &[&str], stdin_data: &str) -> (i32, String, String) {
+    let mut child = cmd
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -26,6 +29,24 @@ fn run_codesculpt(args: &[&str], stdin_data: &str) -> (i32, String, String) {
         String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
     )
+}
+
+#[cfg(unix)]
+#[test]
+fn blender_python_exception_fails_json_export() {
+    let blender = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/blender-python-error.sh");
+    let dest = std::env::temp_dir().join(format!("codesculpt_failed_{}.blend", std::process::id()));
+    let (code, stdout, _) = run_command(
+        Command::new(env!("CARGO_BIN_EXE_codesculpt")).env("BLENDER_BIN", blender),
+        &["eval", "--json", "--out", dest.to_str().unwrap(), "-"],
+        "p = box(1,1,1)\n",
+    );
+    assert_eq!(code, 1, "{stdout}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON object");
+    assert_eq!(json["ok"], false);
+    assert!(json["error"].as_str().unwrap().contains("Simulated Blender Python exception"));
+    assert!(!dest.exists());
 }
 
 #[test]
