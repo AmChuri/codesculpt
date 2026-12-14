@@ -52,6 +52,8 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 
 ### `render`
 
+The default `quad` shows front, right, top and isometric views. When a projected bounding box is more than 8 times as wide as it is tall or vice versa, that panel switches to an alternate isometric view (`ISO-B`, `ISO-L`, then `ISO-F` in panel order). To inspect a thin edge directly, request a single view such as `--view front`.
+
 - Native: `codesculpt render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] [--mode section|wire|scale] --out preview.png [file|-]`
 - Native `codesculpt eval --render preview.png --mode section|wire|scale` uses the same modes.
 - `section` cuts each selected view at its bounding-box mid-plane and renders the capped far half.
