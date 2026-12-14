@@ -16,7 +16,8 @@ fn run(cwd: &Path, args: &[&str], stdin: Option<&str>) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn codesculpt");
-    child.stdin.take().expect("stdin piped").write_all(stdin.unwrap_or("").as_bytes()).expect("write stdin");
+    // a command that fails on its flags exits before reading stdin: a broken pipe here is fine
+    let _ = child.stdin.take().expect("stdin piped").write_all(stdin.unwrap_or("").as_bytes());
     child.wait_with_output().expect("wait for codesculpt")
 }
 
