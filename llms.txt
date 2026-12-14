@@ -83,6 +83,7 @@ cargo build --release
   - `thread(r_minor, r_major, pitch, turns, segs=28)` (`segs` 12..96)
   - `sweep([(x,y), ...], [(x,y,z), ...], closed=false)`
   - `text3d("TEXT", height=, depth=, font=)` (defaults 0.5 x 0.1 in metres, 10 x 1.2 mm in mm; `size=` alias; built-in rounded outline font, `\n` for lines, `font="x.ttf"` any TrueType, `font="pixel"` block font)
+  - `sheet([[(x,y,z),...],...], t=0.02)` (thickened surface through a grid of points)
   - `load("path.glb|obj|stl", yup=)` (import mesh or uploaded asset key in `codesculpt-server`)
   - `outline("f.svg", z0, z1, width=)`, `heightmap("img.png", width=, depth=1, base=1)`, `polyhedron(points, faces)`
   - Maker recipes: `pot`, `tray`, `lidbox`, `plaque`, `star`, `rrect`, `teardrop`, `peg`, `dovetail`, `snap_hook`, `magnet`, `fit` (`codesculpt spec --topic maker`)
@@ -91,6 +92,7 @@ cargo build --release
   - Modeling: `bevel(edges, w, segs=1)` (`vertical|top_rim|bottom_rim|outer_rim|sharp|all`), `fillet(edges, r)`, `chamfer(edges, w)`, `displace(pattern, depth=)`, `repair()`, `shell(t, open_top=true)`, `extrude(faces, d)`, `inset(faces, amt, depth=0)` (`top|bottom|sides|all`), `subsurf(levels=1, crease=false)`, `mirror(x|y|z)`, `pattern_linear(n, step)` / `array(n, step)`, `pattern_radial(n, r=, axis=z)` / `radial(n, r=, axis=z)`, `decimate(ratio=0.5, faces=)`, `remesh(voxel_size=0.0)`
   - Placement: `move(x,y,z)`, `rot(rx,ry,rz)`, `scale(sx,sy,sz)`, `align(x|y|z, min|center|max, val)`, `on(base, gap=0)`, `align_z0(z)`
   - Materials: `mat(name, color=(r,g,b), metallic=0.1, roughness=0.5, faces=)`, `color(r,g,b)`
+- Scene: `part | group("a/b")` (parent nodes), `inst(proto, at=[...], group=)` (copies sharing one mesh; scatter with it, not `add`). More ops (`vcolor`, `pivot`, `unwrap`, `bezier`): `codesculpt spec --topic deform|curves|uv|remesh|scene`.
 - Spatial Queries & State (emitted in compact observation output):
   - `clearance(part_a, part_b)` — exact 3D minimum surface distance & collision check
   - `section(part, z)` — exact 2D cross-section loop count, area, perimeter, XY bounds
