@@ -325,3 +325,68 @@ fn issue_190_cut_edge_closing_through_both_ends() {
     let (o, msg) = run_case(&c);
     assert_eq!(o, Outcome::Pass, "{msg}");
 }
+
+/// Seed 80, case 771. The cavity shares an edge with the outside at the
+/// re-entrant corner. Its negative shell bounds the same material.
+#[test]
+fn cavity_touching_a_reentrant_edge_is_not_a_second_solid() {
+    let c = Case {
+        grid: 0.37,
+        first: IBox { lo: [2, 1, 2], hi: [6, 6, 7] },
+        steps: vec![
+            (BoolOp::Union, IBox { lo: [5, 0, 1], hi: [9, 4, 5] }),
+            (BoolOp::Union, IBox { lo: [3, 2, 5], hi: [7, 5, 9] }),
+            (BoolOp::Difference, IBox { lo: [4, 2, 3], hi: [6, 3, 6] }),
+        ],
+    };
+    let (outcome, msg) = run_case(&c);
+    assert_eq!(outcome, Outcome::Pass, "{msg}");
+}
+
+#[test]
+fn cavity_crossing_the_outer_wall_still_reports_overlap() {
+    let mut outer = make_box(2.0, 2.0, 2.0, 1);
+    let mut cavity = make_box(1.0, 1.0, 1.0, 2);
+    cavity.flip_winding();
+    cavity.translate(Vec3::new(0.51, 0.0, 0.0));
+    outer.append_mesh(&cavity);
+    assert_eq!(check_overlapping_components(&outer), OverlapCheck::Overlap);
+}
+
+#[test]
+fn tangent_cut_preserves_the_original_mesh_and_batched_holes() {
+    use codesculpt_core::boolean::boolean_batch;
+    let mut part = make_box(2.0, 2.0, 2.0, 1);
+    part.translate(Vec3::new(1e-6, 0.0, 0.0));
+    let tool = make_box(1.0, 1.0, 1.0, 2);
+    let mut hole = tool.clone();
+    hole.translate(Vec3::new(-0.25, 0.0, 0.0));
+    for center in [
+        Vec3::new(1.5, 1.5, 1.5),
+        Vec3::new(1.5, 1.5, 0.0),
+        Vec3::new(0.0, 1.5, 0.0),
+    ] {
+        let mut tangent = tool.clone();
+        tangent.translate(center);
+        let cut = boolean_op(&part, &tangent, BoolOp::Difference, None, 3).unwrap();
+        assert_eq!(cut.verts, part.verts);
+        assert_eq!(cut.faces.len(), part.faces.len());
+        let common = boolean_op(&part, &tangent, BoolOp::Intersect, None, 3).unwrap();
+        assert!(common.faces.is_empty());
+        let batch = boolean_batch(&part, &[tangent, hole.clone()], BoolOp::Difference, None, 3).unwrap();
+        assert!((batch.signed_volume() - 7.0).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn edge_against_face_distinguishes_tangency_from_penetration() {
+    use codesculpt_core::primitives::make_cylinder;
+    for (x, expected) in [(2.0, OverlapCheck::Clear), (1.999, OverlapCheck::Overlap)] {
+        let mut cylinder = make_cylinder(1.0, 2.0, 64, 1);
+        let mut slab = make_box(2.0, 3.0, 3.0, 2);
+        slab.translate(Vec3::new(x, 0.0, 0.0));
+        cylinder.append_mesh(&slab);
+        assert_eq!(check_overlapping_components(&cylinder), expected, "x={x}");
+    }
+}
+

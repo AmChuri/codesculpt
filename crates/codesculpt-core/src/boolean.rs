@@ -5489,6 +5489,14 @@ fn alternate_box_diagonals(mesh: &PolyMesh) -> Option<PolyMesh> {
     Some(alt)
 }
 
+// A shared face, edge or vertex has zero volume. Use strict comparisons here
+// so even a very thin positive overlap still reaches the splitter.
+fn bounds_share_volume(a: &Aabb, b: &Aabb) -> bool {
+    let lo = a.min.max(b.min);
+    let hi = a.max.min(b.max);
+    lo.x < hi.x && lo.y < hi.y && lo.z < hi.z
+}
+
 fn boolean_op_unchecked_core(
     a_op: OperandA<'_>,
     b: &PolyMesh,
@@ -5535,7 +5543,10 @@ fn boolean_op_unchecked_core(
     let scale = ext.x.max(ext.y).max(ext.z).max(1e-9);
     let rel_eps = 1e-5 * scale;
 
-    if !bb_a.overlaps(&bb_b, rel_eps) {
+    // Unions still need to merge coincident faces.
+    if !bb_a.overlaps(&bb_b, rel_eps)
+        || (op != BoolOp::Union && !bounds_share_volume(&bb_a, &bb_b))
+    {
         return Ok((
             match op {
                 BoolOp::Union => {
@@ -6087,11 +6098,17 @@ pub fn boolean_batch_owned_certified(
     // clusters tight for LocalPatch & root-AABB rejection instead of spanning opposite plate edges).
     const MAX_BATCH_TOOLS: usize = 4;
     const MAX_BATCH_FACES: usize = 256;
-    let target_scale = acc.aabb().size().len().max(1e-6);
+    let target_bounds = acc.aabb();
+    let target_scale = target_bounds.size().len().max(1e-6);
     let disj_eps = (1e-4_f64).min(1e-4 * target_scale);
     let bbs: Vec<Aabb> = tools.iter().map(|t| t.aabb()).collect();
     let dims: Vec<f64> = bbs.iter().map(|bb| bb.size().len()).collect();
-    let mut used = vec![false; tools.len()];
+    // Discard tangent cutters before grouping. A merged tool's bounds can
+    // overlap the target even when one of its cutters only touches it.
+    let mut used: Vec<bool> = bbs
+        .iter()
+        .map(|bb| op == BoolOp::Difference && !bounds_share_volume(&target_bounds, bb))
+        .collect();
     for i in 0..tools.len() {
         if used[i] {
             continue;
@@ -6263,7 +6280,7 @@ fn tri_plane_overlap_interval(tri: &[Vec3; 3], dists: [f64; 3], line_dir: Vec3, 
     }
 }
 
-fn tris_overlap_3d(a: &Tri, b: &Tri, scale: f64, same_shell: bool) -> bool {
+fn tris_overlap_3d(a: &Tri, b: &Tri, scale: f64, distinct_solids: bool) -> bool {
     let s = scale.max(1e-9);
     let plane_eps = 1e-7 * s;
     let da = [
@@ -6305,19 +6322,26 @@ fn tris_overlap_3d(a: &Tri, b: &Tri, scale: f64, same_shell: bool) -> bool {
     {
         return false;
     }
+    // An edge can touch the interior of a face without penetrating it. The face then
+    // straddles the edge triangle's plane, but the edge triangle lies entirely outside.
+    // An inward adjacent triangle (a genuine crossing) still gets tested independently.
+    let exact_eps = 1e-12 * s;
+    let outside = |ds: &[f64; 3]| ds.iter().all(|&x| x >= -exact_eps) && ds.iter().any(|&x| x > exact_eps);
+    if outside(&da) || outside(&db) {
+        return false;
+    }
     // Neither triangle reaches both sides of the other's plane: they can only meet along their
-    // boundaries, e.g. where two solids touch along an edge (#190). Within one mesh that is contact,
-    // not a crossing. Between two shells it is still an overlap when each triangle lies on the
-    // other's inner side (outward normals): both shells then have solid in the wedge between them.
+    // boundaries, e.g. where two solids touch along an edge (#190). Only two distinct positive
+    // shells can both occupy the interior wedge. A cavity has reversed winding, so its inner
+    // side is material belonging to the surrounding shell. Crossings still use the interval test.
     let straddles = |d: &[f64; 3]| d.iter().any(|&x| x > plane_eps) && d.iter().any(|&x| x < -plane_eps);
     if !straddles(&da) && !straddles(&db) {
         let inner = |d: &[f64; 3]| d.iter().all(|&x| x <= plane_eps) && d.iter().any(|&x| x < -plane_eps);
-        if same_shell || !(inner(&da) && inner(&db)) {
+        if !distinct_solids || !(inner(&da) && inner(&db)) {
             return false;
         }
     }
     let d = line_dir.normalized();
-    let exact_eps = 1e-12 * s;
     let Some((ta0, ta1)) = tri_plane_overlap_interval(&a.v, da, d, exact_eps) else {
         return false;
     };
@@ -6745,7 +6769,12 @@ fn overlap_pass(
             if j <= i {
                 continue;
             }
-            if tri_comp[j] != ca && tris_overlap_3d(ta, &tris[j], 1.0, false) {
+            let cb = tri_comp[j];
+            if cb == ca {
+                continue;
+            }
+            let distinct_solids = comp_vols[ca as usize] > 0.0 && comp_vols[cb as usize] > 0.0;
+            if tris_overlap_3d(ta, &tris[j], 1.0, distinct_solids) {
                 return Some(OverlapCheck::Overlap);
             }
         }
@@ -6949,7 +6978,7 @@ fn si_pair_overlaps(vi: [usize; 3], ti: &Tri, vj: [usize; 3], tj: &Tri) -> bool 
             }
         }
     }
-    tris_overlap_3d(ti, tj, 1.0, true)
+    tris_overlap_3d(ti, tj, 1.0, false)
 }
 
 /// Exact-geometry signature of one face for [`certify_from_operand`]: a triangle is keyed
