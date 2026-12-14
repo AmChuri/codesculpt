@@ -76,7 +76,8 @@ const KEY_OPTIONS: &str = "KEY OPTIONS:\n\
   --render x.studio.png Path-traced studio still (also --out x.studio.png); --spp N (default 64),\n\
                         --view iso|front|top..., --size W; env CODESCULPT_SPP, CODESCULPT_STUDIO_SIZE=WxH\n\
   --critique            Run deterministic craftsmanship lint & assembly contact checks\n\
-  --contact-tolerance L Absolute NEAR_GAP window in model units (default: 5e-4 * scene diagonal)\n\
+  --contact-tolerance L Absolute NEAR_GAP window in model units\n\
+                        (default: 3e-4 * each pair's bounding-box diagonal, 5e-4 with --profile mechanical|print)\n\
   --min-wall LEN        Absolute minimum measured wall p01 in model units (default: disabled;\n\
                         faceted curved walls can measure slightly below their nominal thickness)\n\
   --report-disjoint     Also list DISJOINT pairs in the contact graph\n\

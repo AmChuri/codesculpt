@@ -1,3 +1,4 @@
+use codesculpt_core::{LintOptions, LintProfile};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -257,6 +258,22 @@ fn min_wall_flag_validates_and_reports() {
         );
     }
 }
+
+#[test]
+fn help_gives_the_contact_tolerance_default_each_lint_profile_uses() {
+    let (code, help, _) = run_codesculpt(&["--help"], "");
+    assert_eq!(code, 0);
+    let start = help.find("--contact-tolerance L ").unwrap_or_else(|| panic!("no --contact-tolerance in help: {help}"));
+    let end = help[start..].find("--report-disjoint").map_or(help.len(), |n| start + n);
+    let line = help[start..end].split_whitespace().collect::<Vec<_>>().join(" ");
+    let general = LintOptions::for_profile(LintProfile::General).grazing_ratio;
+    let mechanical = LintOptions::for_profile(LintProfile::Mechanical).grazing_ratio;
+    assert_eq!(mechanical, LintOptions::for_profile(LintProfile::Print).grazing_ratio);
+    assert!(line.contains(&format!("default: {general:e} *")), "general default {general:e}: {line}");
+    assert!(line.contains(&format!("{mechanical:e} with --profile mechanical|print")), "{line}");
+    assert!(line.contains("pair") && !line.contains("scene diagonal"), "the window is per pair: {line}");
+}
+
 #[test]
 fn render_and_draw_paths_with_the_wrong_extension_are_rejected() {
     let dir = std::env::temp_dir().join(format!("codesculpt_render_draw_ext_{}", std::process::id()));
