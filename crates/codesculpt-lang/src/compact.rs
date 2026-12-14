@@ -532,7 +532,12 @@ pub fn eval_compact(scene: &mut Scene, src: &str) -> Result<(), String> {
                 scene.rollback(tokens[1]).map_err(|e| format!("line {line}: {e}"))?;
             }
             "undo" => {
-                scene.undo().map_err(|e| format!("line {line}: {e}"))?;
+                scene.undo().map_err(|e| match e {
+                    codesculpt_core::SceneError::NothingToUndo => format!(
+                        "line {line}: {e} (undo reverts a whole earlier eval, not a line of this one; inside one script use ckpt TAG ... rb TAG)"
+                    ),
+                    e => format!("line {line}: {e}"),
+                })?;
             }
             "units" => {
                 if tokens.len() < 2 {
