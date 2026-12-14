@@ -963,6 +963,16 @@ fn intern_tags(
     id
 }
 
+fn remap_face_refs(f: &Face, mat_remap: &[u16], surf_offset: u32) -> (u16, Option<SurfaceRef>) {
+    let mat_id = if mat_remap.is_empty() {
+        f.mat_id
+    } else {
+        mat_remap.get(f.mat_id as usize).copied().unwrap_or(0)
+    };
+    let surface = f.surface.map(|sr| SurfaceRef::new(sr.id + surf_offset, sr.same_sense));
+    (mat_id, surface)
+}
+
 fn extract_tris(
     mesh: &PolyMesh,
     nf_frame: &NormFrame,
@@ -978,16 +988,11 @@ fn extract_tris(
     for (fi, f) in mesh.faces.iter().enumerate() {
         let tid = intern_tags(&f.tags, extra_tag, tag_table);
         let tid = ColorSrc::intern(mesh, fi, nf_frame, tid, color_srcs);
-        let mid = if mat_remap.is_empty() {
-            f.mat_id
-        } else {
-            mat_remap.get(f.mat_id as usize).copied().unwrap_or(0)
-        };
-        let surf = f.surface.map(|sr| SurfaceRef::new(sr.id + surf_offset, sr.same_sense));
+        let (mat_id, surface) = remap_face_refs(f, mat_remap, surf_offset);
         let tm = TriMeta {
             tag_idx: tid,
-            mat_id: mid,
-            surface: surf,
+            mat_id,
+            surface,
             lineage: f.lineage,
         };
         for [a, b, c] in mesh.triangulate_face(fi) {
@@ -1535,6 +1540,7 @@ struct PreparedCsgA<'a> {
     n_src_a: usize,
     /// Seam with the untouched faces (empty for a global boolean).
     frozen: Frozen,
+    localized: bool,
     /// Split triangles exactly along their intersection segments ([`split_tri_arrangement`]);
     /// off, every cut triangle goes to the plane splitter.
     arrangement: bool,
@@ -1641,6 +1647,7 @@ impl<'a> PreparedCsgA<'a> {
             bvh_a,
             n_src_a,
             frozen,
+            localized: local.is_some(),
             arrangement: true,
             tag_table,
             tag_table_a_len,
@@ -1651,14 +1658,50 @@ impl<'a> PreparedCsgA<'a> {
         }
     }
 
-    fn is_local(&self) -> bool {
-        self.n_src_a < self.tris_a.len() || !self.frozen.keys.is_empty()
+    fn set_output_metadata(&self, m: &mut PolyMesh, b: Option<&PolyMesh>) {
+        let (materials, b_surfaces) = match b {
+            Some(b) => (&self.merged_mats, b.surfaces.as_slice()),
+            None => (&self.a.materials, &[][..]),
+        };
+        m.materials.clone_from(materials);
+        m.smooth_angle_deg = self.a.smooth_angle_deg;
+        m.weighted_normals = self.a.weighted_normals;
+        m.surfaces.clear();
+        m.surfaces.reserve(self.a.surfaces.len() + b_surfaces.len());
+        m.surfaces.extend_from_slice(&self.a.surfaces);
+        m.surfaces.extend_from_slice(b_surfaces);
     }
 
     fn run(&mut self, b: &PolyMesh, op: BoolOp, b_tag: Option<&str>, op_id: u32) -> (PolyMesh, usize) {
+        let b_surf_offset = self.a.surfaces.len() as u32;
+        let b_mat_remap: &[u16] = if b.materials.is_empty() && !self.merged_mats.is_empty() {
+            // With no palette of its own, B uses the default slot even if a face has a stale ID.
+            &[0]
+        } else {
+            self.b_mat_remap.as_slice()
+        };
         if self.tris_a.is_empty() {
             let m = match op {
-                BoolOp::Union => b.clone(),
+                BoolOp::Union => {
+                    let mut m = b.clone();
+                    m.pivot = None;
+                    for f in &mut m.faces {
+                        (f.mat_id, f.surface) = remap_face_refs(f, b_mat_remap, b_surf_offset);
+                        f.op_id = op_id;
+                        f.uvs.clear();
+                        if let Some(tag) = b_tag {
+                            f.add_tag(tag);
+                        }
+                    }
+                    self.set_output_metadata(&mut m, Some(b));
+                    m
+                }
+                BoolOp::Difference if self.localized => {
+                    // The empty patch will be spliced onto A's untouched faces.
+                    let mut m = PolyMesh::new();
+                    self.set_output_metadata(&mut m, None);
+                    return (m, 0);
+                }
                 BoolOp::Difference | BoolOp::Intersect => PolyMesh::new(),
             };
             let bad = count_bad_edges(&m, &NO_FROZEN);
@@ -1667,18 +1710,17 @@ impl<'a> PreparedCsgA<'a> {
 
         self.color_srcs.truncate(self.color_srcs_a_len);
         self.tag_table.truncate(self.tag_table_a_len);
-        let b_surf_offset = self.a.surfaces.len() as u32;
         let (tris_b, meta_b) = extract_tris(
             b,
             &NormFrame::IDENTITY,
             b_tag,
-            &self.b_mat_remap,
+            b_mat_remap,
             b_surf_offset,
             &mut self.tag_table,
             &mut self.color_srcs,
         );
         if tris_b.is_empty() {
-            if self.is_local() {
+            if self.localized {
                 // The patch alone is not a result; let the global boolean decide.
                 return (PolyMesh::new(), usize::MAX);
             }
@@ -1775,14 +1817,7 @@ impl<'a> PreparedCsgA<'a> {
         };
 
         let (mut m, bad) = assemble_clean_mesh(out_tris, &self.tag_table, &self.color_srcs, op_id, &self.frozen);
-        m.materials = self.merged_mats.clone();
-        m.smooth_angle_deg = self.a.smooth_angle_deg;
-        m.weighted_normals = self.a.weighted_normals;
-        if !self.a.surfaces.is_empty() || !b.surfaces.is_empty() {
-            m.surfaces.reserve(self.a.surfaces.len() + b.surfaces.len());
-            m.surfaces.extend_from_slice(&self.a.surfaces);
-            m.surfaces.extend_from_slice(&b.surfaces);
-        }
+        self.set_output_metadata(&mut m, Some(b));
         (m, bad)
     }
 }
