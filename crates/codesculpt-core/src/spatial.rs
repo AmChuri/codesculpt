@@ -145,6 +145,104 @@ pub(crate) fn closest_pt_on_tri(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     a + ab * v + ac * w
 }
 
+/// Squared distance from `p` to triangle `t` and the barycentric weights of its nearest point,
+/// or `None` for a degenerate triangle.
+pub(crate) fn closest_barycentric_on_tri(p: Vec3, t: &[Vec3; 3]) -> Option<(f64, [f64; 3])> {
+    let q = closest_pt_on_tri(p, t[0], t[1], t[2]);
+    let (e0, e1, e2) = (t[1] - t[0], t[2] - t[0], q - t[0]);
+    let (d00, d01, d11) = (e0.dot(e0), e0.dot(e1), e1.dot(e1));
+    let den = d00 * d11 - d01 * d01;
+    if !den.is_finite() || den.abs() <= 1e-300 {
+        return None;
+    }
+    let (d20, d21) = (e2.dot(e0), e2.dot(e1));
+    let w1 = ((d11 * d20 - d01 * d21) / den).clamp(0.0, 1.0);
+    let w2 = ((d00 * d21 - d01 * d20) / den).clamp(0.0, 1.0 - w1);
+    Some(((q - p).len_sq(), [1.0 - w1 - w2, w1, w2]))
+}
+
+/// The display sRGB + alpha colors at a triangle's three corners.
+pub(crate) type CornerColors = [[f32; 4]; 3];
+
+/// The color at barycentric weights `w` of a triangle with corner colors `c`.
+fn mix_corner_colors(w: [f64; 3], c: &CornerColors) -> [f32; 4] {
+    let mix = |k: usize| (w[0] * c[0][k] as f64 + w[1] * c[1][k] as f64 + w[2] * c[2][k] as f64) as f32;
+    [mix(0), mix(1), mix(2), mix(3)]
+}
+
+/// The color at `p` of the triangle of `tris` nearest to it, interpolated from its corner colors.
+pub(crate) fn nearest_corner_color<'a>(
+    p: Vec3,
+    tris: impl IntoIterator<Item = (&'a [Vec3; 3], &'a CornerColors)>,
+) -> Option<[f32; 4]> {
+    let mut best: Option<(f64, [f32; 4])> = None;
+    for (t, c) in tris {
+        let Some((d, w)) = closest_barycentric_on_tri(p, t) else { continue };
+        if best.is_none_or(|(bd, _)| d < bd) {
+            best = Some((d, mix_corner_colors(w, c)));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
+/// The corner colors of a mesh, to read the color of its surface nearest to a point: how an
+/// operation that rebuilds the faces, such as `decimate()`, carries the colors over.
+pub(crate) struct CornerColorField {
+    /// Each face triangle.
+    tris: Vec<FastTri>,
+    /// The corner colors of each triangle in `tris`, when its face has a color per corner.
+    colors: Vec<Option<CornerColors>>,
+    bvh: SpatialBvh,
+}
+
+impl CornerColorField {
+    /// `None` when no face of `mesh` has a color per corner.
+    pub(crate) fn of(mesh: &PolyMesh) -> Option<Self> {
+        let colored = |f: &crate::mesh::Face| !f.colors.is_empty() && f.colors.len() == f.verts.len();
+        if !mesh.faces.iter().any(colored) {
+            return None;
+        }
+        let mut tris = Vec::with_capacity(mesh.faces.len() * 2);
+        let mut colors = Vec::with_capacity(mesh.faces.len() * 2);
+        for (fi, f) in mesh.faces.iter().enumerate() {
+            for t in mesh.triangulate_face_corners(fi) {
+                let [a, b, c] = t.map(|ci| mesh.verts[f.verts[ci]]);
+                tris.push(FastTri { v: [a, b, c], aabb: Aabb { min: a.min(b).min(c), max: a.max(b).max(c) } });
+                colors.push(colored(f).then(|| t.map(|ci| f.colors[ci])));
+            }
+        }
+        let bvh = SpatialBvh::build(&tris);
+        Some(Self { tris, colors, bvh })
+    }
+
+    /// The color at `p`, read on the triangle nearest to `inside` (a point just inside the face
+    /// `p` belongs to), or `None` when that triangle has no colors.
+    fn color_near(&self, p: Vec3, inside: Vec3) -> Option<[f32; 4]> {
+        let ti = self.bvh.nearest_tri(&self.tris, inside)?;
+        let (_, w) = closest_barycentric_on_tri(p, &self.tris[ti].v)?;
+        Some(mix_corner_colors(w, self.colors[ti].as_ref()?))
+    }
+
+    /// Colors every face of `out` from this surface. Each corner takes the color of its nearest
+    /// point on the triangle nearest to a point just inside the face, so a corner on a color seam
+    /// takes the side its face lies on; a face nearest to faces without colors gets none.
+    pub(crate) fn paint(&self, out: &mut PolyMesh) {
+        for f in &mut out.faces {
+            let inv_n = 1.0 / f.verts.len().max(1) as f64;
+            let centroid = f.verts.iter().fold(Vec3::ZERO, |s, &vi| s + out.verts[vi]) * inv_n;
+            f.colors.clear();
+            for &vi in &f.verts {
+                let p = out.verts[vi];
+                let Some(c) = self.color_near(p, p + (centroid - p) * 0.01) else {
+                    f.colors.clear();
+                    break;
+                };
+                f.colors.push(c);
+            }
+        }
+    }
+}
+
 /// Closest pair of points between segments `(p1, q1)` and `(p2, q2)`.
 #[inline]
 fn closest_pts_seg_seg(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (Vec3, Vec3) {
@@ -317,6 +415,28 @@ impl SpatialBvh {
 
     fn query_overlap(&self, q: &Aabb, out: &mut Vec<u32>) {
         self.0.query_aabb(q, 0.0, out);
+    }
+
+    /// Index of the triangle of `tris` nearest to point `p`.
+    fn nearest_tri(&self, tris: &[FastTri], p: Vec3) -> Option<usize> {
+        let pbb = Aabb { min: p, max: p };
+        let mut best_d2 = f64::INFINITY;
+        let mut best = None;
+        self.0.traverse_closest(&pbb, &mut best_d2, false, |leaf, cur| {
+            for &ti in leaf {
+                let t = &tris[ti as usize];
+                if aabb_dist_sq(&pbb, &t.aabb) >= *cur {
+                    continue;
+                }
+                let d2 = (closest_pt_on_tri(p, t.v[0], t.v[1], t.v[2]) - p).len_sq();
+                if d2 < *cur {
+                    *cur = d2;
+                    best = Some(ti as usize);
+                }
+            }
+            false
+        });
+        best
     }
 
     /// Returns `true` if point `p` is within `<= max_d2` squared distance of any triangle in `tris`.
