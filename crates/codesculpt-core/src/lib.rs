@@ -44,6 +44,7 @@ pub mod render;
 pub mod scene;
 pub mod selector;
 pub(crate) mod simd;
+pub(crate) mod sort_util;
 pub mod spatial;
 pub mod step_brep;
 pub mod studio;

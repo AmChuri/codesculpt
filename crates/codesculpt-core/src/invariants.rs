@@ -827,7 +827,7 @@ pub(crate) fn lint_part_invariants_with_wall(
         });
     }
     let mut dims = inv.size;
-    dims.sort_by(|a, b| a.total_cmp(b));
+    crate::sort_util::sort3_f64(&mut dims);
     let diag = (dims[0] * dims[0] + dims[1] * dims[1] + dims[2] * dims[2]).sqrt();
     if diag > 1e-12 && inv.surface_area > 1e-18 {
         let measured = wall.filter(|report| report.p01.is_finite());
