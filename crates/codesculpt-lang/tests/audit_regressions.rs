@@ -446,6 +446,31 @@ fn issue_83_subsurf_levels_and_bevel_width_emit_clamp_warnings() {
 }
 
 #[test]
+fn vertical_bevel_reaches_half_the_shortest_footprint_edge() {
+    // A 6 mm thick plate rounded by 3 mm has full semicircular ends (a stadium footprint).
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let obs = eval_script(&mut s, Dialect::Pipe, "plate = box(60, 6, 90) | bevel(vertical, 3, segs=4)").unwrap();
+    assert!(obs.warnings.is_empty(), "radius 3 fits a 6 mm edge: {:?}", obs.warnings);
+    let inv = MeshInvariants::compute(s.get_part("plate").unwrap());
+    assert!(inv.watertight, "{inv:?}");
+    // 54 x 6 rectangle plus two half 16-gons of radius 3 (4 segments per corner), times 90.
+    let ends = 0.5 * 16.0 * 9.0 * (2.0 * std::f64::consts::PI / 16.0).sin();
+    let expected = (54.0 * 6.0 + ends) * 90.0;
+    assert!((inv.volume - expected).abs() < 1e-6 * expected, "volume {} expected {expected}", inv.volume);
+
+    // Past half the edge it still warns, and says it stopped at the half.
+    let mut s_hi = Scene::new();
+    s_hi.strict_manifold = true;
+    let obs_hi = eval_script(&mut s_hi, Dialect::Pipe, "plate = box(60, 6, 90) | bevel(vertical, 3.5, segs=4)").unwrap();
+    assert!(
+        obs_hi.warnings.iter().any(|w| w.contains("bevel: width=3.5 clamped to 3.0000")),
+        "{:?}",
+        obs_hi.warnings
+    );
+}
+
+#[test]
 fn reserved_constant_assignment_rejected_and_bare_selector_last_assignment_diagnosed() {
     // 1. Assigning to `pi` / `PI` / `true` / `false` must fail cleanly instead of creating an unreferenceable part
     for name in ["pi", "PI", "true", "false"] {

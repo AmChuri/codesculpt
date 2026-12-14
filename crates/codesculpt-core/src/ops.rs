@@ -1039,7 +1039,9 @@ fn try_bevel_vertical_prism(
         }
         beveled_any = true;
 
-        let d = radius.min(l1 * 0.45).min(l2 * 0.45);
+        // Two rounded corners can share an edge, so each may take up to half of it; at exactly
+        // half, the two arcs meet and the edge disappears (a stadium end).
+        let d = radius.min(l1 * 0.5).min(l2 * 0.5);
         if d < radius - 1e-9 {
             min_clamped_d = Some(min_clamped_d.map_or(d, |m| m.min(d)));
         }
