@@ -3605,7 +3605,7 @@ pub fn array_radial(
 }
 
 /// Topology-preserving Quadric Error Metric (QEM) mesh decimation with Edelsbrunner Link-Condition.
-/// Reduces face count toward `target_ratio` (in `(0.05..=1.0]`) or `target_faces` while keeping
+/// Reduces face count toward `target_ratio` (in `(0, 1]`, with a 5% floor) or `target_faces` while keeping
 /// watertight manifold solids watertight (`NM=0`) and preventing normal flips. On inputs
 /// cleared by the strict self-intersection check, only return a cleared simplification.
 pub fn decimate_mesh(
@@ -3640,7 +3640,7 @@ fn decimate_guarded(
             "decimate: ratio must be finite and in (0, 1] (got {target_ratio}); use faces= for an absolute target"
         ));
     }
-    let ratio = target_ratio.clamp(0.05, 1.0);
+    let ratio = target_ratio.max(0.05);
     let mut tris = decimation_triangles(mesh);
     let orig_tris = tris.len();
     let mut goal = target_faces
