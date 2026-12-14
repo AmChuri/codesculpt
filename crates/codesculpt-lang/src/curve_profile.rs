@@ -7,7 +7,7 @@
 use crate::pipeline::{warn_if_clamped, whole_count, Val};
 use codesculpt_core::curves::{eval_bezier_3d, eval_nurbs_3d};
 use codesculpt_core::math::Vec3;
-use codesculpt_core::primitives::make_revolve;
+use codesculpt_core::primitives::make_revolve_with_warning;
 use codesculpt_core::{PolyMesh, Scene};
 use std::collections::HashMap;
 
@@ -93,7 +93,13 @@ pub(crate) fn revolve(
     let profile = revolve_profile(points, ctx)?;
     let segs = whole_count(get_num(1, &["segs", "segments"], Some(32.0))?, ctx)?;
     warn_if_clamped(scene, "revolve", "segs", segs, 3, 128);
-    make_revolve(&profile, segs, op_id).map_err(|e| format!("{ctx}: {e}"))
+    let (mesh, warning) = make_revolve_with_warning(&profile, segs, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+    if let Some(msg) = warning {
+        // `ctx` is "line N: revolve()"; warnings start with the line only.
+        let line = ctx.split(':').next().unwrap_or(ctx);
+        scene.push_warning(format!("{line}: {msg}"));
+    }
+    Ok(mesh)
 }
 
 fn revolve_profile(points: &Val, ctx: &str) -> Result<Vec<(f64, f64)>, String> {

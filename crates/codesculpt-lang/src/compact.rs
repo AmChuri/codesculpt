@@ -184,13 +184,22 @@ fn parse_prim(
             }
             let segs = parse_f(tokens[idx], line)? as usize;
             idx += 1;
+            let first = tokens[idx];
             let mut prof = Vec::new();
             while idx < tokens.len() && !is_opt_kw(tokens[idx]) {
                 prof.push(parse_pair(tokens[idx], line)?);
                 idx += 1;
             }
-            codesculpt_core::primitives::make_revolve(&prof, segs, op_id)
-                .map_err(|e| format!("line {line}: {e}"))?
+            let (mesh, warning) = codesculpt_core::primitives::make_revolve_with_warning(&prof, segs, op_id)
+                .map_err(|e| format!("line {line}: {e}"))?;
+            if warning.is_some() {
+                // Compact pairs use r,z without parentheses. Keep the user's original token.
+                scene.push_warning(format!(
+                    "line {line}: The open rev profile never reaches r=0, so both ends were joined to the axis. \
+                     For a hollow ring, repeat {first} at the end of the profile."
+                ));
+            }
+            mesh
         }
         "arc" => {
             if idx + 8 > tokens.len() {

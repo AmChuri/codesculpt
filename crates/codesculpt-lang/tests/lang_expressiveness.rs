@@ -814,7 +814,7 @@ fn test_low_poly_torus_revolve_pipe() {
     assert!(inv.watertight && inv.non_manifold_edges == 0 && inv.boundary_edges == 0);
     // Five-sided: the rim ring has exactly 5 vertices at z = 1.
     assert_eq!(m.verts.iter().filter(|v| (v.z - 1.0).abs() < 1e-9 && v.x.hypot(v.y) > 0.5).count(), 5);
-    let (s, obs) = eval_strict("ring2 = revolve([(2, 0), (2.5, 0), (2.5, 0.3), (2, 0.3)], segs=3)");
+    let (s, obs) = eval_strict("ring2 = revolve([(2, 0), (2.5, 0), (2.5, 0.3), (2, 0.3), (2, 0)], segs=3)");
     assert!(obs.warnings.is_empty(), "unexpected warnings: {:?}", obs.warnings);
     let inv = MeshInvariants::compute(s.get_part("ring2").unwrap());
     assert!(inv.watertight && inv.non_manifold_edges == 0 && inv.boundary_edges == 0 && inv.volume > 0.0);
