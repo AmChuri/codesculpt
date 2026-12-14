@@ -2130,6 +2130,16 @@ pub fn write_step_with_unit(mesh: &PolyMesh, path: &Path, unit: Unit) -> Result<
     w.flush().map_err(|e| e.to_string())
 }
 
+/// What to add after the supported list when an export extension has a known route through `.glb`
+/// (see the FBX row of the format table in `docs/reference/language-and-formats.md`).
+pub(crate) fn export_route_hint(ext: &str) -> &'static str {
+    if ext.eq_ignore_ascii_case("fbx") {
+        "; for FBX, export .glb and convert it in Blender or another DCC tool"
+    } else {
+        ""
+    }
+}
+
 /// Export by extension string (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`) into memory bytes,
 /// treating model coordinates as metres.
 pub fn export_mesh_bytes(mesh: &PolyMesh, ext: &str) -> Result<Vec<u8>, String> {
@@ -2157,7 +2167,8 @@ pub fn export_mesh_bytes_with_unit(mesh: &PolyMesh, ext: &str, unit: Unit) -> Re
             .into_bytes())
         }
         other => Err(format!(
-            "unsupported export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .html)"
+            "unsupported export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .html){}",
+            export_route_hint(other)
         )),
     }
 }
@@ -2277,7 +2288,10 @@ pub(crate) fn export_mesh_with_name(
             let supported = ".glb, .obj, .stl, .3mf, .step, .html, .blend";
             #[cfg(target_arch = "wasm32")]
             let supported = ".glb, .obj, .stl, .3mf, .step, .html";
-            Err(format!("unsupported export extension '.{ext}' (supported: {supported})"))
+            Err(format!(
+                "unsupported export extension '.{ext}' (supported: {supported}){}",
+                export_route_hint(&ext)
+            ))
         }
     }
 }
