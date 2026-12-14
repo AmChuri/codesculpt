@@ -244,6 +244,30 @@ function collectExportPaths(args) {
   return out;
 }
 
+const ARG_KINDS = {
+  boolean: ["a boolean", (v) => typeof v === "boolean"],
+  string: ["a string", (v) => typeof v === "string"],
+  size: ["an integer", Number.isInteger],
+};
+
+/**
+ * An optional argument: absent or null is undefined; any other value must be of `kind`, so
+ * `"scene": "true"` is an error instead of quietly meaning the default (as in the native server).
+ */
+function optArg(args, key, kind) {
+  const v = args?.[key];
+  if (v == null) return undefined;
+  const [what, ok] = ARG_KINDS[kind];
+  if (!ok(v)) throw new Error(`'${key}' must be ${what}, got ${JSON.stringify(v)}`);
+  return v;
+}
+
+/** A non-empty trimmed string, or undefined. */
+function optStr(args, key) {
+  const s = optArg(args, key, "string")?.trim();
+  return s ? s : undefined;
+}
+
 function pngDimensions(bytes, fallback) {
   if (
     bytes instanceof Uint8Array &&
@@ -383,19 +407,34 @@ async function preloadLocalAssets(session, code) {
 
 const renderViews = new Set(["quad", "all", "front", "f", "back", "b", "right", "r", "left", "l", "top", "t", "iso", "hero"]);
 
-function renderOptions(args, paths) {
-  if (!paths.some((path) => extname(path).toLowerCase() === ".png")) {
-    return { size: 512, view: "quad" };
+function exportOptions(args, paths) {
+  const part = optStr(args, "part") ?? "";
+  const isScene = optArg(args, "scene", "boolean") ?? false;
+  if (paths.length && part && isScene) throw new Error("Choose 'part' or 'scene=true' for export, not both");
+  const size = optArg(args, "size", "size") ?? 512;
+  const view = optArg(args, "view", "string")?.trim() ?? "quad";
+  if (paths.some((path) => extname(path).toLowerCase() === ".png")) {
+    if (size < 0 || size > 0xffffffff) {
+      throw new Error(`'size' must be a non-negative 32-bit integer, got ${size}`);
+    }
+    if (!renderViews.has(view.toLowerCase())) {
+      throw new Error("'view' must name a preview angle: quad, front, back, right, left, top, or iso");
+    }
   }
-  const size = args.size ?? 512;
-  if (!Number.isInteger(size) || size < 0 || size > 0xffffffff) {
-    throw new Error("'size' must be a non-negative 32-bit integer");
-  }
-  const view = args.view ?? "quad";
-  if (typeof view !== "string" || !renderViews.has(view.trim().toLowerCase())) {
-    throw new Error("'view' must name a preview angle: quad, front, back, right, left, top, or iso");
-  }
-  return { size, view: view.trim() };
+  return { part, isScene, size, view };
+}
+
+/**
+ * Refuse an argument the tool does not declare, so a typo (`stirct`) or an option the tool
+ * does not have (`camera`) is an error instead of being ignored. Same text as native.
+ */
+function unknownArgumentError(tools, name, args) {
+  const valid = tools.find((t) => t.name === name)?.inputSchema.properties;
+  if (!valid) return null;
+  if (typeof args !== "object" || Array.isArray(args)) return "ERR: tool arguments must be an object";
+  const unknown = Object.keys(args).sort().find((k) => !Object.hasOwn(valid, k));
+  if (unknown === undefined) return null;
+  return `ERR: ${name}: unknown argument '${unknown}' (valid: ${Object.keys(valid).sort().join(", ")})`;
 }
 
 async function handleToolCall(engine, session, name, args) {
@@ -406,8 +445,8 @@ async function handleToolCall(engine, session, name, args) {
       }
       const outPaths = collectEvalOutPaths(args);
       for (const p of outPaths) assertInsideRoots(p, "output path");
-      const { size, view } = renderOptions(args, outPaths);
-      const strict = args.strict == null ? true : Boolean(args.strict);
+      const { part, isScene, size, view } = exportOptions(args, outPaths);
+      const strict = optArg(args, "strict", "boolean") ?? true;
       await preloadLocalAssets(session, args.code);
       const obs = session.eval(args.code, { strict });
       const lines = [obs.text];
@@ -418,9 +457,6 @@ async function handleToolCall(engine, session, name, args) {
       if (outPaths.length === 0) {
         return [false, lines.join("\n"), []];
       }
-      const part = typeof args.part === "string" ? args.part.trim() : "";
-      const isScene = args.scene === true;
-
       const pngs = [];
       for (const p of outPaths) {
         try {
@@ -441,14 +477,16 @@ async function handleToolCall(engine, session, name, args) {
       return [false, lines.join("\n"), pngs];
     }
     if (name === "inspect") {
-      if (typeof args?.topic === "string" && args.topic.trim().length > 0) {
-        return [false, engine.specTopic(args.topic), []];
+      const topic = optStr(args, "topic");
+      const lint = optArg(args, "lint", "boolean") ?? false;
+      const partName = optStr(args, "part");
+      if (topic) {
+        return [false, engine.specTopic(topic), []];
       }
-      if (args?.lint === true) {
+      if (lint) {
         return [false, session.lint().text, []];
       }
-      if (typeof args?.part === "string" && args.part.trim().length > 0) {
-        const partName = args.part.trim();
+      if (partName) {
         const obsText = session.inspectPart(partName);
         const featText = session.features(partName).text;
         return [false, `${obsText}\n${featText}`, []];
@@ -457,17 +495,15 @@ async function handleToolCall(engine, session, name, args) {
       return [false, obs.text, []];
     }
     if (name === "tx") {
-      const action = typeof args?.action === "string" ? args.action : "";
-      const tag = typeof args?.tag === "string" ? args.tag : "";
+      const action = optArg(args, "action", "string") ?? "";
+      const tag = optStr(args, "tag") ?? "";
       const msg = session.tx(action, tag);
       return [false, msg, []];
     }
     if (name === "export") {
       const paths = collectExportPaths(args);
       for (const p of paths) assertInsideRoots(p, "output path");
-      const part = typeof args.part === "string" ? args.part.trim() : "";
-      const isScene = args.scene === true;
-      const { size, view } = renderOptions(args, paths);
+      const { part, isScene, size, view } = exportOptions(args, paths);
       const lines = [];
       const pngs = [];
       for (const p of paths) {
@@ -586,7 +622,10 @@ async function runServer() {
       const args = req.params?.arguments ?? {};
       recSeq += 1;
       const t0 = performance.now();
-      const [isError, text, pngs] = await handleToolCall(engine, session, name, args);
+      const argError = unknownArgumentError(tools, name, args);
+      const [isError, text, pngs] = argError
+        ? [true, argError, []]
+        : await handleToolCall(engine, session, name, args);
       if (engine._trapped) {
         engine = await loadCodeSculpt(undefined, { fresh: true });
         session = engine.createSession();

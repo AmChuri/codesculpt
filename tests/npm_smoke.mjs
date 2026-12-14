@@ -788,6 +788,41 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   assert.equal(existsSync(invalidPreviewGlb), false);
   assert.equal(existsSync(invalidPreview), false);
 
+  // A wrong-typed argument is refused instead of meaning the default; null means "not given".
+  const typesPng = join(tmp, "types.png");
+  const typesReqs = [
+    { name: "eval", arguments: { code: "a = box(1, 1, 1)\nb = sphere(0.5, at=(3, 0, 0))" } },
+    { name: "export", arguments: { path: typesPng, scene: "true" } },
+    { name: "export", arguments: { path: typesPng, size: "64" } },
+    { name: "inspect", arguments: { lint: "true" } },
+    { name: "tx", arguments: { action: "checkpoint", tag: 7 } },
+    { name: "eval", arguments: { code: "r = box(4, 4, 4) | cut(box(3, 3, 3)) | add(sphere(0.5))", strict: "false" } },
+    { name: "export", arguments: { path: typesPng, scene: null, size: null, view: null, part: null } },
+  ].map((params, i) => ({ jsonrpc: "2.0", id: i + 1, method: "tools/call", params }));
+  const runTypes = (cmd, argv) => {
+    rmSync(typesPng, { force: true });
+    const run = spawnSync(cmd, argv, {
+      input: typesReqs.map((r) => JSON.stringify(r)).join("\n") + "\n",
+      encoding: "utf-8",
+    });
+    return run.stdout.trim().split("\n").map((l) => JSON.parse(l).result);
+  };
+  const typesExpected = [
+    `ERR: 'scene' must be a boolean, got "true"`,
+    `ERR: 'size' must be an integer, got "64"`,
+    `ERR: 'lint' must be a boolean, got "true"`,
+    "ERR: 'tag' must be a string, got 7",
+    `ERR: 'strict' must be a boolean, got "false"`,
+  ];
+  const wasmTypes = runTypes(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs")]);
+  assert.deepEqual(wasmTypes.slice(1, 6).map((r) => [r.isError, r.content[0].text]), typesExpected.map((t) => [true, t]));
+  assert.equal(wasmTypes[6].isError, false, wasmTypes[6].content[0].text);
+  assert.ok(wasmTypes[6].content[0].text.includes("512x512"), wasmTypes[6].content[0].text);
+  if (existsSync(nativeMcp)) {
+    const nativeTypes = runTypes(nativeMcp, []);
+    assert.deepEqual(nativeTypes.map((r) => r.content[0].text.split("\n")[0].replace(/\[[\d.]+ms\]/, "")).slice(1),
+      wasmTypes.map((r) => r.content[0].text.split("\n")[0].replace(/\[[\d.]+ms\]/, "")).slice(1));
+  }
   // Issue #144, #168, #171: tagless rollback, stale render preserved on PNG write error, clamped preview size text
   const mcpRegDir = join(tmp, "mcp-regressions");
   mkdirSync(mcpRegDir, { recursive: true });
@@ -861,6 +896,65 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
       regResps[9].result.content[0].text.includes("parts=1"),
     regResps[9].result.content[0].text
   );
+  // An argument the tool does not declare is refused with the valid names, as on native.
+  const argCam = join(tmp, "unknown-arg-cam.png");
+  const argRequests = [
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+    { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "eval", arguments: { code: "b = box(1,1,1)" } } },
+    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "export", arguments: { path: argCam, scene: true, camera: { eye: [3, -4, 2] } } } },
+    { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "eval", arguments: { code: "c = box(1,1,1)", stirct: false } } },
+    { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "inspect", arguments: { lnit: true } } },
+    { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "tx", arguments: { action: "checkpoint", name: "v1" } } },
+    { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "inspect", arguments: {} } },
+  ];
+  const runArgMcp = (command, args) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d.toString()));
+      child.on("error", reject);
+      child.on("close", () => resolve(out.trim().split("\n").map((l) => JSON.parse(l))));
+      child.stdin.write(argRequests.map((r) => JSON.stringify(r)).join("\n") + "\n");
+      child.stdin.end();
+    });
+  const argResps = await runArgMcp(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs")]);
+  const argTexts = argResps.slice(2, 6).map((r) => [r.result.isError, r.result.content[0].text]);
+  assert.deepEqual(argTexts, [
+    [true, "ERR: export: unknown argument 'camera' (valid: part, path, paths, scene, size, view)"],
+    [true, "ERR: eval: unknown argument 'stirct' (valid: code, out, part, scene, size, strict, view)"],
+    [true, "ERR: inspect: unknown argument 'lnit' (valid: lint, part, topic)"],
+    [true, "ERR: tx: unknown argument 'name' (valid: action, tag)"],
+  ]);
+  assert.ok(!existsSync(argCam), "a refused export must not write");
+  assert.ok(argResps[6].result.content[0].text.includes("parts=1"), argResps[6].result.content[0].text);
+  if (existsSync(nativeMcp)) {
+    const nativeArgResps = await runArgMcp(nativeMcp, []);
+    assert.deepEqual(
+      nativeArgResps.slice(2, 6).map((r) => [r.result.isError, r.result.content[0].text]),
+      argTexts
+    );
+  }
+
+  const conflictPath = join(tmp, "conflicting-target.glb");
+  const selectionRun = spawnSync(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs")], {
+    encoding: "utf-8",
+    input: [
+      ["eval", { code: "base = box(1,1,1)" }],
+      ["eval", { code: "extra = box(2,2,2)", part: "base", scene: true, out: [conflictPath] }],
+      ["export", { part: "base", scene: true, path: conflictPath }],
+      ["inspect", {}],
+    ].map(([name, arguments_], index) => JSON.stringify({
+      jsonrpc: "2.0", id: index + 1, method: "tools/call", params: { name, arguments: arguments_ },
+    })).join("\n") + "\n",
+  });
+  assert.equal(selectionRun.status, 0, selectionRun.stderr);
+  const [, rejectedEval, rejectedExport, afterRejectedEval] = selectionRun.stdout.trim().split("\n").map((line) => JSON.parse(line));
+  for (const rejected of [rejectedEval, rejectedExport]) {
+    assert.equal(rejected.result.isError, true);
+    assert.match(rejected.result.content[0].text, /Choose 'part' or 'scene=true'/);
+  }
+  assert.equal(existsSync(conflictPath), false);
+  assert.doesNotMatch(afterRejectedEval.result.content[0].text, /extra:/);
   console.log("PASS 5/5: MCP stdio server bin/codesculpt-mcp.mjs (fused eval+out, auto-lint, DAG provenance, inline hints, batch paths[], view, inspect(part+features), delta-first, staleness, --log, native parity, #144/#168/#171)");
 
   // 6. Opt-in --root confinement: refuse writes/loads outside the root (all-or-nothing), follow symlinks (including dangling)

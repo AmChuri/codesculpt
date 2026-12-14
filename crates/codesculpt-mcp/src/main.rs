@@ -34,35 +34,11 @@ fn check_out_paths(paths: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-// Validate the whole request before eval can mutate the scene or any path is written.
-fn render_options<'a>(args: &'a Value, paths: &[String]) -> Result<(usize, &'a str), String> {
-    if !paths.iter().any(|p| {
-        Path::new(p)
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
-    }) {
-        return Ok((512, "quad"));
-    }
-    let size = match args.get("size") {
-        None | Some(Value::Null) => 512,
-        Some(v) => v
-            .as_f64()
-            .filter(|n| n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(n))
-            .ok_or_else(|| "ERR: 'size' must be a non-negative 32-bit integer".to_string())?
-            as usize,
-    };
-    let view = match args.get("view") {
-        None | Some(Value::Null) => "quad",
-        Some(v) => v.as_str().unwrap_or_default().trim(),
-    };
-    match view.to_ascii_lowercase().as_str() {
-        "quad" | "all" | "front" | "f" | "back" | "b" | "right" | "r" | "left" | "l" | "top"
-        | "t" | "iso" | "hero" => Ok((size, view)),
-        _ => Err(
-            "ERR: 'view' must name a preview angle: quad, front, back, right, left, top, or iso"
-                .into(),
-        ),
-    }
+struct ExportOptions<'a> {
+    part: Option<&'a str>,
+    is_scene: bool,
+    size: usize,
+    view: &'a str,
 }
 
 struct ToolCallResult {
@@ -242,6 +218,55 @@ fn collect_export_paths(args: &Value) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// An optional argument: absent or `null` is `None`; any other value must be readable by `read`,
+/// so `"scene": "true"` is an error instead of quietly meaning the default.
+fn opt_arg<'a, T>(
+    args: &'a Value,
+    key: &str,
+    kind: &str,
+    read: impl FnOnce(&'a Value) -> Option<T>,
+) -> Result<Option<T>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => read(v).map(Some).ok_or_else(|| format!("ERR: '{key}' must be {kind}, got {v}")),
+    }
+}
+
+fn opt_bool(args: &Value, key: &str) -> Result<Option<bool>, String> {
+    opt_arg(args, key, "a boolean", Value::as_bool)
+}
+
+/// A non-empty trimmed string, or `None`.
+fn opt_str<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, String> {
+    Ok(opt_arg(args, key, "a string", Value::as_str)?
+        .map(str::trim)
+        .filter(|s| !s.is_empty()))
+}
+
+// Validate even fused export options before eval can change the scene.
+fn export_options<'a>(args: &'a Value, paths: &[String]) -> Result<ExportOptions<'a>, String> {
+    let part = opt_str(args, "part")?;
+    let is_scene = opt_bool(args, "scene")?.unwrap_or(false);
+    if !paths.is_empty() && part.is_some() && is_scene {
+        return Err("ERR: Choose 'part' or 'scene=true' for export, not both".into());
+    }
+    // JSON numbers like 256.0 are integers too. Only PNG output uses the u32 size.
+    let size = opt_arg(args, "size", "an integer", |v| v.as_f64().filter(|n| n.fract() == 0.0))?
+        .unwrap_or(512.0);
+    let view = opt_arg(args, "view", "a string", Value::as_str)?.unwrap_or("quad").trim();
+    if paths.iter().any(|p| Path::new(p).extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))) {
+        if !(0.0..=u32::MAX as f64).contains(&size) {
+            return Err(format!("ERR: 'size' must be a non-negative 32-bit integer, got {size}"));
+        }
+        if !matches!(view.to_ascii_lowercase().as_str(),
+            "quad" | "all" | "front" | "f" | "back" | "b" | "right" | "r" | "left" | "l" | "top" | "t" | "iso" | "hero"
+        ) {
+            return Err("ERR: 'view' must name a preview angle: quad, front, back, right, left, top, or iso".into());
+        }
+    }
+    Ok(ExportOptions { part, is_scene, size: size as usize, view })
+}
+
 fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.len() >= 24 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" && &bytes[12..16] == b"IHDR" {
         let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
@@ -413,18 +438,12 @@ fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResu
 
 fn export_paths(
     scene: &mut Scene,
-    args: &Value,
     paths: &[String],
-    (size, view): (usize, &str),
+    options: ExportOptions<'_>,
     mut lines: Vec<String>,
 ) -> Result<ToolOk, String> {
     let after_eval = !lines.is_empty();
-    let part = args
-        .get("part")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let is_scene = args.get("scene").and_then(|v| v.as_bool()).unwrap_or(false);
+    let ExportOptions { part, is_scene, size, view } = options;
     let mut pngs = Vec::new();
     for p in paths {
         match export_single_path(scene, p, part, is_scene, size, view) {
@@ -455,7 +474,37 @@ fn export_paths(
     Ok(ToolOk::with_pngs(lines.join("\n"), pngs))
 }
 
+/// The argument names of each tool, as in `tools_schema()` (a test keeps the two equal).
+const TOOL_ARGUMENTS: &[(&str, &[&str])] = &[
+    ("eval", &["code", "out", "part", "print", "scene", "size", "strict", "view"]),
+    ("inspect", &["lint", "part", "topic"]),
+    ("tx", &["action", "tag"]),
+    ("export", &["part", "path", "paths", "scene", "size", "view"]),
+];
+
+/// Refuse an argument the tool does not declare, so a typo (`stirct`) or an option the tool
+/// does not have (`camera`) is an error instead of being ignored.
+fn check_known_arguments(name: &str, args: &Value) -> Result<(), String> {
+    let (Some(given), Some((_, valid))) = (
+        args.as_object(),
+        TOOL_ARGUMENTS.iter().find(|(tool, _)| *tool == name),
+    ) else {
+        return Ok(());
+    };
+    match given.keys().find(|k| !valid.contains(&k.as_str())) {
+        Some(unknown) => Err(format!(
+            "ERR: {name}: unknown argument '{unknown}' (valid: {})",
+            valid.join(", ")
+        )),
+        None => Ok(()),
+    }
+}
+
 fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Result<ToolOk, String> {
+    if !args.is_object() && !args.is_null() {
+        return Err("ERR: tool arguments must be an object".into());
+    }
+    check_known_arguments(name, args)?;
     match name {
         "eval" => {
             let code = args
@@ -464,8 +513,8 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                 .ok_or_else(|| "ERR: missing 'code' string".to_string())?;
             let out_paths = collect_eval_out_paths(args)?;
             check_out_paths(&out_paths)?;
-            let options = render_options(args, &out_paths)?;
-            scene.strict_manifold = args.get("strict").and_then(|v| v.as_bool()).unwrap_or(true);
+            let options = export_options(args, &out_paths)?;
+            scene.strict_manifold = opt_bool(args, "strict")?.unwrap_or(true);
             let obs = eval_script(scene, Dialect::Pipe, code).map_err(|e| format!("ERR: {e}"))?;
             let mut lines = vec![obs.text];
             if let Some(crit) = scene.lint(codesculpt_core::LintOptions::default()).critique_text() {
@@ -486,27 +535,20 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             if out_paths.is_empty() {
                 return Ok(ToolOk::text(lines.join("\n")));
             }
-            export_paths(scene, args, &out_paths, options, lines)
+            export_paths(scene, &out_paths, options, lines)
         }
         "inspect" => {
-            if let Some(topic) = args
-                .get("topic")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+            let topic = opt_str(args, "topic")?;
+            let lint = opt_bool(args, "lint")?.unwrap_or(false);
+            let part = opt_str(args, "part")?;
+            if let Some(topic) = topic {
                 spec_topic(topic)
                     .map(ToolOk::text)
                     .map_err(|e| format!("ERR: {e}"))
-            } else if args.get("lint").and_then(|v| v.as_bool()).unwrap_or(false) {
+            } else if lint {
                 let rep = scene.lint(codesculpt_core::LintOptions::default());
                 Ok(ToolOk::text(rep.full_text()))
-            } else if let Some(part) = args
-                .get("part")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+            } else if let Some(part) = part {
                 let mut text = scene.observe_part(part).map_err(|e| format!("ERR: {e}"))?;
                 if let Ok((name, feats)) = scene.features(Some(part)) {
                     text.push('\n');
@@ -525,12 +567,8 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             }
         }
         "tx" => {
-            let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
-            let tag_opt = args
-                .get("tag")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
+            let action = opt_arg(args, "action", "a string", Value::as_str)?.unwrap_or("");
+            let tag_opt = opt_str(args, "tag")?;
             let msg = match action {
                 "checkpoint" => {
                     let tag = tag_opt.unwrap_or("default");
@@ -576,8 +614,8 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
         "export" => {
             let paths = collect_export_paths(args)?;
             check_out_paths(&paths)?;
-            let options = render_options(args, &paths)?;
-            export_paths(scene, args, &paths, options, Vec::new())
+            let options = export_options(args, &paths)?;
+            export_paths(scene, &paths, options, Vec::new())
         }
         other => Err(format!(
             "ERR: unknown tool '{other}' (valid: eval, inspect, tx, export)"
@@ -1100,6 +1138,68 @@ mod tests {
         );
         assert!(!mesh.is_error, "{}", mesh.text);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unknown_tool_arguments_are_refused_with_the_valid_names() {
+        let tmp = std::env::temp_dir().join(format!("codesculpt-mcp-unknown-args-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let mut scene = Scene::new();
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": "b = box(1, 1, 1)" }));
+        assert!(!r.is_error, "{}", r.text);
+
+        // A camera the tool does not take must not render the default view and answer OK.
+        let cam = tmp.join("cam.png");
+        let r = handle_tool_call(
+            &mut scene,
+            "export",
+            &json!({ "path": cam, "scene": true, "camera": { "eye": [3, -4, 2], "target": [0, 0, 0] } }),
+        );
+        assert!(r.is_error, "{}", r.text);
+        assert_eq!(
+            r.text,
+            "ERR: export: unknown argument 'camera' (valid: part, path, paths, scene, size, view)"
+        );
+        assert!(!cam.exists());
+
+        // A typo is refused before the code runs.
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": "c = box(1, 1, 1)", "stirct": false }));
+        assert_eq!(
+            r.text,
+            "ERR: eval: unknown argument 'stirct' (valid: code, out, part, print, scene, size, strict, view)"
+        );
+        assert_eq!(scene.part_names().len(), 1);
+        let r = handle_tool_call(&mut scene, "inspect", &json!({ "lnit": true }));
+        assert_eq!(r.text, "ERR: inspect: unknown argument 'lnit' (valid: lint, part, topic)");
+        let r = handle_tool_call(&mut scene, "tx", &json!({ "action": "checkpoint", "name": "v1" }));
+        assert_eq!(r.text, "ERR: tx: unknown argument 'name' (valid: action, tag)");
+        assert!(scene.rollback_latest().is_err(), "the refused call must not save a checkpoint");
+
+        // The table the check reads is the schema clients see.
+        let schema = tools_schema();
+        let tools = schema.as_array().unwrap();
+        assert_eq!(tools.len(), TOOL_ARGUMENTS.len());
+        for (tool, names) in TOOL_ARGUMENTS {
+            let props = tools.iter().find(|t| t["name"] == *tool).unwrap()["inputSchema"]["properties"]
+                .as_object()
+                .unwrap();
+            let declared: Vec<&str> = props.keys().map(String::as_str).collect();
+            assert_eq!(declared, *names, "{tool}");
+        }
+
+        // Every declared argument is still accepted.
+        let png = tmp.join("all.png");
+        for (tool, args) in [
+            ("eval", json!({ "code": "d = box(1, 1, 1, at=(3, 0, 0))", "strict": true, "out": [png], "part": "d", "scene": false, "size": 64, "view": "iso" })),
+            ("export", json!({ "path": png, "paths": [png], "part": "d", "scene": false, "size": 64, "view": "top" })),
+            ("inspect", json!({ "part": "d", "lint": false })),
+            ("inspect", json!({ "topic": "uv" })),
+            ("tx", json!({ "action": "checkpoint", "tag": "t" })),
+        ] {
+            let r = handle_tool_call(&mut scene, tool, &args);
+            assert!(!r.is_error, "{tool} {args}: {}", r.text);
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
@@ -1681,6 +1781,71 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         );
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn conflicting_export_targets_do_not_change_the_scene() {
+        let mut scene = Scene::new();
+        let rev = scene.revision();
+        let args = json!({"part":"a", "scene":true, "code":"a = box(1,1,1)", "out":["ignored.glb"]});
+        let eval = handle_tool_call(&mut scene, "eval", &args);
+        let export = handle_tool_call(&mut scene, "export", &json!({"part":"a", "scene":true, "path":"ignored.glb"}));
+        for result in [eval, export] {
+            assert!(result.is_error && result.text.contains("Choose 'part' or 'scene=true'"), "{}", result.text);
+        }
+        assert_eq!(scene.revision(), rev);
+    }
+
+    #[test]
+    fn wrong_typed_arguments_are_refused_not_defaulted() {
+        let tmp = std::env::temp_dir().join(format!("codesculpt-mcp-arg-types-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("temp dir");
+        let mut scene = Scene::new();
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": "a = box(1, 1, 1)\nb = sphere(0.5, at=(3, 0, 0))" }));
+        assert!(!r.is_error, "{}", r.text);
+        let png = tmp.join("t.png");
+
+        // A string where the schema says boolean or integer must not fall back to the default.
+        for (tool, args, expected) in [
+            ("export", json!({ "path": png, "scene": "true" }), r#"ERR: 'scene' must be a boolean, got "true""#),
+            ("export", json!({ "path": png, "size": "64" }), r#"ERR: 'size' must be an integer, got "64""#),
+            ("export", json!({ "path": png, "size": -64 }), "ERR: 'size' must be a non-negative 32-bit integer, got -64"),
+            ("export", json!({ "path": png, "part": ["a"] }), r#"ERR: 'part' must be a string, got ["a"]"#),
+            ("export", json!({ "path": png, "view": 1 }), "ERR: 'view' must be a string, got 1"),
+            ("inspect", json!({ "lint": "true" }), r#"ERR: 'lint' must be a boolean, got "true""#),
+            ("inspect", json!({ "topic": true }), "ERR: 'topic' must be a string, got true"),
+            ("tx", json!({ "action": "checkpoint", "tag": 7 }), "ERR: 'tag' must be a string, got 7"),
+        ] {
+            let r = handle_tool_call(&mut scene, tool, &args);
+            assert!(r.is_error, "{tool} {args}: {}", r.text);
+            assert_eq!(r.text, expected, "{tool} {args}");
+        }
+        assert!(!png.exists(), "a refused export must not write");
+        assert!(scene.rollback_latest().is_err(), "the refused tx must not save a checkpoint");
+
+        // eval refuses before the code runs, for strict and for the fused export options alike.
+        let rattle = "r = box(4, 4, 4) | cut(box(3, 3, 3)) | add(sphere(0.5))";
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": rattle, "strict": "false" }));
+        assert_eq!(r.text, r#"ERR: 'strict' must be a boolean, got "false""#);
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": "c = box(1, 1, 1)", "out": [png], "scene": "true" }));
+        assert_eq!(r.text, r#"ERR: 'scene' must be a boolean, got "true""#);
+        assert_eq!(scene.part_names().len(), 2, "a refused eval must not run");
+        assert!(!png.exists());
+
+        // null is the same as leaving the argument out, and a whole-number float is a size.
+        let r = handle_tool_call(
+            &mut scene,
+            "export",
+            &json!({ "path": png, "scene": null, "size": null, "view": null, "part": null }),
+        );
+        assert!(!r.is_error, "{}", r.text);
+        assert!(r.text.contains("512x512"), "{}", r.text);
+        let r = handle_tool_call(&mut scene, "export", &json!({ "path": png, "scene": true, "size": 256.0 }));
+        assert!(r.text.starts_with("OK rendered 256x256 scene"), "{}", r.text);
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": rattle, "strict": false }));
+        assert!(!r.text.contains("invariant violation"), "{}", r.text);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
