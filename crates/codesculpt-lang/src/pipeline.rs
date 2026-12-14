@@ -732,7 +732,9 @@ fn is_bare_selector_kw(id: &str) -> bool {
     )
 }
 
-fn is_builtin_name(name: &str) -> bool {
+/// True for a builtin function, pipe op, keyword or reserved constant (`x`, `pi`, `all`...): such a
+/// word cannot name a part.
+pub fn is_builtin_name(name: &str) -> bool {
     CALL_NAMES.contains(&name)
         || PIPE_OP_NAMES.contains(&name)
         || matches!(name, "def" | "for" | "in" | "range" | "if" | "else" | "and" | "or" | "not" | "assert")

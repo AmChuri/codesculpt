@@ -289,7 +289,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `repair(tol=, holes=true, max_hole=500, min_part=0)` — fix imported meshes: weld, drop bad/duplicate faces, orient outward, fill holes, drop tiny shells (self-intersections need `| remesh()`)\n\
              - `remesh(voxel_size=0.0)` — Surface Nets voxel remesh (0 = auto diag/28; heals dirty/multi-shell meshes to watertight)\n\
              - `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)` — exact watertight half-space plane cut + planar cap\n\
-             - `load(\"path.glb|obj|stl\")` — import external 3D asset (or uploaded key in codesculpt-server)\n\
+             - `load(\"path.glb|obj|stl\")` — import external 3D asset (or uploaded key in codesculpt-server); `load(\"x.blend\")` / `load_scene(\"x.blend\")` read a Blender file through a local Blender (native only); `codesculpt from-blender x.blend` converts it to a script\n\
              - `features(part)` — compile & cache compact CAD facts (planes, bores/bosses, symmetry, wall thickness)"
         ),
         "scene" => Ok(

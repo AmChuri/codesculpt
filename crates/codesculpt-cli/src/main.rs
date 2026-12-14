@@ -6,8 +6,11 @@
 //!   codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]
 //!   codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|3mf|obj|stl)>
 //!   codesculpt spec [--dialect pipe|compact] [--topic TOPIC] [--gbnf]
+//!   codesculpt from-blender FILE.blend [-o OUT.sculpt] [--assets DIR] [--unit mm] [--scale K] [--blender PATH]
 //!   codesculpt version | --version | -V
 
+mod blend_script;
+mod from_blender;
 mod slice_cmd;
 mod view_cmd;
 use codesculpt_core::render::RenderMode;
@@ -43,6 +46,7 @@ const USAGES: &[(&str, &str)] = &[
     ("render", "codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] [--camera FILE] --out preview.png [file|-]"),
     ("view", view_cmd::USAGE),
     ("slice", slice_cmd::USAGE),
+    ("from-blender", from_blender::USAGE),
     ("draw", "codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]"),
     ("inspect", "codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|3mf|obj|stl)>"),
     ("spec", "codesculpt spec [--dialect pipe|compact] [--topic maker|deform|curves|uv|remesh|scene] [--gbnf]"),
@@ -336,6 +340,10 @@ fn main() {
         }
         "view" => {
             view_cmd::run(&args[1..]);
+            return;
+        }
+        "from-blender" => {
+            from_blender::run(&args[1..]);
             return;
         }
         "eval" | "lint" | "render" | "draw" => {}

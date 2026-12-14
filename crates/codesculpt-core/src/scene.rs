@@ -382,6 +382,14 @@ impl Scene {
             // every build item in one mesh, converted from the file's declared unit
             return crate::import_3mf::read_3mf_mesh(&self.load_asset_bytes(path_or_key)?, self.unit);
         }
+        if crate::blender::is_blend_path(path_or_key) {
+            // every visible object in one mesh (modifiers applied), via the local Blender
+            let mut all = PolyMesh::new();
+            for (_, part) in self.load_blend_parts(path_or_key)? {
+                all.append_mesh(&part);
+            }
+            return Ok(all);
+        }
         let mut mesh = if let Some(bytes) = self.assets.get(path_or_key) {
             crate::import::import_mesh_bytes_with_opts(bytes, ext.unwrap_or("glb"), yup)?
         } else {
@@ -460,6 +468,9 @@ impl Scene {
         if Path::new(path_or_key).extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf")) {
             return crate::import_3mf::read_3mf_parts(&self.load_asset_bytes(path_or_key)?, self.unit);
         }
+        if crate::blender::is_blend_path(path_or_key) {
+            return self.load_blend_parts(path_or_key);
+        }
         let mut parts = if let Some(bytes) = self.assets.get(path_or_key) {
             crate::import::read_glb_parts(bytes, yup)?
         } else {
@@ -474,6 +485,26 @@ impl Scene {
             }
         }
         Ok(parts)
+    }
+
+    /// Visible objects of a `.blend` file as named parts in the scene unit, read by a local
+    /// Blender (native only; needs filesystem import, so never in sandboxed mode).
+    fn load_blend_parts(&self, path_or_key: &str) -> Result<Vec<(String, PolyMesh)>, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Err(crate::blender::blend_unavailable(path_or_key, "this build runs in WebAssembly"))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !self.allow_fs_import || self.assets.contains_key(path_or_key) {
+                return Err(crate::blender::blend_unavailable(
+                    path_or_key,
+                    "filesystem import is disabled in sandboxed mode; upload a .glb instead",
+                ));
+            }
+            let path = self.resolve_import_path(path_or_key)?;
+            crate::blender::load_blend_parts(&path, self.unit)
+        }
     }
 
     /// Load a mesh from attached in-memory assets or (if `allow_fs_import`) from disk.

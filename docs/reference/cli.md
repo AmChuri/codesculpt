@@ -18,6 +18,7 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `spec` | Yes | Yes | Print the compiled `CodeSculpt-Pipe` or `CodeSculpt-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
 | `view` | Yes | No | Build one self-contained HTML 3D viewer page from `.sculpt`, `.glb`, `.3mf`, `.stl` and `.obj` files (see [`view`](#view)). |
 | `inspect` | Yes | No | Print the size, volume, watertightness and features of a `.glb`, `.3mf`, `.obj` or `.stl` file (see [`inspect`](#inspect)). |
+| `from-blender` | Yes | No | Convert a Blender `.blend` scene into a readable `.sculpt` script using a local Blender (see [`from-blender`](#from-blender)). |
 | `slice` | Yes | No | Slice a `.sculpt`, `.3mf` or `.stl` with an installed OrcaSlicer, Bambu Studio or PrusaSlicer, headless, and print the time, grams per filament slot, colour changes and layers (see [`slice`](#slice)). |
 | `mcp` | Separate binary (`codesculpt-mcp`) | Yes (`codesculpt mcp` / `codesculpt-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
 | `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`codesculpt 0.5.0`). |
@@ -97,6 +98,19 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 - A `.3mf` is read with every build item placed by its transform, so a multi-plate project reports the whole build.
 - `--json` prints one JSON object (`ok`, `unit`, `invariants`, `features`, `text`).
 
+### `from-blender`
+
+- Native only: `codesculpt from-blender FILE.blend [-o OUT.sculpt] [--assets DIR] [--unit mm] [--scale K] [--blender PATH] [--max-faces N]`
+- Runs Blender headless (`-b --factory-startup --disable-autoexec`) on a scratch copy of the file, so nothing is ever written next to your `.blend`. Blender is found through `--blender`, `BLENDER_BIN`, `blender` on `PATH`, then `/Applications/Blender.app` (macOS), `Program Files\Blender Foundation` (Windows) or `/snap/bin`, `/usr/bin` (Linux). Without one the error names what was tried and how to install it.
+- Every visible mesh, curve, text, surface and metaball object (and collection or geometry-node instance) becomes one part. Objects used as a Boolean operand that are shown as wire/bounds or hidden from renders are cutters, not parts. Lights, cameras and empties are skipped.
+- **Code** for plain primitives: an un-edited box (any 8-vertex axis-aligned box), cylinder or prism, cone or frustum, UV sphere and torus, with their rotation, scale and position (`box(20, 20, 2, at=(5, 0, 1))`, `cyl(1, 2, segs=6, rot=(90, -30, 0))`). Blender's vertex layout is kept (its cylinders start at +Y, CodeSculpt's at +X, so a `rot` z-offset appears).
+- **Modifiers** on those primitives: Boolean (object operand) becomes `cut` / `add` / `intersect` with the operand as a local `_name` helper placed in the object's frame; Bevel (edges, Offset width, round profile) becomes `bevel(all | "sharp:30", w, segs=)`; Solidify (Simple, Even Thickness) becomes `solidify(t, offset=)`; Array (fixed count, relative and constant offsets) becomes `pattern_linear(n, step=)`; Mirror becomes `mirror(x|y|z)`.
+- **Meshes** for everything else (sculpts, edited meshes, curves, text, other modifiers): the evaluated mesh (modifiers applied) is written to `DIR/<file>_<object>.glb` (default `assets/` next to the script) and loaded with `name = load("assets/....glb")`; the comment above the part says why. Meshes over `--max-faces` triangles (default and maximum `199999`, the `.glb` import limit) are decimated in Blender, and the comment gives the volume change.
+- **Materials**: the first slot's Principled BSDF base colour (converted from Blender's linear colour to display sRGB), metallic, roughness and alpha become `| mat("Name", color=(...), metallic=, roughness=)`. **Collections** become `group("Parent/Child", [...])` lines when the parts sit in two or more collections (a group is one multi-part object in `.3mf` exports; delete the line to print the parts separately).
+- **Units**: lengths are converted from Blender units with the scene's unit scale (`1 BU = 1 m` by default, `0.001` for a millimetre scene) into `--unit` (default `mm`). When the scale is the default 1 m but the model is more than 10 BU across, the model is taken as drawn in millimetres (said in the script header and on the console). `--scale K` sets the target units per Blender unit directly.
+- **Checked against Blender**: each recognised primitive is evaluated and compared with Blender's own evaluated mesh (volume, bounding box, within 0.1%); one that does not match becomes a mesh instead. The finished script is evaluated once more and every part is compared (open meshes by surface area), one line per part, ending in `verified: N/N parts match`. A part that is not a clean closed solid gets a comment, and the header says to evaluate with `--no-strict`.
+- Exit codes: `0` converted, `1` Blender missing or failed, or the script does not evaluate, `2` usage error.
+
 ### `slice`
 
 - Native only: `codesculpt slice FILE.(sculpt|3mf|stl) [--slicer auto|orca|prusa|bambu|cura] [--printer NAME] [--process NAME] [--filament NAME[,NAME...]] [--layer 0.2] [--out x.gcode|x.gcode.3mf] [--timeout 300] [--json] [--keep]`
@@ -123,7 +137,9 @@ Issues on the `--print` line do not change the exit code: a model that evaluates
 
 | Variable | Surface | Default | Effect |
 | --- | --- | --- | --- |
-| `BLENDER_BIN` | Native `codesculpt`/`codesculpt-mcp` and Node `codesculpt`/`codesculpt-mcp` | `blender` on `PATH` (or macOS `/Applications/Blender.app/Contents/MacOS/Blender`) | Path to local Blender binary invoked when exporting `.blend`. |
+| `BLENDER_BIN` | Native `codesculpt`/`codesculpt-mcp` and Node `codesculpt`/`codesculpt-mcp` | `blender` on `PATH` (or macOS `/Applications/Blender.app/Contents/MacOS/Blender`) | Path to local Blender binary invoked when exporting `.blend`, for `from-blender` and for `load("x.blend")`. |
+| `BLENDER_TIMEOUT_SECS` | Native Blender bridge | `60` (`.blend` export), `600` (reading a `.blend`) | Seconds before a Blender run is stopped (5..3600). |
+| `CODESCULPT_CACHE_DIR` | Native `load("x.blend")` | `<temp>/codesculpt-blend-cache` | Where Blender's description of a `.blend` is cached (keyed by path, size and modification time). |
 | `CODESCULPT_BIN` | `sandbox/codesculpt.py` | Auto-discovered | Explicit path to static `codesculpt` binary in air-gapped Python sandboxes. |
 | `CODESCULPT_TERSE` | Native and WASM `eval`, `codesculpt-mcp` | Unset | `1` turns on `--terse` output. |
 | `CODESCULPT_SPP` | `.studio.png` renders | `64` | Samples per pixel. `--spp` wins. |

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- `codesculpt from-blender FILE.blend [-o x.sculpt] [--assets DIR] [--unit mm] [--scale K]
+  [--blender PATH]` converts a Blender scene into a readable CodeSculpt script with a local
+  Blender (run headless on a scratch copy, so the `.blend` is never touched). Plain boxes,
+  cylinders/prisms, cones, UV spheres and tori become code with their rotation and scale, and
+  their Boolean, Bevel, Solidify, Array and Mirror modifiers become `cut`/`add`/`intersect`,
+  `bevel`, `solidify`, `pattern_linear` and `mirror`; everything else (sculpts, edited meshes,
+  curves, text, other modifiers) becomes a `.glb` in `assets/` loaded with `load()`, with a
+  comment saying why. Materials become `mat(...)` (linear to sRGB), collections `group()`, and
+  the scene unit scale is converted (millimetres by default). Each recognised primitive is
+  checked against Blender's evaluated mesh (volume and bounding box) and falls back to the mesh
+  when it does not match; the finished script is evaluated and compared part by part.
+- `load("x.blend")` and `load_scene("x.blend")` read Blender files through a local Blender
+  (cached per file; native only, refused with `--no-fs` and in WASM with a clear message).
+  The `.blend` export bridge now shares the Blender lookup (also `~/Applications`, Windows
+  `Program Files` and Linux `/snap/bin`) and fails with an install hint when Blender is missing.
+
 - `outline()` honours SVG `fill-rule` (`evenodd`, `nonzero`, also from `style` and parent
   groups), fills each shape on its own and unions the shapes, so a ring drawn as two same-way
   circles keeps its hole and a separate shape inside it (a star in a ring logo) stays solid.

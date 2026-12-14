@@ -686,6 +686,34 @@ units("mm")
 load_scene("kumkum_test_kit.3mf")   # base, lid, tile_top, ... as parts, in their filament colours
 ```
 
+### `load("file.blend")` and `load_scene("file.blend")`
+
+Reads a Blender file through a local Blender (native CLI and MCP only; see
+[`from-blender`](cli.md#from-blender) for finding Blender and for turning the file into a
+readable script instead).
+
+- `part = load("model.blend")` gives one mesh with every visible object: meshes, curves, text,
+  instances, with all modifiers applied, in world position. Separate objects stay separate shells
+  in that one mesh, so a scene of several objects needs `--no-strict`; use `load_scene()` or
+  `load_solid()` (union) for that.
+- `load_scene("model.blend")` makes one part per visible object, named as in Blender, with the
+  first material slot's colour, metallic and roughness. Hidden objects and boolean cutters (an
+  operand shown as wire or bounds, or hidden from renders) are left out.
+- Units follow the scene's unit scale (a millimetre scene stays millimetres); a default-scale
+  scene more than 10 Blender units across is read as drawn in millimetres.
+- Blender runs headless on a copy of the file with `--factory-startup --disable-autoexec`, so the
+  `.blend` is never written to and its scripts never run. The result is cached per file (path,
+  size, modification time) in `CODESCULPT_CACHE_DIR`, so only the first load pays Blender's
+  start-up (about a second).
+- Errors: no Blender installed (the message says how to install it or set `BLENDER_BIN`),
+  `--no-fs` / sandboxed servers, uploaded assets, and WASM (which has no Blender); export a
+  `.glb` from Blender there.
+
+```
+units("mm")
+load_scene("deepstamb_assembly.blend")   # BASE, COLUMN_LOWER, ... as parts
+```
+
 ## Print orientation
 
 ### `| lay_flat()`

@@ -33,6 +33,7 @@ One run checks every part, prints one line per healthy part (`--terse`), adds on
 - **Drawings and photos:** `outline("logo.svg", z0, z1, width=)` extrudes SVG shapes; `heightmap("img.png", width=, depth=1, base=1)` makes a relief (bright = high).
 - **Finish:** `| displace("knurl"|"weave"|"ribs"|"dots"|"brick"|"tex.png", depth=, repeat=(u, v))` textures the sides of round parts; `map=xy` textures the top face instead. `| fillet(r)` rounds every edge (boxes) or the vertical edges and both rims (cylinders, extruded outlines); `fillet(top_rim, r)` picks edges; `| chamfer(w)`.
 - **Imported meshes:** `load("scan.stl") | repair()` welds, fixes winding, fills holes and reports what it changed.
+- **From Blender:** `codesculpt from-blender model.blend -o model.sculpt` turns a `.blend` into a script (primitives + Boolean/Bevel/Solidify/Array/Mirror as code, other objects as `.glb` assets), checked part by part against Blender; `load_scene("model.blend")` reads it directly. Needs a local Blender.
 - **Colour printing:** each colour gets a filament slot; parts in the same `| group("x")` become one multi-part object (inlays); `color_change(z, slot)` swaps filament at that height.
 - **Gallery:** `codesculpt view a.sculpt b.stl -o gallery.html`.
 

@@ -12,6 +12,7 @@
 
 pub mod analytic;
 pub mod bambu;
+pub mod blender;
 pub mod boolean;
 #[doc(hidden)]
 pub mod bvh4;

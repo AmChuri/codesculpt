@@ -61,6 +61,7 @@ letters on two filaments,
 | Your drawings | `outline("logo.svg", z0, z1, width=)` for paths, shapes and text in any script; `heightmap("photo.png", width=, depth=)` for reliefs |
 | Surface finish | `\| displace("weave"\|"knurl"\|"ribs"\|"dots"\|"brick"\|"texture.png", depth=)`, `fillet`, `chamfer`, `bevel` |
 | Broken meshes | `load("scan.stl") \| repair()` welds, fixes winding, fills holes, drops debris |
+| Coming from Blender | `codesculpt from-blender model.blend` writes a readable script: plain boxes, cylinders, cones, spheres and tori with Boolean, Bevel, Solidify, Array and Mirror modifiers become code, everything else a `.glb` it loads, all checked against Blender's own mesh; `load("model.blend")` / `load_scene()` read it directly (needs a local Blender) |
 | Multi-colour printing | `--out x.bambu.3mf`: one file for Bambu Studio, OrcaSlicer and PrusaSlicer (Cura gets one named object per colour); one filament per colour in script order, `group("x")` for inlays, `color_change(z, slot)` for layer swaps |
 | Will it print? | `eval --print` (or `--print p1s/petg`): one `PRINT` line with overhangs, bridges, thin walls, bed fit, floating parts; `\| lay_flat()` puts a part on its best face |
 | Slice it | `codesculpt slice x.sculpt [--printer P1S] [--filament PETG]`: runs OrcaSlicer, Bambu Studio or PrusaSlicer headless and reports time, grams per colour, colour changes and flush |
