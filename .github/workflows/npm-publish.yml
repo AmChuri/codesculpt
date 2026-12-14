@@ -25,6 +25,16 @@ jobs:
       - name: Build and optimize wasm/codesculpt.wasm from source
         run: npm run build:wasm && ls -lh wasm/codesculpt.wasm
       - run: npm test
-      - run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # Trusted publishing (OIDC): npm trusts this workflow, configured on npmjs.com under
+      # codesculpt > Settings > Trusted Publisher (AmChuri/codesculpt, npm-publish.yml).
+      # No token is stored; needs npm 11.5.1 or newer.
+      - name: Update npm for trusted publishing
+        run: npm install -g npm@latest && npm --version
+      - name: Publish (skipped when this version is already on npm)
+        run: |
+          v=$(node -p "require('./package.json').version")
+          if npm view "codesculpt@$v" version >/dev/null 2>&1; then
+            echo "codesculpt@$v is already published"
+          else
+            npm publish --access public --provenance
+          fi
