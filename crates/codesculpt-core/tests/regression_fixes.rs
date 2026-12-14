@@ -646,3 +646,35 @@ fn glb_import_reads_quantized_positions() {
         assert!(inv.watertight && (inv.volume - 48.0).abs() < 1e-9, "componentType {ctype}: {inv:?}");
     }
 }
+
+/// Rewrites a GLB's JSON chunk so it lists `ext` in `extensionsUsed`, and in `extensionsRequired` when `required`.
+fn glb_with_extension(glb: &[u8], ext: &str, required: bool) -> Vec<u8> {
+    let json_len = u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize;
+    let mut j: serde_json::Value = serde_json::from_slice(&glb[20..20 + json_len]).expect("the GLB JSON chunk parses");
+    j["extensionsUsed"] = serde_json::json!(["KHR_mesh_quantization", ext]);
+    j["extensionsRequired"] = if required { serde_json::json!(["KHR_mesh_quantization", ext]) } else { serde_json::json!(["KHR_mesh_quantization"]) };
+    let mut js = j.to_string().into_bytes();
+    while js.len() % 4 != 0 { js.push(b' '); }
+    let bin_chunk = &glb[20 + json_len..];
+    let mut out = Vec::new();
+    for v in [0x4654_6C67u32, 2, (12 + 8 + js.len() + bin_chunk.len()) as u32, js.len() as u32, 0x4E4F_534A] { out.extend_from_slice(&v.to_le_bytes()); }
+    out.extend_from_slice(&js);
+    out.extend_from_slice(bin_chunk);
+    out
+}
+
+#[test]
+fn glb_import_names_a_required_compression_extension() {
+    let plain = quantized_box_glb(5123, false, [0.0, 65535.0]);
+    for ext in ["KHR_draco_mesh_compression", "EXT_meshopt_compression"] {
+        // Required: the geometry is only in compressed form, so the error names the extension, not a buffer.
+        match read_glb_bytes(&glb_with_extension(&plain, ext, true)) {
+            Ok(_) => panic!("{ext} is required but the import went ahead"),
+            Err(e) => assert!(e.contains(&format!("'{ext}'")) && e.contains("gltf-transform copy"), "{ext}: {e}"),
+        }
+        // Only used: the uncompressed data is there for loaders without a decoder, so the import goes ahead.
+        let mesh = read_glb_bytes(&glb_with_extension(&plain, ext, false))
+            .unwrap_or_else(|e| panic!("{ext} listed only in extensionsUsed: {e}"));
+        assert!((codesculpt_core::invariants::MeshInvariants::compute(&mesh).volume - 48.0).abs() < 1e-9, "{ext}");
+    }
+}

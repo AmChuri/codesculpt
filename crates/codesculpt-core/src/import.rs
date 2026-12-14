@@ -492,6 +492,16 @@ fn read_glb_geometry(
     let json_bytes = json_slice.ok_or("GLB missing JSON chunk")?;
     let bin = bin_slice.ok_or("GLB missing BIN chunk")?;
     let gltf: Value = serde_json::from_slice(json_bytes).map_err(|e| format!("GLB JSON parse: {e}"))?;
+    // Geometry compression this importer has no decoder for. When a file lists one in
+    // `extensionsRequired`, its meshes exist only in compressed form (glTF 2.0, Specifying Extensions).
+    const UNDECODED_GEOMETRY_EXTENSIONS: &[&str] = &["KHR_draco_mesh_compression", "EXT_meshopt_compression"];
+    let required = gltf.get("extensionsRequired").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    if let Some(name) = required.iter().filter_map(Value::as_str).find(|n| UNDECODED_GEOMETRY_EXTENSIONS.contains(n)) {
+        return Err(format!(
+            "GLB requires glTF extension '{name}', which this importer cannot decode; \
+             write an uncompressed copy first, for example `gltf-transform copy in.glb out.glb`"
+        ));
+    }
 
     // Determine whether to convert glTF Y-up -> CodeSculpt Z-up: (x, y, z) -> (x, -z, y).
     // Standard glTF 2.0 is strictly Y-up; legacy codesculpt-core 0.2/0.4 GLBs without `asset.extras.codesculpt_yup`
