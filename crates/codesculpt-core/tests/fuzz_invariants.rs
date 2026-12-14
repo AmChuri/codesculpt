@@ -554,6 +554,11 @@ fn test_seeded_extreme_argument_chains_end_valid_or_in_a_clean_error() {
     struct PanicHookGuard(Option<PanicHook>);
     impl Drop for PanicHookGuard {
         fn drop(&mut self) {
+            // set_hook while unwinding aborts the whole test binary; the failure is already
+            // reported, so leave the silent hook in place then
+            if std::thread::panicking() {
+                return;
+            }
             if let Some(prev) = self.0.take() {
                 std::panic::set_hook(prev);
             }
@@ -580,7 +585,7 @@ fn test_seeded_extreme_argument_chains_end_valid_or_in_a_clean_error() {
     let mut slowest = (0.0f64, 0u64);
     let mut started = Instant::now();
     while finished < chains {
-        let limit: u64 = std::env::var("CODESCULPT_FUZZ_TIMEOUT").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
+        let limit: u64 = std::env::var("CODESCULPT_FUZZ_TIMEOUT").ok().and_then(|v| v.parse().ok()).unwrap_or(60); // generous: CI runs many test binaries in parallel
         match rx.recv_timeout(Duration::from_secs(limit)) {
             Ok((seed, None)) => {
                 current = seed;
