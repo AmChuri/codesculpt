@@ -108,7 +108,7 @@ printf 'cup = load("open_box.obj") | solidify(0.1)\n' | codesculpt eval --strict
 
 | Workflow step | Open mesh (`B > 0`) | Requirement / notes |
 | --- | --- | --- |
-| `codesculpt inspect file.obj\|stl\|glb` | Supported | Always exits `0` and reports `WT=BAD`, boundary edge count `B=`, and planar features. |
+| `codesculpt inspect file.obj\|stl\|glb` | Supported | Always exits `0` and reports `WT=BAD`, boundary edge count `B=`, and planar features. A `.glb` with several nodes is welded node by node and gets one line per node (`parts` in `--json`), so parts that only touch are not reported as one non-manifold mesh. |
 | `load(...)` with `--no-strict` | Supported | Loads the mesh, logs `WARN: ... invalid solid`, and allows transforms (`move`, `rot`, `scale`, `align`), `mat`/`smooth`/`unwrap`, and `.glb`/`.obj`/`.stl`/`.png`/`.svg` export. |
 | `load(...) \| solidify(t)` or `\| remesh(voxel_size=...)` | Supported (heals into a solid) | Produces a closed `WT=ok NM=0 B=0` solid that passes `--strict` (`remesh` requires enclosed 3D volume; use `solidify` on flat sheets). |
 | Default `codesculpt eval --strict` | Rejected (exit `3`) | Enforces `WT=ok NM=0 B=0`, consistent winding, positive volume, and no self-intersections. |

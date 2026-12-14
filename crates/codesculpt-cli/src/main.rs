@@ -292,33 +292,57 @@ fn main() {
             let t0 = std::time::Instant::now();
             let mut scene = Scene::new();
             scene.unit = unit;
-            match scene.load_asset_mesh_with_opts(&path_str, yup) {
-                Ok(mesh) => {
+            // A GLB with several nodes is welded node by node, as `eval --scene` wrote it, so two
+            // parts that touch do not share a vertex and each node is checked on its own.
+            let is_glb = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
+            let loaded = match is_glb.then(|| scene.load_glb_parts(&path_str, yup)) {
+                Some(Ok(parts)) if parts.len() > 1 => {
+                    let mut mesh = parts[0].1.clone();
+                    for (_, part) in &parts[1..] {
+                        mesh.append_mesh(part);
+                    }
+                    Ok((mesh, parts))
+                }
+                _ => scene.load_asset_mesh_with_opts(&path_str, yup).map(|mesh| (mesh, Vec::new())),
+            };
+            match loaded {
+                Ok((mesh, parts)) => {
                     let inv = MeshInvariants::compute(&mesh);
+                    let part_invs: Vec<(String, MeshInvariants)> =
+                        parts.iter().map(|(n, m)| (n.clone(), MeshInvariants::compute(m))).collect();
                     let feats = codesculpt_core::features::extract_features(&mesh);
                     let ms = t0.elapsed().as_secs_f64() * 1000.0;
                     let name = path
                         .file_stem()
                         .and_then(|s| s.to_str())
                         .unwrap_or("mesh");
+                    // One line per node; the tags line is left out, it only repeats `imported`.
+                    let part_lines: String = part_invs
+                        .iter()
+                        .filter_map(|(n, i)| Some(format!("\n  {}", i.summary_line(n).lines().next()?)))
+                        .collect();
                     let text = format!(
-                        "OK [{ms:.2}ms]\n{}\n{}",
+                        "OK [{ms:.2}ms]\n{}{part_lines}\n{}",
                         inv.summary_line(name),
                         feats.summary(name, unit)
                     );
                     if as_json {
-                        write_stdout_line(
-                            &serde_json::json!({
-                                "ok": true,
-                                "elapsed_ms": ms,
-                                "part": name,
-                                "unit": unit.symbol(),
-                                "invariants": inv,
-                                "features": feats,
-                                "text": text,
-                            })
-                            .to_string(),
-                        );
+                        let mut report = serde_json::json!({
+                            "ok": true,
+                            "elapsed_ms": ms,
+                            "part": name,
+                            "unit": unit.symbol(),
+                            "invariants": inv,
+                            "features": feats,
+                            "text": text,
+                        });
+                        if !part_invs.is_empty() {
+                            report["parts"] = part_invs
+                                .iter()
+                                .map(|(n, i)| serde_json::json!({ "name": n, "invariants": i }))
+                                .collect();
+                        }
+                        write_stdout_line(&report.to_string());
                     } else {
                         write_stdout_line(&text);
                     }

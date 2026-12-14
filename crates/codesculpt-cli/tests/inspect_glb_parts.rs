@@ -1,0 +1,52 @@
+use std::process::Command;
+
+fn codesculpt(args: &[&str]) -> std::process::Output {
+    let output = Command::new(env!("CARGO_BIN_EXE_codesculpt"))
+        .args(args)
+        .output()
+        .expect("run codesculpt");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+#[test]
+fn inspect_checks_each_glb_node_on_its_own() {
+    // Two closed revolves stacked so their center vertices meet at (0, 0, 1).
+    // Each part is watertight; welding the two nodes together made one non-manifold vertex.
+    let dir = std::env::temp_dir().join(format!("codesculpt-inspect-glb-parts-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("stack.sculpt");
+    let glb = dir.join("stack.glb");
+    std::fs::write(
+        &script,
+        "a = revolve([(4,0),(4,1)],segs=16)\nb = revolve([(2,1),(2,3)],segs=16)\n",
+    )
+    .unwrap();
+    let (script, glb) = (script.to_str().unwrap(), glb.to_str().unwrap());
+    codesculpt(&["eval", "--strict", "--scene", "--out", glb, script]);
+
+    let report: serde_json::Value =
+        serde_json::from_slice(&codesculpt(&["inspect", "--json", glb]).stdout).unwrap();
+    let inv = &report["invariants"];
+    assert_eq!(inv["watertight"], true, "{inv}");
+    assert_eq!(inv["non_manifold_verts"], 0, "{inv}");
+    assert_eq!(inv["components"], 2, "{inv}");
+    assert_eq!(inv["verts"], 68, "{inv}");
+    let parts = report["parts"].as_array().expect("parts");
+    let names: Vec<&str> = parts.iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["a", "b"]);
+    for p in parts {
+        assert_eq!(p["invariants"]["watertight"], true, "{p}");
+        assert_eq!(p["invariants"]["components"], 1, "{p}");
+    }
+
+    let text = String::from_utf8(codesculpt(&["inspect", glb]).stdout).unwrap();
+    assert!(text.contains("\n  - a: V=34 F=64 WT=ok NM=0 B=0"), "{text}");
+    assert!(text.contains("\n  - b: V=34 F=64 WT=ok NM=0 B=0"), "{text}");
+    assert_eq!(text.matches("tags:").count(), 1, "{text}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
