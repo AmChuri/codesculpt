@@ -25,8 +25,13 @@ use std::collections::HashMap;
 const MAX_3MF_BYTES: usize = 256 * 1024 * 1024;
 /// Largest decompressed zip entry.
 const MAX_ENTRY_BYTES: usize = 512 * 1024 * 1024;
-/// Triangle budget over all imported parts (slicer projects often exceed the STL/GLB budget).
-const MAX_3MF_FACES: usize = 2_000_000;
+/// Triangle budget over all imported parts (slicer projects often exceed the STL/GLB budget);
+/// `CODESCULPT_3MF_MAX_FACES` overrides it.
+const MAX_3MF_FACES: usize = 8_000_000;
+
+fn max_3mf_faces() -> usize {
+    std::env::var("CODESCULPT_3MF_MAX_FACES").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(MAX_3MF_FACES)
+}
 /// Component nesting limit (also stops reference cycles).
 const MAX_DEPTH: usize = 16;
 
@@ -561,8 +566,11 @@ impl Importer<'_> {
         let comps: Vec<(Option<String>, u32, Xf)> = obj.components.iter().map(|c| (c.path.clone(), c.objectid, c.xf)).collect();
         let ntris = obj.tris.len();
         if ntris > 0 {
-            if self.faces + ntris > MAX_3MF_FACES {
-                return Err(format!("3MF exceeds max face budget ({MAX_3MF_FACES} triangles)"));
+            let max = max_3mf_faces();
+            if self.faces + ntris > max {
+                return Err(format!(
+                    "3MF exceeds max face budget ({max} triangles); set CODESCULPT_3MF_MAX_FACES higher to load it anyway"
+                ));
             }
             self.faces += ntris;
             let mf = &self.files[&fkey];
