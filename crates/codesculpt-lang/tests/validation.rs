@@ -114,6 +114,37 @@ fn pipe_valid_deform_argument_forms_still_shape_the_part() {
 }
 
 #[test]
+fn pipe_deform_refines_only_faces_that_cross_the_axis() {
+    // A twist about z turns each slice z = const rigidly, so a gear's end faces stay as they are,
+    // and subdivs= sets how finely the flanks are cut along z.
+    fn part(src: &str) -> std::sync::Arc<codesculpt_core::mesh::PolyMesh> {
+        let mut s = Scene::new();
+        s.strict_manifold = true;
+        if let Err(e) = eval_script(&mut s, Dialect::Pipe, src) {
+            panic!("valid script rejected: {src} -> {e}");
+        }
+        let Ok(g) = s.get_part("g") else {
+            panic!("no part g after: {src}");
+        };
+        std::sync::Arc::clone(g)
+    }
+    fn end_face_tris(m: &codesculpt_core::mesh::PolyMesh) -> usize {
+        let z0 = m.aabb().min.z;
+        (0..m.faces.len())
+            .filter(|&fi| m.faces[fi].verts.iter().all(|&v| (m.verts[v].z - z0).abs() < 1e-9))
+            .map(|fi| m.triangulate_face(fi).len())
+            .sum()
+    }
+    let gear = "g = gear(20, module=2, h=10)";
+    let twisted = |sd: usize| part(&format!("{gear} | deform(\"twist\", axis=z, angle=7.676, subdivs={sd})"));
+    let flat = end_face_tris(&part(gear));
+    let (coarse, fine) = (twisted(2), twisted(24));
+    assert_eq!(end_face_tris(&coarse), flat, "end faces were refined");
+    assert_eq!(end_face_tris(&fine), flat, "end faces were refined");
+    assert!(coarse.faces.len() < fine.faces.len(), "subdivs=2 gave {} triangles, subdivs=24 {}", coarse.faces.len(), fine.faces.len());
+}
+
+#[test]
 fn pipe_rejects_a_second_expression_on_the_same_line() {
     for (src, tok) in [
         ("a = box(1,1,1) box(2,2,2)", "identifier 'box'"),
