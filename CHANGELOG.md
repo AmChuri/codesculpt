@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Website at <https://amchuri.github.io/codesculpt/> (`site/`, deployed by `.github/workflows/pages.yml`):
+  a landing page in the brand style (dark and light, the banner's sourced numbers linked to their
+  bench files, the six renders, install, `from-blender`, slicers), a live playground that runs the
+  npm WASM build in a Web Worker (examples, run as you type, verified one-click fixes, attach SVG,
+  PNG, mesh and font files, download `.bambu.3mf`, `.3mf`, `.stl`, `.glb`, `.html`, `.studio.png`
+  and `.sculpt`, share links that carry the script in the URL), and the docs rendered with search.
+  `python3 site/build.py` builds it with the Python standard library only; `selftest.html` checks
+  every example and export in the browser. README and package.json link to it.
 - Brand kit in `assets/brand/`: design tokens for light and dark (`tokens.css`, filament colours on
   near-black or warm paper), bundled OFL fonts (Space Grotesk, Inter, JetBrains Mono), a logo (a
   "C" made of printed layers) and its wordmarks. The README hero is a new banner in dark and light

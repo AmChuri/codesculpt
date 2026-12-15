@@ -1,5 +1,9 @@
 # CodeSculpt
 
+<p align="center"><a href="https://amchuri.github.io/codesculpt/"><b>Website</b></a> ·
+<a href="https://amchuri.github.io/codesculpt/playground.html"><b>Live playground</b></a> (runs in your browser) ·
+<a href="https://amchuri.github.io/codesculpt/docs/index.html"><b>Docs</b></a></p>
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
