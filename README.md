@@ -94,16 +94,108 @@ lint, blueprint drawings and `.step` export.
 
 ## Install
 
+CodeSculpt is two programs: `codesculpt` (the command line) and `codesculpt-mcp` (the server your
+coding agent talks to). Pick one way to get them.
+
+### 1. Install script (macOS, Linux) — recommended
+
 ```bash
-# Homebrew (macOS, Linux)
+curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/install.sh | sh
+```
+
+It picks the right build for your machine (macOS Apple silicon or Intel, Linux x86_64 or aarch64),
+checks it against the SHA-256 published with the [release](https://github.com/AmChuri/codesculpt/releases/latest),
+puts both programs in `~/.local/bin` and tells you if that folder is not on your `PATH` yet.
+Options: `CODESCULPT_VERSION=v0.6.0` for a specific release, `CODESCULPT_INSTALL_DIR=/somewhere/bin` for
+another folder. Run the same command again to update.
+
+### 2. Download a release by hand
+
+| Machine | File |
+|---|---|
+| Mac with Apple silicon (M1–M4) | `codesculpt-macos-aarch64.tar.gz` |
+| Mac with Intel | `codesculpt-macos-x86_64.tar.gz` |
+| Linux x86_64 (static, any distro) | `codesculpt-linux-x86_64-musl.tar.gz` |
+| Linux arm64 / Raspberry Pi 4–5 (64-bit) | `codesculpt-linux-aarch64-musl.tar.gz` |
+
+```bash
+cd /tmp
+curl -fsSLO https://github.com/AmChuri/codesculpt/releases/latest/download/codesculpt-macos-aarch64.tar.gz
+tar -xzf codesculpt-macos-aarch64.tar.gz           # gives codesculpt and codesculpt-mcp
+mkdir -p ~/.local/bin && mv codesculpt codesculpt-mcp ~/.local/bin/
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc   # once; bash: ~/.bashrc
+```
+
+Downloaded with a browser instead of `curl`? macOS blocks unsigned downloads the first time; clear
+the flag with `xattr -d com.apple.quarantine ~/.local/bin/codesculpt ~/.local/bin/codesculpt-mcp`.
+When updating, delete the old files before copying the new ones in (macOS refuses to run a binary
+that was overwritten in place).
+
+### 3. npm (any OS with Node 18+, including Windows)
+
+```bash
+npx -y codesculpt eval --strict --out part.stl part.sculpt   # no install
+npm install -g codesculpt                                    # codesculpt and codesculpt-mcp on PATH
+```
+
+The same engine compiled to WebAssembly. It covers modelling and every export, but not the parts
+that need your machine: `codesculpt slice`, `eval --print`, `view`, `from-blender` and `load("x.blend")`
+are native only. On Windows use npm, or the Linux build inside WSL.
+
+### 4. Homebrew (macOS, Linux)
+
+```bash
 brew install AmChuri/codesculpt/codesculpt
+```
 
-# npm (WebAssembly build, any OS)
-npx -y codesculpt eval --strict --out part.stl part.sculpt
+Installs the release binaries from the [AmChuri/homebrew-codesculpt](https://github.com/AmChuri/homebrew-codesculpt) tap.
 
-# from source
-git clone https://github.com/AmChuri/codesculpt.git && cd codesculpt
-cargo build --release   # target/release/codesculpt and codesculpt-mcp
+### 5. Build from source (Rust 1.82+)
+
+```bash
+cargo install --locked --git https://github.com/AmChuri/codesculpt codesculpt-cli codesculpt-mcp
+# or: git clone https://github.com/AmChuri/codesculpt.git && cd codesculpt && cargo build --release
+```
+
+### Check it works
+
+```bash
+codesculpt --version
+printf 'units("mm")\ntag = plaque(60, 20, t=3, border=2)\n' > tag.sculpt
+codesculpt eval --strict --terse --out tag.stl --out tag.html tag.sculpt   # then open tag.html
+```
+
+### Connect your coding agent
+
+```bash
+# Claude Code (all projects); --root is the only folder it may read and write (must exist)
+mkdir -p ~/3d
+claude mcp add -s user codesculpt -- "$(command -v codesculpt-mcp)" --root "$HOME/3d" --terse
+```
+
+Other MCP clients (Claude Desktop, Cursor, Windsurf, Codex) take the same command as JSON (full paths; `command -v codesculpt-mcp` prints it):
+
+```json
+{ "mcpServers": { "codesculpt": { "command": "/full/path/to/codesculpt-mcp", "args": ["--root", "/full/path/to/3d", "--terse"] } } }
+```
+
+No native install? Use `"command": "npx", "args": ["-y", "-p", "codesculpt", "codesculpt-mcp"]`.
+For Claude Code, also install the skill so it knows the language:
+`mkdir -p ~/.claude/skills/codesculpt && curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/SKILL.md -o ~/.claude/skills/codesculpt/SKILL.md`.
+Or let your agent do all of this: [`docs/agent-setup.md`](docs/agent-setup.md).
+
+### Optional helpers
+
+| For | Install | Used by |
+|---|---|---|
+| Print time, grams, colour changes | [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer/releases) (or PrusaSlicer / Bambu Studio) | `codesculpt slice` |
+| Converting Blender files | [Blender](https://www.blender.org/download/) 4.x or 5.x | `codesculpt from-blender`, `load("x.blend")` |
+
+### Uninstall
+
+```bash
+rm ~/.local/bin/codesculpt ~/.local/bin/codesculpt-mcp     # script or manual install
+claude mcp remove codesculpt -s user                        # if you added it to Claude Code
 ```
 
 ## For AI Agents

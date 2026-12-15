@@ -77,18 +77,27 @@
     <div class="sec-head">
       <p class="kicker">Install</p>
       <h2 id="install-h">Pick how you run it</h2>
-      <p>The native binary (Homebrew, release download or Cargo) reads local files, runs slicers and converts
+      <p>The native binary (install script, release download, Homebrew or Cargo) reads local files, runs slicers and converts
         <code>.blend</code> files. The npm package is the same engine compiled to WebAssembly: no install step, any OS
         with Node 18 or newer. Both come with the MCP server for coding agents.</p>
       <p><a href="docs/agent-setup.html">Let your coding agent set it up →</a></p>
     </div>
     <div class="install" data-tabs>
       <div class="tabs" role="tablist" aria-label="Install method">
-        <button role="tab" id="tab-brew" aria-controls="pane-brew" aria-selected="true">Homebrew</button>
+        <button role="tab" id="tab-script" aria-controls="pane-script" aria-selected="true">Install script</button>
+        <button role="tab" id="tab-brew" aria-controls="pane-brew" aria-selected="false">Homebrew</button>
         <button role="tab" id="tab-npm" aria-controls="pane-npm" aria-selected="false">npm</button>
         <button role="tab" id="tab-cargo" aria-controls="pane-cargo" aria-selected="false">Cargo</button>
         <button role="tab" id="tab-bin" aria-controls="pane-bin" aria-selected="false">Release binaries</button>
         <button role="tab" id="tab-mcp" aria-controls="pane-mcp" aria-selected="false">MCP · Claude Code</button>
+      </div>
+      <div class="tabpanel" role="tabpanel" id="pane-script" aria-labelledby="tab-script">
+        <p>macOS (Apple silicon, Intel) and Linux (x86_64, arm64). Downloads the right release build, checks its SHA-256,
+          installs <code>codesculpt</code> and <code>codesculpt-mcp</code> to <code>~/.local/bin</code>. Run it again to update.</p>
+        <div class="code"><pre><code><span class="t-fn">curl</span> <span class="t-flag">-fsSL</span> https://raw.githubusercontent.com/AmChuri/codesculpt/main/install.sh <span class="t-op">|</span> sh
+<span class="t-fn">codesculpt</span> <span class="t-flag">--version</span></code></pre></div>
+        <p><code>CODESCULPT_VERSION=v0.6.0</code> picks a release, <code>CODESCULPT_INSTALL_DIR=…</code> another folder.
+          Windows: use npm, or the Linux build in WSL.</p>
       </div>
       <div class="tabpanel" role="tabpanel" id="pane-brew" aria-labelledby="tab-brew">
         <p>macOS and Linux. Installs <code>codesculpt</code> and <code>codesculpt-mcp</code>.</p>
@@ -110,18 +119,24 @@
 <span class="t-fn">cargo</span> build <span class="t-flag">--release</span>   <span class="t-com"># target/release/codesculpt and codesculpt-mcp</span></code></pre></div>
       </div>
       <div class="tabpanel" role="tabpanel" id="pane-bin" aria-labelledby="tab-bin">
-        <p>Static binaries for macOS (<code>aarch64</code>, <code>x86_64</code>) and Linux musl (<code>x86_64</code>, <code>aarch64</code>)
-          on every <a href="{{gh}}/releases/latest" rel="noopener">release</a>, plus an offline sandbox kit for no-network VMs.</p>
-        <div class="code"><pre><code><span class="t-com"># macOS, Apple silicon (or codesculpt-macos-x86_64, codesculpt-linux-x86_64-musl, ...)</span>
-<span class="t-fn">curl</span> <span class="t-flag">-fsSL</span> https://github.com/AmChuri/codesculpt/releases/latest/download/codesculpt-macos-aarch64.tar.gz <span class="t-op">|</span> tar <span class="t-flag">-xz</span>
-<span class="t-fn">./codesculpt</span> version</code></pre></div>
+        <p>Static binaries on every <a href="{{gh}}/releases/latest" rel="noopener">release</a>:
+          <code>codesculpt-macos-aarch64</code> (Apple silicon), <code>codesculpt-macos-x86_64</code> (Intel Mac),
+          <code>codesculpt-linux-x86_64-musl</code>, <code>codesculpt-linux-aarch64-musl</code> (each <code>.tar.gz</code>), plus an offline sandbox kit.</p>
+        <div class="code"><pre><code><span class="t-fn">curl</span> <span class="t-flag">-fsSLO</span> https://github.com/AmChuri/codesculpt/releases/latest/download/codesculpt-macos-aarch64.tar.gz
+<span class="t-fn">tar</span> <span class="t-flag">-xzf</span> codesculpt-macos-aarch64.tar.gz   <span class="t-com"># codesculpt + codesculpt-mcp</span>
+<span class="t-fn">mkdir</span> <span class="t-flag">-p</span> ~/.local/bin <span class="t-op">&amp;&amp;</span> mv codesculpt codesculpt-mcp ~/.local/bin/
+<span class="t-fn">echo</span> 'export PATH="$HOME/.local/bin:$PATH"' <span class="t-op">&gt;&gt;</span> ~/.zshrc</code></pre></div>
+        <p>Browser download on macOS? Clear the quarantine flag once:
+          <code>xattr -d com.apple.quarantine ~/.local/bin/codesculpt*</code>.</p>
+      </div>
       </div>
       <div class="tabpanel" role="tabpanel" id="pane-mcp" aria-labelledby="tab-mcp">
         <p>Four tools (<code>eval</code>, <code>inspect</code>, <code>tx</code>, <code>export</code>) for any MCP client.
           For Claude Code:</p>
         <div class="code"><pre><code><span class="t-fn">claude</span> mcp add codesculpt <span class="t-flag">--</span> npx -y -p codesculpt codesculpt-mcp
 <span class="t-com"># or the native server (Homebrew, release, Cargo)</span>
-<span class="t-fn">claude</span> mcp add codesculpt <span class="t-flag">--</span> "$(command -v codesculpt-mcp)" <span class="t-flag">--terse</span></code></pre></div>
+<span class="t-fn">mkdir</span> <span class="t-flag">-p</span> ~/3d   <span class="t-com"># the only folder it may read and write</span>
+<span class="t-fn">claude</span> mcp add <span class="t-flag">-s</span> user codesculpt <span class="t-flag">--</span> "$(command -v codesculpt-mcp)" <span class="t-flag">--root</span> "$HOME/3d" <span class="t-flag">--terse</span></code></pre></div>
         <p>Other clients (Cursor, Claude Desktop, Windsurf) take the same command as JSON:</p>
         <div class="code"><pre><code>{ <span class="t-name">"mcpServers"</span>: { <span class="t-name">"codesculpt"</span>: {
   <span class="t-name">"command"</span>: <span class="t-str">"npx"</span>, <span class="t-name">"args"</span>: [<span class="t-str">"-y"</span>, <span class="t-str">"-p"</span>, <span class="t-str">"codesculpt"</span>, <span class="t-str">"codesculpt-mcp"</span>] } } }</code></pre></div>

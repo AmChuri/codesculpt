@@ -60,9 +60,17 @@ npx -y codesculpt --version
 
 If the person wants a persistent local CLI without `npx` startup overhead, ask before running `npm install -g codesculpt`.
 
-### Path B — Homebrew (`codesculpt` + `codesculpt-mcp`)
+### Path B — Native binaries: install script or Homebrew (`codesculpt` + `codesculpt-mcp`)
 
-Ask before running:
+macOS or Linux. Ask before running one of these. The install script needs no package manager: it downloads the
+release build for this machine, checks its SHA-256 and installs both programs to `~/.local/bin` (it says so if that
+folder is not on `PATH`; ask before adding it to the person's shell profile):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/install.sh | sh
+```
+
+Or, if the person uses Homebrew (it needs current Xcode Command Line Tools on macOS):
 
 ```sh
 brew install AmChuri/codesculpt/codesculpt

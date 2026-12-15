@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `install.sh`: one-line install for macOS and Linux
+  (`curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/install.sh | sh`). Picks the release build
+  for the machine, checks its SHA-256 (release `.sha256` file or GitHub's asset digest), installs `codesculpt` and
+  `codesculpt-mcp` to `~/.local/bin`, prints the PATH line if needed. README and site install sections rewritten:
+  script, manual download per platform, npm (and what is native-only), Homebrew, Cargo, check, agent setup,
+  optional slicer/Blender, uninstall. Linux release tarballs now ship a `.sha256` file too.
+
 - Website at <https://amchuri.github.io/codesculpt/> (`site/`, deployed by `.github/workflows/pages.yml`):
   a landing page in the brand style (dark and light, the banner's sourced numbers linked to their
   bench files, the six renders, install, `from-blender`, slicers), a live playground that runs the
