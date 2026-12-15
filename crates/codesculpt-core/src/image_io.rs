@@ -15,8 +15,29 @@ pub fn decode(bytes: &[u8]) -> Result<Gray, String> {
         decode_png(bytes)
     } else if bytes.len() > 2 && bytes[0] == b'P' && matches!(bytes[1], b'2' | b'3' | b'5' | b'6') {
         decode_pnm(bytes)
+    } else if let Some(kind) = other_format(bytes) {
+        Err(format!("image: {kind} is not supported: save the picture as PNG (or PGM/PPM)"))
     } else {
         Err("image: unsupported format (use PNG, or PGM/PPM)".into())
+    }
+}
+
+/// Common picture formats this reader does not decode, by their magic bytes.
+fn other_format(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("JPEG")
+    } else if b.starts_with(b"GIF8") {
+        Some("GIF")
+    } else if b.len() >= 12 && b.starts_with(b"RIFF") && &b[8..12] == b"WEBP" {
+        Some("WebP")
+    } else if b.starts_with(b"BM") {
+        Some("BMP")
+    } else if b.starts_with(b"II*\0") || b.starts_with(b"MM\0*") {
+        Some("TIFF")
+    } else if b.len() >= 12 && &b[4..8] == b"ftyp" && matches!(&b[8..12], b"heic" | b"heix" | b"mif1" | b"avif") {
+        Some("HEIC/AVIF")
+    } else {
+        None
     }
 }
 
@@ -319,32 +340,50 @@ fn decode_png(bytes: &[u8]) -> Result<Gray, String> {
         return Err("png: image data too short".into());
     }
     let mut img = vec![0u8; stride * h];
+    let zero = vec![0u8; stride];
     for y in 0..h {
         let f = raw[y * (stride + 1)];
         let src = &raw[y * (stride + 1) + 1..(y + 1) * (stride + 1)];
-        for x in 0..stride {
-            let a = if x >= bpp { img[y * stride + x - bpp] } else { 0 };
-            let b = if y > 0 { img[(y - 1) * stride + x] } else { 0 };
-            let c = if y > 0 && x >= bpp { img[(y - 1) * stride + x - bpp] } else { 0 };
-            let pred = match f {
-                0 => 0,
-                1 => a,
-                2 => b,
-                3 => ((u16::from(a) + u16::from(b)) / 2) as u8,
-                4 => {
+        // one filter per row: the match stays out of the per-byte loop (12 MP photos)
+        let (done, rest) = img.split_at_mut(y * stride);
+        let prev = if y > 0 { &done[(y - 1) * stride..] } else { &zero[..] };
+        let cur = &mut rest[..stride];
+        match f {
+            0 => cur.copy_from_slice(src),
+            1 => {
+                cur[..bpp].copy_from_slice(&src[..bpp]);
+                for x in bpp..stride {
+                    cur[x] = src[x].wrapping_add(cur[x - bpp]);
+                }
+            }
+            2 => {
+                for x in 0..stride {
+                    cur[x] = src[x].wrapping_add(prev[x]);
+                }
+            }
+            3 => {
+                for x in 0..stride {
+                    let a = if x >= bpp { u16::from(cur[x - bpp]) } else { 0 };
+                    cur[x] = src[x].wrapping_add(((a + u16::from(prev[x])) / 2) as u8);
+                }
+            }
+            4 => {
+                for x in 0..stride {
+                    let (a, c) = if x >= bpp { (cur[x - bpp], prev[x - bpp]) } else { (0, 0) };
+                    let b = prev[x];
                     let p = i16::from(a) + i16::from(b) - i16::from(c);
                     let (pa, pb, pc) = ((p - i16::from(a)).abs(), (p - i16::from(b)).abs(), (p - i16::from(c)).abs());
-                    if pa <= pb && pa <= pc {
+                    let pred = if pa <= pb && pa <= pc {
                         a
                     } else if pb <= pc {
                         b
                     } else {
                         c
-                    }
+                    };
+                    cur[x] = src[x].wrapping_add(pred);
                 }
-                _ => return Err(format!("png: bad filter {f}")),
-            };
-            img[y * stride + x] = src[x].wrapping_add(pred);
+            }
+            _ => return Err(format!("png: bad filter {f}")),
         }
     }
     let maxv = f64::from((1u32 << depth) - 1);
@@ -609,6 +648,41 @@ mod tests {
             // bomb guard and truncation are clean errors
             assert!(inflate_zlib(&z, 100).unwrap_err().contains("too large"));
             assert!(inflate_zlib(&z[..z.len() / 2], 1 << 20).is_err());
+        }
+    }
+
+    /// 13 x 10 RGB PNG whose row y is stored with filter y % 5 (none, sub, up, average, Paeth),
+    /// written by a small Python encoder. Pixel (x, y) = ((37x + 11y) % 256, (x^2 + 3y) % 256,
+    /// (7xy + 13) % 256).
+    const PNG_ALL_FILTERS: &str = concat!(
+        "89504e470d0a1a0a0000000d494844520000000d0000000a0802000000e08c4393000001274944415478da8d8f3d4a",
+        "030110467733bb996c26935fd64c2060200e095388ab048308090a418420624a410b3b0b4141b0142cacc44270adec04",
+        "1bc152087800c123e815042f600206141be1155ff1f1e0398ec3eaf2bac707015fe5f9a9c26f330c1137bbdcdfe4c33d",
+        "be3ee1e125bb04a31f2aa0faa8881aa0122aa3e6500ba825d410b58c0902870009b204214195a04e600411419ba043d0",
+        "23e8130c602a8992c80a14c50bc5af48b22a588b5375091a9236a159c944c22d6fec737ffac6e8644c18388b39dececf",
+        "9d96b6eee4f865fae6a3390c17de97ba899d0d3ddb5dbb3fda7f3dbff8bc7d74578aa30e5330f54dd13430255336cd99",
+        "164c4ba6a169d9fedd319f1d75d404eae235c4b738f9201849aa25415bd2cb42cf92598db9f7b7a3f3dbf7cd17d67034",
+        "17907878f60000000049454e44ae426082",
+    );
+
+    #[test]
+    fn png_every_row_filter() {
+        let g = decode(&unhex(PNG_ALL_FILTERS)).unwrap();
+        assert_eq!((g.w, g.h), (13, 10));
+        for y in 0..10usize {
+            for x in 0..13usize {
+                let c = [(37 * x + 11 * y) % 256, (x * x + 3 * y) % 256, (7 * x * y + 13) % 256].map(|v| v as f64 / 255.0);
+                let want = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                assert!((g.v[y * 13 + x] - want).abs() < 1e-12, "({x},{y}) filter {}", y % 5);
+            }
+        }
+    }
+
+    #[test]
+    fn other_formats_name_themselves() {
+        for (bytes, kind) in [(&b"\xff\xd8\xff\xe0\0\x10JFIF"[..], "JPEG"), (b"GIF89a", "GIF"), (b"RIFF\0\0\0\0WEBPVP8 ", "WebP")] {
+            let e = decode(bytes).unwrap_err();
+            assert!(e.contains(kind) && e.contains("PNG"), "{e}");
         }
     }
 

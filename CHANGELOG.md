@@ -27,6 +27,17 @@
   takes `--plate N`, sets the prime tower spot on every plate (plates 2+ kept Orca's default and ran off
   an A1 mini), and arranges a script again when `--printer` has another bed. PrusaSlicer stops on a
   multi-plate project.
+- New `trace("img.png", z0, z1, width=|height=|scale=, threshold="auto", invert=false, smooth=0,
+  simplify=, min_area=, stroke=, holes=true, center=true)`: extrudes the dark shapes of a drawing,
+  logo, silhouette or photo of a cut-out (transparent pixels are background). Sub-pixel marching
+  squares at the Otsu mid-tone, Douglas-Peucker that never lets outlines cross, holes by nesting,
+  any number of holes per piece (constrained Delaunay caps, no booleans). `stroke=2.4` grows or
+  thins every line of line art to 2.4 mm, so a pen drawing becomes a stencil; `min_area` drops
+  specks. Traced the star-tile stencil reference (1254 px) in 75 ms with the hand-made stencil's
+  area to 0.1% and its 18 holes; a 1000 x 1000 picture with 196 holes in one plate takes about
+  0.1 s. Works on uploaded assets (WASM `insertAsset`). The PNG reader unfilters row by row,
+  3.5x faster on a 12 MP photo, and names JPEG, GIF, WebP, BMP, TIFF and HEIC files it cannot
+  read instead of "unsupported format".
 
 - `spline()`, `bspline()` and `nurbs()` take `interp=true` for a curve through every point (centripetal
   Catmull-Rom, no loops on uneven spacing; `segs=` pieces in all, every point a sample). The docs now say
