@@ -2491,26 +2491,28 @@ impl<'a> Parser<'a> {
                 return Ok(Val::List(vec![Val::Mesh(Arc::new(b)), Val::Mesh(Arc::new(l))]));
             }
             "len" | "sum" => {
-                let v = kw
-                    .get("xs")
-                    .or_else(|| kw.get("list"))
-                    .or_else(|| pos.first())
+                // Both keyword aliases name the same input as position zero.
+                if pos.len() + kw.len() > 1 {
+                    return Err(format!("{ctx}: multiple values for argument 'xs'"));
+                }
+                let v = pos
+                    .first()
+                    .or_else(|| kw.values().next())
                     .ok_or_else(|| format!("{ctx}: missing argument 'xs' (pos 0)"))?;
                 let items = match v {
+                    Val::List(items) if name == "len" => return Ok(Val::Num(items.len() as f64)),
                     Val::List(items) => items,
                     Val::Str(s) if name == "len" => {
                         return Ok(Val::Num(s.chars().count() as f64));
                     }
-                    _ => return Err(format!("{ctx}: {name}() expects a list")),
+                    _ if name == "len" => return Err(format!("{ctx}: expected list or string")),
+                    _ => return Err(format!("{ctx}: expected list of numbers")),
                 };
-                if name == "len" {
-                    return Ok(Val::Num(items.len() as f64));
-                }
                 let mut total = 0.0;
                 for item in items {
                     total += item.as_num(&ctx)?;
                 }
-                return Ok(Val::Num(check_finite(total, "sum")?));
+                return finite_result(total, &ctx);
             }
             "bezier" | "nurbs" | "bspline" | "spline" => {
                 return curve_profile::eval_curve(self.scene, name, &pos, &kw, get_num_any, &ctx);
