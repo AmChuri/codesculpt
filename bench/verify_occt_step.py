@@ -667,7 +667,7 @@ def main() -> int:
 
     ok = True
     if args.suite:
-        codesculpt_bin = resolve_codesculpt_bin(args.sculpt)
+        codesculpt_bin = resolve_codesculpt_bin(args.codesculpt)
         ok &= run_suite(codesculpt_bin, args.out_dir)
 
     for path in args.files:
