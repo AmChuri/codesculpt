@@ -35,15 +35,15 @@ fn lay_flat_puts_a_part_on_its_best_face_at_z0() {
 fn lay_flat_rests_a_curved_part_on_its_least_overhang_side_and_says_so() {
     let mut s = Scene::new();
     let src = "units(\"mm\")\negg = sphere(10) | scale(1, 1, 2) | move(0, 0, 30) | lay_flat()";
-    eval_script(&mut s, Dialect::Pipe, src).expect("script evaluates");
+    // The eval's notes are in its observation (the scene clears them after each eval).
+    let obs = eval_script(&mut s, Dialect::Pipe, src).expect("script evaluates");
     let (mn, mx) = part_bbox(&s, "egg");
     assert!(mn[2].abs() < 1e-9 && mx[2] - mn[2] < 21.0, "lies on its side: {mn:?} {mx:?}");
-    let notes = s.take_notes();
-    assert!(notes.iter().any(|n| n.starts_with("lay_flat: no flat face")), "{notes:?}");
+    assert!(obs.text.contains("lay_flat: no flat face"), "{}", obs.text);
 
     let mut s = Scene::new();
-    eval_script(&mut s, Dialect::Pipe, "b = box(4, 1, 2) | lay_flat()").expect("box");
-    assert!(s.take_notes().iter().all(|n| !n.contains("lay_flat")), "no note for flat parts");
+    let obs = eval_script(&mut s, Dialect::Pipe, "b = box(4, 1, 2) | lay_flat()").expect("box");
+    assert!(!obs.text.contains("lay_flat"), "no note for flat parts: {}", obs.text);
 }
 
 #[test]
