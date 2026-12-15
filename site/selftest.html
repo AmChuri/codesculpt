@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="robots" content="noindex">
+{{head}}
+<script type="application/json" id="examples">{{examples_json}}</script>
+<script type="module" src="static/selftest.js"></script>
+</head>
+<body class="selftest">
+{{header}}
+<main id="main" class="wrap st-main">
+  <h1>Playground self-test</h1>
+  <p>Runs every playground example through the same WebAssembly worker the playground uses, checks each export
+    (GLB, STL, 3MF, Bambu project, HTML viewer), the share-link round trip, the error and fix path, and draws one
+    model with the viewer. Nothing leaves this page.</p>
+  <p id="st-summary" class="st-summary">Running…</p>
+  <div class="table-wrap"><table class="st-table">
+    <thead><tr><th>Check</th><th>Result</th><th>Details</th></tr></thead>
+    <tbody id="st-rows"></tbody>
+  </table></div>
+  <canvas id="st-gl" width="480" height="320" aria-label="Viewer test render"></canvas>
+</main>
+{{footer}}
+</body>
+</html>

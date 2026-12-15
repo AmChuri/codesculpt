@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+{{social}}
+{{head}}
+<script src="static/site.js" defer></script>
+</head>
+<body class="landing">
+{{header}}
+<main id="main">
+
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <h1 class="hero-wm"><span class="sr">CodeSculpt</span>{{wordmark_big}}</h1>
+      <p class="tagline">Code-first 3D modelling for <em>makers</em> and <em>LLM&nbsp;agents</em></p>
+      <p class="lede">Describe a part in a few lines, get a watertight, print-ready model, a Bambu Studio project,
+        a 3D viewer and a studio photo from one command. One small Rust binary: no Blender, no GPU.</p>
+      <div class="cta">
+        <a class="btn primary" href="playground.html">Try it in the browser</a>
+        <a class="btn" href="#install">Install</a>
+        <a class="btn ghost" href="docs/maker-quickstart.html">Quickstart</a>
+      </div>
+      <ul class="chips" aria-label="Ways to run CodeSculpt">
+        <li class="chip c-orange"><span class="dot"></span>CLI</li>
+        <li class="chip c-teal"><span class="dot"></span>MCP server</li>
+        <li class="chip c-gold"><span class="dot"></span>npm · WASM</li>
+        <li class="chip c-magenta"><span class="dot"></span>Homebrew</li>
+        <li class="chip plain">v{{version}} · GPL-3.0-or-later</li>
+      </ul>
+    </div>
+    <figure class="panel codecard hero-code">
+      {{hero_code}}
+      <figcaption>Real output of the command above. <a href="playground.html#ex=nametag">Run this script in the playground →</a></figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="sec" id="numbers" aria-labelledby="numbers-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="kicker">Measured, not claimed</p>
+      <h2 id="numbers-h">Short scripts, fast starts, one small binary</h2>
+      <p>The same numbers as the README banner. Each tile links to the benchmark file it comes from.</p>
+    </div>
+    <div class="tiles">
+{{stat_tiles}}
+    </div>
+    <div class="panel bars">
+      <h3>The benchmark name-tag task in three tools: script tokens</h3>
+      {{token_bars}}
+    </div>
+    <p class="caption">{{stats_caption}}</p>
+  </div>
+</section>
+
+<section class="sec" id="gallery" aria-labelledby="gallery-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="kicker">Six parts, six short scripts</p>
+      <h2 id="gallery-h">Watertight, print-checked, sliced</h2>
+      <p>Each part is a script of a few lines, rendered by <code>codesculpt</code> itself with <code>--out x.studio.png</code>.
+        The badges are real: <code>eval --print</code> for the print check and <code>codesculpt slice --slicer orca</code>
+        for print time and grams (Bambu Lab A1, 0.20 mm, PLA; <a href="{{checks_link}}" rel="noopener">checks.json</a>).</p>
+    </div>
+    <div class="gallery">
+{{cards}}
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="install" aria-labelledby="install-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="kicker">Install</p>
+      <h2 id="install-h">Pick how you run it</h2>
+      <p>The native binary (Homebrew, release download or Cargo) reads local files, runs slicers and converts
+        <code>.blend</code> files. The npm package is the same engine compiled to WebAssembly: no install step, any OS
+        with Node 18 or newer. Both come with the MCP server for coding agents.</p>
+      <p><a href="docs/agent-setup.html">Let your coding agent set it up →</a></p>
+    </div>
+    <div class="install" data-tabs>
+      <div class="tabs" role="tablist" aria-label="Install method">
+        <button role="tab" id="tab-brew" aria-controls="pane-brew" aria-selected="true">Homebrew</button>
+        <button role="tab" id="tab-npm" aria-controls="pane-npm" aria-selected="false">npm</button>
+        <button role="tab" id="tab-cargo" aria-controls="pane-cargo" aria-selected="false">Cargo</button>
+        <button role="tab" id="tab-bin" aria-controls="pane-bin" aria-selected="false">Release binaries</button>
+        <button role="tab" id="tab-mcp" aria-controls="pane-mcp" aria-selected="false">MCP · Claude Code</button>
+      </div>
+      <div class="tabpanel" role="tabpanel" id="pane-brew" aria-labelledby="tab-brew">
+        <p>macOS and Linux. Installs <code>codesculpt</code> and <code>codesculpt-mcp</code>.</p>
+        <div class="code"><pre><code><span class="t-fn">brew</span> install AmChuri/codesculpt/codesculpt
+<span class="t-fn">codesculpt</span> version</code></pre></div>
+      </div>
+      <div class="tabpanel" role="tabpanel" id="pane-npm" aria-labelledby="tab-npm">
+        <p>WebAssembly build, any OS with Node 18+. Run it without installing, or add it to a project for the JS API.</p>
+        <div class="code"><pre><code><span class="t-fn">npx</span> -y codesculpt eval <span class="t-flag">--strict</span> <span class="t-flag">--out</span> part.stl part.sculpt
+<span class="t-fn">npm</span> install codesculpt   <span class="t-com"># ESM library + CLI + MCP server</span></code></pre></div>
+        <div class="code"><pre><code><span class="t-kw">import</span> { exportMesh } <span class="t-kw">from</span> <span class="t-str">"codesculpt"</span>;
+<span class="t-kw">const</span> stl = <span class="t-kw">await</span> <span class="t-fn">exportMesh</span>(<span class="t-str">'units("mm")\ntag = plaque(70, 26, t=3)'</span>, <span class="t-str">"stl"</span>);</code></pre></div>
+      </div>
+      <div class="tabpanel" role="tabpanel" id="pane-cargo" aria-labelledby="tab-cargo">
+        <p>Build from source with a Rust toolchain.</p>
+        <div class="code"><pre><code><span class="t-fn">cargo</span> install <span class="t-flag">--locked</span> <span class="t-flag">--git</span> https://github.com/AmChuri/codesculpt codesculpt-cli codesculpt-mcp
+<span class="t-com"># or from a checkout</span>
+<span class="t-fn">git</span> clone https://github.com/AmChuri/codesculpt.git <span class="t-op">&amp;&amp;</span> cd codesculpt
+<span class="t-fn">cargo</span> build <span class="t-flag">--release</span>   <span class="t-com"># target/release/codesculpt and codesculpt-mcp</span></code></pre></div>
+      </div>
+      <div class="tabpanel" role="tabpanel" id="pane-bin" aria-labelledby="tab-bin">
+        <p>Static binaries for macOS (<code>aarch64</code>, <code>x86_64</code>) and Linux musl (<code>x86_64</code>, <code>aarch64</code>)
+          on every <a href="{{gh}}/releases/latest" rel="noopener">release</a>, plus an offline sandbox kit for no-network VMs.</p>
+        <div class="code"><pre><code><span class="t-com"># macOS, Apple silicon (or codesculpt-macos-x86_64, codesculpt-linux-x86_64-musl, ...)</span>
+<span class="t-fn">curl</span> <span class="t-flag">-fsSL</span> https://github.com/AmChuri/codesculpt/releases/latest/download/codesculpt-macos-aarch64.tar.gz <span class="t-op">|</span> tar <span class="t-flag">-xz</span>
+<span class="t-fn">./codesculpt</span> version</code></pre></div>
+      </div>
+      <div class="tabpanel" role="tabpanel" id="pane-mcp" aria-labelledby="tab-mcp">
+        <p>Four tools (<code>eval</code>, <code>inspect</code>, <code>tx</code>, <code>export</code>) for any MCP client.
+          For Claude Code:</p>
+        <div class="code"><pre><code><span class="t-fn">claude</span> mcp add codesculpt <span class="t-flag">--</span> npx -y -p codesculpt codesculpt-mcp
+<span class="t-com"># or the native server (Homebrew, release, Cargo)</span>
+<span class="t-fn">claude</span> mcp add codesculpt <span class="t-flag">--</span> "$(command -v codesculpt-mcp)" <span class="t-flag">--terse</span></code></pre></div>
+        <p>Other clients (Cursor, Claude Desktop, Windsurf) take the same command as JSON:</p>
+        <div class="code"><pre><code>{ <span class="t-name">"mcpServers"</span>: { <span class="t-name">"codesculpt"</span>: {
+  <span class="t-name">"command"</span>: <span class="t-str">"npx"</span>, <span class="t-name">"args"</span>: [<span class="t-str">"-y"</span>, <span class="t-str">"-p"</span>, <span class="t-str">"codesculpt"</span>, <span class="t-str">"codesculpt-mcp"</span>] } } }</code></pre></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="blender" aria-labelledby="blender-h">
+  <div class="wrap split">
+    <div class="sec-head">
+      <p class="kicker">Coming from Blender</p>
+      <h2 id="blender-h">Turn a .blend into a readable script</h2>
+      <p><code>codesculpt from-blender</code> runs your local Blender headless on a scratch copy of the file and writes a
+        <code>.sculpt</code> script you can read and edit.</p>
+      <ul class="ticks">
+        <li>Plain boxes, cylinders, cones, spheres and tori become code, with their Boolean, Bevel, Solidify, Array and Mirror modifiers.</li>
+        <li>Everything else (sculpts, edited meshes, curves, text) becomes a <code>.glb</code> the script loads.</li>
+        <li>Every part is checked against Blender's own evaluated mesh; the run ends with <code>verified: N/N parts match</code>.</li>
+        <li>Or skip the conversion: <code>load("model.blend")</code> reads it directly.</li>
+      </ul>
+      <p><a href="docs/cli.html#from-blender">from-blender reference →</a></p>
+    </div>
+    <div class="stack">
+      <div class="code"><pre><code><span class="t-fn">codesculpt</span> from-blender model.blend <span class="t-flag">-o</span> model.sculpt
+<span class="t-fn">codesculpt</span> eval <span class="t-flag">--strict</span> <span class="t-flag">--terse</span> <span class="t-flag">--scene</span> <span class="t-op">\</span>
+    <span class="t-flag">--out</span> model.bambu.3mf model.sculpt</code></pre></div>
+      <div class="code"><pre><code><span class="t-com"># or keep the .blend as the source: one part per Blender object</span>
+<span class="t-fn">units</span><span class="t-p">(</span><span class="t-str">"mm"</span><span class="t-p">)</span>
+<span class="t-fn">load_scene</span><span class="t-p">(</span><span class="t-str">"model.blend"</span><span class="t-p">)</span></code></pre></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="slicers" aria-labelledby="slicers-h">
+  <div class="wrap split">
+    <div class="sec-head">
+      <p class="kicker">Slicers</p>
+      <h2 id="slicers-h">One file for Bambu Studio, OrcaSlicer and PrusaSlicer</h2>
+      <p><code>--out x.bambu.3mf</code> writes one multi-colour project: each colour is a filament slot in script order,
+        <code>group("x")</code> keeps inlays and raised letters registered as one object, and <code>color_change(z, slot)</code>
+        swaps filament at a layer. Cura gets one named object per colour.</p>
+      <ul class="slicers" aria-label="Supported slicers">
+        <li>Bambu Studio</li><li>OrcaSlicer</li><li>PrusaSlicer</li><li class="dim">Cura</li>
+      </ul>
+      <p><code>codesculpt slice</code> runs the slicer you already have, headless, and reports print time and grams per
+        colour. <code>eval --print</code> checks overhangs, bridges, thin walls and bed fit before you slice.</p>
+      <p><a href="docs/print-and-share.html">Print and share guide →</a></p>
+    </div>
+    <div class="stack">
+      <div class="code"><pre><code><span class="t-fn">codesculpt</span> eval <span class="t-flag">--strict</span> <span class="t-flag">--terse</span> <span class="t-flag">--scene</span> <span class="t-flag">--print</span> <span class="t-op">\</span>
+    <span class="t-flag">--out</span> tag.bambu.3mf nametag.sculpt
+<span class="t-fn">codesculpt</span> slice <span class="t-flag">--slicer</span> orca nametag.sculpt</code></pre></div>
+      <div class="code softwrap"><pre><code>print 25m17s, 6.78 g: slot1 6.17 g PLA #EDE6D1, slot2 0.61 g PLA #D4A338, 5 colour changes (flush 0.63 g), 21 layers
+orca: Bambu Lab A1 0.4 nozzle | 0.20mm Standard @BBL A1 | Bambu PLA Basic @BBL A1</code></pre></div>
+      <p class="caption">Example output from the <a href="docs/print-and-share.html#slice-and-read-the-print-time-codesculpt-slice">slice guide</a>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="sec cta-sec" aria-labelledby="try-h">
+  <div class="wrap">
+    <h2 id="try-h">Edit a script, watch the part change</h2>
+    <p>The playground runs the real engine in your browser (WebAssembly, nothing uploaded). Download STL, 3MF,
+      Bambu Studio projects and GLB, or share a link with the script inside it.</p>
+    <div class="cta"><a class="btn primary" href="playground.html">Open the playground</a>
+      <a class="btn" href="docs/index.html">Read the docs</a></div>
+  </div>
+</section>
+
+</main>
+{{footer}}
+</body>
+</html>

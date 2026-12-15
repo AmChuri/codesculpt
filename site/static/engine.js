@@ -1,0 +1,54 @@
+// Promise API over the engine worker (static/worker.js). Used by the playground and the self-test.
+export class Engine {
+  constructor() {
+    this.seq = 0;
+    this.pending = new Map();
+    this.readyMs = null;
+    this.ready = new Promise((resolve, reject) => { this._ready = resolve; this._fail = reject; });
+    this.ready.catch(() => {}); // callers that never await ready still get errors through run()
+    try {
+      this.worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+    } catch (err) {
+      this._fail(new Error("this browser cannot start module workers: " + err.message));
+      return;
+    }
+    this.worker.onmessage = (ev) => this._onMessage(ev.data);
+    this.worker.onerror = (ev) => {
+      const err = new Error(ev.message || "the engine worker failed to start");
+      this.failed = err;
+      this._fail(err);
+      for (const p of this.pending.values()) p.reject(err);
+      this.pending.clear();
+    };
+  }
+
+  _onMessage(msg) {
+    if (msg.type === "ready") { this.readyMs = msg.ms; this._ready(msg); return; }
+    if (msg.type === "fatal") { this._fail(new Error(msg.message)); return; }
+    const p = this.pending.get(msg.id);
+    if (!p) return;
+    this.pending.delete(msg.id);
+    if (msg.type === "error") p.reject(new Error(msg.message));
+    else p.resolve(msg);
+  }
+
+  _call(msg) {
+    if (!this.worker || this.failed) return Promise.reject(this.failed || new Error("engine unavailable"));
+    const id = ++this.seq;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.worker.postMessage({ ...msg, id });
+    });
+  }
+
+  /** Evaluate a script (strict, terse). assets: Map name -> Uint8Array. */
+  run(code, assets = new Map()) {
+    return this._call({ type: "run", code, assets: [...assets].map(([n, b]) => [n, b.slice()]) });
+  }
+
+  /** Export the last successful run: glb | stl | 3mf | bambu.3mf | html | studio.png. */
+  async export(format) {
+    const r = await this._call({ type: "export", format });
+    return r.bytes;
+  }
+}

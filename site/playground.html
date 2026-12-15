@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+{{social}}
+{{head}}
+<link rel="modulepreload" href="static/playground.js">
+<link rel="modulepreload" href="static/viewer.js">
+<script type="application/json" id="examples">{{examples_json}}</script>
+<script type="module" src="static/playground.js"></script>
+</head>
+<body class="pg-page">
+{{header}}
+<main id="main" class="pg">
+  <h1 class="sr">CodeSculpt playground</h1>
+  <div class="pg-bar" role="toolbar" aria-label="Playground">
+    <label class="pg-sel"><span class="sr">Example</span>
+      <select id="example" aria-label="Example script"></select></label>
+    <button class="btn primary small" type="button" id="run" title="Run (Ctrl+Enter or Cmd+Enter)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z"/></svg>Run<kbd id="runkey">Ctrl ↵</kbd></button>
+    <label class="pg-live" title="Run as you type"><input type="checkbox" id="live" checked> Live</label>
+    <span class="pg-spacer"></span>
+    <button class="btn small" type="button" id="share" title="Copy a link with this script in it">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>Share</button>
+    <div class="pg-dl">
+      <button class="btn small" type="button" id="dlbtn" aria-haspopup="true" aria-expanded="false" aria-controls="dlmenu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download</button>
+      <div class="pg-menu" id="dlmenu" hidden>
+        <button type="button" data-fmt="bambu.3mf"><b>.bambu.3mf</b><span>Bambu Studio, OrcaSlicer, PrusaSlicer</span></button>
+        <button type="button" data-fmt="3mf"><b>.3mf</b><span>plain 3MF, one object per part</span></button>
+        <button type="button" data-fmt="stl"><b>.stl</b><span>one mesh, millimetres</span></button>
+        <button type="button" data-fmt="glb"><b>.glb</b><span>glTF binary with colours</span></button>
+        <button type="button" data-fmt="html"><b>.html</b><span>offline 3D viewer page</span></button>
+        <button type="button" data-fmt="studio.png"><b>.studio.png</b><span>path-traced photo, takes a few seconds</span></button>
+        <button type="button" data-fmt="sculpt"><b>.sculpt</b><span>this script</span></button>
+      </div>
+    </div>
+  </div>
+
+  <section class="pg-editor" aria-label="Script">
+    <div class="pg-head"><span class="file" id="fname">model.sculpt</span><span class="meta" id="meta"></span></div>
+    <div class="ed" id="ed">
+      <div class="ed-gutter" aria-hidden="true"><div id="gutter"></div></div>
+      <div class="ed-code">
+        <pre class="ed-hl" aria-hidden="true"><code id="hl"></code></pre>
+        <textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"
+          aria-label="CodeSculpt script" aria-describedby="edhint"></textarea>
+      </div>
+    </div>
+    <div class="pg-assets">
+      <span class="lbl">Files</span><span id="assets"></span>
+      <label class="btn tiny" title="Attach an .svg, .png, .stl, .glb, .obj, .3mf or .ttf file for outline(), heightmap(), load() or text3d(font=)">
+        <input type="file" id="attach" multiple hidden>+ Attach</label>
+    </div>
+    <p class="pg-hint" id="edhint"><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Enter</kbd> runs · <kbd>Tab</kbd> indents · <kbd>Esc</kbd> then <kbd>Tab</kbd> leaves the editor ·
+      <a href="docs/maker.html">maker reference</a></p>
+  </section>
+
+  <section class="pg-view" aria-label="3D view">
+    <canvas id="gl" tabindex="0" aria-label="3D view of the model. Drag to orbit, wheel or pinch to zoom."></canvas>
+    <div class="pg-vbar" role="group" aria-label="View">
+      <button type="button" data-view="iso">Iso</button><button type="button" data-view="front">Front</button>
+      <button type="button" data-view="right">Right</button><button type="button" data-view="top">Top</button>
+      <button type="button" id="fit">Fit</button><span class="sep"></span>
+      <button type="button" id="edges" aria-pressed="false">Edges</button><button type="button" id="grid" aria-pressed="true" class="on">Grid</button>
+    </div>
+    <div class="pg-info" id="info"></div>
+    <div class="pg-busy" id="busy">Loading the engine…</div>
+  </section>
+
+  <section class="pg-out" aria-label="Output">
+    <div class="pg-head"><span class="file">Output</span><span class="meta" id="status"></span></div>
+    <pre id="out" aria-live="polite"></pre>
+  </section>
+</main>
+<div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

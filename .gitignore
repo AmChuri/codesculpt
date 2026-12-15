@@ -29,3 +29,6 @@ caulker/
 
 # Banner renders: rebuilt by `python3 assets/brand/build.py` (the finished banners are in assets/)
 assets/brand/renders/*.studio.png
+
+# Docs site build output: `python3 site/build.py` (deployed by .github/workflows/pages.yml)
+site/_site/

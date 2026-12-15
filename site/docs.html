@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+{{social}}
+{{head}}
+<script src="{{root}}static/site.js" defer></script>
+<script src="{{root}}static/docs.js" defer></script>
+</head>
+<body class="docs-page">
+{{header}}
+<div class="dbar">
+  <button class="btn small" type="button" data-docs-menu aria-controls="dside" aria-expanded="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>Docs menu</button>
+</div>
+<div class="docs">
+  <aside class="dside" id="dside" aria-label="Documentation">
+    <div class="dsearch" role="search">
+      <label class="sr" for="q">Search the docs</label>
+      <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false">
+      <kbd class="dkey" aria-hidden="true">/</kbd>
+      <div class="dresults" id="dresults" hidden>
+        <div class="dhere"><span id="dcount"></span>
+          <span class="dnav"><button type="button" id="dprev" aria-label="Previous match on this page">↑</button><button type="button" id="dnext" aria-label="Next match on this page">↓</button></span></div>
+        <ul id="dother" aria-label="Matching sections"></ul>
+      </div>
+    </div>
+    <nav class="dnavtree" aria-label="Pages">
+      {{doc_nav}}
+    </nav>
+  </aside>
+  <main id="main" class="dmain">
+    <article class="prose" id="article">
+{{doc_body}}
+    </article>
+    <p class="dsrc">Source: <a href="{{doc_src}}" rel="noopener">{{doc_src_name}}</a> on GitHub. Found a mistake? <a href="{{gh}}/issues" rel="noopener">Open an issue</a>.</p>
+  </main>
+  <nav class="dtoc" aria-label="On this page">{{doc_toc}}</nav>
+</div>
+{{footer}}
+</body>
+</html>

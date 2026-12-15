@@ -1,0 +1,847 @@
+#!/usr/bin/env python3
+"""Build the CodeSculpt website (GitHub Pages) into site/_site.
+
+Python standard library only: no Rust, no npm, no network. It reads
+
+  site/*.html              page templates; {{name}} placeholders are filled here
+  site/static/             CSS, JavaScript (playground, viewer, docs), renders (site/make_renders.py)
+  assets/brand/            tokens.css, OFL fonts, logo, banner.data.js (the sourced benchmark numbers)
+  assets/brand/renders/    the six example scripts, shared with the README banner
+  docs/**.md, CHANGELOG.md the docs, turned into HTML by the small Markdown converter below
+  wasm/codesculpt.wasm, lib/edge.mjs   the npm WebAssembly build, which runs the playground
+
+and writes a static site with no third-party requests. Internal doc links and anchors are checked;
+the output is scanned for local home-directory paths.
+
+Usage:
+  python3 site/build.py [--out DIR]          # default site/_site
+  python3 -m http.server -d site/_site -b 127.0.0.1 8000
+"""
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import posixpath
+import re
+import shutil
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+GH = "https://github.com/AmChuri/codesculpt"
+SITE_URL = "https://amchuri.github.io/codesculpt/"
+BASE_PATH = "/codesculpt/"  # only the 404 page needs it (it is served at any depth)
+
+# source, output slug, sidebar group, sidebar title
+DOCS = [
+    ("docs/tutorials/maker-quickstart.md", "maker-quickstart", "Start here", "Maker quickstart"),
+    ("docs/how-to/print-and-share.md", "print-and-share", "Guides", "Print and share"),
+    ("docs/reference/maker.md", "maker", "Reference", "Maker toolkit"),
+    ("docs/reference/language-and-formats.md", "language-and-formats", "Reference", "Language and formats"),
+    ("docs/reference/cli.md", "cli", "Reference", "CLI"),
+    ("docs/agent-setup.md", "agent-setup", "For agents", "Agent setup"),
+    ("CHANGELOG.md", "changelog", "Project", "Changelog"),
+]
+DOC_BY_SRC = {d[0]: d for d in DOCS}
+
+# Playground examples: the banner scripts (same ids as assets/brand/build.py CARDS)
+EXAMPLES = [
+    ("nametag", "Name tag", "assets/brand/renders/nametag.sculpt"),
+    ("lidbox", "Lidded box", "assets/brand/renders/lidbox.sculpt"),
+    ("pot", "Textured pot", "assets/brand/renders/pot.sculpt"),
+    ("coaster", "SVG coaster", "assets/brand/renders/coaster.sculpt"),
+    ("joint", "Peg & hole joint", "assets/brand/renders/joint.sculpt"),
+    ("plaque", "3-colour plaque", "assets/brand/renders/plaque.sculpt"),
+]
+LOGO_SVG = "bench/maker_assets/logo.svg"  # attached to the playground as logo.svg
+
+
+def esc(s: str) -> str:
+    return html.escape(str(s), quote=True)
+
+
+def warn(msg: str) -> None:
+    print(f"WARN: {msg}", file=sys.stderr)
+
+
+# ============================================================================== highlighting
+# Same token classes as the README banner and the playground editor (static/highlight.js).
+PIPE_RE = re.compile(
+    r"(?P<com>#.*$)|(?P<str>\"(?:[^\"\\]|\\.)*\"?|'(?:[^'\\]|\\.)*'?)|(?P<num>\b\d+(?:\.\d+)?(?:e[-+]?\d+)?\b)"
+    r"|(?P<fn>[A-Za-z_]\w*)(?=\s*\()|(?P<word>[A-Za-z_]\w*)|(?P<op>\||=(?!=))|(?P<p>[(),\[\]:])")
+PIPE_KW = {"if", "else", "for", "in", "and", "or", "not", "def", "return", "true", "false", "True", "False", "assert"}
+
+
+def hl_pipe_line(line: str) -> str:
+    out, last = [], 0
+    for m in PIPE_RE.finditer(line):
+        out.append(esc(line[last:m.start()]))
+        k = m.lastgroup
+        if k == "word":
+            k = "kw" if m.group() in PIPE_KW else "name"
+        out.append(f'<span class="t-{k}">{esc(m.group())}</span>')
+        last = m.end()
+    out.append(esc(line[last:]))
+    return "".join(out)
+
+
+SH_RE = re.compile(r"(?P<com>(?:^|(?<=\s))#.*$)|(?P<str>\"(?:[^\"\\]|\\.)*\"|'[^']*')|(?P<flag>(?<![\w/])--?[A-Za-z][\w-]*)"
+                   r"|(?P<op>\||&&|\\$)")
+
+
+def hl_shell_line(line: str) -> str:
+    m0 = re.match(r"^(\s*)(\$ )?([A-Za-z_./][\w./+-]*)", line)
+    out, last = [], 0
+    if m0 and not line.lstrip().startswith("#"):
+        if m0.group(2):
+            out.append(esc(m0.group(1)) + '<span class="t-pr">$</span> ')
+        else:
+            out.append(esc(m0.group(1)))
+        out.append(f'<span class="t-fn">{esc(m0.group(3))}</span>')
+        last = m0.end()
+    for m in SH_RE.finditer(line, last):
+        out.append(esc(line[last:m.start()]))
+        out.append(f'<span class="t-{m.lastgroup}">{esc(m.group())}</span>')
+        last = m.end()
+    out.append(esc(line[last:]))
+    return "".join(out)
+
+
+def hl_output_line(line: str) -> str:
+    m = re.match(r"^(OK|ERR|FAIL|WARN|NOTE|PRINT)\b(.*)$", line)
+    if m:
+        cls = {"OK": "ok", "ERR": "err", "FAIL": "err", "WARN": "warn", "NOTE": "warn", "PRINT": "fn"}[m.group(1)]
+        rest = esc(m.group(2))
+        rest = re.sub(r": ok$", ': <span class="t-ok">ok</span>', rest)
+        return f'<span class="t-{cls}">{m.group(1)}</span>{rest}'
+    m = re.match(r"^- (\S+) (ok|FAIL|NO)\b(.*)$", line)
+    if m:
+        st = "ok" if m.group(2) == "ok" else "err"
+        return f'- <span class="t-name">{esc(m.group(1))}</span> <span class="t-{st}">{m.group(2)}</span>{esc(m.group(3))}'
+    return esc(line)
+
+
+JSON_RE = re.compile(r"(?P<key>\"(?:[^\"\\]|\\.)*\"(?=\s*:))|(?P<str>\"(?:[^\"\\]|\\.)*\")|(?P<num>-?\b\d+(?:\.\d+)?\b)"
+                     r"|(?P<kw>\b(?:true|false|null)\b)|(?P<com>(?:^|(?<=\s))(?://|#).*$)")
+JS_RE = re.compile(r"(?P<com>//.*$)|(?P<str>\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|`[^`]*`)|(?P<num>\b\d+(?:\.\d+)?\b)"
+                   r"|(?P<kw>\b(?:import|from|export|default|const|let|var|await|async|function|return|new|if|else)\b)"
+                   r"|(?P<fn>[A-Za-z_$][\w$]*)(?=\s*\()")
+
+
+def hl_generic(line: str, rx: re.Pattern, rename: dict | None = None) -> str:
+    out, last = [], 0
+    for m in rx.finditer(line):
+        out.append(esc(line[last:m.start()]))
+        k = (rename or {}).get(m.lastgroup, m.lastgroup)
+        out.append(f'<span class="t-{k}">{esc(m.group())}</span>')
+        last = m.end()
+    out.append(esc(line[last:]))
+    return "".join(out)
+
+
+def highlight(code: str, lang: str) -> str:
+    lang = (lang or "").lower()
+    if lang in ("python", "py", "sculpt", "pipe", "codesculpt"):
+        f = hl_pipe_line
+    elif lang in ("bash", "sh", "shell", "console", "zsh"):
+        f = hl_shell_line
+    elif lang in ("text", "txt", "output", ""):
+        f = hl_output_line
+    elif lang in ("json", "jsonc", "toml"):
+        return "\n".join(hl_generic(l, JSON_RE, {"key": "name"}) for l in code.split("\n"))
+    elif lang in ("js", "javascript", "mjs", "ts", "typescript"):
+        return "\n".join(hl_generic(l, JS_RE) for l in code.split("\n"))
+    else:
+        return esc(code)
+    return "\n".join(f(l) for l in code.split("\n"))
+
+
+# ============================================================================== markdown
+FENCE = re.compile(r"^( {0,3})(`{3,}|~{3,})[ \t]*([^`\s]*)[^`]*$")
+HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
+HR = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+BULLET = re.compile(r"^( {0,3})([-*+])([ \t]+|$)(.*)$")
+ORDERED = re.compile(r"^( {0,3})(\d{1,9})([.)])([ \t]+|$)(.*)$")
+QUOTE = re.compile(r"^ {0,3}> ?(.*)$")
+TABLE_SEP = re.compile(r"^ {0,3}\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
+
+
+def gh_slug(text: str) -> str:
+    """GitHub's heading anchor: lower case, drop punctuation, spaces to hyphens."""
+    s = text.strip().lower()
+    s = re.sub(r"[^\w\- ]", "", s)
+    return s.replace(" ", "-")
+
+
+def strip_tags(h: str) -> str:
+    return html.unescape(re.sub(r"<[^>]+>", "", h))
+
+
+class Markdown:
+    """A small CommonMark subset: what the CodeSculpt docs use (headings, paragraphs, nested lists
+    with code blocks inside, fenced code with a language, GFM tables, block quotes, rules, inline
+    code, links, images, bold and italic). Raw HTML is escaped, never passed through."""
+
+    def __init__(self, link_fn):
+        self.link_fn = link_fn
+        self.headings: list[tuple[int, str, str]] = []  # (level, id, html)
+        self.ids: dict[str, int] = {}
+        self.title = ""
+
+    # ---------------------------------------------------------------- blocks
+    def render(self, text: str) -> str:
+        lines = [l.expandtabs(4).rstrip("\n") for l in text.replace("\r\n", "\n").split("\n")]
+        return "\n".join(self.blocks(lines))
+
+    def starts_block(self, line: str) -> bool:
+        if FENCE.match(line) or HEADING.match(line) or HR.match(line) or QUOTE.match(line):
+            return True
+        mb = BULLET.match(line)
+        if mb and mb.group(4).strip():
+            return True
+        mo = ORDERED.match(line)
+        return bool(mo and mo.group(2) == "1" and mo.group(5).strip())
+
+    def blocks(self, lines: list[str], tight: bool = False) -> list[str]:
+        out: list[str] = []
+        i, n = 0, len(lines)
+        while i < n:
+            line = lines[i]
+            if not line.strip():
+                i += 1
+                continue
+            m = FENCE.match(line)
+            if m:
+                indent, fence, lang = len(m.group(1)), m.group(2), m.group(3)
+                close = re.compile(r"^ {0,3}" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}[ \t]*$")
+                body = []
+                i += 1
+                while i < n and not close.match(lines[i]):
+                    l = lines[i]
+                    k = 0
+                    while k < indent and k < len(l) and l[k] == " ":
+                        k += 1
+                    body.append(l[k:])
+                    i += 1
+                i += 1
+                out.append(self.code_block("\n".join(body), lang))
+                continue
+            m = HEADING.match(line)
+            if m:
+                out.append(self.heading(len(m.group(1)), m.group(2) or ""))
+                i += 1
+                continue
+            if HR.match(line):
+                out.append("<hr>")
+                i += 1
+                continue
+            if QUOTE.match(line):
+                q = []
+                while i < n and lines[i].strip():
+                    mq = QUOTE.match(lines[i])
+                    q.append(mq.group(1) if mq else lines[i])
+                    i += 1
+                out.append("<blockquote>" + "\n".join(self.blocks(q)) + "</blockquote>")
+                continue
+            if "|" in line and i + 1 < n and TABLE_SEP.match(lines[i + 1]) and "-" in lines[i + 1]:
+                i = self.table(lines, i, out)
+                continue
+            if (BULLET.match(line) and not HR.match(line)) or ORDERED.match(line):
+                i = self.list_block(lines, i, out)
+                continue
+            para = [line]
+            i += 1
+            while i < n and lines[i].strip() and not self.starts_block(lines[i]):
+                para.append(lines[i])
+                i += 1
+            body = self.inline_lines(para)
+            out.append(body if tight else f"<p>{body}</p>")
+        return out
+
+    def marker(self, line: str):
+        mb = BULLET.match(line)
+        if mb and not HR.match(line):
+            sp = len(mb.group(3))
+            co = len(mb.group(1)) + 1 + (sp if 1 <= sp <= 4 else 1)
+            return ("ul", mb.group(2), co, mb.group(4), None)
+        mo = ORDERED.match(line)
+        if mo:
+            sp = len(mo.group(4))
+            co = len(mo.group(1)) + len(mo.group(2)) + 1 + (sp if 1 <= sp <= 4 else 1)
+            return ("ol", mo.group(3), co, mo.group(5), int(mo.group(2)))
+        return None
+
+    def list_block(self, lines: list[str], i: int, out: list[str]) -> int:
+        n = len(lines)
+        kind, ch, _, _, start = self.marker(lines[i])
+        items: list[list[str]] = []
+        loose = False
+        while i < n:
+            mk = self.marker(lines[i])
+            if not mk or mk[0] != kind or mk[1] != ch:
+                break
+            _, _, co, content, _ = mk
+            item = [content]
+            i += 1
+            while i < n:
+                l = lines[i]
+                if not l.strip():
+                    item.append("")
+                    i += 1
+                    continue
+                lead = len(l) - len(l.lstrip(" "))
+                if lead >= co:
+                    item.append(l[co:])
+                    i += 1
+                    continue
+                if item[-1] == "" or self.starts_block(l) or self.marker(l):
+                    break
+                item.append(l.strip())  # lazy paragraph continuation
+                i += 1
+            trailing = 0
+            while item and item[-1] == "":
+                item.pop()
+                trailing += 1
+            if trailing and i < n and self.marker(lines[i]) and self.marker(lines[i])[:2] == (kind, ch):
+                loose = True
+            in_fence = False
+            for k, l in enumerate(item):
+                if FENCE.match(l):
+                    in_fence = not in_fence
+                elif not l.strip() and not in_fence and k + 1 < len(item):
+                    loose = True
+            items.append(item)
+            if trailing and not (i < n and self.marker(lines[i])):
+                break
+        lis = []
+        for item in items:
+            inner = "\n".join(self.blocks(item, tight=not loose))
+            lis.append(f"<li>{inner}</li>")
+        attr = f' start="{start}"' if kind == "ol" and start not in (None, 1) else ""
+        out.append(f"<{kind}{attr}>\n" + "\n".join(lis) + f"\n</{kind}>")
+        return i
+
+    @staticmethod
+    def split_row(line: str) -> list[str]:
+        s = line.strip()
+        if s.startswith("|"):
+            s = s[1:]
+        if s.endswith("|") and not s.endswith("\\|"):
+            s = s[:-1]
+        return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", s)]
+
+    def table(self, lines: list[str], i: int, out: list[str]) -> int:
+        head = self.split_row(lines[i])
+        aligns = []
+        for c in self.split_row(lines[i + 1]):
+            left, right = c.startswith(":"), c.endswith(":")
+            aligns.append("center" if left and right else "right" if right else "left" if left else "")
+        i += 2
+        rows = []
+        while i < len(lines) and lines[i].strip() and "|" in lines[i]:
+            rows.append(self.split_row(lines[i]))
+            i += 1
+
+        def cell(tag, txt, k):
+            al = aligns[k] if k < len(aligns) and aligns[k] else ""
+            st = f' style="text-align:{al}"' if al else ""
+            return f"<{tag}{st}>{self.inline(txt)}</{tag}>"
+
+        th = "".join(cell("th", c, k) for k, c in enumerate(head))
+        body = "".join("<tr>" + "".join(cell("td", r[k] if k < len(r) else "", k) for k in range(len(head))) + "</tr>"
+                       for r in rows)
+        out.append(f'<div class="table-wrap"><table><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table></div>')
+        return i
+
+    def code_block(self, code: str, lang: str) -> str:
+        label = esc(lang) if lang else ""
+        cls = f' class="lang-{esc(lang)}"' if lang else ""
+        return (f'<div class="code" data-lang="{label}"><pre><code{cls}>{highlight(code, lang)}</code></pre></div>')
+
+    def heading(self, level: int, text: str) -> str:
+        inner = self.inline(text)
+        if level == 1 and not self.title:
+            self.title = strip_tags(inner)
+            return f"<h1>{inner}</h1>"
+        base = gh_slug(strip_tags(inner)) or "section"
+        hid = base
+        if base in self.ids:
+            self.ids[base] += 1
+            hid = f"{base}-{self.ids[base]}"
+        else:
+            self.ids[base] = 0
+        self.headings.append((level, hid, inner))
+        return (f'<h{level} id="{hid}">{inner}<a class="hd-anchor" href="#{hid}" aria-label="Link to this section">#</a></h{level}>')
+
+    # ---------------------------------------------------------------- inline
+    def inline_lines(self, lines: list[str]) -> str:
+        parts = []
+        for k, l in enumerate(lines):
+            brk = k < len(lines) - 1 and (l.endswith("  ") or l.endswith("\\"))
+            l = l.strip()
+            if brk and l.endswith("\\"):
+                l = l[:-1]
+            parts.append(self.inline(l) + ("<br>" if brk else ""))
+        return "\n".join(parts)
+
+    def inline(self, text: str) -> str:
+        stash: list[str] = []
+
+        def keep(h: str) -> str:
+            stash.append(h)
+            return f"\x00{len(stash) - 1}\x00"
+
+        def code_repl(m):
+            body = m.group(2)
+            if len(body) >= 2 and body[0] == " " and body[-1] == " " and body.strip():
+                body = body[1:-1]
+            return keep(f"<code>{esc(body)}</code>")
+
+        text = re.sub(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", code_repl, text)
+        text = re.sub(r"\\([\\`*_{}\[\]()#+\-.!|<>~\"'])", lambda m: keep(esc(m.group(1))), text)
+        text = re.sub(r"<(https?://[^>\s]+)>", lambda m: keep(self.anchor(m.group(1), esc(m.group(1)))), text)
+
+        def img_repl(m):
+            alt, src = m.group(1), m.group(2)
+            href, _ = self.link_fn(src, image=True)
+            return keep(f'<img src="{esc(href)}" alt="{esc(alt)}" loading="lazy">')
+
+        text = re.sub(r"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)", img_repl, text)
+
+        def link_repl(m):
+            label, href, title = m.group(1), m.group(2).strip("<>"), m.group(3)
+            return keep(self.anchor(href, self.finish(label), title))
+
+        text = re.sub(r"\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+\"([^\"]*)\")?\s*\)", link_repl, text)
+        text = self.finish(text)
+        while "\x00" in text:
+            text = re.sub(r"\x00(\d+)\x00", lambda m: stash[int(m.group(1))], text)
+        return text
+
+    @staticmethod
+    def finish(t: str) -> str:
+        t = esc(t)
+        t = re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"<strong>\1</strong>", t)
+        t = re.sub(r"(?<![\w_])__(?=\S)(.+?)(?<=\S)__(?![\w_])", r"<strong>\1</strong>", t)
+        t = re.sub(r"(?<![*\w])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![*\w])", r"<em>\1</em>", t)
+        t = re.sub(r"(?<![\w_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\w_])", r"<em>\1</em>", t)
+        return t
+
+    def anchor(self, href: str, label_html: str, title: str | None = None) -> str:
+        url, external = self.link_fn(href)
+        t = f' title="{esc(title)}"' if title else ""
+        ext = ' rel="noopener"' if external else ""
+        return f'<a href="{esc(url)}"{t}{ext}>{label_html}</a>'
+
+
+# ============================================================================== docs
+class DocLinks:
+    """Rewrite links in a doc: other rendered docs become their .html page, other repository
+    files their GitHub page; internal anchors are recorded for the link check."""
+
+    def __init__(self):
+        self.internal: list[tuple[str, str, str]] = []  # (from slug, to slug, anchor)
+
+    def for_doc(self, src: str, slug: str):
+        def fn(href: str, image: bool = False):
+            if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", href) or href.startswith("//"):
+                return href, True
+            if href.startswith("#"):
+                self.internal.append((slug, slug, href[1:]))
+                return href, False
+            path, _, frag = href.partition("#")
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(src), path)) if path else src
+            if target in DOC_BY_SRC:
+                to = DOC_BY_SRC[target][1]
+                if frag:
+                    self.internal.append((slug, to, frag))
+                return f"{to}.html" + (f"#{frag}" if frag else ""), False
+            p = ROOT / target
+            if not p.exists():
+                warn(f"{src}: link to missing file {href}")
+            if image:
+                return f"https://raw.githubusercontent.com/AmChuri/codesculpt/main/{target}", True
+            kind = "tree" if p.is_dir() else "blob"
+            return f"{GH}/{kind}/main/{target}" + (f"#{frag}" if frag else ""), True
+        return fn
+
+
+def first_paragraph(md: str) -> str:
+    for block in re.split(r"\n\s*\n", md):
+        b = block.strip()
+        if b and not b.startswith(("#", "```", "|", "-", ">", "<")):
+            t = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", " ".join(b.split()))
+            t = t.replace("`", "").replace("**", "")
+            return t if len(t) < 200 else t[:197].rsplit(" ", 1)[0] + "…"
+    return ""
+
+
+def render_docs():
+    links = DocLinks()
+    pages = []
+    for src, slug, group, short in DOCS:
+        text = (ROOT / src).read_text(encoding="utf-8")
+        md = Markdown(links.for_doc(src, slug))
+        body = md.render(text)
+        desc = first_paragraph(text) or ("What changed in each release, including the changes merged from upstream Sculta."
+                                         if slug == "changelog" else short)
+        pages.append({"src": src, "slug": slug, "group": group, "short": short, "title": md.title or short,
+                      "desc": desc, "body": body, "headings": md.headings})
+    ids = {p["slug"]: {h[1] for h in p["headings"]} for p in pages}
+    broken = [(f, t, a) for f, t, a in links.internal if a not in ids.get(t, set())]
+    for f, t, a in broken:
+        warn(f"docs/{f}.html: link to {t}.html#{a}: no such heading")
+    return pages, broken
+
+
+def search_index(pages) -> list[dict]:
+    """One entry per h2/h3 section: page, heading, anchor and its plain text."""
+    out = []
+    for p in pages:
+        chunks = re.split(r'(?=<h[23] id=")', p["body"])
+        for ch in chunks:
+            m = re.match(r'<h([23]) id="([^"]+)">(.*?)<a class="hd-anchor"', ch, re.S)
+            text = re.sub(r"\s+", " ", strip_tags(re.sub(r"<h[1-6][^>]*>.*?</h[1-6]>", " ", ch, flags=re.S))).strip()
+            if m:
+                out.append({"p": p["slug"], "t": p["short"], "h": strip_tags(m.group(3)).strip(), "a": m.group(2), "x": text})
+            elif text:
+                out.append({"p": p["slug"], "t": p["short"], "h": p["title"], "a": "", "x": text})
+    return out
+
+
+# ============================================================================== shared page parts
+def svg_inline(path: Path, cls: str) -> str:
+    s = path.read_text(encoding="utf-8").strip()
+    # the logo paths carry 14-digit coordinates: two decimals are plenty at any size it is shown
+    s = re.sub(r"\d+\.\d{3,}", lambda m: (f"{float(m.group()):.2f}").rstrip("0").rstrip("."), s)
+    s = re.sub(r'\s(width|height)="[^"]*"', "", s, count=2)
+    s = s.replace("<svg ", f'<svg class="{cls}" aria-hidden="true" focusable="false" ', 1).replace(' role="img" aria-label="CodeSculpt"', "")
+    s = s.replace('id="csg"', f'id="csg-{cls}"').replace("url(#csg)", f"url(#csg-{cls})")
+    return s
+
+
+def wordmark(cls: str) -> str:
+    # the dark and light wordmarks differ only in the letter colour: use the text colour instead
+    s = svg_inline(ROOT / "assets/brand/logo/wordmark-dark.svg", cls)
+    return s.replace('fill="#F5EFE6"', 'fill="currentColor"')
+
+
+ICONS = {
+    "github": '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>',
+    "sun": '<svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+    "moon": '<svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>',
+}
+
+THEME_BOOT = ('<script>(function(){var t=null;try{t=localStorage.getItem("cs-theme")}catch(e){}'
+              'if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";'
+              'var d=document.documentElement;d.dataset.theme=t;d.classList.add("js")})()</script>')
+
+
+def head(root: str, extra_css: str = "") -> str:
+    css = f'<link rel="stylesheet" href="{root}static/{extra_css}">' if extra_css else ""
+    return (f'{THEME_BOOT}\n<link rel="icon" href="{root}static/icon.svg" type="image/svg+xml">\n'
+            f'<link rel="preload" href="{root}brand/fonts/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>\n'
+            f'<link rel="stylesheet" href="{root}brand/tokens.css">\n<link rel="stylesheet" href="{root}static/site.css">{css}\n'
+            f'<meta name="theme-color" content="#0E0F12" media="(prefers-color-scheme: dark)">\n'
+            f'<meta name="theme-color" content="#F6F1E7" media="(prefers-color-scheme: light)">\n'
+            f'<script src="{root}static/theme.js" defer></script>')
+
+
+def social(title: str, desc: str, path: str) -> str:
+    return (f'<meta name="description" content="{esc(desc)}">\n'
+            f'<meta property="og:type" content="website">\n<meta property="og:title" content="{esc(title)}">\n'
+            f'<meta property="og:description" content="{esc(desc)}">\n<meta property="og:url" content="{SITE_URL}{path}">\n'
+            f'<meta property="og:image" content="{SITE_URL}static/social-card.png">\n'
+            f'<meta name="twitter:card" content="summary_large_image">\n<link rel="canonical" href="{SITE_URL}{path}">')
+
+
+def header(root: str, current: str) -> str:
+    def nav(href, label, key, cls=""):
+        cur = ' aria-current="page"' if key == current else ""
+        c = f' class="{cls}"' if cls else ""
+        return f'<a href="{href}"{cur}{c}>{label}</a>'
+    return (
+        '<a class="skip" href="#main">Skip to content</a>\n'
+        '<header class="top"><div class="wrap">'
+        f'<a class="brandlink" href="{root}index.html" aria-label="CodeSculpt home">{wordmark("wm")}'
+        f'{svg_inline(ROOT / "assets/brand/logo/mark.svg", "mk")}</a>'
+        '<nav class="nav" aria-label="Main">'
+        + nav(f"{root}playground.html", "Playground", "playground")
+        + nav(f"{root}docs/index.html", "Docs", "docs")
+        + nav(f"{root}index.html#install", "Install", "install", "hide-sm")
+        + f'<a class="iconlink" href="{GH}" aria-label="CodeSculpt on GitHub" rel="noopener">{ICONS["github"]}</a>'
+        + f'<button class="iconbtn theme-toggle" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light / dark">{ICONS["moon"]}{ICONS["sun"]}</button>'
+        '</nav></div></header>')
+
+
+def footer(root: str, version: str) -> str:
+    return f"""<footer class="foot"><div class="wrap">
+<div class="cols">
+  <div><a class="brandlink" href="{root}index.html" aria-label="CodeSculpt home">{wordmark("wm-foot")}</a>
+    <p>Code-first 3D modelling for makers and LLM agents. Version {esc(version)}.</p>
+    <p>No cookies, no analytics, no third-party requests. The playground runs in your browser.</p></div>
+  <div><h2>Use it</h2><ul>
+    <li><a href="{root}playground.html">Playground</a></li>
+    <li><a href="{root}index.html#install">Install</a></li>
+    <li><a href="{root}docs/maker-quickstart.html">Maker quickstart</a></li>
+    <li><a href="{root}docs/agent-setup.html">Agent setup</a></li></ul></div>
+  <div><h2>Reference</h2><ul>
+    <li><a href="{root}docs/maker.html">Maker toolkit</a></li>
+    <li><a href="{root}docs/cli.html">CLI</a></li>
+    <li><a href="{root}docs/language-and-formats.html">Language and formats</a></li>
+    <li><a href="{root}docs/changelog.html">Changelog</a></li></ul></div>
+  <div><h2>Project</h2><ul>
+    <li><a href="{GH}" rel="noopener">GitHub</a></li>
+    <li><a href="https://www.npmjs.com/package/codesculpt" rel="noopener">npm</a></li>
+    <li><a href="{GH}/releases" rel="noopener">Releases</a></li>
+    <li><a href="{GH}/issues" rel="noopener">Issues</a></li></ul></div>
+</div>
+<p class="legal">CodeSculpt is free software under the <a href="{GH}/blob/main/LICENSE" rel="noopener">GNU GPL v3.0 or later</a>.
+It is a fork of <a href="https://github.com/wrong-nebula/sculta" rel="noopener">Sculta</a> by wrong-nebula (same licence), which built the
+manifold kernel and the pipe language; see <a href="{GH}/blob/main/NOTICE.md" rel="noopener">NOTICE.md</a>.
+The built-in <code>text3d</code> font is Nunito Bold (<a href="{GH}/blob/main/crates/codesculpt-core/fonts/OFL.txt" rel="noopener">SIL Open Font License 1.1</a>);
+this site uses Space Grotesk, Inter and JetBrains Mono (<a href="{root}brand/fonts/OFL.txt">SIL Open Font License 1.1</a>).</p>
+</div></footer>"""
+
+
+# ============================================================================== landing data
+def banner_data() -> dict:
+    js = (ROOT / "assets/brand/banner.data.js").read_text(encoding="utf-8")
+    m = re.search(r"window\.BANNER\s*=\s*(\{.*\})\s*;\s*$", js, re.S)
+    if not m:
+        sys.exit("assets/brand/banner.data.js: cannot find window.BANNER = {...};")
+    return json.loads(m.group(1))
+
+
+def bench_host(data: dict) -> str:
+    src = data["stats"]["sources"]["three_way"]
+    p = ROOT / src.replace(".md", ".json")
+    try:
+        host = json.loads(p.read_text())["host"]
+    except (OSError, KeyError, ValueError):
+        return ""
+    return "an Apple-silicon Mac" if host.startswith("Darwin") and "arm64" in host else host
+
+
+def landing_parts(data: dict, version: str) -> dict:
+    st = data["stats"]
+    blob = f"{GH}/blob/main/"
+    tiles = []
+    for t in st["tiles"]:
+        tiles.append(
+            f'<a class="tile c-{esc(t["color"])}" href="{blob}{esc(t["src"])}" rel="noopener">'
+            f'<span class="v">{esc(t["value"])}</span><span class="l">{esc(t["label"])}</span>'
+            f'<span class="s">{esc(t["sub"])}</span><span class="src-link">source <span class="fn">{esc(Path(t["src"]).name)}</span> ↗</span></a>')
+    arms = st["arms"]
+    tk, ns = st["nametag_tokens"], data["nametag_scripts"]
+    rows = [("CodeSculpt", tk["codesculpt"], f'{ns["codesculpt"]["lines"]} lines', "orange"),
+            (f'Sculta {arms["sculta"]["version"].split()[1]}', tk["sculta"], f'{ns["sculta"]["lines"]} lines', "teal"),
+            (f'Blender {arms["blender"]["version"].split()[1]} bpy', tk["blender"],
+             f'{ns["blender"]["task_lines"]} lines + {ns["blender"]["helper_lines"]}-line helper module', "magenta")]
+    mx = max(r[1] for r in rows)
+    bars = "".join(
+        f'<div class="bar c-{c}"><span class="who">{esc(w)}<small>{esc(note)}</small></span>'
+        f'<span class="track"><span class="fill" style="width:{100 * n / mx:.1f}%"></span></span>'
+        f'<span class="num">≈{n:,}</span></div>' for w, n, note, c in rows)
+    host = bench_host(data)
+    cs = arms["codesculpt"]
+    caption = (f'Measured {esc(st["date"])} with {esc(data["version"])}' + (f" on {esc(host)}" if host else "") + ". "
+               f'Maker benchmark: {cs["tasks"]} print tasks with reference scripts, checked geometry and OrcaSlicer slicing '
+               f'(<a href="{blob}bench/three_way.py" rel="noopener">bench/three_way.py</a>, '
+               f'<a href="{blob}{esc(st["sources"]["three_way"])}" rel="noopener">results</a>). '
+               f'Tokens are a bytes/4 estimate; each bpy script carries a {ns["blender"]["helper_lines"]}-line helper module. '
+               f'Booleans: a 100-hole plate against Sculta {esc(arms["sculta"]["version"].split()[1])} '
+               f'(<a href="{blob}bench/csg_bench.py" rel="noopener">bench/csg_bench.py</a>, '
+               f'<a href="{blob}{esc(st["sources"]["csg"])}" rel="noopener">results</a>).')
+
+    cards = []
+    for c in data["cards"]:
+        badges = "".join(f'<span class="badge {esc(b["kind"])}">{esc(b["text"])}</span>' for b in c["badges"])
+        if c.get("filaments"):
+            n = c["filaments"]
+            badges += f'<span class="badge">{n} filament{"s" if n > 1 else ""}</span>'
+        sl = (f'<span class="slice" title="OrcaSlicer, Bambu Lab A1, 0.20 mm, PLA">{esc(c["slice"])}</span>'
+              if c.get("slice") else "")
+        cid = esc(c["id"])
+        cards.append(
+            f'<article class="panel card"><div class="ph">'
+            f'<img data-light="static/renders/{cid}-light.webp" data-dark="static/renders/{cid}-dark.webp" '
+            f'width="720" height="480" alt="{esc(c["label"])}, rendered by codesculpt" loading="lazy" decoding="async">'
+            f'<noscript><img src="static/renders/{cid}-light.webp" width="720" height="480" alt="{esc(c["label"])}"></noscript>'
+            f'<code>{esc(c["what"])}</code></div>'
+            f'<div class="info"><div class="t"><h3>{esc(c["label"])}</h3>{sl}</div><div class="badges">{badges}</div>'
+            f'<div class="links"><a href="playground.html#ex={cid}">Open in playground</a>'
+            f'<a href="{blob}{esc(c["script"])}" rel="noopener">Script ↗</a></div></div></article>')
+
+    lines = data["script"]["lines"]
+    src = "".join(f'<span class="ln">{hl_pipe_line(l) or " "}</span>' for l in lines)
+    cmd = data["run"]["cmd"]
+    cut = cmd.find(" --out")
+    term = [f'<span class="t-pr">$</span> {esc(cmd[:cut])} \\' if cut > 0 else f'<span class="t-pr">$</span> {esc(cmd)}']
+    if cut > 0:
+        term.append("    " + esc(cmd[cut + 1:]))
+    term += [hl_output_line(l) for l in data["run"]["out"]]
+    hero_code = (
+        f'<div class="tabbar"><span class="lights"><i></i><i></i><i></i></span><span class="file">{esc(data["script"]["name"])}</span>'
+        f'<span class="meta">{len(lines)} lines · ≈{data["script"]["tokens"]} tokens</span></div>'
+        f'<pre class="src"><code>{src}</code></pre><pre class="term">{chr(10).join(term)}</pre>')
+    return {
+        "stat_tiles": "\n".join(tiles), "token_bars": bars, "stats_caption": caption, "cards": "\n".join(cards),
+        "hero_code": hero_code, "checks_link": f"{blob}assets/brand/renders/checks.json",
+        "bench_date": esc(st["date"]), "wordmark_big": wordmark("wm-hero"),
+    }
+
+
+def examples_json() -> str:
+    ex = []
+    for eid, label, path in EXAMPLES:
+        code = (ROOT / path).read_text(encoding="utf-8")
+        code = code.replace("../../../bench/maker_assets/logo.svg", "logo.svg")
+        ex.append({"id": eid, "label": label, "file": f"{eid}.sculpt", "code": code})
+    assets = {"logo.svg": (ROOT / LOGO_SVG).read_text(encoding="utf-8")}
+    s = json.dumps({"examples": ex, "assets": assets}, ensure_ascii=False, separators=(",", ":"))
+    return s.replace("</", "<\\/")
+
+
+# ============================================================================== pages
+def fill(template: str, values: dict, name: str) -> str:
+    def repl(m):
+        k = m.group(1)
+        if k not in values:
+            sys.exit(f"{name}: unknown placeholder {{{{{k}}}}}")
+        return str(values[k])
+    return re.sub(r"\{\{([a-z_]+)\}\}", repl, template)
+
+
+def docs_nav(pages, current: str | None) -> str:
+    out, group = [], None
+    for p in pages:
+        if p["group"] != group:
+            if group is not None:
+                out.append("</ul>")
+            group = p["group"]
+            out.append(f'<h2 class="dgroup">{esc(group)}</h2><ul class="dlist">')
+        cur = p["slug"] == current
+        aria = ' aria-current="page"' if cur else ""
+        a = f'<a href="{p["slug"]}.html"{aria}>{esc(p["short"])}</a>'
+        if cur:
+            subs = "".join(f'<li><a href="#{h[1]}">{strip_tags_html(h[2])}</a></li>' for h in p["headings"] if h[0] == 2)
+            a += f'<ul class="dsub">{subs}</ul>' if subs else ""
+        out.append(f"<li>{a}</li>")
+    out.append("</ul>")
+    return "".join(out)
+
+
+def strip_tags_html(h: str) -> str:
+    return esc(strip_tags(h))
+
+
+def toc(page) -> str:
+    items = "".join(f'<li class="l{h[0]}"><a href="#{h[1]}">{strip_tags_html(h[2])}</a></li>'
+                    for h in page["headings"] if h[0] in (2, 3))
+    return f'<h2>On this page</h2><ul>{items}</ul>' if items else ""
+
+
+def build(out: Path) -> dict:
+    pkg = json.loads((ROOT / "package.json").read_text())
+    version = pkg["version"]
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    (out / "docs").mkdir()
+
+    # static files, brand kit, WASM engine
+    shutil.copytree(HERE / "static", out / "static")
+    (out / "brand" / "fonts").mkdir(parents=True)
+    shutil.copy2(ROOT / "assets/brand/tokens.css", out / "brand/tokens.css")
+    for f in (ROOT / "assets/brand/fonts").iterdir():
+        if f.suffix in (".woff2", ".txt"):
+            shutil.copy2(f, out / "brand/fonts" / f.name)
+    shutil.copy2(ROOT / "assets/brand/logo/icon.svg", out / "static/icon.svg")
+    shutil.copy2(ROOT / "assets/social-card.png", out / "static/social-card.png")
+    (out / "wasm").mkdir()
+    shutil.copy2(ROOT / "wasm/codesculpt.wasm", out / "wasm/codesculpt.wasm")
+    (out / "lib").mkdir()
+    shutil.copy2(ROOT / "lib/edge.mjs", out / "lib/edge.mjs")
+
+    common = {"version": esc(version), "gh": GH, "year": "2026"}
+    data = banner_data()
+    ex_json = examples_json()
+
+    def page(tpl: str, dest: str, root: str, current: str, title: str, desc: str, extra: dict, css: str = ""):
+        t = (HERE / tpl).read_text(encoding="utf-8")
+        vals = dict(common, head=head(root, css), header=header(root, current), footer=footer(root, version),
+                    social=social(title, desc, dest.replace("index.html", "")), title=esc(title), desc=esc(desc), root=root)
+        vals.update(extra)
+        (out / dest).write_text(fill(t, vals, tpl), encoding="utf-8")
+
+    page("index.html", "index.html", "", "home", "CodeSculpt: code-first 3D modelling for makers and LLM agents",
+         "Short scripts in; watertight, print-ready parts out, with a Bambu Studio project, a 3D viewer and a studio photo. "
+         "One small Rust binary, CLI, MCP server and WebAssembly.", landing_parts(data, version))
+    page("playground.html", "playground.html", "", "playground", "CodeSculpt playground",
+         "Write a CodeSculpt script and see the 3D model live in your browser. Download STL, 3MF, Bambu Studio projects and GLB.",
+         {"examples_json": ex_json}, "playground.css")
+    page("selftest.html", "selftest.html", "", "", "CodeSculpt playground self-test",
+         "Runs every playground example through the WebAssembly engine and checks the exports.", {"examples_json": ex_json},
+         "playground.css")
+
+    pages, broken = render_docs()
+    for p in pages:
+        page("docs.html", f"docs/{p['slug']}.html", "../", "docs", f"{p['title']} · CodeSculpt docs", p["desc"] or p["title"],
+             {"doc_nav": docs_nav(pages, p["slug"]), "doc_body": p["body"], "doc_toc": toc(p),
+              "doc_src": f"{GH}/blob/main/{p['src']}", "doc_src_name": esc(p["src"])})
+    cards = "".join(f'<a class="panel dcard" href="{p["slug"]}.html"><span class="g">{esc(p["group"])}</span>'
+                    f'<h2>{esc(p["title"])}</h2><p>{esc(p["desc"])}</p></a>' for p in pages)
+    idx_body = ('<h1>Documentation</h1><p class="lead">Guides and references for CodeSculpt, rendered from the '
+                f'<a href="{GH}/tree/main/docs" rel="noopener">docs</a> folder of the repository. '
+                'New here? Start with the <a href="maker-quickstart.html">maker quickstart</a> or try the '
+                '<a href="../playground.html">playground</a>.</p>'
+                f'<div class="dcards">{cards}</div>')
+    page("docs.html", "docs/index.html", "../", "docs", "CodeSculpt docs",
+         "Guides and references for CodeSculpt: maker quickstart, printing and sharing, maker toolkit, language, CLI, agent setup.",
+         {"doc_nav": docs_nav(pages, None), "doc_body": idx_body, "doc_toc": "",
+          "doc_src": f"{GH}/tree/main/docs", "doc_src_name": "docs/"})
+    (out / "docs/search.json").write_text(json.dumps(search_index(pages), ensure_ascii=False, separators=(",", ":")),
+                                          encoding="utf-8")
+    t404 = (HERE / "404.html").read_text(encoding="utf-8")
+    vals = dict(common, head=head(BASE_PATH), header=header(BASE_PATH, ""), footer=footer(BASE_PATH, version), root=BASE_PATH)
+    (out / "404.html").write_text(fill(t404, vals, "404.html"), encoding="utf-8")
+    (out / ".nojekyll").write_text("")
+    return {"pages": len(pages), "broken": broken}
+
+
+LOCAL_PATH = re.compile(r"(?<![A-Za-z0-9_.-])(/Users/(?!(?:user|username|yourname|example|Shared|runner)/)[A-Za-z0-9][\w.-]*/"
+                        r"|/home/(?!(?:user|username|yourname|pi|runner|ubuntu|ci|dev)/)[A-Za-z0-9][\w.-]*/"
+                        r"|[A-Z]:\\Users\\(?!(?:user|username|yourname|Public|Default)\\)[A-Za-z0-9])")
+
+
+def scan_local_paths(out: Path) -> list[str]:
+    bad = []
+    for f in out.rglob("*"):
+        if f.is_file() and f.suffix in (".html", ".js", ".mjs", ".css", ".json", ".svg", ".txt"):
+            m = LOCAL_PATH.search(f.read_text(encoding="utf-8", errors="ignore"))
+            if m:
+                bad.append(f"{f.relative_to(out)}: {m.group(0)}")
+    return bad
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", default=str(HERE / "_site"), help="output folder (default site/_site)")
+    a = ap.parse_args()
+    out = Path(a.out).resolve()
+    res = build(out)
+    bad = scan_local_paths(out)
+    for b in bad:
+        print(f"ERROR: local path in output: {b}", file=sys.stderr)
+    files = [f for f in out.rglob("*") if f.is_file()]
+    size = sum(f.stat().st_size for f in files)
+    print(f"OK site: {len(files)} files, {size / 1e6:.1f} MB, {res['pages']} doc pages, "
+          f"{len(res['broken'])} broken doc anchors -> {out.relative_to(ROOT) if out.is_relative_to(ROOT) else out.name}")
+    return 1 if bad or res["broken"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
