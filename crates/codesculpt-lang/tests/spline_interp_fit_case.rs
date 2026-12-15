@@ -33,15 +33,15 @@ fn spline_interp_passes_through_every_point() {
          assert len(b) == 5")
     .unwrap_or_else(|e| panic!("{e}"));
     // a lathe profile through its points
-    let s = run("v = revolve(spline([(28, 0), (38, 30), (22, 80), (15, 105), (24, 130)], interp=true), segs=96)").unwrap();
-    let bb = s.get_part("v").unwrap().aabb();
+    let s = run("v = revolve(spline([(28, 0), (38, 30), (22, 80), (15, 105), (24, 130)], interp=true), segs=96)").unwrap_or_else(|e| panic!("{e}"));
+    let bb = s.get_part("v").expect("v").aabb();
     assert!((bb.max.x - 38.0).abs() < 1e-9 && (bb.max.z - 130.0).abs() < 1e-9, "{bb:?}");
     // degree and weights belong to the approximating curve
     for bad in ["c = spline([(0, 0), (1, 1), (2, 0)], interp=true, degree=2)", "c = nurbs([(0, 0), (1, 1), (2, 0)], interp=true, weights=[1, 2, 1])"] {
         let err = run(bad).err().unwrap_or_default();
         assert!(err.contains("interp=true") && err.contains("do not apply"), "{bad}: {err}");
     }
-    let curves = spec_topic("curves").unwrap();
+    let curves = spec_topic("curves").expect("curves topic");
     assert!(curves.contains("first and last point only") && curves.contains("interp=true"), "{curves}");
 }
 
@@ -57,9 +57,9 @@ fn fit_names_match_in_any_case() {
 #[test]
 fn gear_bore_is_documented_as_a_radius() {
     assert!(SPEC_PIPE.contains("gear(z,m=,h=,bore=radius)"));
-    let s = run("units(\"mm\")\ng = gear(20, module=2, h=6, bore=2.5)").unwrap();
+    let s = run("units(\"mm\")\ng = gear(20, module=2, h=6, bore=2.5)").unwrap_or_else(|e| panic!("{e}"));
     // the bore is a 2.5 mm radius hole: no vertex closer to the axis
-    let m = s.get_part("g").unwrap();
+    let m = s.get_part("g").expect("g");
     let r_min = m.verts.iter().map(|v| v.x.hypot(v.y)).fold(f64::INFINITY, f64::min);
     assert!((r_min - 2.5).abs() < 1e-6, "{r_min}");
 }

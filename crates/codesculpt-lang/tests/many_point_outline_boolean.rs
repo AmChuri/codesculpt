@@ -58,7 +58,7 @@ fn issue_763_knob_script_adds_exactly() {
         a = box(30, 30, 3, z0=0) | add(knob)";
     let mut scene = Scene::new();
     scene.strict_manifold = true;
-    let obs = eval_script(&mut scene, Dialect::Pipe, src).unwrap();
+    let obs = eval_script(&mut scene, Dialect::Pipe, src).unwrap_or_else(|e| panic!("{e}"));
     let knob = obs.parts["knob"].volume;
     check(src, 2700.0 + 0.75 * knob);
 }
