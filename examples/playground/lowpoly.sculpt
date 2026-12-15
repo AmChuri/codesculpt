@@ -1,0 +1,6 @@
+units("mm")
+# low-poly tealight holder: a cut icosphere with a 38 mm tealight pocket
+holder = icosphere(34, subdiv=1)
+  | cut(box(80, 80, 40, z0=-60)) | cut(box(80, 80, 40, z0=12))
+  | cut(cyl(19 + fit("loose"), 20, segs=96, z0=0))
+  | align_z0(0) | color(0.55, 0.3, 0.75)

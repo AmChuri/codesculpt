@@ -1,0 +1,7 @@
+units("mm")
+# phone stand: a side profile with a lip and a window, 70 mm wide
+side = [(0, 0), (95, 0), (95, 5), (71, 80), (64, 80),
+        (24, 5), (6, 5), (6, 15), (0, 15)]
+window = [(36, 12), (84, 12), (64, 60)]
+stand = extrude2d(side, 0, 70, holes=[window]) | rot(90, 0, 0)
+  | move(-47.5, 35, 0) | color(0.2, 0.55, 0.6)

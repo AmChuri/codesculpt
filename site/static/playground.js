@@ -1,7 +1,7 @@
 // CodeSculpt playground: editor, live runs in a WebAssembly worker, 3D view, downloads, share links.
 // Everything stays in the browser: no server, no tracking. The draft and the Live switch are kept in
 // localStorage when the browser allows it.
-import { Engine } from "./engine.js";
+import { Engine, assetMap } from "./engine.js";
 import { Viewer } from "./viewer.js";
 import { highlight, esc } from "./highlight.js";
 import { encodeScript, decodeHash } from "./share.js";
@@ -10,9 +10,9 @@ const $ = (id) => document.getElementById(id);
 const DATA = JSON.parse($("examples").textContent);
 const EXAMPLES = new Map(DATA.examples.map((e) => [e.id, e]));
 const enc = new TextEncoder();
-// files that come with an example (logo.svg for the SVG coaster): attached only to a script that
-// names them, so the other examples do not show them
-const BUILTIN = new Map(Object.entries(DATA.assets).map(([n, t]) => [n, enc.encode(t)]));
+// files that come with an example (logo.svg for the SVG coaster, flower.png for the relief):
+// attached only to a script that names them, so the other examples do not show them
+const BUILTIN = assetMap(DATA.assets);
 const userFiles = new Map();
 function scriptAssets(code) {
   const m = new Map([...BUILTIN].filter(([name]) => code.includes(name)));
@@ -101,7 +101,18 @@ document.addEventListener("keydown", (e) => {
 // ------------------------------------------------------------------ examples, drafts, share links
 function fillExamples() {
   const sel = $("example");
-  for (const ex of DATA.examples) sel.append(new Option(ex.label, ex.id));
+  // one <optgroup> per group, in the order the examples come in
+  const groups = new Map();
+  for (const ex of DATA.examples) {
+    const name = ex.group || "Examples";
+    if (!groups.has(name)) {
+      const g = document.createElement("optgroup");
+      g.label = name;
+      groups.set(name, g);
+      sel.append(g);
+    }
+    groups.get(name).append(new Option(ex.label, ex.id));
+  }
   sel.append(new Option("Your script", "custom"));
   sel.addEventListener("change", () => {
     const id = sel.value;

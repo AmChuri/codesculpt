@@ -1,0 +1,7 @@
+units("mm")
+# sliding dovetail: a tail on one block, the slip-fit socket in the other
+_tail, _socket = dovetail(12, 6, 30)
+base = box(40, 30, 10, z0=0) | add(_tail | move(0, -15, 9.99))
+  | color(0.55, 0.36, 0.2)
+top = box(40, 30, 10, z0=0) | cut(_socket | move(0, -15, 0))
+  | rot(180, 0, 0) | move(50, 0, 10) | color(0.86, 0.68, 0.45)

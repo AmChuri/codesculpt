@@ -6,7 +6,8 @@ Python standard library only: no Rust, no npm, no network. It reads
   site/*.html              page templates; {{name}} placeholders are filled here
   site/static/             CSS, JavaScript (playground, viewer, docs), renders (site/make_renders.py)
   assets/brand/            tokens.css, OFL fonts, logo, banner.data.js (the sourced benchmark numbers)
-  assets/brand/renders/    the six example scripts, shared with the README banner
+  assets/brand/renders/    the six banner scripts (README, landing page), also playground examples
+  examples/playground/     the other playground examples and the files they read
   docs/**.md, CHANGELOG.md the docs, turned into HTML by the small Markdown converter below
   wasm/codesculpt.wasm, lib/edge.mjs   the npm WebAssembly build, which runs the playground
 
@@ -20,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
 import html
 import json
 import posixpath
@@ -46,16 +48,42 @@ DOCS = [
 ]
 DOC_BY_SRC = {d[0]: d for d in DOCS}
 
-# Playground examples: the banner scripts (same ids as assets/brand/build.py CARDS)
+# Playground examples, in picker order: (group, id, label, script). The six banner scripts keep the
+# ids of assets/brand/build.py CARDS (the landing page links to playground.html#ex=<id>); the rest
+# live in examples/playground/. An id is also the share link (#ex=<id>) and the download name.
+PG = "examples/playground/"
 EXAMPLES = [
-    ("nametag", "Name tag", "assets/brand/renders/nametag.sculpt"),
-    ("lidbox", "Lidded box", "assets/brand/renders/lidbox.sculpt"),
-    ("pot", "Textured pot", "assets/brand/renders/pot.sculpt"),
-    ("coaster", "SVG coaster", "assets/brand/renders/coaster.sculpt"),
-    ("joint", "Peg & hole joint", "assets/brand/renders/joint.sculpt"),
-    ("plaque", "3-colour plaque", "assets/brand/renders/plaque.sculpt"),
+    ("Everyday prints", "nametag", "Name tag", "assets/brand/renders/nametag.sculpt"),
+    ("Everyday prints", "lidbox", "Lidded box", "assets/brand/renders/lidbox.sculpt"),
+    ("Everyday prints", "pot", "Textured pot", "assets/brand/renders/pot.sculpt"),
+    ("Everyday prints", "lowpoly", "Low-poly tealight holder", PG + "lowpoly.sculpt"),
+    ("Everyday prints", "phonestand", "Phone stand", PG + "phonestand.sculpt"),
+    ("Everyday prints", "cableclip", "Cable clip", PG + "cableclip.sculpt"),
+    ("Everyday prints", "honeycomb", "Honeycomb coaster", PG + "honeycomb.sculpt"),
+    ("Everyday prints", "magnetbox", "Magnet-lid trinket box", PG + "magnetbox.sculpt"),
+    ("Joints & fits", "joint", "Peg & hole joint", "assets/brand/renders/joint.sculpt"),
+    ("Joints & fits", "fitgauge", "Fit test strip", PG + "fitgauge.sculpt"),
+    ("Joints & fits", "dovetail", "Sliding dovetail", PG + "dovetail.sculpt"),
+    ("Text & art", "plaque", "3-colour plaque", "assets/brand/renders/plaque.sculpt"),
+    ("Text & art", "coaster", "SVG coaster", "assets/brand/renders/coaster.sculpt"),
+    ("Text & art", "sign", "Two-line door sign", PG + "sign.sculpt"),
+    ("Text & art", "relief", "Picture relief (PNG)", PG + "relief.sculpt"),
+    ("Text & art", "mandala", "SVG mandala inlay", PG + "mandala.sculpt"),
+    ("Shapes & mechanical", "gears", "Spur gears", PG + "gears.sculpt"),
+    ("Shapes & mechanical", "bolt", "Bolt & nut", PG + "bolt.sculpt"),
+    ("Shapes & mechanical", "knob", "Knurled knob", PG + "knob.sculpt"),
+    ("Shapes & mechanical", "vase", "Spline vase", PG + "vase.sculpt"),
+    ("Language features", "batteries", "Sizes + assert: battery holder", PG + "batteries.sculpt"),
+    ("Language features", "twistcup", "def + loft: twisted cup", PG + "twistcup.sculpt"),
+    ("Language features", "bracket", "lay_flat(): shelf bracket", PG + "bracket.sculpt"),
 ]
-LOGO_SVG = "bench/maker_assets/logo.svg"  # attached to the playground as logo.svg
+# Files the examples read, attached in the playground under these names (only to a script that
+# names them). Binary files travel as data: URLs in the page's JSON.
+EXAMPLE_ASSETS = {
+    "logo.svg": "bench/maker_assets/logo.svg",
+    "mandala.svg": PG + "mandala.svg",
+    "flower.png": PG + "flower.png",
+}
 
 
 def esc(s: str) -> str:
@@ -716,12 +744,26 @@ def landing_parts(data: dict, version: str) -> dict:
 
 
 def examples_json() -> str:
-    ex = []
-    for eid, label, path in EXAMPLES:
+    assets = {}
+    for name, path in EXAMPLE_ASSETS.items():
+        raw = (ROOT / path).read_bytes()
+        if path.endswith(".svg"):
+            assets[name] = raw.decode("utf-8")
+        else:
+            mime = {".png": "image/png"}.get(Path(path).suffix, "application/octet-stream")
+            assets[name] = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+    ex, seen = [], set()
+    for group, eid, label, path in EXAMPLES:
+        if not re.fullmatch(r"[a-z0-9-]+", eid) or eid in seen:
+            sys.exit(f"playground example id '{eid}' must be unique and use a-z, 0-9 and '-' (it is the #ex= link)")
+        seen.add(eid)
         code = (ROOT / path).read_text(encoding="utf-8")
         code = code.replace("../../../bench/maker_assets/logo.svg", "logo.svg")
-        ex.append({"id": eid, "label": label, "file": f"{eid}.sculpt", "code": code})
-    assets = {"logo.svg": (ROOT / LOGO_SVG).read_text(encoding="utf-8")}
+        used = [n for n in assets if n in code]
+        ex.append({"id": eid, "group": group, "label": label, "file": f"{eid}.sculpt", "code": code, "assets": used})
+    unused = [n for n in assets if not any(n in e["assets"] for e in ex)]
+    if unused:
+        sys.exit(f"playground example files that no example uses: {', '.join(unused)}")
     s = json.dumps({"examples": ex, "assets": assets}, ensure_ascii=False, separators=(",", ":"))
     return s.replace("</", "<\\/")
 

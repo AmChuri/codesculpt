@@ -1,4 +1,19 @@
 // Promise API over the engine worker (static/worker.js). Used by the playground and the self-test.
+
+/** The examples' files from the page JSON ({name: text, or a base64 data: URL for a binary file})
+ *  as a Map name -> Uint8Array, ready for run(). */
+export function assetMap(assets) {
+  const enc = new TextEncoder();
+  return new Map(Object.entries(assets).map(([name, t]) => {
+    const m = /^data:[^,;]*;base64,/.exec(t);
+    if (!m) return [name, enc.encode(t)];
+    const bin = atob(t.slice(m[0].length));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return [name, bytes];
+  }));
+}
+
 export class Engine {
   constructor() {
     this.seq = 0;

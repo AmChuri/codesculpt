@@ -1,0 +1,9 @@
+units("mm")
+# fit test: a 6 mm pin and a hole per fit kind, labelled with its clearance
+FITS = ["press", "snug", "slip", "loose"]
+P = [(FITS[i], (i - 1.5) * 19) for i in range(4)]
+gauge = box(80, 28, 5, z0=0) | fillet(vertical, 3)
+  | cut([cyl(3 + fit(k), 12, segs=64, at=(x, 5, 0)) for (k, x) in P])
+  | cut([text3d("" + fit(k), height=6, at=(x, -7, 4.4)) for (k, x) in P])
+  | color(0.3, 0.45, 0.8)
+pin = peg(6, 10)[0] | move(50, 0, 0) | color(0.3, 0.45, 0.8)

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Playground: 17 more examples, grouped in the picker (Everyday prints, Joints & fits, Text & art, Shapes &
+  mechanical, Language features): low-poly tealight holder, phone stand, cable clip, honeycomb coaster,
+  magnet-lid box, fit test strip, dovetail, door sign, PNG relief, evenodd SVG inlay, gears, bolt and nut,
+  knurled knob, spline vase, twisted loft cup, battery holder (sizes + `assert`) and a `lay_flat()` bracket.
+  Each is 4-10 lines in `examples/playground/`, watertight and `PRINT a1/pla: ok`; `#ex=<id>` opens any of
+  them. The self-test runs every example and checks its files, exports, share link and a 2 s run budget.
+
 - README scene picture redone in the brand style: dark and light renders that follow GitHub's theme, brand
   filament colours, a tighter layout facing the camera, and newer parts (rounded-rim pot and box, gear, knurled
   knob, two-colour name tag). `examples/maker/shelf.sculpt` builds it.

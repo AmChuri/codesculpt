@@ -1,0 +1,8 @@
+units("mm")
+# M12-size bolt and nut: a coarse 2.5 mm thread, the nut's 0.4 mm larger
+bolt = cyl(10.5, 7, segs=6, z0=0) | chamfer(top_rim, 1)
+  | add(thread(5, 6, 2.5, 10) | move(0, 0, 6.9)) | color(0.6, 0.64, 0.7)
+nut = cyl(10.5, 10, segs=6, z0=0)
+  | cut(thread(5.4, 6.4, 2.5, 6) | move(0, 0, -2.5))
+  | cut([cone(7.9, 0, 7.9, z0=-1), cone(0, 7.9, 7.9, z0=3.1)])  # lead-ins
+  | move(30, 0, 0) | color(0.6, 0.64, 0.7)

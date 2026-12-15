@@ -1,0 +1,6 @@
+units("mm")
+# SVG inlay: mandala.svg is one evenodd path, rings alternate solid/hole
+disc = cyl(40, 3, segs=128, z0=0)
+  | color(0.1, 0.24, 0.3) | group("mandala")
+inlay = outline("mandala.svg", 2.99, 4.2, width=76)
+  | color(0.93, 0.72, 0.2) | group("mandala")

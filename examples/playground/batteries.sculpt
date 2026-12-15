@@ -1,0 +1,10 @@
+units("mm")
+# battery holder in three sizes; assert stops the run if a cell would rub
+SIZE = "AA"                                    # "AA", "AAA" or "C"
+D = 14.5 if SIZE == "AA" else 10.5 if SIZE == "AAA" else 26.2
+P = [((i - 1.5) * (D + 3), 0, 0) for i in range(4)]
+holder = box(4 * (D + 3) + 3, D + 6, 20, z0=0) | fillet(vertical, 3)
+  | cut(cyl(D / 2 + fit("slip"), 30, segs=64, z0=2, at=P))
+  | color(0.2, 0.6, 0.35)
+_cells = cyl(D / 2, 50, segs=64, z0=2.5, at=P)
+assert clearance(_cells, holder) >= 0.2, "cells would rub: use a looser fit"

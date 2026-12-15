@@ -1,15 +1,14 @@
 // Playground self-test: every example through the same worker the playground uses, every export,
 // share links, the error/fix path, the highlighter and one viewer draw. Results go into the page
 // (table + <html data-selftest="pass|fail" data-results="...">) so a headless browser can read them.
-import { Engine } from "./engine.js";
+import { Engine, assetMap } from "./engine.js";
 import { Viewer, parseGLB } from "./viewer.js";
 import { highlight } from "./highlight.js";
 import { encodeScript, decodeHash } from "./share.js";
 
 const DATA = JSON.parse(document.getElementById("examples").textContent);
-const enc = new TextEncoder();
-const assets = new Map(Object.entries(DATA.assets).map(([n, t]) => [n, enc.encode(t)]));
-// as in the playground: an example's own files (logo.svg) go only with a script that names them
+const assets = assetMap(DATA.assets);
+// as in the playground: an example's own files (logo.svg, flower.png) go only with a script that names them
 const scriptAssets = (code) => new Map([...assets].filter(([name]) => code.includes(name)));
 const rows = document.getElementById("st-rows");
 const results = [];
@@ -35,6 +34,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
 const ascii = (b, n) => String.fromCharCode(...b.subarray(0, n));
 
 const engine = new Engine();
+const RUN_BUDGET_MS = 2000; // an example should feel instant in the playground
 let lastGlb = null;
 
 await check("engine loads (worker + WASM)", async () => {
@@ -43,15 +43,26 @@ await check("engine loads (worker + WASM)", async () => {
 });
 
 await check("example files go only with their example", async () => {
-  const using = DATA.examples.filter((ex) => scriptAssets(ex.code).size > 0).map((ex) => ex.id);
-  assert(using.join() === "coaster" && scriptAssets(DATA.examples.find((e) => e.id === "coaster").code).has("logo.svg"), `files attached to: ${using.join() || "none"}`);
-  return `${[...assets.keys()].join(", ")} -> ${using.join()}`;
+  const used = [];
+  for (const ex of DATA.examples) {
+    const got = [...scriptAssets(ex.code).keys()].sort().join();
+    assert(got === [...ex.assets].sort().join(), `${ex.id} gets [${got}], expected [${ex.assets.join()}]`);
+    for (const n of ex.assets) used.push(`${n} -> ${ex.id}`);
+  }
+  for (const [name, bytes] of assets) {
+    assert(used.some((u) => u.startsWith(name + " ")), `${name} is not used by any example`);
+    if (name.endsWith(".png")) assert(ascii(bytes, 4) === "\x89PNG", `${name} is not a PNG`);
+  }
+  return used.join(", ");
 });
+
+const times = [];
 
 for (const ex of DATA.examples) {
   await check(`run ${ex.id}`, async () => {
     const r = await engine.run(ex.code, scriptAssets(ex.code));
     assert(r.ok, r.text);
+    times.push([ex.id, r.ms]);
     const n = Object.keys(r.parts).length;
     assert(n > 0, "no parts");
     assert(Object.values(r.parts).every((p) => p.watertight), "a part is not watertight");
@@ -60,7 +71,7 @@ for (const ex of DATA.examples) {
     const tris = parts.reduce((s, p) => s + p.prims.reduce((t, q) => t + q.idx.length / 3, 0), 0);
     assert(tris > 0, "GLB has no triangles");
     lastGlb = r.glb;
-    return `${r.text.split("\n")[0]} · ${n} parts · ${tris} tris in GLB`;
+    return `${r.text.split("\n")[0]} · ${n} parts · ${tris} tris in GLB · ${r.ms.toFixed(0)} ms`;
   });
   await check(`exports ${ex.id}`, async () => {
     const sizes = [];
@@ -105,10 +116,21 @@ await check("engine recovers after an error", async () => {
   assert(r.ok, r.text);
   return r.text.split("\n")[0];
 });
-await check("example share link (#ex=)", async () => {
-  const h = await decodeHash("#ex=pot");
-  assert(h.example === "pot", JSON.stringify(h));
-  return "ok";
+await check(`every example runs in under ${RUN_BUDGET_MS / 1000} s`, async () => {
+  assert(times.length === DATA.examples.length, `${DATA.examples.length - times.length} examples did not run`);
+  const slow = [...times].sort((a, b) => b[1] - a[1]);
+  const over = slow.filter(([, ms]) => ms > RUN_BUDGET_MS);
+  assert(!over.length, `over budget: ${over.map(([id, ms]) => `${id} ${ms.toFixed(0)} ms`).join(", ")}`);
+  return `slowest: ${slow.slice(0, 3).map(([id, ms]) => `${id} ${ms.toFixed(0)} ms`).join(", ")}; all ${times.length}: ${times.reduce((s, t) => s + t[1], 0).toFixed(0)} ms`;
+});
+await check("example share links (#ex=<id>)", async () => {
+  for (const ex of DATA.examples) {
+    assert(/^[a-z0-9-]+$/.test(ex.id), `id '${ex.id}' is not link-safe`);
+    const h = await decodeHash(`#ex=${ex.id}`);
+    assert(h.example === ex.id, JSON.stringify(h));
+  }
+  assert(new Set(DATA.examples.map((e) => e.id)).size === DATA.examples.length, "duplicate example ids");
+  return `${DATA.examples.length} ids`;
 });
 
 const canvas = document.getElementById("st-gl");

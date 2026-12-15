@@ -1,0 +1,6 @@
+units("mm")
+# cable clip: two snap hooks hold a 6 mm cable, a screw hole at each end
+_hook = snap_hook(10, 1.6, 9, 0.8) | move(0, -4.8, 2.3)
+clip = plaque(12, 34, t=2.4, r=2)
+  | cut(cyl(1.8, 10, at=[(0, -12.5, 0), (0, 12.5, 0)]))
+  | add(_hook) | add(_hook | rot(0, 0, 180)) | color(0.25, 0.25, 0.28)

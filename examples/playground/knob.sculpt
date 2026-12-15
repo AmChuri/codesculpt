@@ -1,0 +1,8 @@
+units("mm")
+# knurled knob for a 6 mm D-shaft, with a pointer groove on top
+_shaft = cyl(3.15, 12, segs=48, z0=-0.01)
+  | cut(box(10, 10, 30, at=(0, 6.65, 0)))   # the flat of the D
+knob = cyl(14, 16, segs=96, z0=0)
+  | displace("knurl", depth=0.6, repeat=(30, 5))
+  | cut(_shaft) | cut(box(1.6, 9, 2, at=(0, 7.5, 16)))
+  | color(0.32, 0.34, 0.4)

@@ -1,0 +1,4 @@
+units("mm")
+# picture relief: flower.png (bright = high) trimmed to a round medal
+medal = heightmap("flower.png", width=64, depth=2.5, base=1.5, smooth=1)
+  | intersect(cyl(31.5, 10, segs=128, z0=0)) | color(0.85, 0.72, 0.45)

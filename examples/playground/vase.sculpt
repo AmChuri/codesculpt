@@ -1,0 +1,5 @@
+units("mm")
+# vase: revolve() a smooth spline profile, then hollow it to a 1.6 mm wall
+PROFILE = [(28, 0), (38, 30), (22, 80), (15, 105), (24, 130)]   # (r, z) controls
+vase = revolve(spline(PROFILE), segs=96) | shell(1.6, open_top=true)
+  | color(0.36, 0.55, 0.85)

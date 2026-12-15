@@ -1,0 +1,7 @@
+units("mm")
+# twisted pencil cup: loft() through rounded squares turned by height
+def turn(x, y, a) = (x * cos(a) - y * sin(a), x * sin(a) + y * cos(a))
+def sq(z, w, r) = (z, [turn(x, y, z / 130) for (x, y) in rrect(w, w, r)])
+cup = loft([sq(z, 56, 10) for z in range(0, 101, 25)])
+  | cut(loft([sq(z, 52, 8) for z in range(2, 128, 25)]))
+  | color(0.88, 0.1, 0.47)

@@ -12,6 +12,7 @@ on:
       - "site/**"
       - "docs/**"
       - "assets/**"
+      - "examples/playground/**"
       - "wasm/**"
       - "lib/**"
       - "CHANGELOG.md"

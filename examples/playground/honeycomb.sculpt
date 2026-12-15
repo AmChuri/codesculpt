@@ -1,0 +1,9 @@
+units("mm")
+# honeycomb coaster: hex cells from a list comprehension, in two colours
+_grid = [(7.5 * i, 8.66 * j + 4.33 * (i % 2), 0)
+         for i in range(-6, 7) for j in range(-6, 6)]
+_cells = cyl(4.4, 4, segs=6, z0=2, at=_grid)
+  | intersect(cyl(40, 10, segs=96))   # whole and clipped cells, 5 mm rim
+base = cyl(45, 2, segs=96, z0=0) | color(0.15, 0.15, 0.17) | group("coaster")
+comb = cyl(45, 2, segs=96, z0=2) | cut(_cells)
+  | color(0.96, 0.72, 0.12) | group("coaster")

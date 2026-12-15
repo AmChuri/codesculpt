@@ -1,0 +1,9 @@
+units("mm")
+# trinket box with a divider and a flat lid held by four 6 x 2 mm magnets
+_at = [(20, 11, 0), (-20, 11, 0), (20, -11, 0), (-20, -11, 0)]
+base = tray(52, 34, 22, wall=2, r=6)
+  | add(cyl(4.5, 22, segs=48, z0=0, at=_at)) | add(box(2, 31, 20, z0=1))
+  | cut(magnet(6, 2), at=[(x, y, 22) for (x, y, z) in _at])
+  | color(0.8, 0.1, 0.25)
+lid = plaque(52, 34, t=3, r=6) | cut(magnet(6, 2) | rot(180, 0, 0), at=_at)
+  | move(0, 42, 0) | color(0.95, 0.75, 0.2)

@@ -1,0 +1,7 @@
+units("mm")
+# door sign: two lines of raised text on a framed plate, two colours
+sign = plaque(120, 56, t=3, r=6, border=3)
+  | cut(cyl(2.2, 10, segs=32, at=[(-52, 0, 0), (52, 0, 0)]))
+  | color(0.1, 0.22, 0.32) | group("sign")
+words = text3d("Maker Room\nOpen 9–5", height=11)
+  | move(0, 0, 2.99) | color(0.98, 0.8, 0.32) | group("sign")
