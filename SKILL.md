@@ -123,6 +123,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
 | `cyl(r, h, segs=32, axis=x\|y\|z, at=, z0=)` | Cylinder (`axis=x`, `y`, or `z` unquoted, default `z`; `segs=6` gives hex vertices at `k*60°`) |
 | `cone(r0, r1, h)` | Frustum / cone |
 | `sphere(r, segs=32, rings=)` | UV sphere (`rings` = latitude bands, default `max(segs/2, 12)`; set both low for a faceted ball) |
+| `icosphere(r, subdiv=1)` | Icosphere: near-equal triangles with no poles, `20 * 4^subdiv` faces (subdiv 0..5; the shape Blender calls Ico Sphere) |
 | `torus(R, r, segs=32, rings=)` | Major radius `R`, tube radius `r` (`segs` around the ring, `rings` around the tube, default `max(segs/2, 12)`; `segs=6, rings=4` is a low-poly ring) |
 | `pipe(ro, ri, h)` | Hollow cylindrical tube (`segs=32`, 3..128) |
 | `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0)` | Involute spur gear (tooth 0 on `+X`; mesh pair at center distance `m*(z1+z2)/2` with gear 2 rotated `180/z2` deg if `z2` is even, `0` deg if `z2` is odd) |

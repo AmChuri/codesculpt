@@ -375,6 +375,23 @@ fn whole_count_named(v: f64, param: &str, ctx: &str) -> Result<usize, String> {
     }
 }
 
+/// Both dialects validate the level before casting it to an integer.
+pub(crate) fn make_icosphere(r: f64, level: f64, op_id: u32, ctx: &str) -> Result<PolyMesh, String> {
+    use codesculpt_core::primitives::{icosphere_face_count, MAX_ICOSPHERE_SUBDIV as MAX};
+    if !r.is_finite() || r <= 1e-9 {
+        return Err(format!("{ctx}: icosphere requires positive radius (r={r})"));
+    }
+    let subdiv = whole_count_named(level, "icosphere subdivision levels", ctx)?;
+    if subdiv > MAX {
+        return Err(format!(
+            "{ctx}: icosphere subdiv={subdiv} ({} faces) exceeds max subdiv {MAX} ({} faces)",
+            icosphere_face_count(subdiv),
+            icosphere_face_count(MAX),
+        ));
+    }
+    Ok(codesculpt_core::primitives::make_icosphere(r, subdiv, op_id))
+}
+
 /// Count-like arguments (segs, levels, n, degree) must be whole non-negative integers.
 pub(crate) fn whole_count(v: f64, ctx: &str) -> Result<usize, String> {
     if v.is_finite() && v >= 0.0 && v.fract() == 0.0 && v <= 1.0e9 {
@@ -597,6 +614,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "cyl" | "cylinder" | "prism" => 4,
         "cone" | "frustum" => 4,
         "sphere" => 2,
+        "icosphere" => 2,
         "torus" => 3,
         "revolve" => 2,
         "arc_tube" => 7,
@@ -674,7 +692,7 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
 }
 
 const CALL_NAMES: &[&str] = &[
-    "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
+    "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "icosphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "spline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
@@ -803,6 +821,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "cyl" | "cylinder" | "prism" => &["r", "radius", "h", "height", "len", "length", "segs", "segments", "sides", "axis", "rot", "rotate", "at", "center", "z0"],
         "cone" | "frustum" => &["r0", "r_bot", "r_bottom", "r1", "r_top", "h", "height", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "sphere" => &["r", "radius", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
+        "icosphere" => &["r", "radius", "subdiv", "subdivisions", "level", "levels", "rot", "rotate", "at", "center", "z0"],
         "torus" => &["R", "major", "r", "minor", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
         "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
         "arc_tube" => &["center", "at", "rx", "r_x", "rz", "r_z", "start", "start_deg", "a0", "end", "end_deg", "a1", "r", "tube_r", "radius", "segs", "segments", "arc_segs", "rot", "rotate", "z0"],
@@ -2979,6 +2998,11 @@ impl<'a> Parser<'a> {
                     None => (segs / 2).max(12),
                 };
                 codesculpt_core::primitives::make_sphere(r, segs, rings, op_id)
+            }
+            "icosphere" => {
+                let r = get_num_any(0, &["r", "radius"], None)?;
+                let level = get_num_any(1, &["subdiv", "subdivisions", "level", "levels"], Some(1.0))?;
+                make_icosphere(r, level, op_id, &ctx)?
             }
             "torus" => {
                 let maj = get_num_any(0, &["R", "major"], None)?;
