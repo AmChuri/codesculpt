@@ -133,7 +133,7 @@ codesculpt slice --printer P1S --filament PETG --layer 0.16 --json tag.sculpt
 | Everyday objects | `pot(h, d, neck=, belly=, wall=2)` (`wall=0` solid), `tray(w, d, h)`, `base, lid = lidbox(w, d, h, fit="slip")`, `plaque(w, d, t=, border=)`, `star(r, h)`, `rrect(w, d, r)` |
 | Joints and fits | `pin, hole = peg(d, h)`, `tail, socket = dovetail(w, h, len)`, `snap_hook(w, t, len, bead)`, `magnet(d, h)` pocket, `teardrop(d, len)` support-free hole; `fit("press"\|"snug"\|"slip"\|"loose"\|"magnet"\|"hole")` = per-side clearance in mm from real FDM prints |
 | Text | `text3d("Line 1\nLine 2", height=8, depth=1.2)` built-in rounded outline font (capital H = `height`), `font="x.ttf"`, `font="pixel"`; shaped scripts such as Devanagari: SVG + `outline()` |
-| Drawings and photos | `outline("logo.svg", z0, z1, width=)`, `heightmap("photo.png", width=, depth=1, base=1)` |
+| Drawings and photos | `outline("logo.svg", z0, z1, width=)`, `trace("drawing.png", 0, 3, width=80, stroke=2.4)` (PNG to outline), `heightmap("photo.png", width=, depth=1, base=1)` |
 | Surface finish | `\| displace("knurl"\|"weave"\|"ribs"\|"dots"\|"brick"\|"tex.png", depth=, repeat=(u, v))` on the sides of round parts (`map=xy` for a flat top), `\| fillet(r)`, `\| fillet(top_rim, r)`, `\| chamfer(edges, w)` |
 | Imported meshes | `load("scan.stl") \| repair()`, `polyhedron(points, faces)` |
 | Multi-colour | `.bambu.3mf`: one file for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura; one filament slot per colour in script order (`NOTE: bambu slots: ...`); `\| group("x")` joins parts into one multi-part object; `color_change(z, slot)` swaps filament at a height |

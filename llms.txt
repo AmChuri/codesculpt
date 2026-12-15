@@ -12,7 +12,7 @@
 
 - Recipes make whole printable parts in one call, on z=0 and centred: `pot(h, d)`, `tray(w, d, h)`, `base, lid = lidbox(w, d, h, fit="slip")`, `plaque(w, d, t=, border=)`, `star(r, h)`, `rrect(w, d, r)`, `teardrop(d, len)`. `codesculpt spec --topic maker` or MCP `inspect(topic="maker")` lists them all.
 - Joints in fitted pairs: `pin, hole = peg(d, h)`, `tail, socket = dovetail(w, h, len)`, `snap_hook(w, t, len, bead)`, `magnet(d, h)`. `fit("press"|"snug"|"slip"|"loose"|"magnet"|"hole")` returns a per-side clearance in mm measured on FDM prints.
-- Text and art: `text3d("Name", height=8, depth=1)` (built-in rounded outline font, any `.ttf` with `font=`, `font="pixel"` block font), `outline("logo.svg", z0, z1, width=)`, `heightmap("photo.png", width=, depth=)`.
+- Text and art: `text3d("Name", height=8, depth=1)` (built-in rounded outline font, any `.ttf` with `font=`, `font="pixel"` block font), `outline("logo.svg", z0, z1, width=)`, `heightmap("photo.png", width=, depth=)`, `trace("drawing.png", z0, z1, width=, stroke=)` (picture to outline).
 - Surface and repair: `| displace("knurl"|"weave"|"ribs"|"dots"|"brick"|"tex.png", depth=)`, `| fillet(edges, r)`, `| chamfer(edges, w)`, `load("scan.stl") | repair()`, `polyhedron(points, faces)`.
 - Output: several `--out` files in one eval: `.bambu.3mf` (filament slot per colour, `group("x")` inlays, `color_change(z, slot)`), `.html` offline 3D viewer, `.studio.png` path-traced still, plus `.stl`/`.3mf`/`.glb`/`.step`. `--terse` (CLI, `codesculpt-mcp --terse`, or `CODESCULPT_TERSE=1`) gives one line per healthy part.
 - Multi-colour: `.bambu.3mf` opens in Bambu Studio, OrcaSlicer and PrusaSlicer with filaments assigned (Cura: one named object per colour). Slot 1 is the colour of the first part the script creates; the CLI prints `NOTE: bambu slots: 1=#EDE6D1 (tag) 2=#D4A338 (name)` and a note for parts wider than 256 mm.
@@ -85,7 +85,8 @@ cargo build --release
   - `text3d("TEXT", height=, depth=, font=)` (defaults 0.5 x 0.1 in metres, 10 x 1.2 mm in mm; `size=` alias; built-in rounded outline font, `\n` for lines, `font="x.ttf"` any TrueType, `font="pixel"` block font)
   - `sheet([[(x,y,z),...],...], t=0.02)` (thickened surface through a grid of points)
   - `load("path.glb|obj|stl|3mf", yup=, plate=)` (import mesh or uploaded asset key in `codesculpt-server`; `plate=N` reads one plate of a slicer project)
-  - `outline("f.svg", z0, z1, width=)`, `heightmap("img.png", width=, depth=1, base=1)`, `polyhedron(points, faces)`
+  - `outline("f.svg", z0, z1, width=)`, `trace("img.png", z0, z1, width=, threshold="auto", invert=false, stroke=, min_area=)`, `heightmap("img.png", width=, depth=1, base=1)`, `polyhedron(points, faces)`
+  - Gallery of 58 example models (30 to print, 28 to model): https://amchuri.github.io/codesculpt/gallery.html, scripts in `examples/gallery/`
   - Maker recipes: `pot`, `tray`, `lidbox`, `plaque`, `star`, `rrect`, `teardrop`, `peg`, `dovetail`, `snap_hook`, `magnet`, `fit` (`codesculpt spec --topic maker`)
 - Pipeline Ops (`mesh | op(...)` or `op(mesh, ...)`):
   - Booleans: `add(b, at=)`, `cut(b, at=)`, `intersect(b)` (batch-accelerated when `at=[...]`); `fillet=r` rounds the seam where the two solids meet
