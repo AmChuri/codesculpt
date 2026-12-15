@@ -622,12 +622,16 @@ pub fn make_sweep_advanced(
     if poly_area_2d(&prof) < 0.0 {
         prof.reverse();
     }
+    let (path, closed) = crate::primitives::weld_loop_end(path, closed, &prof);
+    let path = path.as_slice();
     let n = path.len();
     let mut m = PolyMesh::new();
     let twist_rad = twist_deg.to_radians();
     let sc_end = scale_end.clamp(0.05, 10.0);
+    // A closed loop's last ring is one step before the first, so `twist=360` turns evenly all round.
+    let steps = if closed { n } else { n - 1 };
     let rings = crate::primitives::add_sweep_rings(&mut m, path, closed, Vec3::Z, "sweep", &|i| {
-        let u = (i as f64) / ((n - 1).max(1) as f64);
+        let u = (i as f64) / (steps.max(1) as f64);
         let sc = 1.0 + (sc_end - 1.0) * u;
         let (st, ct) = (twist_rad * u).sin_cos();
         prof.iter().map(|&(px, py)| ((px * ct - py * st) * sc, (px * st + py * ct) * sc)).collect()

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `sweep(profile, path, closed=true)` on a path that does not lie in a plane no longer pinches at
+  the seam. Parallel transport round a closed knot comes back turned about the tangent (153 deg on
+  the gallery trefoil), and all of that turn fell in the closing segment. The turn is now spread
+  over the loop by arc length, so the seam rolls like every other segment (under 1 deg) and the
+  trefoil's volume is profile area x length to 0.05% (was 0.33% short). `tube()` loops get the same
+  fix. A sweep path that repeats its first point at the end is welded into a closed loop (it was
+  "duplicate adjacent points"), and a closed `twist=360` sweep turns evenly all the way round.
+
 - A line that starts with an operator is an error instead of a statement whose value is thrown
   away. `_xs = [1, 2]` followed by `   + [3, 4]` gave `len(_xs) == 2` with no message (a list of
   numbers on its own line was evaluated and dropped; only mesh lists already failed). Now
