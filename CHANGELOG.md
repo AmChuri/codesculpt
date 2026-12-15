@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Brand kit in `assets/brand/`: design tokens for light and dark (`tokens.css`, filament colours on
+  near-black or warm paper), bundled OFL fonts (Space Grotesk, Inter, JetBrains Mono), a logo (a
+  "C" made of printed layers) and its wordmarks. The README hero is a new banner in dark and light
+  (`<picture>`), plus `assets/social-card.png`; every number and badge on them is real output, rebuilt
+  by `python3 assets/brand/build.py` (renders, `eval --print`, OrcaSlicer slicing, headless Chrome).
+- The HTML viewer (`--out x.html`, `codesculpt view`) uses the brand tokens: light and dark themes that
+  follow the system until toggled, a frosted side panel, size/part/triangle pills, check badges
+  (`watertight` or `N open parts`, total volume), and theme, PNG and panel buttons at the top right.
+  Small font subsets are embedded (about 35 KB), so the page stays offline; every feature and URL
+  option is kept.
+- Studio renders take a dark studio: `--bg dark` (or `CODESCULPT_STUDIO_BG=dark`) gives a near-black
+  sweep, dimmed walls and a rim light behind the part. The light studio is unchanged (same pixels).
+- Bench results 2026-12-15: `bench/results/three_way_2026-12-15.md` (CodeSculpt 0.6.0 passes 7/7
+  maker tasks, Sculta 0.4.6 6/7) and `bench/results/csg_vs_sculta_2026-12-15.md` (booleans
+  2.0-15.8x faster than Sculta 0.4.6 where both build the same solid, plate100 13x).
+  `bench/three_way.py` writes portable binary paths.
 - Merged from upstream Sculta (upstream/main up to `f50ff23`; authors kept on each commit, the
   original PR author where the maintainer integrated someone's PR):
   - Booleans: #507 an edge that only touches a face is not an overlap (a 64-segment cylinder
