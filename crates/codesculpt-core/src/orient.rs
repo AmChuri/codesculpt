@@ -94,11 +94,13 @@ pub fn lay_flat(mesh: &PolyMesh) -> (PolyMesh, LayFlatInfo) {
         let mut contact = 0.0;
         let mut overhang = 0.0;
         let mut contact_pts: Vec<Vec3> = Vec::new();
+        let mut contact_faces: Vec<usize> = Vec::new();
         for fi in 0..n_faces {
             let n = normals[fi];
             let on_bed = n.dot(down) > COPLANAR_COS && centroids[fi].dot(up) - h0 <= tol;
             if on_bed {
                 contact += areas[fi];
+                contact_faces.push(fi);
                 for &vi in &mesh.faces[fi].verts {
                     if let Some(p) = mesh.verts.get(vi) {
                         contact_pts.push(*p);
@@ -109,7 +111,10 @@ pub fn lay_flat(mesh: &PolyMesh) -> (PolyMesh, LayFlatInfo) {
             }
         }
         let stable = contact > 0.0 && com_over_patch(com, &contact_pts, down, tol);
-        let mut cost = overhang - contact;
+        // Score the resting face with its holes filled: a window or a few bolt holes in a
+        // bracket's big side do not make it a worse base than a smaller solid face.
+        let support = filled_contact_area(mesh, &contact_faces, down).max(contact);
+        let mut cost = overhang - support;
         if !stable {
             cost += 4.0 * total_area;
         }
@@ -488,6 +493,72 @@ fn com_over_patch(com: Vec3, pts: &[Vec3], down: Vec3, tol: f64) -> bool {
         let len = (b.0 - a.0).hypot(b.1 - a.1).max(1e-300);
         ((b.0 - a.0) * (q.1 - a.1) - (b.1 - a.1) * (q.0 - a.0)) / len >= -tol
     })
+}
+
+/// Area of the contact faces `faces` (normals along `down`) with the holes in them filled: the
+/// sum over the outer loops of their boundary, seen along `down`. Faces wind counter-clockwise
+/// around `down`, so outer loops come out positive and holes negative; a loop inside an
+/// already counted outer loop (an island in a hole) adds nothing.
+fn filled_contact_area(mesh: &PolyMesh, faces: &[usize], down: Vec3) -> f64 {
+    let helper = if down.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
+    let u = helper.cross(down).normalized();
+    let v = down.cross(u);
+    let mut half: Vec<(usize, usize)> = Vec::new();
+    for &fi in faces {
+        let f = &mesh.faces[fi].verts;
+        half.extend((0..f.len()).map(|k| (f[k], f[(k + 1) % f.len()])));
+    }
+    half.sort_unstable();
+    let mut boundary: Vec<(usize, usize)> =
+        half.iter().copied().filter(|&(a, b)| half.binary_search(&(b, a)).is_err()).collect();
+    boundary.dedup();
+    let mut used = vec![false; boundary.len()];
+    let to2 = |vi: usize| mesh.verts.get(vi).map_or((0.0, 0.0), |p| (p.dot(u), p.dot(v)));
+    let mut outer: Vec<(f64, Vec<(f64, f64)>)> = Vec::new();
+    for start in 0..boundary.len() {
+        if used[start] {
+            continue;
+        }
+        let mut lp: Vec<(f64, f64)> = Vec::new();
+        let mut cur = start;
+        loop {
+            used[cur] = true;
+            let (a, b) = boundary[cur];
+            lp.push(to2(a));
+            let lo = boundary.partition_point(|e| e.0 < b);
+            match (lo..boundary.len()).take_while(|&k| boundary[k].0 == b).find(|&k| !used[k]) {
+                Some(k) => cur = k,
+                None => break,
+            }
+        }
+        let n = lp.len();
+        let area = 0.5 * (0..n).map(|i| lp[i].0 * lp[(i + 1) % n].1 - lp[(i + 1) % n].0 * lp[i].1).sum::<f64>();
+        if area > 0.0 {
+            outer.push((area, lp));
+        }
+    }
+    outer.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut total = 0.0;
+    for i in 0..outer.len() {
+        let p = outer[i].1[0];
+        if !outer[..i].iter().any(|(_, o)| point_in_loop(p, o)) {
+            total += outer[i].0;
+        }
+    }
+    total
+}
+
+fn point_in_loop(p: (f64, f64), poly: &[(f64, f64)]) -> bool {
+    let mut inside = false;
+    let mut j = poly.len().saturating_sub(1);
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[j]);
+        if (a.1 > p.1) != (b.1 > p.1) && p.0 < (b.0 - a.0) * (p.1 - a.1) / (b.1 - a.1) + a.0 {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
 }
 
 /// Counter-clockwise convex hull (monotone chain).

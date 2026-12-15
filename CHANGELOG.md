@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `lay_flat()` scores a resting face with its holes filled. A shelf bracket (60 x 60 side with a
+  triangular window, 45 deg brace) flipped onto its brace when its two bolt holes grew from 3.6 to 4 mm:
+  the side counted only its raw face area (window left out) and the bigger holes' down-facing halves tipped
+  the balance. Both sizes, and 3-5 mm holes, now lie on the 60 x 60 side. The reported bed contact is
+  still the real face area.
+
 - `--print` no longer reports engraved-text notches and thread crests as thin walls
   (`box(60, 20, 5) | cut(text3d("g", height=7, depth=1, at=(0, 0, 4.4)))` gave "wall 0.01 < 0.84 mm",
   `thread(3.3, 4, 1.25, 8)` "wall 0.37"). The knife-edge test stepped back the full distance a wedge needs

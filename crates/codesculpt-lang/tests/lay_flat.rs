@@ -55,3 +55,27 @@ fn lay_flat_rejects_arguments_and_is_documented() {
     assert!(err.contains("face"), "{err}");
     assert!(spec_topic("maker").expect("maker").contains("lay_flat()"));
 }
+
+/// A shelf bracket (60 x 60 side with a triangular window, 45 deg brace, two bolt holes through the
+/// leg) flipped onto its brace when the holes grew from 3.6 to 4.0 mm: the side was scored by its
+/// raw face area (window excluded) against the brace's solid face, and the bigger holes' down-facing
+/// halves tipped it. Holes in a resting face now count as part of it, so every size picks the side.
+#[test]
+fn lay_flat_bracket_ignores_holes_in_its_resting_face() {
+    for r in [1.5, 1.8, 2.0, 2.2, 2.5] {
+        let src = format!(
+            "units(\"mm\")\n\
+             _s = extrude2d([(0, 0), (8, 0), (60, 52), (60, 60), (0, 60)], -10, 10, holes=[[(8, 14), (8, 52), (46, 52)]])\n\
+             bracket = _s | rot(90, 0, 90) | cut(cyl({r}, 30, axis=y, at=[(0, 4, 22), (0, 4, 44)])) | lay_flat()"
+        );
+        let mut s = Scene::new();
+        s.strict_manifold = true;
+        eval_script(&mut s, Dialect::Pipe, &src).unwrap_or_else(|e| panic!("r={r}: {e}"));
+        let (mn, mx) = part_bbox(&s, "bracket");
+        let size = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]];
+        assert!(
+            (size[0] - 60.0).abs() < 1e-6 && (size[1] - 60.0).abs() < 1e-6 && (size[2] - 20.0).abs() < 1e-6,
+            "r={r}: rests on the 60 x 60 side, got size {size:?}"
+        );
+    }
+}
