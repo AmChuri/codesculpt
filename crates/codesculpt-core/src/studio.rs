@@ -2,9 +2,30 @@
 //! metal/roughness + Lambert materials from each part's `mat()`/`color()`, smooth shading across
 //! soft edges, a procedural studio (softboxes that show up in metal reflections, a key light with
 //! soft shadows, a light grey floor), filmic tone mapping, all CPU cores, no GPU.
+//! [`Backdrop::Dark`] swaps the white sweep for a near-black one with dim walls and a rim light.
 
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
+
+/// Studio backdrop: the default white sweep, or a near-black one (dim walls, plus a rim light
+/// behind the part so its silhouette reads against the dark).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Backdrop {
+    #[default]
+    Light,
+    Dark,
+}
+
+impl Backdrop {
+    /// `light` / `dark` (case-insensitive); anything else is `None`.
+    pub fn parse(v: &str) -> Option<Backdrop> {
+        match v.trim().to_ascii_lowercase().as_str() {
+            "light" => Some(Backdrop::Light),
+            "dark" => Some(Backdrop::Dark),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct StudioOpts {
@@ -16,10 +37,13 @@ pub struct StudioOpts {
     pub view: String,
     pub floor: bool,
     pub seed: u64,
+    /// light (default) or dark studio
+    pub backdrop: Backdrop,
 }
 
 impl StudioOpts {
-    /// Defaults overridden by CODESCULPT_SPP, CODESCULPT_STUDIO_SIZE (`W` or `WxH`) and CODESCULPT_STUDIO_VIEW.
+    /// Defaults overridden by CODESCULPT_SPP, CODESCULPT_STUDIO_SIZE (`W` or `WxH`),
+    /// CODESCULPT_STUDIO_VIEW and CODESCULPT_STUDIO_BG (`light` or `dark`).
     pub fn from_env() -> Self {
         let mut o = Self::default();
         if let Some(n) = std::env::var("CODESCULPT_SPP").ok().and_then(|v| v.parse().ok()) {
@@ -30,6 +54,9 @@ impl StudioOpts {
         }
         if let Ok(v) = std::env::var("CODESCULPT_STUDIO_VIEW") {
             o.view = v;
+        }
+        if let Some(b) = std::env::var("CODESCULPT_STUDIO_BG").ok().as_deref().and_then(Backdrop::parse) {
+            o.backdrop = b;
         }
         o
     }
@@ -55,6 +82,7 @@ impl Default for StudioOpts {
             view: "iso".into(),
             floor: true,
             seed: 1,
+            backdrop: Backdrop::Light,
         }
     }
 }
@@ -271,9 +299,10 @@ fn srgb2lin(c: f32) -> f64 {
 }
 
 /// Studio environment: dark-to-light gradient with an overhead softbox and two side strips.
-fn env(d: Vec3) -> Vec3 {
+/// `walls` scales the gradient (1 = light studio; the dark studio keeps the softboxes but dims the walls).
+fn env(d: Vec3, walls: f64) -> Vec3 {
     let up = d.z;
-    let base = 0.22 + 0.5 * (up * 0.5 + 0.5).powf(1.5);
+    let base = (0.22 + 0.5 * (up * 0.5 + 0.5).powf(1.5)) * walls;
     let mut c = Vec3::new(base, base, base * 1.03);
     // overhead softbox
     if up > 0.82 {
@@ -506,11 +535,26 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
         n: (center - key.c).normalized(),
         ..key
     };
+    let dark = o.backdrop == Backdrop::Dark;
+    let mut lights = vec![key];
+    if dark {
+        // rim light high behind the part (opposite the iso camera) so edges catch a cool highlight
+        let c = center + Vec3::new(-0.35, 1.3, 1.2) * (size * 1.4);
+        lights.push(Light {
+            c,
+            n: (center - c).normalized(),
+            r: size * 0.35,
+            e: Vec3::new(3.2, 3.4, 3.8),
+        });
+    }
     let floor_mat = Mat {
-        albedo: Vec3::new(0.74, 0.74, 0.76),
+        albedo: if dark { Vec3::new(0.02, 0.02, 0.022) } else { Vec3::new(0.74, 0.74, 0.76) },
         metal: 0.0,
         rough: 0.9,
     };
+    // what camera rays see behind the part (and where the floor fades to); bounce rays see env()
+    let backdrop = if dark { Vec3::new(0.02, 0.0207, 0.0247) } else { Vec3::new(0.93, 0.93, 0.95) };
+    let walls = if dark { 0.3 } else { 1.0 };
     // ---- render rows in parallel
     let (w, h) = (o.width, o.height);
     // no threads on wasm32 (the browser/edge build renders on one core)
@@ -521,7 +565,7 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
     };
     // per pixel: HDR colour, first-hit normal and depth (guides for the denoiser)
     type Px = (Vec3, Vec3, f64, Vec3);
-    let (tris, bvh, mats, key, floor_mat) = (&tris, &bvh, &mats, &key, &floor_mat);
+    let (tris, bvh, mats, lights, floor_mat) = (&tris, &bvh, &mats, &lights, &floor_mat);
     // rows tid, tid + threads, ... of the image
     let render_rows = move |tid: usize, threads: usize| -> Vec<(usize, Vec<Px>)> {
         let mut out: Vec<(usize, Vec<Px>)> = Vec::new();
@@ -531,7 +575,6 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
             for x in 0..w {
                 let mut acc = Vec3::ZERO;
                 let (mut gn, mut gd, mut ga) = (Vec3::ZERO, 0.0f64, Vec3::ZERO);
-                let backdrop = Vec3::new(0.93, 0.93, 0.95);
                 for si in 0..o.spp.max(1) {
                     let mut floor_fade = 0.0f64;
                     let acc0 = acc;
@@ -571,7 +614,7 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                             }
                             _ => {
                                 // camera rays see a soft backdrop; bounces see the studio
-                                let e = if depth == 0 { backdrop } else { env(d) };
+                                let e = if depth == 0 { backdrop } else { env(d, walls) };
                                 acc += mulv(thr, e);
                                 break;
                             }
@@ -582,22 +625,24 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                             gd = (p - eye).len();
                             ga = m.albedo;
                         }
-                        // next-event estimation: key disk light
-                        let (t1, b1) = onb(key.n);
-                        let (u1, u2) = (rng.f(), rng.f());
-                        let rr = key.r * u1.sqrt();
-                        let ang = std::f64::consts::TAU * u2;
-                        let lp = key.c + t1 * (rr * ang.cos()) + b1 * (rr * ang.sin());
-                        let ld = lp - p;
-                        let dist2 = ld.len_sq();
-                        let l = ld * (1.0 / dist2.sqrt());
-                        let cos_l = (-l).dot(key.n);
-                        if cos_l > 0.0 && n.dot(l) > 0.0 {
-                            let po = p + n * (size * 1e-5);
-                            if intersect(bvh, tris, po, l, dist2.sqrt() * 0.999, true).is_none() {
-                                let area = std::f64::consts::PI * key.r * key.r;
-                                let geo = cos_l * area / dist2;
-                                acc += mulv(thr, mulv(bsdf(&m, n, v, l), key.e)) * geo;
+                        // next-event estimation: one sample on each disk light (key, plus the dark studio's rim)
+                        for key in lights.iter() {
+                            let (t1, b1) = onb(key.n);
+                            let (u1, u2) = (rng.f(), rng.f());
+                            let rr = key.r * u1.sqrt();
+                            let ang = std::f64::consts::TAU * u2;
+                            let lp = key.c + t1 * (rr * ang.cos()) + b1 * (rr * ang.sin());
+                            let ld = lp - p;
+                            let dist2 = ld.len_sq();
+                            let l = ld * (1.0 / dist2.sqrt());
+                            let cos_l = (-l).dot(key.n);
+                            if cos_l > 0.0 && n.dot(l) > 0.0 {
+                                let po = p + n * (size * 1e-5);
+                                if intersect(bvh, tris, po, l, dist2.sqrt() * 0.999, true).is_none() {
+                                    let area = std::f64::consts::PI * key.r * key.r;
+                                    let geo = cos_l * area / dist2;
+                                    acc += mulv(thr, mulv(bsdf(&m, n, v, l), key.e)) * geo;
+                                }
                             }
                         }
                         // continue the path

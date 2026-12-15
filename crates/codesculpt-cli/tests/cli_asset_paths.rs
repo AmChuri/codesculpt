@@ -117,6 +117,22 @@ fn invalid_view_is_a_usage_error() {
 }
 
 #[test]
+fn bg_picks_the_studio_backdrop() {
+    let cwd = std::env::temp_dir();
+    let png = cwd.join(format!("codesculpt_bg_{}.studio.png", std::process::id()));
+    let p = png.to_str().unwrap();
+    let o = run(&cwd, &["eval", "--bg", "purple", "--out", p, "-"], Some("a = box(1,1,1)\n"));
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    assert!(err(&o).contains("--bg needs light or dark"), "{}", err(&o));
+    assert!(!png.exists());
+    let o = run(&cwd, &["eval", "--bg", "dark", "--spp", "2", "--size", "64", "--out", p, "-"], Some("a = box(1,1,1)\n"));
+    assert!(o.status.success(), "{}", err(&o));
+    let bytes = std::fs::read(&png).unwrap();
+    assert_eq!(&bytes[1..4], b"PNG");
+    let _ = std::fs::remove_file(&png);
+}
+
+#[test]
 fn view_rejects_unsupported_files() {
     let tmp = std::env::temp_dir().join(format!("codesculpt_cli_view_ext_{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();

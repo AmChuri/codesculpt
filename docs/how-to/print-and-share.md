@@ -504,9 +504,12 @@ codesculpt eval --strict --terse --scene --render coaster-top.studio.png --spp 1
 | Quality (samples per pixel) | `--spp N` | `CODESCULPT_SPP` | 64 |
 | Camera | `--view iso\|front\|back\|left\|right\|top` | `CODESCULPT_STUDIO_VIEW` | `iso` |
 | Size | `--size W` (height is 7/9 of W) | `CODESCULPT_STUDIO_SIZE=WxH` (or `W`) | 900 x 700 |
+| Backdrop | `--bg light\|dark` | `CODESCULPT_STUDIO_BG` | `light` |
 
 Flags win over environment variables. An unknown view name (including `quad`) falls back to
-`iso`. Lower `--spp` for quick drafts; it is the main factor in render time.
+`iso`. Lower `--spp` for quick drafts; it is the main factor in render time. `--bg dark` renders
+the part in a dark studio: a near-black sweep, dimmed walls and an extra rim light behind the part,
+for dark web pages and slides (the README's dark banner uses it); the light studio is unchanged.
 
 ```bash
 CODESCULPT_SPP=8 CODESCULPT_STUDIO_SIZE=600x400 CODESCULPT_STUDIO_VIEW=front \

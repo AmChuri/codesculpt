@@ -74,7 +74,8 @@ const KEY_OPTIONS: &str = "KEY OPTIONS:\n\
                         stdin scripts resolve them from the current directory)\n\
   --terse               One short line per healthy part (fewer tokens); env CODESCULPT_TERSE=1\n\
   --render x.studio.png Path-traced studio still (also --out x.studio.png); --spp N (default 64),\n\
-                        --view iso|front|top..., --size W; env CODESCULPT_SPP, CODESCULPT_STUDIO_SIZE=WxH\n\
+                        --view iso|front|top..., --size W, --bg light|dark; env CODESCULPT_SPP,\n\
+                        CODESCULPT_STUDIO_SIZE=WxH, CODESCULPT_STUDIO_BG=dark\n\
   --critique            Run deterministic craftsmanship lint & assembly contact checks\n\
   --contact-tolerance L Absolute NEAR_GAP window in model units\n\
                         (default: 3e-4 * each pair's bounding-box diagonal, 5e-4 with --profile mechanical|print)\n\
@@ -406,6 +407,7 @@ fn main() {
     let mut terse = std::env::var("CODESCULPT_TERSE").is_ok_and(|v| v == "1");
     let mut max_faces: Option<usize> = None;
     let mut studio_spp: Option<usize> = None;
+    let mut studio_bg: Option<codesculpt_core::studio::Backdrop> = None;
     let mut fs_import_root: Option<PathBuf> = None;
     let mut critique = is_lint_cmd;
     let mut lint_profile = LintProfile::General;
@@ -567,6 +569,13 @@ fn main() {
             "--spp" => {
                 studio_spp = Some(args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or_else(|| {
                     eprintln!("ERR: --spp needs a whole number of samples per pixel");
+                    process::exit(2)
+                }));
+                i += 2;
+            }
+            "--bg" => {
+                studio_bg = Some(option_value(&args, i).and_then(codesculpt_core::studio::Backdrop::parse).unwrap_or_else(|| {
+                    eprintln!("ERR: --bg needs light or dark (studio backdrop for .studio.png)");
                     process::exit(2)
                 }));
                 i += 2;
@@ -859,6 +868,9 @@ fn main() {
                 }
                 if let Some(n) = studio_spp {
                     so.spp = n;
+                }
+                if let Some(b) = studio_bg {
+                    so.backdrop = b;
                 }
                 if render_size != 512 {
                     so.width = render_size;

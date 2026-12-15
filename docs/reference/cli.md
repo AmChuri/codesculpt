@@ -41,6 +41,7 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge), a multi-colour slicer project for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura (`.bambu.3mf`, prints `NOTE: bambu slots: ...` on stderr), a self-contained HTML viewer (`.html`) or a path-traced studio photo (`.studio.png`). Repeat `--out` to write several files in one run; the same path twice is an error (exit `2`). |
 | `--render <path.png>` | None | Yes | Yes | Render PNG preview alongside `eval`. A path ending in `.studio.png` renders a path-traced studio still instead. Give `--render` once. |
 | `--spp <N>` | `64` | Yes | Yes | Samples per pixel for `.studio.png` renders (from `--render` or `--out`). Also `CODESCULPT_SPP`. |
+| `--bg <light\|dark>` | `light` | Yes | No | Studio backdrop for `.studio.png` renders: the white sweep, or a near-black studio with a rim light. Anything else is exit `2`. Also `CODESCULPT_STUDIO_BG`. |
 | `--view <view>` | `quad` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. For `.studio.png` the camera is `iso`, `front`, `back`, `left`, `right` or `top` (other names, including `quad`, give `iso`). |
 | `--size <px>` | `512` | Yes | Yes | Output PNG dimension in pixels (`quad` renders 4-view preview at `size`). For `.studio.png` it sets the width; the height is 7/9 of it (default 900 x 700). |
 | `--mode <section\|wire\|scale>` | None | Yes | No | Native PNG critique mode. `section` cuts at the view bounding-box mid-plane, `wire` renders clay plus hidden-line edges with a density guard, and `scale` draws an orthographic ruler with model-unit labels. |
@@ -169,6 +170,7 @@ The printability check [`eval --print`](../how-to/print-and-share.md) (and the o
 | `CODESCULPT_SPP` | `.studio.png` renders | `64` | Samples per pixel. `--spp` wins. |
 | `CODESCULPT_STUDIO_SIZE` | `.studio.png` renders | `900x700` | Image size as `WxH`, or `W` (height 7/9 of it). `--size` wins. |
 | `CODESCULPT_STUDIO_VIEW` | `.studio.png` renders | `iso` | Camera: `iso`, `front`, `back`, `left`, `right`, `top`. `--view` wins. |
+| `CODESCULPT_STUDIO_BG` | Native `.studio.png` renders (CLI and MCP) | `light` | Studio backdrop: `light` or `dark`. `--bg` wins; other values are ignored. |
 | `CODESCULPT_SLICER` | `slice` | Unset (search) | Path to the slicer program. Add `--slicer bambu\|orca\|prusa` if the path does not say which one it is. |
 | `CODESCULPT_SLICER_PROFILES` | `slice` | The slicer's bundled `profiles` folder | Folder of vendor profile folders to read presets from, when the slicer keeps them somewhere unusual. |
 
