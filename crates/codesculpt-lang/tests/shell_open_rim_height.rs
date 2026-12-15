@@ -14,7 +14,7 @@ fn rim(src: &str) -> (f64, f64, f64, f64) {
     let obs = eval_script(&mut scene, Dialect::Pipe, src).unwrap_or_else(|e| panic!("{e}\n{src}"));
     let p = &obs.parts["cup"];
     assert!(obs.ok && p.watertight && p.consistent_winding && p.non_manifold_edges == 0, "{src}");
-    let mesh = scene.get_part("cup").unwrap();
+    let mesh = scene.get_part("cup").expect("the script builds `cup`");
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     let mut n = 0;
     for f in mesh.faces.iter().filter(|f| f.has_tag("rim")) {
