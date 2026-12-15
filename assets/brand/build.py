@@ -8,17 +8,21 @@ benchmark file, and this script is the only place that puts them there:
               parts, `PRINT a1/pla: ok`) and `codesculpt slice --slicer orca --json` (print time,
               grams). Saved to renders/checks.json with the raw output lines.
   2. renders  `--out renders/<id>-light.studio.png` and `--bg dark` for `-dark` (path traced).
-  3. data     banner.data.js: stats from the newest bench/results/three_way_*.json and
-              csg_vs_sculta_*.json, the banner script and its real eval output, the checks.
+  3. data     banner.data.js: stats from the newest bench/results/three_way_*.json,
+              canonical_three_way_*.json and csg_vs_sculta_*.json, the banner script (with its exact
+              o200k_base token count) and its real eval output, the checks.
   4. shots    headless Chrome rasterises banner.html: ../banner-dark.png and ../banner-light.png
               (2400 x 1350) and ../social-card.png (1280 x 640).
 
-Usage (stdlib only; OrcaSlicer for step 1, Google Chrome for step 4):
+Usage (stdlib plus tiktoken for step 3; OrcaSlicer for step 1, Google Chrome for step 4):
   cargo build --release
   python3 assets/brand/build.py                 # everything (about 4 minutes)
   python3 assets/brand/build.py --skip-renders  # reuse the renders, redo checks, data and shots
   python3 assets/brand/build.py --only shots    # just re-rasterise after editing banner.html
-Env: CODESCULPT_BIN (default target/release/codesculpt), CHROME (path to Chrome/Chromium).
+Env: CODESCULPT_BIN (default target/release/codesculpt), CHROME (path to Chrome/Chromium),
+TIKTOKEN_PYTHON (a Python with tiktoken, when this one has none). Benchmark token counts are read
+from the results files; the banner script is counted with tiktoken o200k_base. Without tiktoken the
+build stops unless --allow-token-estimate is given (then the banner shows "≈" bytes/4 counts).
 Bambu Studio is never run: slicing uses OrcaSlicer.
 """
 from __future__ import annotations
@@ -69,6 +73,26 @@ def chrome_bin() -> str:
         if c and Path(c).exists():
             return c
     sys.exit("Chrome not found: set CHROME=/path/to/chrome")
+
+
+def count_tokens(text: str, allow_estimate: bool = False) -> tuple[int, bool]:
+    """(o200k_base token count, exact?) via tiktoken here or in TIKTOKEN_PYTHON; bytes/4 only if allowed."""
+    try:
+        import tiktoken
+
+        return len(tiktoken.get_encoding("o200k_base").encode(text)), True
+    except ImportError:
+        pass
+    py = os.environ.get("TIKTOKEN_PYTHON")
+    if py:
+        r = run([py, "-I", "-c", "import sys, tiktoken; print(len(tiktoken.get_encoding('o200k_base').encode(sys.stdin.read())))"],
+                input=text)
+        if r.returncode == 0 and r.stdout.strip().isdigit():
+            return int(r.stdout.strip()), True
+        sys.exit(f"TIKTOKEN_PYTHON={py} could not count tokens:\n{r.stderr[-400:]}")
+    if not allow_estimate:
+        sys.exit("tiktoken not available: pip install tiktoken (or set TIKTOKEN_PYTHON), or pass --allow-token-estimate")
+    return round(len(text.encode()) / 4), False
 
 
 def newest(pattern: str) -> Path:
@@ -139,7 +163,8 @@ def fmt_int(n: float) -> str:
 
 def bench_stats() -> dict:
     tw_path, csg_path = newest("three_way_*.json"), newest("csg_vs_sculta_*.json")
-    tw, csg = json.loads(tw_path.read_text()), json.loads(csg_path.read_text())
+    can_path = newest("canonical_three_way_*.json")
+    tw, csg, can = json.loads(tw_path.read_text()), json.loads(csg_path.read_text()), json.loads(can_path.read_text())
     arms, res = tw["arms"], tw["results"]
 
     def per_arm(arm: str) -> dict:
@@ -152,6 +177,19 @@ def bench_stats() -> dict:
             "sliced": sum(1 for r in rows if (r.get("slice") or {}).get("ok")),
             "cold_ms": arms[arm]["cold_start_ms"],
             "install_mb": arms[arm]["install_bytes"] / 1e6,
+            "colour_ok": sum(1 for r in rows if (r.get("colour") or {}).get("ok")),
+            "colour_tasks": sum(1 for r in rows if r.get("colour")),
+        }
+
+    def canon(arm: str) -> dict:
+        rows = [r for r in can["results"] if r["arm"] == arm]
+        walls = sorted(r["wall_ms_median"] for r in rows)
+        mid = len(walls) // 2
+        return {
+            "passed": sum(1 for r in rows if r["passed"]),
+            "tasks": len(rows),
+            "median_ms": (walls[mid] if len(walls) % 2 else (walls[mid - 1] + walls[mid]) / 2) if walls else None,
+            "tokens": sum(r["script_tokens"] for r in rows),
         }
 
     cs, sc, bl = per_arm("codesculpt"), per_arm("sculta"), per_arm("blender")
@@ -160,14 +198,19 @@ def bench_stats() -> dict:
     speed = p100["base"]["ms"] / p100["new"]["ms"]
     tw_src = "bench/results/" + tw_path.with_suffix(".md").name
     csg_src = "bench/results/" + csg_path.with_suffix(".md").name
+    can_src = "bench/results/" + can_path.with_suffix(".md").name
     approx = "≈" if "estimate" in tw["token_method"] else ""
     return {
         "date": tw["date"],
         "token_method": tw["token_method"],
+        "approx": approx,
+        "load_avg": (tw.get("load_avg_1_5_15") or [None])[0],
         "arms": {"codesculpt": cs, "sculta": sc, "blender": bl},
+        "canonical": {"date": can["date"], "token_method": can["token_method"],
+                      "arms": {a: canon(a) for a in ("codesculpt", "sculta", "blender")}},
         "nametag_tokens": {a: tok[("name_tag", a)] for a in ("codesculpt", "sculta", "blender")},
         "plate100": {"new_ms": p100["new"]["ms"], "base_ms": p100["base"]["ms"], "speedup": speed},
-        "sources": {"three_way": tw_src, "csg": csg_src},
+        "sources": {"three_way": tw_src, "csg": csg_src, "canonical": can_src},
         "tiles": [
             {"value": f"{cs['passed']}/{cs['tasks']}", "label": "maker tasks pass",
              "sub": f"all {cs['sliced']} slice in OrcaSlicer", "color": "orange", "src": tw_src},
@@ -227,8 +270,9 @@ def banner_run(exe: Path) -> dict:
     return {"cmd": "codesculpt " + " ".join(BANNER_CMD), "out": r.stdout.strip().splitlines()}
 
 
-def do_data(exe: Path, checks: dict) -> None:
+def do_data(exe: Path, checks: dict, allow_estimate: bool = False) -> None:
     src = (ROOT / BANNER_SCRIPT).read_text()
+    tokens, exact = count_tokens(src, allow_estimate)
     code_lines = [l for l in src.rstrip("\n").split("\n")]
     stats = bench_stats()
     cards = []
@@ -250,7 +294,7 @@ def do_data(exe: Path, checks: dict) -> None:
         "version": run([str(exe), "version"]).stdout.strip(),
         "stats": stats,
         "script": {"file": BANNER_SCRIPT, "name": Path(BANNER_SCRIPT).name, "lines": code_lines,
-                   "tokens": round(len(src.encode()) / 4)},
+                   "tokens": tokens, "tokens_exact": exact},
         "run": banner_run(exe),
         "cards": cards,
         "nametag_scripts": bench_scripts("NAME_TAG"),
@@ -286,6 +330,7 @@ def main() -> int:
     ap.add_argument("--skip-renders", action="store_true")
     ap.add_argument("--no-slice", action="store_true", help="skip OrcaSlicer (no time/grams badges)")
     ap.add_argument("--spp", type=int, default=128)
+    ap.add_argument("--allow-token-estimate", action="store_true", help="bytes/4 for the banner script without tiktoken")
     a = ap.parse_args()
     steps = [a.only] if a.only else ["checks", "renders", "data", "shots"]
     if a.skip_renders and "renders" in steps:
@@ -297,7 +342,7 @@ def main() -> int:
     if "renders" in steps:
         do_renders(exe, a.spp)
     if "data" in steps:
-        do_data(exe, checks or json.loads((RENDERS / "checks.json").read_text()))
+        do_data(exe, checks or json.loads((RENDERS / "checks.json").read_text()), a.allow_token_estimate)
     if "shots" in steps:
         do_shots()
     return 0

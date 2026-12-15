@@ -214,7 +214,7 @@ function highlight(line) {
   return out + esc(line.slice(last));
 }
 $("file").textContent = D.script.name;
-$("filemeta").textContent = `${D.script.lines.length} lines · ≈${D.script.tokens} tokens`;
+$("filemeta").textContent = `${D.script.lines.length} lines · ${D.script.tokens_exact ? "" : "≈"}${D.script.tokens} tokens`;
 $("src").innerHTML = D.script.lines.map((l) => `<span class="ln">${highlight(l) || " "}</span>`).join("");
 
 // the real command and its real output (part lines shortened with …)
@@ -235,9 +235,10 @@ const rows = [
   [`Blender ${arms.blender.version.split(" ")[1]} bpy`, tk.blender, `${ns.blender.task_lines} lines + ${ns.blender.helper_lines}-line helper module`, "magenta"],
 ];
 const max = Math.max(...rows.map((r) => r[1]));
-$("cmp").innerHTML = `<h3>Benchmark name-tag task (same tag, one colour): script tokens ≈ bytes/4</h3>` + rows.map(([who, n, note, c]) => {
+const approx = D.stats.approx || "";
+$("cmp").innerHTML = `<h3>Benchmark name-tag task (same two-colour tag): script tokens${approx ? " ≈ bytes/4" : ", o200k_base"}</h3>` + rows.map(([who, n, note, c]) => {
   const pct = (100 * n) / max, inside = pct > 60;
-  const label = `≈${n.toLocaleString("en-US")} <i>· ${esc(note)}</i>`;
+  const label = `${approx}${n.toLocaleString("en-US")} <i>· ${esc(note)}</i>`;
   return `<div class="bar c-${c}"><span class="who">${esc(who)}</span><span class="track"><span class="fill" style="width:${pct}%"></span>` +
     (inside ? `<span class="num in" style="right:calc(${100 - pct}% + 14px)">${label.replace(/<i>/, '<i style="color:rgba(255,255,255,.8)">')}</span>`
             : `<span class="num" style="left:calc(${pct}% + 14px)">${label}</span>`) + `</span></div>`;

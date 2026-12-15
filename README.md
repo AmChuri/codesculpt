@@ -11,13 +11,14 @@
     <img src="assets/banner-light.png" width="100%" alt="CodeSculpt: code-first 3D modelling for makers and LLM agents. A 6-line name tag script with its real eval output, benchmark numbers, and six parts rendered by codesculpt (textured pot, lidded box, name tag, SVG coaster, peg-and-hole joint, 3-colour plaque), each watertight, print-checked and sliced in OrcaSlicer.">
   </picture>
 </p>
-<p align="center"><sub>Everything on the banner is real output of <code>codesculpt</code> 0.6.0, measured 2026-12-15 on an Apple-silicon Mac.
-Maker benchmark (7 print tasks, reference scripts, <a href="bench/three_way.py">bench/three_way.py</a>): CodeSculpt passes <a href="bench/results/three_way_2026-12-15.md">7/7</a> and all <a href="bench/results/three_way_2026-12-15.md">7 slice in OrcaSlicer</a>;
-the 7 scripts total <a href="bench/results/three_way_2026-12-15.md">≈236 tokens</a> against <a href="bench/results/three_way_2026-12-15.md">≈5,195</a> for Blender 5.2 bpy (bytes/4 estimate; each bpy script carries a 78-line helper module for rounded prisms, booleans, text and colours), and the name-tag task alone is <a href="bench/results/three_way_2026-12-15.md">≈40 vs ≈814</a>;
-cold start <a href="bench/results/three_way_2026-12-15.md">16 ms</a> (Blender <a href="bench/results/three_way_2026-12-15.md">1,334 ms</a>); CLI binary <a href="bench/results/three_way_2026-12-15.md">4.6 MB</a> (Blender install <a href="bench/results/three_way_2026-12-15.md">950 MB</a>).
+<p align="center"><sub>Everything on the banner is real output of <code>codesculpt</code> 0.6.0, measured 2026-12-15 on an Apple-silicon Mac (<a href="bench/results/three_way_2026-12-15.md">on battery in Low Power Mode</a>, which slows every arm alike).
+Maker benchmark (7 print tasks, reference scripts, <a href="bench/three_way.py">bench/three_way.py</a>): CodeSculpt passes <a href="bench/results/three_way_2026-12-15.md">7/7</a>, all <a href="bench/results/three_way_2026-12-15.md">7 slice in OrcaSlicer</a>, and in the <a href="bench/results/three_way_2026-12-15.md">3/3</a> multi-colour tasks its <code>.bambu.3mf</code> puts every part on its own filament slot;
+the 7 scripts total <a href="bench/results/three_way_2026-12-15.md">505 tokens</a> against <a href="bench/results/three_way_2026-12-15.md">7,158</a> for Blender 5.2 bpy (exact <code>o200k_base</code> counts; <a href="bench/results/three_way_2026-12-15.md">6,186</a> of them are the 78-line helper module each bpy script carries for rounded prisms, booleans, text and colours), and the name-tag task alone is <a href="bench/results/three_way_2026-12-15.md">110 vs 1,143</a>;
+cold start <a href="bench/results/three_way_2026-12-15.md">16 ms</a> (Blender <a href="bench/results/three_way_2026-12-15.md">1,830 ms</a>); CLI binary <a href="bench/results/three_way_2026-12-15.md">4.6 MB</a> (Blender install <a href="bench/results/three_way_2026-12-15.md">950 MB</a>).
+The 12 canonical upstream tasks (<a href="bench/canonical_three_way.py">bench/canonical_three_way.py</a>) pass <a href="bench/results/canonical_three_way_2026-12-15.md">12/12</a> in CodeSculpt, Sculta 0.4.6 and Blender against the reference meshes, at a median <a href="bench/results/canonical_three_way_2026-12-15.md">8 ms</a> per task (Blender <a href="bench/results/canonical_three_way_2026-12-15.md">1,304 ms</a>).
 A 100-hole plate cuts <a href="bench/results/csg_vs_sculta_2026-12-15.md">13× faster</a> than in Sculta 0.4.6.
 The six parts are <a href="assets/brand/renders/">scripts</a> rendered with <code>--out x.studio.png</code> (<code>--bg dark</code> on the dark banner); badges come from <code>eval --print</code> and <code>codesculpt slice --slicer orca</code> (<a href="assets/brand/renders/checks.json">checks.json</a>).
-Rebuild: <code>python3 assets/brand/build.py</code>.</sub></p>
+Rebuild: <code>python3 assets/brand/build.py</code> (with <code>tiktoken</code>).</sub></p>
 
 **Code-first 3D modelling for makers and LLM agents.** Describe a part in a few lines of
 `CodeSculpt-Pipe`, get a watertight, print-ready model, a Bambu Studio project, a one-file 3D
@@ -257,7 +258,9 @@ and [`docs/VERIFICATION_REPORT.md`](docs/VERIFICATION_REPORT.md) were measured u
 before the fork; CodeSculpt keeps that kernel. The scripts in [`bench/`](bench/) re-run them on your own build.
 The three-way maker benchmark ([`bench/three_way.py`](bench/three_way.py): CodeSculpt vs Sculta 0.4.6
 vs Blender on 7 print tasks, checked geometry, OrcaSlicer slicing) is in
-[`bench/results/three_way_2026-12-15.md`](bench/results/three_way_2026-12-15.md); the boolean timings against Sculta 0.4.6
+[`bench/results/three_way_2026-12-15.md`](bench/results/three_way_2026-12-15.md), and the 12 canonical upstream tasks for the
+same three arms ([`bench/canonical_three_way.py`](bench/canonical_three_way.py), checked by `bench/verify.py`) are in
+[`bench/results/canonical_three_way_2026-12-15.md`](bench/results/canonical_three_way_2026-12-15.md); the boolean timings against Sculta 0.4.6
 ([`bench/csg_bench.py`](bench/csg_bench.py)) are in [`bench/results/csg_vs_sculta_2026-12-15.md`](bench/results/csg_vs_sculta_2026-12-15.md).
 
 ---

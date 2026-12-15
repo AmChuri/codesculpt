@@ -3,40 +3,72 @@ window.BANNER = {
  "version": "codesculpt 0.6.0",
  "stats": {
   "date": "2026-12-15",
-  "token_method": "estimate bytes/4 (tiktoken not installed)",
+  "token_method": "tiktoken o200k_base",
+  "approx": "",
+  "load_avg": 1.42,
   "arms": {
    "codesculpt": {
     "version": "codesculpt 0.6.0",
     "passed": 7,
     "tasks": 7,
-    "tokens": 236,
+    "tokens": 505,
     "sliced": 7,
-    "cold_ms": 16.5,
-    "install_mb": 4.551136
+    "cold_ms": 16.1,
+    "install_mb": 4.568208,
+    "colour_ok": 3,
+    "colour_tasks": 3
    },
    "sculta": {
     "version": "sculta 0.4.6",
     "passed": 6,
     "tasks": 7,
-    "tokens": 410,
+    "tokens": 865,
     "sliced": 7,
-    "cold_ms": 9.1,
-    "install_mb": 3.398272
+    "cold_ms": 12.0,
+    "install_mb": 3.398272,
+    "colour_ok": 0,
+    "colour_tasks": 3
    },
    "blender": {
     "version": "Blender 5.2.0 LTS",
     "passed": 7,
     "tasks": 7,
-    "tokens": 5195,
+    "tokens": 7158,
     "sliced": 7,
-    "cold_ms": 1334.3,
-    "install_mb": 950.43584
+    "cold_ms": 1829.7,
+    "install_mb": 950.43584,
+    "colour_ok": 0,
+    "colour_tasks": 3
+   }
+  },
+  "canonical": {
+   "date": "2026-12-15",
+   "token_method": "tiktoken o200k_base",
+   "arms": {
+    "codesculpt": {
+     "passed": 12,
+     "tasks": 12,
+     "median_ms": 7.9,
+     "tokens": 967
+    },
+    "sculta": {
+     "passed": 12,
+     "tasks": 12,
+     "median_ms": 10.65,
+     "tokens": 967
+    },
+    "blender": {
+     "passed": 12,
+     "tasks": 12,
+     "median_ms": 1303.6,
+     "tokens": 9603
+    }
    }
   },
   "nametag_tokens": {
-   "codesculpt": 40,
-   "sculta": 43,
-   "blender": 814
+   "codesculpt": 110,
+   "sculta": 117,
+   "blender": 1143
   },
   "plate100": {
    "new_ms": 81.68,
@@ -45,7 +77,8 @@ window.BANNER = {
   },
   "sources": {
    "three_way": "bench/results/three_way_2026-12-15.md",
-   "csg": "bench/results/csg_vs_sculta_2026-12-15.md"
+   "csg": "bench/results/csg_vs_sculta_2026-12-15.md",
+   "canonical": "bench/results/canonical_three_way_2026-12-15.md"
   },
   "tiles": [
    {
@@ -56,16 +89,16 @@ window.BANNER = {
     "src": "bench/results/three_way_2026-12-15.md"
    },
    {
-    "value": "≈236",
+    "value": "505",
     "label": "tokens, 7 tasks",
-    "sub": "Blender bpy ≈5,195",
+    "sub": "Blender bpy 7,158",
     "color": "gold",
     "src": "bench/results/three_way_2026-12-15.md"
    },
    {
     "value": "16 ms",
     "label": "cold start",
-    "sub": "Blender 5.2.0: 1,334 ms",
+    "sub": "Blender 5.2.0: 1,830 ms",
     "color": "teal",
     "src": "bench/results/three_way_2026-12-15.md"
    },
@@ -96,12 +129,13 @@ window.BANNER = {
    "name = text3d(\"Hello\", height=10, depth=1.2)",
    "  | move(0, 0, 3) | color(0.8, 0.6, 0.2) | group(\"tag\")"
   ],
-  "tokens": 58
+  "tokens": 122,
+  "tokens_exact": true
  },
  "run": {
   "cmd": "codesculpt eval --terse --print nametag.sculpt --out tag.bambu.3mf --out tag.html",
   "out": [
-   "OK [5.92ms] parts=2 unit=mm",
+   "OK [8.69ms] parts=2 unit=mm",
    "- name ok size=[33.48,10.03,1.2] at=[-16.47,-5.01,3] vol=158.618 g=2",
    "- tag ok size=[70,26,4] at=[-35,-13,0] vol=5580.720",
    "diff: +name (vol=158.618); +tag (vol=5580.720)",
@@ -236,8 +270,8 @@ window.BANNER = {
    "helper_lines": 0
   },
   "blender": {
-   "lines": 83,
-   "task_lines": 4,
+   "lines": 85,
+   "task_lines": 6,
    "helper_lines": 78
   }
  }
