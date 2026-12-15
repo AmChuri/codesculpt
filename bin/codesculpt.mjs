@@ -296,10 +296,16 @@ async function main() {
         view: renderView === "quad" ? "iso" : renderView,
         spp,
       });
+    // A plain .png (from --out or --render) is the preview at --size / --view (upstream #518).
+    const preview = () => exportScene
+      ? session.exportScenePngBytes(renderSize, renderView)
+      : session.exportBytes("png", { size: renderSize, view: renderView });
     for (const outPath of outPaths) {
       const ext = outFormat(outPath);
       if (ext === "studio.png") {
         await writeFile(outPath, studio(exportScene));
+      } else if (ext === "png") {
+        await writeFile(outPath, preview());
       } else if (exportScene) {
         if (ext === "blend") {
           await writeBlendFromGlbBytes(session.exportSceneBytes("glb"), outPath);
@@ -313,11 +319,7 @@ async function main() {
       }
     }
     if (renderPath) {
-      const pngBytes = outFormat(renderPath) === "studio.png"
-        ? studio(exportScene)
-        : exportScene
-          ? session.exportScenePngBytes(renderSize, renderView)
-          : session.exportBytes("png", { size: renderSize, view: renderView });
+      const pngBytes = outFormat(renderPath) === "studio.png" ? studio(exportScene) : preview();
       await writeFile(renderPath, pngBytes);
     }
     if (drawPath) {
