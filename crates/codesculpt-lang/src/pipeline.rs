@@ -847,8 +847,8 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "sweep" => &["profile", "path", "closed", "scale_end", "taper", "twist", "twist_deg", "rot", "rotate", "at", "center", "z0"],
         "text3d" | "text" => &["text", "size", "h", "height", "depth", "d", "t", "font", "index", "tol", "rot", "rotate", "at", "center", "z0"],
         "gear" => &["teeth", "z", "n", "module", "m", "h", "height", "pressure_angle", "pa", "bore", "bore_r", "rot", "rotate", "at", "center", "z0"],
-        "load_scene" | "load_solid" => &["path", "yup"],
-        "load" | "import" => &["path", "file", "yup", "rot", "rotate", "at", "center", "z0"],
+        "load_scene" | "load_solid" => &["path", "yup", "plate"],
+        "load" | "import" => &["path", "file", "yup", "plate", "rot", "rotate", "at", "center", "z0"],
         "outline" => &["path", "file", "z0", "z1", "scale", "width", "height", "center", "tol", "rot", "rotate", "at"],
         "heightmap" => &["path", "file", "width", "height", "depth", "base", "invert", "res", "smooth", "center", "rot", "rotate", "at", "z0"],
         "pivot" => &["mode", "at"],
@@ -1117,6 +1117,24 @@ impl<'a> Parser<'a> {
                 "line {line}: mat(\"{name}\") with only a name creates a default material. To reuse the material on {owner}, repeat its arguments."
             ));
         }
+    }
+
+    /// `load()` / `load_scene()` of a `.3mf`: its parts (every plate, or `plate=N`), with a
+    /// note when a multi-plate project was laid out plate by plate. `None` for other files.
+    fn load_3mf_plates(&mut self, path: &str, plate: Option<&Val>, ctx: &str) -> Result<Option<Vec<(String, PolyMesh)>>, String> {
+        let plate = plate.map(|v| whole_count(v.as_num(ctx)?, ctx)).transpose()?;
+        if !std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf")) {
+            return match plate {
+                Some(_) => Err(format!("{ctx}: plate= is for slicer projects (.3mf), not '{path}'")),
+                None => Ok(None),
+            };
+        }
+        let read = self.scene.load_3mf(path, plate).map_err(|e| format!("{ctx}: {e}"))?;
+        if plate.is_none() && read.plates > 1 {
+            let note = codesculpt_core::import_3mf::plates_note(path, read.plates, read.plate_step, self.scene.unit);
+            self.scene.push_note(note);
+        }
+        Ok(Some(read.parts))
     }
 
     fn map_scene_err(&mut self, ctx: &str, err: codesculpt_core::SceneError) -> String {
@@ -3261,8 +3279,10 @@ impl<'a> Parser<'a> {
                     .ok_or_else(|| format!("{ctx}: missing GLB path or asset"))?.as_str(&ctx)?;
                 let yup = kw.get("yup").or_else(|| pos.get(1))
                     .map(|value| value.as_bool(&ctx)).transpose()?;
-                let parts = self.scene.load_glb_parts_with_groups(path, yup)
-                    .map_err(|e| format!("{ctx}: {e}"))?;
+                let parts = match self.load_3mf_plates(path, kw.get("plate"), &ctx)? {
+                    Some(parts) => parts.into_iter().map(|(n, m)| (n, String::new(), m)).collect(),
+                    None => self.scene.load_glb_parts_with_groups(path, yup).map_err(|e| format!("{ctx}: {e}"))?,
+                };
                 if name == "load_solid" {
                     let parts = parts.into_iter().map(|(part, _, mesh)| (part, mesh)).collect();
                     codesculpt_core::import::union_glb_parts(parts).map_err(|e| format!("{ctx}: {e}"))?
@@ -3344,9 +3364,18 @@ impl<'a> Parser<'a> {
                     .or_else(|| pos.get(1))
                     .map(|v| v.as_bool(&ctx))
                     .transpose()?;
-                self.scene
-                    .load_asset_mesh_with_opts(path_or_key, yup)
-                    .map_err(|e| format!("{ctx}: {e}"))?
+                match self.load_3mf_plates(path_or_key, kw.get("plate"), &ctx)? {
+                    // every object of the build (or of one plate) in one mesh
+                    Some(parts) => {
+                        let mut it = parts.into_iter().map(|(_, m)| m);
+                        let mut mesh = it.next().unwrap_or_default();
+                        for m in it {
+                            mesh.append_mesh(&m);
+                        }
+                        mesh
+                    }
+                    None => self.scene.load_asset_mesh_with_opts(path_or_key, yup).map_err(|e| format!("{ctx}: {e}"))?,
+                }
             }
             _ => {
                 // Some names are both a call and a pipe op (group, anchor): list each once.

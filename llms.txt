@@ -84,7 +84,7 @@ cargo build --release
   - `sweep([(x,y), ...], [(x,y,z), ...], closed=false)`
   - `text3d("TEXT", height=, depth=, font=)` (defaults 0.5 x 0.1 in metres, 10 x 1.2 mm in mm; `size=` alias; built-in rounded outline font, `\n` for lines, `font="x.ttf"` any TrueType, `font="pixel"` block font)
   - `sheet([[(x,y,z),...],...], t=0.02)` (thickened surface through a grid of points)
-  - `load("path.glb|obj|stl", yup=)` (import mesh or uploaded asset key in `codesculpt-server`)
+  - `load("path.glb|obj|stl|3mf", yup=, plate=)` (import mesh or uploaded asset key in `codesculpt-server`; `plate=N` reads one plate of a slicer project)
   - `outline("f.svg", z0, z1, width=)`, `heightmap("img.png", width=, depth=1, base=1)`, `polyhedron(points, faces)`
   - Maker recipes: `pot`, `tray`, `lidbox`, `plaque`, `star`, `rrect`, `teardrop`, `peg`, `dovetail`, `snap_hook`, `magnet`, `fit` (`codesculpt spec --topic maker`)
 - Pipeline Ops (`mesh | op(...)` or `op(mesh, ...)`):

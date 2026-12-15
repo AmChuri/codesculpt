@@ -84,6 +84,13 @@
   only rounds a box, and elsewhere it built a whole-mesh chamfer that was always thrown away, so
   it now runs first only on a box and last (only for the "how much room" message) elsewhere.
   `pot(40, 45) | fillet(2)` takes 0.23 s instead of 0.53 s; every result is the same.
+- 3MF slicer projects with several plates: Bambu Studio and OrcaSlicer keep plates 2+ at grid
+  offsets (1.2 bed widths apart, rows going to negative y), so imports landed far off the bed. The
+  plate list in `Metadata/model_settings.config` is now read: by default each plate is moved back
+  onto the bed and the plates are laid left to right, bed width + 20 mm apart, with part names
+  prefixed `p1_`, `p2_` ... and a note; `load("x.3mf", plate=N)` / `load_scene(..., plate=N)` reads
+  one plate where it stands on the bed. `inspect` and `view` print a plate-count `NOTE:` (`plates` in
+  `inspect --json`). One-plate projects and plain 3MF files are read as before.
 
 ## 0.6.0
 

@@ -84,7 +84,7 @@ The default `quad` shows front, right, top and isometric views. When a projected
 
 - Native only: `codesculpt view [-o page.html] [--title T] [--unit mm] [--open] FILE...`
 - `FILE` can be any mix of `.sculpt` scripts (every named part is shown), `.glb`, `.3mf`, `.stl` and `.obj` files. Several files make a gallery with a model list.
-- A `.3mf` (Bambu Studio, OrcaSlicer or PrusaSlicer project, a plain 3MF download, or a CodeSculpt `.bambu.3mf`) shows every object on every plate as a named part, in the filament colours of the project. A sliced `.gcode.3mf` holds no meshes and is an error.
+- A `.3mf` (Bambu Studio, OrcaSlicer or PrusaSlicer project, a plain 3MF download, or a CodeSculpt `.bambu.3mf`) shows every object on every plate as a named part, in the filament colours of the project. A multi-plate project shows its plates left to right (parts `p1_...`, `p2_...`) and prints a `NOTE:` line on stderr. A sliced `.gcode.3mf` holds no meshes and is an error.
 - `-o`, `--out`: output page. Default: `<name>.html` for one file, `viewer.html` for several.
 - `--title`: page title. Default: the file name, or `CodeSculpt gallery`.
 - `--unit`: unit for scripts that do not call `units()`, and for the size readout (default `mm`). `.stl` and `.obj` files are read as millimetres; `.3mf` files use the unit they declare.
@@ -98,7 +98,7 @@ The default `quad` shows front, right, top and isometric views. When a projected
 - `codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] FILE.(glb|3mf|obj|stl)`
 - Loads the file as one mesh in `--unit` (default `m`) and prints its invariants (vertices, faces, watertight, non-manifold and boundary edges, genus, volume, bounding box) and features (size, symmetry, wall thickness).
 - `.glb` and `.3mf` are converted from the unit they carry; `.obj` and `.stl` are read as `--unit`.
-- A `.3mf` is read with every build item placed by its transform, so a multi-plate project reports the whole build.
+- A `.3mf` is read with every build item placed by its transform. A multi-plate Bambu Studio or OrcaSlicer project is read plate by plate, each plate moved back onto the bed and the plates laid left to right (bed width + 20 mm apart), with a `NOTE:` line (`plates` in `--json`). In a script, `load("x.3mf", plate=N)` reads one plate.
 - Planes and cylinders are searched only on meshes up to 300,000 faces: on a bigger mesh (a scan, a full slicer plate) that search takes minutes, so it is skipped and a `NOTE:` line (`features.skipped` in `--json`) says so. Size, symmetry and wall thickness are still measured. `--full` searches anyway (a 4.85M-triangle plate: about 9 s bounded, 2.5 min with `--full`).
 - `--json` prints one JSON object (`ok`, `unit`, `invariants`, `features`, `text`).
 

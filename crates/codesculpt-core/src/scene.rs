@@ -478,6 +478,12 @@ impl Scene {
         ))
     }
 
+    /// Read a `.3mf` as named parts in the scene's unit, every plate (`None`) or one (`Some(n)`);
+    /// see [`crate::import_3mf::read_3mf_plates`].
+    pub fn load_3mf(&self, path_or_key: &str, plate: Option<usize>) -> Result<crate::import_3mf::Read3mf, String> {
+        crate::import_3mf::read_3mf_plates(&self.load_asset_bytes(path_or_key)?, self.unit, plate)
+    }
+
     /// Read a GLB (or a `.3mf`: one part per build item, slicer colours as materials) as named,
     /// static CAD parts. Positions use the current scene's unit.
     pub fn load_glb_parts(&self, path_or_key: &str, yup: Option<bool>) -> Result<Vec<(String, PolyMesh)>, String> {

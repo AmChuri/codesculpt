@@ -6,6 +6,13 @@
 //! references to `3D/Objects/*.model` (Bambu style), component and `<build><item>` 3x4
 //! transforms, and the model `unit`. Every build item becomes one named part.
 //!
+//! Plates: a Bambu Studio / OrcaSlicer project with several plates keeps plates 2+ at the
+//! slicer's grid offsets (plate `i` at `(col, -row) * 1.2 * bed`, `cols` from
+//! `compute_colum_count`). The plates are read from `<plate>` in `Metadata/model_settings.config`;
+//! each plate's objects are moved back onto the bed and the plates are laid left to right,
+//! [`PLATE_GAP_MM`] apart, with part names prefixed `p1_`, `p2_` ... ([`read_3mf_plates`] with
+//! `plate: Some(n)` reads one plate at its bed position instead).
+//!
 //! Colours, first match wins per triangle:
 //! 1. Bambu / OrcaSlicer: the object or part `extruder` in `Metadata/model_settings.config`,
 //!    looked up in `filament_colour` of `Metadata/project_settings.config`;
@@ -454,13 +461,41 @@ struct BambuConfig {
     objects: HashMap<u32, (Option<String>, Option<u32>)>,
     /// (root object id, part id = component objectid) -> (extruder, is a printable normal part)
     parts: HashMap<(u32, u32), (Option<u32>, bool)>,
+    /// `<plate>` blocks: (plater_id, [(object id, instance id)]) in file order
+    plates: Vec<(usize, Vec<(u32, u32)>)>,
 }
 
 fn parse_bambu_config(xml: &str) -> BambuConfig {
     let mut cfg = BambuConfig::default();
     let (mut obj, mut part): (Option<u32>, Option<u32>) = (None, None);
+    // inside <plate>: its id and items, and the <model_instance> being read (object id, instance id)
+    let mut plate: Option<(usize, Vec<(u32, u32)>)> = None;
+    let mut inst: Option<(Option<u32>, u32)> = None;
     for t in tags(xml) {
+        if let Some((id, items)) = plate.as_mut() {
+            match (t.name, t.close) {
+                ("plate", true) => cfg.plates.extend(plate.take()),
+                ("model_instance", false) if !t.empty => inst = Some((None, 0)),
+                ("model_instance", true) => {
+                    if let Some((Some(o), i)) = inst.take() {
+                        items.push((o, i));
+                    }
+                }
+                ("metadata", false) => {
+                    let (Some(key), Some(val)) = (attr(t.attrs, "key"), attr(t.attrs, "value")) else { continue };
+                    match (key, inst.as_mut()) {
+                        ("plater_id", None) => *id = val.trim().parse().unwrap_or(*id),
+                        ("object_id", Some(i)) => i.0 = val.trim().parse().ok(),
+                        ("instance_id", Some(i)) => i.1 = val.trim().parse().unwrap_or(0),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
         match (t.name, t.close) {
+            ("plate", false) if !t.empty => plate = Some((cfg.plates.len() + 1, Vec::new())),
             ("object", false) => {
                 obj = num(t.attrs, "id");
                 part = None;
@@ -624,8 +659,100 @@ impl Importer<'_> {
     }
 }
 
-/// Read a `.3mf` as named parts (one per build item) with positions in `unit`.
+/// Gap between plates when a multi-plate project is read whole: plate `n` starts at
+/// `x = (n - 1) * (bed width + PLATE_GAP_MM)` (millimetres in Bambu/Orca projects).
+pub const PLATE_GAP_MM: f64 = 20.0;
+
+/// A `.3mf` read by [`read_3mf_plates`].
+#[derive(Debug)]
+pub struct Read3mf {
+    /// one named part per build item, in the requested unit
+    pub parts: Vec<(String, PolyMesh)>,
+    /// slicer plates in the project (1 for a plain 3MF or a one-plate project)
+    pub plates: usize,
+    /// x distance from one plate to the next when every plate was read (requested unit)
+    pub plate_step: f64,
+}
+
+/// Slicer plate layout of a Bambu Studio / OrcaSlicer project.
+struct PlateGrid {
+    count: usize,
+    cols: usize,
+    /// printable width, depth and the bed's min corner (model units)
+    bed: (f64, f64, f64, f64),
+    /// (object id, instance index) -> plate (1-based)
+    of: HashMap<(u32, u32), usize>,
+}
+
+impl PlateGrid {
+    fn new(cfg: &BambuConfig, settings: Option<&serde_json::Value>) -> PlateGrid {
+        let count = cfg.plates.iter().map(|(id, _)| *id).max().unwrap_or(0).max(cfg.plates.len()).max(1);
+        // PartPlateList::compute_colum_count
+        let root = (count as f64).sqrt();
+        let cols = if root > root.round() { root.round() as usize + 1 } else { root.round() as usize }.max(1);
+        let pts: Vec<(f64, f64)> = settings
+            .and_then(|v| v.get("printable_area")?.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|p| {
+                let (x, y) = p.as_str()?.split_once('x')?;
+                Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+            })
+            .collect();
+        let bed = if pts.len() >= 3 {
+            let (x0, y0) = pts.iter().fold((f64::MAX, f64::MAX), |a, p| (a.0.min(p.0), a.1.min(p.1)));
+            let (x1, y1) = pts.iter().fold((f64::MIN, f64::MIN), |a, p| (a.0.max(p.0), a.1.max(p.1)));
+            (x1 - x0, y1 - y0, x0, y0)
+        } else {
+            (256.0, 256.0, 0.0, 0.0)
+        };
+        let of = cfg.plates.iter().flat_map(|(id, items)| items.iter().map(move |&k| (k, *id))).collect();
+        PlateGrid { count, cols, bed, of }
+    }
+    /// Where plate `n` (1-based) sits in the slicer's coordinates (`compute_shape_position`).
+    fn origin(&self, n: usize) -> (f64, f64) {
+        let i = n.saturating_sub(1);
+        let (row, col) = (i / self.cols, i % self.cols);
+        (col as f64 * self.bed.0 * 1.2, -(row as f64) * self.bed.1 * 1.2)
+    }
+    /// The plate of a build item: from the project's plate list, else from where it stands.
+    fn plate_of(&self, oid: u32, instance: u32, xf: &Xf) -> usize {
+        if let Some(&p) = self.of.get(&(oid, instance)) {
+            return p;
+        }
+        let (x, y) = (xf.0[9] - self.bed.2, xf.0[10] - self.bed.3);
+        let col = (x / (self.bed.0 * 1.2)).floor().clamp(0.0, (self.cols - 1) as f64) as usize;
+        let row = ((self.bed.1 - y) / (self.bed.1 * 1.2)).floor().max(0.0) as usize;
+        (row * self.cols + col + 1).clamp(1, self.count)
+    }
+}
+
+/// Slicer plates in a `.3mf` (1 for a plain 3MF): reads only `Metadata/model_settings.config`.
+pub fn count_3mf_plates(bytes: &[u8]) -> Result<usize, String> {
+    let zip = Zip::open(bytes)?;
+    let cfg = zip.read_text("Metadata/model_settings.config")?.map(|x| parse_bambu_config(&x)).unwrap_or_default();
+    Ok(PlateGrid::new(&cfg, None).count)
+}
+
+/// One line for `inspect`, `view` and `load()` about a project read whole: how the plates were
+/// laid out and how to read one.
+pub fn plates_note(file: &str, plates: usize, step: f64, unit: Unit) -> String {
+    let step = format!("{step:.4}");
+    let step = step.trim_end_matches('0').trim_end_matches('.');
+    format!("{file}: {plates} plates, laid left to right {step} {} apart (parts p1_, p2_ ...); load(\"{file}\", plate=N) reads one plate", unit.symbol())
+}
+
+/// Read a `.3mf` as named parts (one per build item) with positions in `unit`. A project with
+/// several slicer plates comes back as described in the module docs.
 pub fn read_3mf_parts(bytes: &[u8], unit: Unit) -> Result<Vec<(String, PolyMesh)>, String> {
+    Ok(read_3mf_plates(bytes, unit, None)?.parts)
+}
+
+/// Read a `.3mf` as named parts. `plate: None` reads every plate (one-plate projects keep their
+/// coordinates; with several plates each plate is moved back onto the bed and the plates are laid
+/// left to right, names prefixed `pN_`); `plate: Some(n)` reads plate `n` (1-based) only, at its
+/// position on the bed.
+pub fn read_3mf_plates(bytes: &[u8], unit: Unit, plate: Option<usize>) -> Result<Read3mf, String> {
     if bytes.len() > MAX_3MF_BYTES {
         return Err(format!("3MF exceeds max size ({MAX_3MF_BYTES} bytes)"));
     }
@@ -640,19 +767,39 @@ pub fn read_3mf_parts(bytes: &[u8], unit: Unit) -> Result<Vec<(String, PolyMesh)
         return Err("3MF: no 3D/3dmodel.model in the archive".into());
     }
     let cfg = zip.read_text("Metadata/model_settings.config")?.map(|x| parse_bambu_config(&x)).unwrap_or_default();
-    let filament = zip
-        .read("Metadata/project_settings.config")?
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+    let settings = zip.read("Metadata/project_settings.config")?.and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let filament = settings
+        .as_ref()
         .and_then(|v| v.get("filament_colour")?.as_array().map(|a| a.iter().filter_map(|c| c.as_str().and_then(parse_hex_colour)).collect()))
         .unwrap_or_default();
+    let grid = PlateGrid::new(&cfg, settings.as_ref());
+    if let Some(n) = plate.filter(|&n| n == 0 || n > grid.count) {
+        let has = if grid.count == 1 { "1 plate".to_string() } else { format!("{} plates", grid.count) };
+        return Err(format!("3MF has {has}; plate={n} does not exist (plates count from 1)"));
+    }
     let mut imp = Importer { zip, root: root.clone(), files: HashMap::new(), filament, scale: 1.0, faces: 0 };
     imp.load_file(&root)?;
     let src_unit = imp.files[&zip_key(&root)].unit.unwrap_or(Unit::Millimeter);
     imp.scale = src_unit.meters_per_unit() / unit.meters_per_unit();
     let build = std::mem::take(&mut imp.files.get_mut(&zip_key(&root)).expect("root loaded").build);
+    let step = grid.bed.0 + PLATE_GAP_MM * Unit::Millimeter.meters_per_unit() / src_unit.meters_per_unit();
     let mut parts: Vec<(String, PolyMesh)> = Vec::new();
     let mut used: HashMap<String, usize> = HashMap::new();
-    for (oid, xf) in build {
+    let mut instances: HashMap<u32, u32> = HashMap::new();
+    for (oid, mut xf) in build {
+        let instance = instances.entry(oid).or_insert(0);
+        let on = grid.plate_of(oid, *instance, &xf);
+        *instance += 1;
+        if grid.count > 1 {
+            if plate.is_some_and(|n| n != on) {
+                continue;
+            }
+            // back onto the bed, then (whole project) to this plate's slot in the row
+            let (ox, oy) = grid.origin(on);
+            let slot = if plate.is_some() { 0.0 } else { (on - 1) as f64 * step };
+            xf.0[9] += slot - ox;
+            xf.0[10] -= oy;
+        }
         let mut out = PartOut { mesh: PolyMesh::new(), slots: HashMap::new() };
         let (cfg_name, ext) = cfg.objects.get(&oid).cloned().unwrap_or_default();
         let root_path = imp.root.clone();
@@ -661,7 +808,10 @@ pub fn read_3mf_parts(bytes: &[u8], unit: Unit) -> Result<Vec<(String, PolyMesh)
             continue;
         }
         let obj_name = imp.files[&zip_key(&root_path)].objects.get(&oid).and_then(|o| o.name.clone());
-        let base = cfg_name.or(obj_name).map(|n| clean_name(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("object_{oid}"));
+        let mut base = cfg_name.or(obj_name).map(|n| clean_name(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("object_{oid}"));
+        if grid.count > 1 && plate.is_none() {
+            base = format!("p{on}_{base}");
+        }
         let k = used.entry(base.clone()).or_insert(0);
         *k += 1;
         let name = if *k == 1 { base } else { format!("{base}_{k}") };
@@ -670,6 +820,9 @@ pub fn read_3mf_parts(bytes: &[u8], unit: Unit) -> Result<Vec<(String, PolyMesh)
         parts.push((name, mesh));
     }
     if parts.is_empty() {
+        if let Some(n) = plate.filter(|_| grid.count > 1) {
+            return Err(format!("3MF plate {n} (of {}) has no objects", grid.count));
+        }
         let gcode = imp.zip.entries.keys().any(|k| k.ends_with(".gcode"));
         return Err(if gcode {
             "3MF has no meshes in its build: a sliced .gcode.3mf holds only G-code (open the project .3mf instead)".into()
@@ -677,7 +830,7 @@ pub fn read_3mf_parts(bytes: &[u8], unit: Unit) -> Result<Vec<(String, PolyMesh)
             "3MF has no mesh objects in its build".into()
         });
     }
-    Ok(parts)
+    Ok(Read3mf { parts, plates: grid.count, plate_step: step * imp.scale })
 }
 
 /// Read a `.3mf` as one mesh (every build item, colours kept as materials) in `unit`.
@@ -811,6 +964,60 @@ mod tests {
         assert_eq!(parts[0].1.faces.len(), 12, "modifier volume dropped");
         assert_eq!(parts[0].1.materials[0].name, "filament 2");
         assert_eq!(colour(&parts[0].1), ["filament 2:0.831,0.643,0.216"]);
+    }
+
+    /// A Bambu-style project: 5 plates on a 256 mm bed (3 columns, plate stride 307.2 mm), cubes
+    /// (0..1 mm, scaled x10) on plates 1, 2, 2, 5 and one item missing from the plate list.
+    fn five_plate_project() -> Vec<u8> {
+        let cube = cube_mesh("");
+        let objects: String = (1..=5).map(|i| format!(r##"<object id="{i}" type="model">{cube}</object>"##)).collect();
+        // plate 2 = col 1 row 0 -> (307.2, 0); plate 5 = col 1 row 1 -> (307.2, -307.2);
+        // object 5 is not listed but stands on plate 4 = col 0 row 1 -> (0, -307.2)
+        let items = [(1, 100.0, 100.0), (2, 407.2, 50.0), (3, 437.2, 150.0), (4, 507.2, -207.2), (5, 30.0, -287.2)];
+        let build: String = items.iter().map(|(id, x, y)| format!(r##"<item objectid="{id}" transform="10 0 0 0 10 0 0 0 10 {x} {y} 0"/>"##)).collect();
+        let root = format!(r##"<model unit="millimeter" {CORE}><resources>{objects}</resources><build>{build}</build></model>"##);
+        let plate = |id: usize, objs: &[u32]| {
+            let inst: String = objs.iter().map(|o| format!(r##"<model_instance><metadata key="object_id" value="{o}"/><metadata key="instance_id" value="0"/></model_instance>"##)).collect();
+            format!(r##"<plate><metadata key="plater_id" value="{id}"/><metadata key="plater_name" value=""/>{inst}</plate>"##)
+        };
+        let names: String = (1..=5).map(|i| format!(r##"<object id="{i}"><metadata key="name" value="c{i}.stl"/></object>"##)).collect();
+        let cfg = format!("<config>{names}{}{}{}{}{}</config>", plate(1, &[1]), plate(2, &[2, 3]), plate(3, &[]), plate(4, &[]), plate(5, &[4]));
+        let settings = r##"{"printable_area": ["0x0", "256x0", "256x256", "0x256"]}"##;
+        zip_store(&[("3D/3dmodel.model", root.as_bytes()), ("Metadata/model_settings.config", cfg.as_bytes()), ("Metadata/project_settings.config", settings.as_bytes())])
+    }
+
+    #[test]
+    fn plates_are_laid_left_to_right_or_read_one_at_a_time() {
+        let zip = five_plate_project();
+        assert_eq!(count_3mf_plates(&zip).unwrap(), 5);
+        let min = |m: &PolyMesh| (m.aabb().min.x, m.aabb().min.y);
+        // every plate: back on the bed, then plate n at x + (n - 1) * (256 + 20)
+        let all = read_3mf_plates(&zip, Unit::Millimeter, None).unwrap();
+        assert_eq!((all.plates, all.plate_step), (5, 276.0));
+        let got: Vec<(&str, (f64, f64))> = all.parts.iter().map(|(n, m)| (n.as_str(), min(m))).collect();
+        let want = [("p1_c1", (100.0, 100.0)), ("p2_c2", (376.0, 50.0)), ("p2_c3", (406.0, 150.0)), ("p5_c4", (1304.0, 100.0)), ("p4_c5", (858.0, 20.0))];
+        assert_eq!(got.len(), want.len());
+        for ((n, (x, y)), (wn, (wx, wy))) in got.iter().zip(want) {
+            assert!(*n == wn && (x - wx).abs() < 1e-9 && (y - wy).abs() < 1e-9, "{got:?}");
+        }
+        // one plate: its objects only, at their place on the bed, names as in the slicer
+        let p2 = read_3mf_plates(&zip, Unit::Millimeter, Some(2)).unwrap();
+        let got: Vec<(&str, (f64, f64))> = p2.parts.iter().map(|(n, m)| (n.as_str(), min(m))).collect();
+        assert_eq!(got.iter().map(|g| g.0).collect::<Vec<_>>(), ["c2", "c3"]);
+        assert!((got[0].1 .0 - 100.0).abs() < 1e-9 && (got[1].1 .1 - 150.0).abs() < 1e-9, "{got:?}");
+        // in metres, the step follows the unit
+        assert!((read_3mf_plates(&zip, Unit::Meter, None).unwrap().plate_step - 0.276).abs() < 1e-12);
+        assert!(read_3mf_plates(&zip, Unit::Millimeter, Some(3)).unwrap_err().contains("plate 3 (of 5) has no objects"));
+        assert!(read_3mf_plates(&zip, Unit::Millimeter, Some(6)).unwrap_err().contains("3MF has 5 plates; plate=6 does not exist"));
+        assert!(read_3mf_plates(&zip, Unit::Millimeter, Some(0)).is_err());
+        let note = plates_note("kit.3mf", 5, 276.0, Unit::Millimeter);
+        assert_eq!(note, "kit.3mf: 5 plates, laid left to right 276 mm apart (parts p1_, p2_ ...); load(\"kit.3mf\", plate=N) reads one plate");
+        // a plain 3MF is one plate: plate=1 reads it unchanged, plate=2 does not exist
+        let plain = zip_store(&[("3D/3dmodel.model", format!(r##"<model {CORE}><resources><object id="1">{}</object></resources><build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 500 -300 0"/></build></model>"##, cube_mesh("")).as_bytes())]);
+        assert_eq!(count_3mf_plates(&plain).unwrap(), 1);
+        let one = read_3mf_plates(&plain, Unit::Millimeter, Some(1)).unwrap();
+        assert_eq!((one.plates, one.parts[0].0.as_str(), min(&one.parts[0].1)), (1, "object_1", (500.0, -300.0)));
+        assert!(read_3mf_plates(&plain, Unit::Millimeter, Some(2)).unwrap_err().contains("3MF has 1 plate; plate=2"));
     }
 
     #[test]

@@ -119,3 +119,104 @@ fn view_and_inspect_read_a_bambu_3mf() {
     assert!(vol > 1600.0 && vol < 1600.0 + 300.0, "box 1600 mm^3 + pin ~280 mm^3: {vol}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A stored (uncompressed) zip archive.
+fn zip_stored(files: &[(&str, &[u8])]) -> Vec<u8> {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut c = !0u32;
+        for &b in data {
+            c ^= u32::from(b);
+            for _ in 0..8 {
+                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            }
+        }
+        !c
+    }
+    let (mut out, mut central) = (Vec::new(), Vec::new());
+    for (name, data) in files {
+        let (crc, len, off) = (crc32(data), data.len() as u32, out.len() as u32);
+        let head = |sig: u32, central: bool| {
+            let mut h = sig.to_le_bytes().to_vec();
+            if central {
+                h.extend_from_slice(&20u16.to_le_bytes());
+            }
+            for v in [20u16, 0, 0, 0, 0] {
+                h.extend_from_slice(&v.to_le_bytes());
+            }
+            for v in [crc, len, len] {
+                h.extend_from_slice(&v.to_le_bytes());
+            }
+            h.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            h.extend_from_slice(&0u16.to_le_bytes());
+            if central {
+                // comment length, disk, internal and external attributes, then the entry offset
+                h.extend_from_slice(&[0u8; 10]);
+                h.extend_from_slice(&off.to_le_bytes());
+            }
+            h.extend_from_slice(name.as_bytes());
+            h
+        };
+        out.extend(head(0x0403_4B50, false));
+        out.extend_from_slice(data);
+        central.extend(head(0x0201_4B50, true));
+    }
+    let (cd_off, cd_len) = (out.len() as u32, central.len() as u32);
+    out.extend(central);
+    out.extend_from_slice(&0x0605_4B50u32.to_le_bytes());
+    for v in [0u16, 0, files.len() as u16, files.len() as u16] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for v in [cd_len, cd_off] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+/// A two-plate Bambu-style project: a 10 mm cube on plate 1 and one on plate 2 (307.2 mm right).
+fn two_plate_project() -> Vec<u8> {
+    let mut mesh = String::from("<mesh><vertices>");
+    for i in 0..8 {
+        mesh.push_str(&format!(r#"<vertex x="{}" y="{}" z="{}"/>"#, (i & 1) * 10, ((i >> 1) & 1) * 10, ((i >> 2) & 1) * 10));
+    }
+    mesh.push_str("</vertices><triangles>");
+    for t in [[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]] {
+        mesh.push_str(&format!(r#"<triangle v1="{}" v2="{}" v3="{}"/>"#, t[0], t[1], t[2]));
+    }
+    mesh.push_str("</triangles></mesh>");
+    let model = format!(
+        r#"<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model">{mesh}</object><object id="2" type="model">{mesh}</object></resources><build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 100 100 0"/><item objectid="2" transform="1 0 0 0 1 0 0 0 1 407.2 120 0"/></build></model>"#
+    );
+    let cfg = r#"<config><object id="1"><metadata key="name" value="base"/></object><object id="2"><metadata key="name" value="lid"/></object><plate><metadata key="plater_id" value="1"/><model_instance><metadata key="object_id" value="1"/><metadata key="instance_id" value="0"/></model_instance></plate><plate><metadata key="plater_id" value="2"/><model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="0"/></model_instance></plate></config>"#;
+    zip_stored(&[("3D/3dmodel.model", model.as_bytes()), ("Metadata/model_settings.config", cfg.as_bytes())])
+}
+
+#[test]
+fn multi_plate_projects_are_laid_out_and_read_by_plate() {
+    let dir = std::env::temp_dir().join(format!("codesculpt_plates_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let project = dir.join("kit.3mf");
+    std::fs::write(&project, two_plate_project()).unwrap();
+    let note = "kit.3mf: 2 plates, laid left to right 276 mm apart (parts p1_, p2_ ...); load(\"kit.3mf\", plate=N) reads one plate";
+    // inspect: one mesh of both plates side by side, and the note
+    let out = Command::new(bin()).args(["inspect", "--unit", "mm", project.to_str().unwrap()]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success() && text.contains(&format!("NOTE: {note}")), "{text}");
+    assert!(text.contains("bbox=[100.00,100.00,0.00]..[386.00,130.00,10.00]"), "lid at 407.2 - 307.2 + 276: {text}");
+    let out = Command::new(bin()).args(["inspect", "--unit", "mm", "--json", project.to_str().unwrap()]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["plates"], 2);
+    // view: parts p1_base and p2_lid, the note on stderr
+    let html = dir.join("kit.html");
+    let out = Command::new(bin()).args(["view", "-o", html.to_str().unwrap(), project.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stderr).contains(&format!("NOTE: {note}")), "{}", String::from_utf8_lossy(&out.stderr));
+    // scripts: load_scene() names parts by plate; plate=2 reads the lid at its bed position
+    let script = dir.join("kit.sculpt");
+    std::fs::write(&script, "units(\"mm\")\nload_scene(\"kit.3mf\")\nlid_only = load(\"kit.3mf\", plate=2)\n").unwrap();
+    let out = Command::new(bin()).args(["eval", "--terse", script.to_str().unwrap()]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(text.contains("- p1_base ok") && text.contains("- p2_lid ok size=[10,10,10] at=[376,120,0]"), "{text}");
+    assert!(text.contains("- lid_only ok size=[10,10,10] at=[100,120,0]") && text.contains(&format!("query: {note}")), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

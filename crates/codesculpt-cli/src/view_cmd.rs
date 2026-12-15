@@ -33,6 +33,8 @@ struct Built {
     unit: Unit,
     /// watertight / volume badges when the file was read into a scene (not for a raw .glb)
     badges: Vec<codesculpt_core::viewer::ViewerBadge>,
+    /// printed as `NOTE:` (a multi-plate project laid out plate by plate)
+    note: Option<String>,
 }
 
 fn build(path: &Path, default_unit: Unit) -> Result<Built, String> {
@@ -44,18 +46,22 @@ fn build(path: &Path, default_unit: Unit) -> Result<Built, String> {
             glb: std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?,
             unit: Unit::Millimeter,
             badges: Vec::new(),
+            note: None,
         }),
         "3mf" => {
             // one part per build item, slicer filament colours as materials, in the file's unit -> mm
             let mut scene = Scene::new();
             scene.unit = Unit::Millimeter;
             scene.max_faces_per_part = 0; // slicer meshes often pass 200k faces; the importer caps the total
-            for (part, mesh) in scene.load_glb_parts(&path.to_string_lossy(), None).map_err(|e| format!("{}: {e}", path.display()))? {
+            let read = scene.load_3mf(&path.to_string_lossy(), None).map_err(|e| format!("{}: {e}", path.display()))?;
+            let file = path.file_name().and_then(|n| n.to_str()).unwrap_or(&name);
+            let note = (read.plates > 1).then(|| codesculpt_core::import_3mf::plates_note(file, read.plates, read.plate_step, Unit::Millimeter));
+            for (part, mesh) in read.parts {
                 scene.set_part(part, mesh).map_err(|e| e.to_string())?;
             }
             let glb = scene.export_scene_glb_bytes(true).map_err(|e| e.to_string())?;
             let name = name.trim_end_matches(".bambu").trim_end_matches(".gcode").to_string();
-            Ok(Built { name, glb, unit: Unit::Millimeter, badges: scene.viewer_badges() })
+            Ok(Built { name, glb, unit: Unit::Millimeter, badges: scene.viewer_badges(), note })
         }
         "stl" | "obj" => {
             let mut scene = Scene::new();
@@ -63,7 +69,7 @@ fn build(path: &Path, default_unit: Unit) -> Result<Built, String> {
             let mesh = scene.load_asset_mesh_with_opts(&path.to_string_lossy(), None)?;
             scene.set_part(name.clone(), mesh).map_err(|e| e.to_string())?;
             let glb = scene.export_scene_glb_bytes(true).map_err(|e| e.to_string())?;
-            Ok(Built { name, glb, unit: Unit::Millimeter, badges: scene.viewer_badges() })
+            Ok(Built { name, glb, unit: Unit::Millimeter, badges: scene.viewer_badges(), note: None })
         }
         _ => {
             // a .sculpt script (check_supported ran first): evaluate it next to its own files (outline("x.svg"), heightmap("y.png"), load("z.stl"))
@@ -79,7 +85,7 @@ fn build(path: &Path, default_unit: Unit) -> Result<Built, String> {
             let res = eval_script_typed(&mut scene, Dialect::Pipe, &src).map(|_| ()).map_err(|e| format!("{}: {e}", path.display()));
             let glb = res.and_then(|()| scene.export_scene_glb_bytes(true).map_err(|e| format!("{}: {e}", path.display())));
             std::env::set_current_dir(&here).map_err(|e| e.to_string())?;
-            Ok(Built { name, glb: glb?, unit: scene.unit, badges: scene.viewer_badges() })
+            Ok(Built { name, glb: glb?, unit: scene.unit, badges: scene.viewer_badges(), note: None })
         }
     }
 }
@@ -166,6 +172,9 @@ pub fn run(args: &[String]) {
         process::exit(1);
     }
     println!("OK view: {} ({} model{}, {} KB)", out.display(), built.len(), if built.len() == 1 { "" } else { "s" }, html.len() / 1024);
+    for n in built.iter().filter_map(|b| b.note.as_deref()) {
+        eprintln!("NOTE: {n}");
+    }
     if open {
         let opener = if cfg!(target_os = "macos") { "open" } else if cfg!(target_os = "windows") { "explorer" } else { "xdg-open" };
         let _ = process::Command::new(opener).arg(&out).spawn();

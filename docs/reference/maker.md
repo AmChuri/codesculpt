@@ -657,7 +657,7 @@ Gotchas:
 
 ## Slicer projects
 
-### `load("file.3mf")` and `load_scene("file.3mf")`
+### `load("file.3mf", plate=)` and `load_scene("file.3mf", plate=)`
 
 Reads 3MF files: Bambu Studio, OrcaSlicer and PrusaSlicer projects, plain 3MF downloads from
 Printables or MakerWorld, and CodeSculpt's own `.3mf` and `.bambu.3mf`.
@@ -673,17 +673,27 @@ Printables or MakerWorld, and CodeSculpt's own `.3mf` and `.bambu.3mf`.
   `colorgroup` colour is used. Faces with no colour get the default material.
 - Modifier, negative and support-blocker volumes, `support` objects, MMU painting and textures
   are skipped.
-- Objects on other plates stay where the slicer put them (beside the first plate), so `inspect`
-  and `view` show the whole build.
+- Plates: Bambu Studio and OrcaSlicer keep plates 2, 3 ... in a grid beside and below the first
+  plate (each 1.2 bed widths further on). CodeSculpt reads the plate list in
+  `Metadata/model_settings.config` (objects missing from it go by where they stand) and:
+  - with no `plate=`, moves each plate's objects back onto the bed and lays the plates left to
+    right, plate `N` shifted `(N - 1) * (bed width + 20 mm)` along x (276 mm on a 256 mm bed). Part
+    names get the plate as a prefix: `p1_base`, `p2_lid`. A `query:` line says how many plates
+    there were. `inspect` and `view` show the project the same way, with a `NOTE:` line.
+  - with `plate=N` (from 1), reads only the objects of plate `N`, where they stand on the bed, with
+    the slicer's names (no prefix). A plate number the project lacks, or an empty plate, is an
+    error.
+  - A one-plate project or a plain 3MF keeps its coordinates and names; `plate=1` reads it.
 - A sliced `.gcode.3mf` holds only G-code and gives an error; open the project `.3mf` instead.
-- Limits: 256 MB file, 2,000,000 triangles in total. A part over the scene's face budget (200,000
+- Limits: 256 MB file, 8,000,000 triangles in total (`CODESCULPT_3MF_MAX_FACES` to change). A part over the scene's face budget (200,000
   by default) needs `--max-faces`; `view` has no per-part budget.
 - In WASM (`codesculpt_session_insert_asset`) and `codesculpt-server` request assets, give the asset a
   name ending in `.3mf` and `load()` it by that name.
 
 ```
 units("mm")
-load_scene("kumkum_test_kit.3mf")   # base, lid, tile_top, ... as parts, in their filament colours
+load_scene("kumkum_test_kit.3mf")   # p1_base, p2_lid, p3_tile_top, ... as parts, in their filament colours
+lid = load("kumkum_test_kit.3mf", plate=2)   # plate 2 only, where it stands on the bed
 ```
 
 ### `load("file.blend")` and `load_scene("file.blend")`

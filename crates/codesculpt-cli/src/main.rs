@@ -319,7 +319,22 @@ fn main() {
             // A GLB with several nodes is welded node by node, as `eval --scene` wrote it, so two
             // parts that touch do not share a vertex and each node is checked on its own.
             let is_glb = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
+            let is_3mf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
+            // a multi-plate slicer project is read plate by plate, laid left to right: say so
+            let mut plates: Option<(usize, String)> = None;
             let loaded = match is_glb.then(|| scene.load_glb_parts(&path_str, yup)) {
+                _ if is_3mf => scene.load_3mf(&path_str, None).and_then(|r| {
+                    if r.plates > 1 {
+                        let file = path.file_name().and_then(|n| n.to_str()).unwrap_or(&path_str);
+                        plates = Some((r.plates, codesculpt_core::import_3mf::plates_note(file, r.plates, r.plate_step, unit)));
+                    }
+                    let mut it = r.parts.into_iter().map(|(_, m)| m);
+                    let mut mesh = it.next().ok_or("3MF has no mesh objects")?;
+                    for m in it {
+                        mesh.append_mesh(&m);
+                    }
+                    Ok((mesh, Vec::new()))
+                }),
                 Some(Ok(parts)) if parts.len() > 1 => {
                     let mut mesh = parts[0].1.clone();
                     for (_, part) in &parts[1..] {
@@ -348,8 +363,9 @@ fn main() {
                         .iter()
                         .filter_map(|(n, i)| Some(format!("\n  {}", i.summary_line(n).lines().next()?)))
                         .collect();
+                    let plate_line = plates.as_ref().map(|(_, n)| format!("\nNOTE: {n}")).unwrap_or_default();
                     let text = format!(
-                        "OK [{ms:.2}ms]\n{}{part_lines}\n{}",
+                        "OK [{ms:.2}ms]\n{}{part_lines}\n{}{plate_line}",
                         inv.summary_line(name),
                         feats.summary(name, unit)
                     );
@@ -363,6 +379,9 @@ fn main() {
                             "features": feats,
                             "text": text,
                         });
+                        if let Some((n, _)) = &plates {
+                            report["plates"] = serde_json::json!(n);
+                        }
                         if !part_invs.is_empty() {
                             report["parts"] = part_invs
                                 .iter()
