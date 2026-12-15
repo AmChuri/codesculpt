@@ -2111,6 +2111,7 @@ impl Scene {
             lint_part_invariants_with_wall(
                 name,
                 &entry.inv,
+                entry.mesh.placement_count,
                 entry.sealed_cavities(),
                 total_objs,
                 opts,
@@ -2175,6 +2176,7 @@ impl Scene {
                 lint_part_invariants_with_wall(
                     inst_name,
                     &inv,
+                    first.mesh.placement_count,
                     cavities,
                     total_objs,
                     opts,

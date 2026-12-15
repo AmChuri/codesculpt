@@ -310,6 +310,28 @@ fn thin_wall_uses_local_p01_and_optional_absolute_threshold() {
 }
 
 #[test]
+fn explicit_placements_only_excuse_the_requested_copies() {
+    let pair = "box(1,1,1, at=[(0,0,0),(3,0,0)])";
+    let floating = |src: &str| {
+        eval_clean_scene(src)
+            .lint(LintOptions::default())
+            .findings
+            .iter()
+            .any(|f| f.code == "FLOATING_SHELL")
+    };
+    assert!(!floating("units(\"mm\")\np = cyl(0.3,0.32, at=[[0,0,0],[3,0,0],[6,0,0]])"));
+    assert!(!floating(&format!("p = {pair} | move(0,1,0)")));
+    assert!(!floating(&format!("_p = {pair}\ninst(_p, at=(0,0,0))")));
+    assert!(floating("p = cyl(0.3,0.32) | add(cyl(0.3,0.32, at=(3,0,0)))"));
+    assert!(floating(&format!("p = {pair} | add({pair} | move(0,4,0))")));
+
+    let thin = eval_clean_scene("p = box(10,10,0.02, at=[(0,0,0),(12,0,0)])");
+    let report = thin.lint(LintOptions::default());
+    assert!(report.findings.iter().any(|f| f.code == "THIN_WALL"));
+    assert!(!report.findings.iter().any(|f| f.code == "FLOATING_SHELL"));
+}
+
+#[test]
 fn sealed_cavities_are_not_floating_shells() {
     // One body each, with one or two voids sealed inside it; the last is an instanced prototype.
     for code in [

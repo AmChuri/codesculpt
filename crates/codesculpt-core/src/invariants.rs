@@ -764,7 +764,7 @@ pub fn lint_part_invariants(
     opts: LintOptions,
     out: &mut Vec<LintFinding>,
 ) {
-    lint_part_invariants_with_wall(name, inv, 0, total_parts, opts, None, None, out);
+    lint_part_invariants_with_wall(name, inv, 1, 0, total_parts, opts, None, None, out);
 }
 
 /// [`lint_part_invariants`] with measured walls, where `sealed_cavities` of `inv.components` are
@@ -774,6 +774,7 @@ pub fn lint_part_invariants(
 pub(crate) fn lint_part_invariants_with_wall(
     name: &str,
     inv: &MeshInvariants,
+    placement_count: usize,
     sealed_cavities: usize,
     total_parts: usize,
     opts: LintOptions,
@@ -798,8 +799,11 @@ pub(crate) fn lint_part_invariants_with_wall(
         return;
     }
     let is_pure_text = inv.faces > 0 && inv.tags.get("text").copied() == Some(inv.faces);
+    // One body per requested placement (`at=[...]`) is expected (upstream #419). Still report
+    // extra disconnected bodies and keep every other geometry check active.
+    let expected = placement_count.max(1);
     let bodies = inv.components.saturating_sub(sealed_cavities);
-    if bodies > 1 && !is_pure_text {
+    if bodies > expected && !is_pure_text {
         out.push(LintFinding {
             severity: LintSeverity::Warn,
             code: "FLOATING_SHELL".into(),
@@ -949,6 +953,7 @@ mod tests {
         lint_part_invariants_with_wall(
             "plate",
             &inv,
+            1,
             0,
             1,
             LintOptions {
