@@ -154,6 +154,35 @@ fn fillet_auto_segments_and_hollow_parts() {
 }
 
 #[test]
+fn fillet_tries_every_edge_first_only_where_that_can_round() {
+    // fillet(r) with no selector keeps bevel(all) only when it rounds, and with more than one
+    // segment only a box rounds: on a pot it falls back to a whole-mesh chamfer that is thrown
+    // away, so the rims are tried first there (it was 0.3 s of the 0.53 s `pot(40,45) | fillet(2)` took)
+    use codesculpt_core::ops::{bevel_all_can_round, bevel_edges_with_warning};
+    use codesculpt_core::EdgeSelector;
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\np = pot(40,45)\nb = box(20,20,10)").unwrap();
+    let (pot, bx) = (s.get_part("p").unwrap(), s.get_part("b").unwrap());
+    let all = EdgeSelector::parse_simple("all").unwrap();
+    assert!(!bevel_all_can_round(pot, 6) && bevel_all_can_round(pot, 1) && bevel_all_can_round(bx, 6));
+    let (_, warn) = bevel_edges_with_warning(pot, &all, 2.0, 6, 1).unwrap();
+    assert!(warn.is_some_and(|w| w.contains("fell back")), "bevel(all) on a pot must still chamfer, or the shortcut is wrong");
+    let (_, warn) = bevel_edges_with_warning(bx, &all, 2.0, 6, 1).unwrap();
+    assert!(warn.is_none(), "a box rounds every edge");
+    // the result is the rims, as before
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let w = eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nd = pot(40,45) | fillet(2)").unwrap().warnings.join("\n");
+    assert!(w.contains("clamped to 0.4699") && w.contains("clamped to 1.8000") && !w.contains("fell back"), "{w}");
+    let d = s.get_invariants("d").unwrap();
+    assert!(d.watertight && (d.volume - 10618.983).abs() < 0.01, "{d:?}");
+    // a sphere has no rims: the every-edge attempt, now made last, still says how little room there is
+    let w = eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\ns = sphere(10) | fillet(1)").unwrap().warnings.join("\n");
+    assert!(w.contains("left unchanged") && w.contains("room for only 0.1561"), "{w}");
+}
+
+#[test]
 fn joints_come_in_matching_pairs() {
     let mut s = Scene::new();
     s.strict_manifold = true;

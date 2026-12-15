@@ -3737,16 +3737,24 @@ impl<'a> Parser<'a> {
                     };
                     // a rounding squeezed to a sliver of the asked radius is no rounding at all
                     let tiny = |w: &Option<String>| used_width(w).is_some_and(|u| u < r * 0.5);
-                    let mut best_all: Option<f64> = None;
-                    if let Some((out, warn)) = bev(&mesh, "all") {
-                        if !fell_back(&warn) && !tiny(&warn) {
-                            if let Some(msg) = warn {
-                                let msg = self.locate_warning(line, msg);
-                                self.scene.push_warning(msg);
+                    // the width "all" gets to, once tried
+                    let all_width = |w: &Option<String>| used_width(w).unwrap_or(r);
+                    let mut best_all: Option<Option<f64>> = None;
+                    // with more than one segment "all" rounds only a box and chamfers anything else
+                    // (pots, trays, cylinders: a costly whole-mesh chamfer that is never kept), so
+                    // there it is tried only when the rims below round nothing
+                    if codesculpt_core::ops::bevel_all_can_round(&mesh, segs) {
+                        best_all = Some(None);
+                        if let Some((out, warn)) = bev(&mesh, "all") {
+                            if !fell_back(&warn) && !tiny(&warn) {
+                                if let Some(msg) = warn {
+                                    let msg = self.locate_warning(line, msg);
+                                    self.scene.push_warning(msg);
+                                }
+                                return Ok(out);
                             }
-                            return Ok(out);
+                            best_all = Some(Some(all_width(&warn)));
                         }
-                        best_all = Some(used_width(&warn).unwrap_or(r));
                     }
                     // fall back to the outer vertical edges and the rims, each only where it rounds
                     let mut m = mesh.clone();
@@ -3773,6 +3781,7 @@ impl<'a> Parser<'a> {
                     }
                     // nothing rounds and "all" only chamfers a sliver: leave the part as it is and say
                     // why, instead of a useless 0.0002 chamfer
+                    let best_all = best_all.unwrap_or_else(|| bev(&mesh, "all").map(|(_, w)| all_width(&w)));
                     if best_all.is_none_or(|u| u < r * 0.5) {
                         let squeezed = best_all.map(|u| format!(" (the edges leave room for only {u:.4})")).unwrap_or_default();
                         let msg = self.locate_warning(line, format!(

@@ -870,6 +870,13 @@ fn collect_z_cylinder_surfaces(mesh: &PolyMesh) -> Vec<(AnalyticSurface, bool)> 
     out
 }
 
+/// Whether `bevel_edges(mesh, All, w, segments)` can round rather than chamfer: with more than
+/// one segment only a box (8 corners, 6 quads, the shape [`try_bevel_box_all`] rounds) rounds,
+/// every other mesh falls back to a one-segment chamfer. Cheap: counts only.
+pub fn bevel_all_can_round(mesh: &PolyMesh, segments: usize) -> bool {
+    segments <= 1 || (mesh.verts.len() == 8 && mesh.faces.len() == 6 && mesh.faces.iter().all(|face| face.verts.len() == 4))
+}
+
 /// Build a rounded axis-aligned box from flat sides, edge strips and spherical corner patches.
 fn try_bevel_box_all(
     mesh: &PolyMesh,

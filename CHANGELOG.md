@@ -80,6 +80,10 @@
   (about 25 us a face on fine organic meshes) is skipped with a `NOTE:` line (`features.skipped` in
   `--json`); size, symmetry and wall thickness are still measured. `--full` forces the search. A
   4.85M-triangle 9-up slicer plate: 2.5 min -> 9 s. `features::extract_features_bounded` is the API.
+- `fillet(r)` with no edge selector is faster on hollow and round parts: the every-edge attempt
+  only rounds a box, and elsewhere it built a whole-mesh chamfer that was always thrown away, so
+  it now runs first only on a box and last (only for the "how much room" message) elsewhere.
+  `pot(40, 45) | fillet(2)` takes 0.23 s instead of 0.53 s; every result is the same.
 
 ## 0.6.0
 
