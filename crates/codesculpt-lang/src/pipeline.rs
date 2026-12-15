@@ -171,9 +171,13 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             ';' => { out.push((Tok::Newline, line)); i += 1; }
             '"' | '\'' => {
                 let q = c;
+                let start_line = line;
                 i += 1;
                 let mut s = String::new();
                 while i < chars.len() && chars[i] != q {
+                    if chars[i] == '\n' {
+                        line += 1;
+                    }
                     // escapes: \n \t \\ \" \' (other backslashes are kept, e.g. Windows paths)
                     if chars[i] == '\\' && i + 1 < chars.len() && matches!(chars[i + 1], 'n' | 't' | '\\' | '"' | '\'') {
                         s.push(match chars[i + 1] {
@@ -188,10 +192,10 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
                     i += 1;
                 }
                 if i >= chars.len() {
-                    return Err(format!("line {line}: unterminated string literal"));
+                    return Err(format!("line {start_line}: unterminated string literal"));
                 }
                 i += 1;
-                out.push((Tok::Str(s), line));
+                out.push((Tok::Str(s), start_line));
             }
             c if c.is_ascii_digit() || (c == '.' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit()) => {
                 let start = i;
