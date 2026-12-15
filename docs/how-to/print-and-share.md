@@ -440,10 +440,16 @@ In the page:
 
 - Drag to orbit, right-drag or Shift-drag to pan, wheel or pinch to zoom.
 - W, A, S, D move the camera; F fits the model in view.
-- The side panel lists the parts (show or hide each one, change its colour), has an explode slider,
-  view buttons (Iso, Front, Right, Top, Bottom, Fit), and toggles for the grid, feature edges, spin
-  and dark mode, plus a Screenshot button.
-- Drop a `.glb` or `.stl` file onto the page to view it too.
+- The side panel shows the model's size, part and triangle counts, and check badges measured when
+  the page was written: `watertight` (every part is a closed, manifold solid; otherwise
+  `N open parts` in red) and the total volume (cm³ for mm models). It lists the parts (show or hide
+  each one, change its colour), and has an explode slider, view buttons (Iso, Front, Right, Top,
+  Bottom, Fit) and toggles for the grid, feature edges and spin.
+- The buttons at the top right switch light and dark mode (it follows the system setting until you
+  press it), save a PNG screenshot, and show or hide the panel.
+- Drop a `.glb` or `.stl` file onto the page to view it too (dropped files get no check badges).
+- The page uses the CodeSculpt colours and fonts (small subsets embedded, about 35 KB), so it still
+  needs no network.
 
 ### Several models: `codesculpt view`
 

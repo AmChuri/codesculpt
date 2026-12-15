@@ -30,6 +30,7 @@ fn view_builds_a_gallery_from_a_script_and_an_stl() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let page = std::fs::read_to_string(&html).unwrap();
     assert!(page.contains("\"name\":\"cube\"") && page.contains("\"name\":\"cyl\""));
+    assert!(page.contains("\"t\":\"1.00 cm³\""), "volume badge of the 10 mm cube");
     assert!(page.contains("\"glb\":\"Z2xURg")); // base64 of "glTF"
     assert!(page.contains("<title>T</title>"));
     // no files -> usage error
@@ -54,7 +55,10 @@ fn eval_out_html_writes_a_viewer() {
         })
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert!(std::fs::read_to_string(&html).unwrap().contains("\"glb\":\"Z2xURg"));
+    let page = std::fs::read_to_string(&html).unwrap();
+    assert!(page.contains("\"glb\":\"Z2xURg"));
+    // check badges measured at export: both parts are closed solids
+    assert!(page.contains("\"badges\":[{\"t\":\"watertight\",\"ok\":true}"), "badges missing");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

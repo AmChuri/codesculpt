@@ -31,13 +31,20 @@ struct Built {
     name: String,
     glb: Vec<u8>,
     unit: Unit,
+    /// watertight / volume badges when the file was read into a scene (not for a raw .glb)
+    badges: Vec<codesculpt_core::viewer::ViewerBadge>,
 }
 
 fn build(path: &Path, default_unit: Unit) -> Result<Built, String> {
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("model").to_string();
     let ext = path.extension().and_then(|s| s.to_str()).map(str::to_lowercase).unwrap_or_default();
     match ext.as_str() {
-        "glb" => Ok(Built { name, glb: std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?, unit: Unit::Millimeter }),
+        "glb" => Ok(Built {
+            name,
+            glb: std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?,
+            unit: Unit::Millimeter,
+            badges: Vec::new(),
+        }),
         "3mf" => {
             // one part per build item, slicer filament colours as materials, in the file's unit -> mm
             let mut scene = Scene::new();
@@ -47,7 +54,8 @@ fn build(path: &Path, default_unit: Unit) -> Result<Built, String> {
                 scene.set_part(part, mesh).map_err(|e| e.to_string())?;
             }
             let glb = scene.export_scene_glb_bytes(true).map_err(|e| e.to_string())?;
-            Ok(Built { name: name.trim_end_matches(".bambu").trim_end_matches(".gcode").to_string(), glb, unit: Unit::Millimeter })
+            let name = name.trim_end_matches(".bambu").trim_end_matches(".gcode").to_string();
+            Ok(Built { name, glb, unit: Unit::Millimeter, badges: scene.viewer_badges() })
         }
         "stl" | "obj" => {
             let mut scene = Scene::new();
@@ -55,7 +63,7 @@ fn build(path: &Path, default_unit: Unit) -> Result<Built, String> {
             let mesh = scene.load_asset_mesh_with_opts(&path.to_string_lossy(), None)?;
             scene.set_part(name.clone(), mesh).map_err(|e| e.to_string())?;
             let glb = scene.export_scene_glb_bytes(true).map_err(|e| e.to_string())?;
-            Ok(Built { name, glb, unit: Unit::Millimeter })
+            Ok(Built { name, glb, unit: Unit::Millimeter, badges: scene.viewer_badges() })
         }
         _ => {
             // a .sculpt script (check_supported ran first): evaluate it next to its own files (outline("x.svg"), heightmap("y.png"), load("z.stl"))
@@ -71,7 +79,7 @@ fn build(path: &Path, default_unit: Unit) -> Result<Built, String> {
             let res = eval_script_typed(&mut scene, Dialect::Pipe, &src).map(|_| ()).map_err(|e| format!("{}: {e}", path.display()));
             let glb = res.and_then(|()| scene.export_scene_glb_bytes(true).map_err(|e| format!("{}: {e}", path.display())));
             std::env::set_current_dir(&here).map_err(|e| e.to_string())?;
-            Ok(Built { name, glb: glb?, unit: scene.unit })
+            Ok(Built { name, glb: glb?, unit: scene.unit, badges: scene.viewer_badges() })
         }
     }
 }
@@ -142,7 +150,13 @@ pub fn run(args: &[String]) {
     }
     let models: Vec<codesculpt_core::viewer::ViewerModel> = built
         .iter()
-        .map(|b| codesculpt_core::viewer::ViewerModel { name: &b.name, glb: &b.glb, unit: b.unit.symbol(), meters_per_unit: b.unit.meters_per_unit() })
+        .map(|b| codesculpt_core::viewer::ViewerModel {
+            name: &b.name,
+            glb: &b.glb,
+            unit: b.unit.symbol(),
+            meters_per_unit: b.unit.meters_per_unit(),
+            badges: b.badges.clone(),
+        })
         .collect();
     let title = title.unwrap_or_else(|| if built.len() == 1 { built[0].name.clone() } else { "CodeSculpt gallery".into() });
     let html = codesculpt_core::viewer::viewer_html(&title, &models);

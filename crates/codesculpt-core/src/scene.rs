@@ -894,7 +894,13 @@ impl Scene {
                 let names = self.part_names().join(", ");
                 Ok(crate::viewer::viewer_html(
                     if names.is_empty() { "CodeSculpt model" } else { &names },
-                    &[crate::viewer::ViewerModel { name: if names.is_empty() { "model" } else { &names }, glb: &glb, unit: label, meters_per_unit: mpu }],
+                    &[crate::viewer::ViewerModel {
+                        name: if names.is_empty() { "model" } else { &names },
+                        glb: &glb,
+                        unit: label,
+                        meters_per_unit: mpu,
+                        badges: self.viewer_badges(),
+                    }],
                 )
                 .into_bytes())
             }
@@ -906,6 +912,19 @@ impl Scene {
                 crate::export::export_route_hint(other)
             ))),
         }
+    }
+
+    /// Check badges for the HTML viewer (watertight, total volume) of everything a scene export
+    /// writes; cached invariants for named parts, computed ones for instances.
+    pub fn viewer_badges(&self) -> Vec<crate::viewer::ViewerBadge> {
+        let Ok(meshes) = self.collect_scene_meshes() else {
+            return Vec::new();
+        };
+        let invs: Vec<MeshInvariants> = meshes
+            .iter()
+            .map(|(n, m)| self.parts.get(n).map_or_else(|| MeshInvariants::compute(m), |e| e.inv.clone()))
+            .collect();
+        crate::viewer::solid_badges(&invs.iter().collect::<Vec<_>>(), self.unit)
     }
 
     /// Path-traced studio render of the scene (`all`) or one part (`*.studio.png`).

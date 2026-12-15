@@ -2162,7 +2162,13 @@ pub fn export_mesh_bytes_with_unit(mesh: &PolyMesh, ext: &str, unit: Unit) -> Re
             let glb = write_glb_bytes_with_unit(mesh, true, unit)?;
             Ok(crate::viewer::viewer_html(
                 "CodeSculpt model",
-                &[crate::viewer::ViewerModel { name: "model", glb: &glb, unit: unit.symbol(), meters_per_unit: unit.meters_per_unit() }],
+                &[crate::viewer::ViewerModel {
+                    name: "model",
+                    glb: &glb,
+                    unit: unit.symbol(),
+                    meters_per_unit: unit.meters_per_unit(),
+                    badges: crate::viewer::solid_badges(&[&crate::MeshInvariants::compute(mesh)], unit),
+                }],
             )
             .into_bytes())
         }
