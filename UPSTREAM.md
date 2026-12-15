@@ -7,25 +7,148 @@ CodeSculpt forked, and what is worth bringing over.
 
 | | |
 |---|---|
-| Date | 2026-12-14 |
+| Date | 2026-12-15 |
 | Fork point | `ef4024e` (Sculta 0.4.6) |
-| upstream/main head | `ad920b892b0e4db71b7876c4367418a1d02ffeca` (merge of PR #664) |
-| Open PRs | 189; highest number seen on GitHub **#749** (PRs and issues share numbers) |
-| Open issues | 56 |
-| Triaged this pass | PRs **#413-#496** (the candidate list in section 0), issues #455 and #462 |
-| CodeSculpt binary tested | `target/release/codesculpt` 0.5.0 (HEAD after the section 0 ports, built 2026-12-14) |
+| upstream/main head | `f50ff23` (post-release 0.4.8-dev, #746; release 0.4.7 is `72f85d5`, #376) |
+| Highest number seen on GitHub | **#762** (issues and PRs share numbers); 62 open issues |
+| Triaged this pass | every first-parent merge on upstream/main from `739a894` to `f50ff23` (103 merges, section 0a) |
+| CodeSculpt tested | HEAD after the section 0a ports, 2026-12-15 |
 
-Next check: `git fetch upstream && git log --oneline --first-parent 739a894..upstream/main` (101
-merges between 2026-12-11 and 2026-12-13, not triaged yet: mostly the maintainer's `codex/*`
-fix branches, several of which integrate the PRs ported in section 0, plus tupizz PRs such as
-#467 and #493), then PRs and issues numbered above #496, and the "head" columns in sections 0
-and 2.4 to see whether a ported PR changed again.
+Next check: `git fetch upstream && git log --oneline --first-parent f50ff23..upstream/main`, then
+open PRs numbered above #496 (not triaged: only what reached upstream/main was). Upstream now
+integrates contributor PRs through `codex/*` maintainer branches; the merge on main carries a
+new number (for example #515 integrates #403 and #410), so look for both numbers in our
+`port:` commits (subject has the merge number, body the original PR).
 
-Scripts used for the 2026-12-14 ports are in the session scratch folder (`ports2/`: `fetch.py`
-renames and fetches a PR diff, `merge3.py` three-way merges it file by file with
-`git merge-file` against the renamed upstream base blob, `commit.py` commits with the PR author).
-The rename rule now leaves `.sculta-core` alone (`\.sculta\b(?!-)`), so a Cargo profile key such
-as `package.sculta-core` becomes `package.codesculpt-core`, not `package.sculpt-core`.
+**Scope rule from 2026-12-15 (user):** port only kernel changes that matter for makers
+(booleans, mesh ops such as bevel/shell/decimate/remesh/loft/sweep, import/export correctness
+for STL/OBJ/GLB/3MF/STEP, printing, and fixes for bugs that reproduce here). Skip MCP/session
+details, WASM ABI, npm/CI, docs-only, error-wording-only and render-pipeline changes, and keep
+bcdb155 deferred. Rows marked "skip (scope: not kernel)" below were left out under this rule;
+ports listed before that row in section 0a were already done when the rule came in.
+
+Scripts for this pass are in the session scratch folder `ports3/`: `port.py SHA` three-way
+merges one upstream merge (against its first parent, renamed, Tear harness files and the
+bundled wasm skipped), `both.py` resolves conflict blocks, `commit.py` commits exactly the
+listed paths with the PR author.
+
+---
+
+## 0a. Triage of 2026-12-15 (upstream/main `739a894..f50ff23`)
+
+One `port:` commit per upstream merge, subject `port: <title> (upstream wrong-nebula/sculta#<merge>)`,
+body naming the original PR; git author is the original PR author (wrong-nebula for maintainer-only
+work), committer Amay, no tool-attribution lines. "Covered" means we already carry the PR the merge
+integrates; the maintainer's integration commits for those were not taken unless listed.
+
+| Merge | What | Status |
+|---|---|---|
+| #503 | Tear session models (maintainer test harness) | skip: Tear harness and bundled wasm only |
+| #467 | GLB import keeps TEXCOORD_0 (Tadeu Tupinambá) | **Ported** `b3c5040` |
+| #505 | embedded GLB textures and samplers (#481 Gregory Luneau, #467) | skip: textured GLB round trip (game assets), adds a texture store to materials |
+| #504 | loft corners with exact mode (#399) | **Ported** `cbedc84`: covered by our #399 port; took the clamp-warning fix and doc row (we have no `exact=`) |
+| #506 | default export, undo history, preview freshness | **Ported** `6ca7a38` (+ `98be403`, `6fda9bc`: tests read notes/warnings from the observation) |
+| #507 | exact edge/vertex contacts, tangent cuts (#377 adapted) | **Ported** `80c99fc`: #377 we had; took edge-touching-face, tangent-cutter skip (also in batches), cavity-edge fix (bug reproduced: 64-seg cylinder touching a box failed `--strict`) |
+| #509 | two-box exact boolean path (`boolean/boxes.rs`) | skip: on our kernel only sub-micron gaps (1e-9 at mm scale) differ and the tests rely on bcdb155 `op_id` tagging; a second boolean path to maintain |
+| #510 | materials/metadata on localized disjoint fast paths (#418 Alex9001, #492) | **Ported** `0ab98cc` (bug reproduced: 4 new tests failed); tool vertex colours kept; tangents/decals left out (bcdb155) |
+| #511 | guarded decimation (#417 Alex9001) | **Ported** `1d819ac`, inside our #314 shell-separation guard; a decimated hollow cube now simplifies its cavity (test adapted) |
+| #512 | GLB group paths, duplicate node names (#442, #487) | covered (our ports of #442/#487); maintainer follow-ups skipped (GLB scene graph) |
+| #513 | rim chamfers vs cylinders (#415 Brixton Pham), cavities (#439) | **Ported** `368d896` (#415 with the sagitta allowance); #439 covered |
+| #514 | half-edge bevels, deform refinement (#454, #489) | covered |
+| #515 | MCP preview validation, partial export receipts (#403, #410) | **Ported** `aec09dc` |
+| #516 | exact OBJ/STL welding (#316), GLB inspect (#441) | #441 covered; #316 skip: exact-bit welding would leave cracks in STLs whose exporters jitter coincident vertices; our bounds-scaled weld grid is 1e-5 of the part |
+| #493 | drop wall-clock limit in fin overlap test | **Ported** `150dce6` |
+| #517 | unknown/mistyped/conflicting MCP arguments (#436, #437, #407) | **Ported** `6ec42c3` (native list keeps our `print`) |
+| #518 | CLI missing values, PNG options, WASM sizes (#405, #406, #412) | **Ported** `03c68e5`; native `--out x.png` added |
+| #519 | multiple `--out`, `.blend` names (#400) | covered (our #400 port and repeated `--out`) |
+| #520 | box intersect retry (issue #455) | covered (ported 2026-12-14 as `014ec56`) |
+| #521 | Blender Python errors (#404) | **Ported** `5dabc34` (native already had `--python-exit-code`) |
+| #522 | omitted parts once in JSON (#443) | covered |
+| #523 | report Booleans computed on a shifted tool (#497 Lyrapower) | skip: 1242 lines across scene history, CLI, MCP and npm; reports sub-micron nudges that do not change a print |
+| #524 | pinched torus, zero extrude (#401, #402) | covered |
+| #525 | name-only `mat()` warning (#426) | **Ported** `a5f6862` |
+| #526 | discarded mesh expressions (#388) | covered |
+| #527 | ambiguous instance scales (#425) | **Ported** `a3b35bb` |
+| #528 | strict policy for shifted Booleans (#498) | skip: depends on #523; would fail scripts whose nudged result prints fine |
+| #529 | GLB triangle strips (#315) | covered |
+| #530 | bisect keeps open boundaries (#313) | covered |
+| #536 | shared-edge pixels (#478), vertex colour blend in previews (#479) | **Ported** `880fd6d` (#478 only); #479 skip: needs upstream's RenderTri layout |
+| #537 | translucent face order (#480) | skip (scope: not kernel): preview rendering |
+| #539 | translucent preview bands after GLB reload | skip (scope: not kernel): preview rendering |
+| #540 | shell inner wall (#284) | covered |
+| #541 | revolve ring warning (#538 cykaan) | **Ported** `e29f785`, alongside our #237 open-profile rules |
+| #543 | ASCII STL facet boundaries (#49) | **Ported** `b6954b3` (welding unchanged) |
+| #544 | bevel/remesh/decimate argument checks | **Ported** `6e22241` (tests; checks came with #336) |
+| #545 | STEP import reports untessellated faces (#434) | **Ported** `511dea4` |
+| #546 | WASM local file URLs (#542) | **Ported** `1ee4b45` |
+| #549 | binary STL face limit (#208) | **Ported** `c207db2` (wasm32 overflow part; #208 covered) |
+| #550 | curved STEP seams | **Ported** `6efe003` |
+| #551 | undo history across queries | **Ported** `80b0e9b` |
+| #552 | FLOATING_SHELL for `at=[...]` (#419 ege-arhan; issue #396) | **Ported** `65b5e0b` |
+| #553 | empty-scene lint (#435) | covered (#494 port) |
+| #555 | quantized GLB in the print pre-check (#371) | **Ported** `004b522` (test; check came with #371) |
+| #557 | leading UTF-8 BOM | **Ported** `43cf920` (test; we already strip it) |
+| #558 | one-point tuple element (#548) | **Ported** `80d6ce7` |
+| #559 | `len()` / `sum()` | **Ported** `a2b3ddb` (we had both; stricter checks) |
+| #560 | box dimension minimum in errors | **Ported** `b4b70f5` |
+| #561 #562 #563 #564 #565 | (#469, #470, #448, #486, #452) | covered; maintainer test additions skipped |
+| #568 | zero loft segments (#566) | covered: our kernel clamps `segs` (no exact mode) |
+| #569 #570 | (#453, #451) | covered |
+| #572 | WASM engine entry points (#408) | **Ported** `250f737` |
+| #573 | MCP journal write failures (#411) | **Ported** `d75c5d3` |
+| #574 #575 | (#438, #482) | covered |
+| #576 | bare axis letters (#501) | **Ported** `ab69d12` |
+| #577 #578 #579 #580 #583 #584 | (#484, #485, #468, #457, #440, #483) | covered; maintainer wording follow-ups skipped |
+| #585 | subcommand help (#382 Greg Lum) | covered by our own per-command `--help` |
+| #586 #587 | GLB group pivots and rigid axes (#567, #582) | skip (scope: not kernel): glTF scene-graph pivots for game engines |
+| #589 | duplicate render tests (#547) | **Ported** `04eb728` |
+| #590 | quad views (#534) | covered (ported 2026-12-14) |
+| #591 | transparent PNG previews and optional labels (#571) | skip (scope: not kernel): preview option, 7 conflicts in render.rs |
+| #592 | icosphere (#531 Sukhpal Gill, #554 MSedge) | **Ported** `c862297` |
+| #593 | string + number joins (#532) | **Ported** `f67496d` |
+| #594 | list iteration, tuple unpacking, `//` (#499 and #391/#194) | covered (our #391/#194 ports and issue #460 work); trailing comma in tuple targets taken with #597 |
+| #595 | line numbers after multi-line strings (#508 Manoj Kumar) | **Ported** `9e412eb` |
+| #596 | comments start with `#` (#427) | **Ported** `67cd54a` (our line-start `//` comments kept) |
+| #597 | GBNF grammar vs repository scripts (#500) | **Ported** `75fc41b`; fixed three grammar gaps it found |
+| #598 #599 #606 | (#494/#495, #449, #450) | covered |
+| #600 | bevel export triangle counts (#423 Mustafa Duran) | **Ported** `94d55f1` |
+| #603 | clipped camera previews keep corner colours (#601) | **Ported** `68e571c` |
+| #604 | perspective edge bias behind opaque faces (#602) | **Ported** `d8dab4b` (last port before the scope rule) |
+| #605 | gear bore guidance (#444) | skip (scope: not kernel): docs and a test |
+| #607 | subdivided gear hub regression (#280) | **Ported** `2e5f067` (test; passes) |
+| #622 #623 | perspective depth across the near plane, vertex colours in perspective (#608, #609) | skip (scope: not kernel): render pipeline |
+| #624 | union=false pattern copies in lint (#617) | skip (scope: not kernel): lint only |
+| #626 | OBJ line continuations (#619 Bortlesboat) | **Ported** `e5b052f` |
+| #627 | KHR_texture_transform on GLB UVs (#614) | skip (scope: not kernel): texture UVs only, no geometry change |
+| #628 | warn when GLB import drops texture features (#615) | skip (scope: not kernel): warnings only |
+| #629 | batch-size hints for range and Boolean limits (#610) | skip (scope: not kernel): error wording |
+| #630 | point 3MF round trips at GLB (#611) | skip: docs, and CodeSculpt imports 3MF itself |
+| #631 | supported formats for unsupported extensions (#556) | skip (scope: not kernel): error wording |
+| #634 | required KHR_meshopt_compression (#633 2SinceJuly) | **Ported** `b835509`: such files were read as plain buffers (wrong geometry) |
+| #638 | lint contact pair budget counts (#632) | skip (scope: not kernel): lint report detail |
+| #662 | CLI checks every output extension before writing (#636) | skip (scope: not kernel): CLI |
+| #663 #664 | npm CLI empty arguments, JS export targets (#653, #635) | skip (scope: not kernel): npm |
+| #376 #746 | release 0.4.7 workflows and install scripts; 0.4.8-dev bump | skip: upstream release and versioning |
+
+**bcdb155 (photorealism geometry), decision: stay deferred.** Re-checked against this pass: it is
+about 6000 lines over boolean.rs, export.rs, mesh.rs, ops.rs, scene.rs and pipeline.rs, all files
+we have changed heavily (localized booleans with #377/#320/#21 on top, Bambu export, print checks,
+maker recipes). Its parts are weighted-normal grouping and tangents (shading in game engines),
+decal anchors and boolean seam tags (texturing), and micro-displacement (we already have
+`displace()` and `heightmap()`). None changes a printed part or helps an LLM build one, and later
+upstream work leans on it (per-face `op_id` tags in #509, RenderTri layout in #479 and #476), so
+those stay out with it. Estimated effort: two to three days of hand merging plus re-verifying the
+boolean fuzz and print checks. Revisit only if tangent-space GLB export becomes a goal.
+
+**#476 (corner-normal adjacency, compact RenderTri), re-evaluated: still skipped.** It is a
+render-pipeline speed-up built on the bcdb155 weighted-normal grouping; out of scope under the
+2026-12-15 rule and still conflicting with our prepared-mesh cache.
+
+**Found while porting:** #551 makes the scene drop warnings and notes after each eval (they are
+in the observation), so two of our tests that read `scene.take_warnings()` after `eval_script`
+were changed to read `obs.warnings` / `obs.text` (`98be403`, `6fda9bc`). The npm smoke test also caught that
+the npm CLI ignored `--size`/`--view` for `--out x.png` and that the native MCP lists our `print=`
+argument (`f5a4c69`).
 
 ---
 

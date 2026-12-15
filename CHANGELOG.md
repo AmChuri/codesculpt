@@ -1,5 +1,54 @@
 # Changelog
 
+## Unreleased
+
+- Merged from upstream Sculta (upstream/main up to `f50ff23`; authors kept on each commit, the
+  original PR author where the maintainer integrated someone's PR):
+  - Booleans: #507 an edge that only touches a face is not an overlap (a 64-segment cylinder
+    touching a box failed `--strict`), a cutter whose bounds only touch the part is skipped
+    (also inside a batch), and a cavity sharing an edge with the outside is not a second solid;
+    #510 (#418, Alex9001) a disjoint tool inside the part's bounds keeps its material slots,
+    tags and colours, and a disjoint cut keeps the part's materials (multi-colour parts could
+    export in one colour).
+  - Mesh ops: #511 (#417, Alex9001) `decimate()` never makes a clean part self-intersect;
+    #541 (#538, cykaan) `revolve()` warns when an open outline that could be a ring is joined
+    to the axis (our own open-profile rules stay); #504 the loft `segs` clamp warns only when
+    profiles of different sizes are resampled; #544 tests for bevel/remesh/decimate argument
+    checks; #600 (#423, Mustafa Duran) exported triangle counts match after a bevel; #607 a
+    guard for `gear | subsurf | cut`.
+  - New: #592 `icosphere(r, subdiv=1)` (compact `ico`), 20 * 4^subdiv near-equal triangles
+    (#531 Sukhpal Gill, #554 MSedge); #593 (#532, Sukhpal Gill) `"tile_" + i` joins strings and
+    numbers.
+  - Import: #543 (#49, ShuaixinHuang) ASCII STL facets are read whole (no vertices borrowed
+    from the next facet); #549 the binary STL length check cannot wrap on wasm32; #626 (#619,
+    Bortlesboat) OBJ lines continued with `\`; #634 (#633, 2SinceJuly) a GLB that requires
+    `KHR_meshopt_compression` is refused instead of read as plain buffers; #467 GLB
+    `TEXCOORD_0` is kept; #545 (#434, robbiebusinessacc) and #550 `codesculpt-cad import-step`
+    names faces it could not tessellate, refuses an incomplete import unless `--no-strict`,
+    and keeps trimmed surfaces and curved seams.
+  - Lint and print: #552 (#419, ege-arhan) `cyl(..., at=[...])` is not a `FLOATING_SHELL`
+    (one body per point is expected); #513 (#415, Brixton Pham) a box with chamfered rims is not
+    reported as a cylinder; #555 test for the quantized-GLB print pre-check.
+  - Language and session: #506 the default export follows the newest surviving assignment
+    through `del()`, undo and rollback; #551 a query-only eval leaves no undo step and an edit
+    after `undo()` in the same eval is one step; #525, #527, #558, #559, #560, #576, #595,
+    #596 clearer errors and checks (name-only `mat()`, ambiguous instance scales, bad point
+    elements, `len`/`sum` arguments, box minimum, bare axis letters, line numbers after
+    multi-line strings, comment rules); #597 a test matches every script in the repository
+    against the GBNF grammar (it fixed `#` comments in the grammar and trailing commas in
+    `for (i, j,) in pairs`).
+  - CLI, MCP and npm: #515, #517, #518, #521, #546, #572, #573 (ShuaixinHuang and Tadeu
+    Tupinamba): MCP tools refuse unknown or mistyped arguments before running, preview options
+    are checked before an eval, a partial export lists the files already written, journal write
+    failures warn once, a flag that needs a value does not swallow the next flag, `--` ends the
+    options, `--out x.png` writes a preview in the native CLI too, and Blender Python errors
+    fail a `.blend` export.
+  - Previews: #536 (#478) no dashed background line along face diagonals; #603, #604 camera
+    previews keep clipped corner colours and hide edges behind opaque walls; #589 duplicate
+    render tests removed.
+  - Tests: #493.
+- 3MF import takes up to 8M triangles (`CODESCULPT_3MF_MAX_FACES` to change).
+
 ## 0.6.0
 
 - `codesculpt from-blender FILE.blend [-o x.sculpt] [--assets DIR] [--unit mm] [--scale K]
