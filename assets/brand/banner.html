@@ -108,20 +108,21 @@ pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
 .ft .chip.hi { color: var(--cs-ink); border-color: var(--cs-line-strong); }
 
 /* ------------------------------------------------------------------ social card 1280 x 640 */
-#card { width: 1280px; height: 640px; padding: 50px 52px; grid-template-columns: 600px 1fr; gap: 40px; }
+/* GitHub crops social previews: keep everything inside an 80 px safe border (1120 x 480) */
+#card { width: 1280px; height: 640px; padding: 80px; box-sizing: border-box; grid-template-columns: 540px 1fr; gap: 34px; }
 #card .left { display: flex; flex-direction: column; }
-#card .wordmark { height: 64px; margin-left: -3px; }
-#card .tagline { font-size: 39px; margin-top: 26px; line-height: 1.15; }
-#card .sub { font-size: 22px; margin-top: 14px; }
+#card .wordmark { height: 52px; margin-left: -3px; }
+#card .tagline { font-size: 34px; margin-top: 18px; line-height: 1.15; }
+#card .sub { font-size: 19px; margin-top: 10px; }
 #card .mini { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: auto; }
-#card .mini .tile { padding: 12px 14px 12px 22px; border-radius: 14px; }
+#card .mini .tile { padding: 10px 12px 10px 20px; border-radius: 12px; }
 #card .mini .tile::before { width: 6px; }
-#card .mini .v { font-size: 34px; }
-#card .mini .s { font-size: 17px; margin-top: 4px; white-space: normal; line-height: 1.25; }
-#card .ifaces { margin-top: 18px; gap: 8px; }
-#card .ifaces .chip { font-size: 17px; padding: 8px 13px; gap: 7px; }
+#card .mini .v { font-size: 29px; }
+#card .mini .s { font-size: 15px; margin-top: 3px; white-space: normal; line-height: 1.25; }
+#card .ifaces { margin-top: 14px; gap: 7px; }
+#card .ifaces .chip { font-size: 15px; padding: 6px 11px; gap: 6px; }
 #card .ifaces .chip .dot { width: 9px; height: 9px; }
-#card .grid { gap: 14px; }
+#card .grid { gap: 12px; }
 #card .card { border-radius: 16px; }
 #card .card .info { padding: 9px 12px 10px; }
 #card .card .t b { font-size: 16.5px; }

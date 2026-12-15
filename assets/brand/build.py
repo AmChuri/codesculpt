@@ -28,6 +28,7 @@ Bambu Studio is never run: slicing uses OrcaSlicer.
 from __future__ import annotations
 
 import argparse
+import statistics
 import json
 import os
 import re
@@ -176,6 +177,9 @@ def bench_stats() -> dict:
             "tokens": sum(r["script_tokens"] for r in rows),
             "sliced": sum(1 for r in rows if (r.get("slice") or {}).get("ok")),
             "cold_ms": arms[arm]["cold_start_ms"],
+            # median over tasks of each task's median wall time (3 runs, process start included):
+            # steadier than one first launch, which swings with disk cache and host load
+            "task_ms": statistics.median(r["wall_ms_median"] for r in rows) if rows else None,
             "install_mb": arms[arm]["install_bytes"] / 1e6,
             "colour_ok": sum(1 for r in rows if (r.get("colour") or {}).get("ok")),
             "colour_tasks": sum(1 for r in rows if r.get("colour")),
@@ -216,8 +220,8 @@ def bench_stats() -> dict:
              "sub": f"all {cs['sliced']} slice in OrcaSlicer", "color": "orange", "src": tw_src},
             {"value": f"{approx}{cs['tokens']}", "label": f"tokens, {cs['tasks']} tasks",
              "sub": f"Blender bpy {approx}{fmt_int(bl['tokens'])}", "color": "gold", "src": tw_src},
-            {"value": f"{cs['cold_ms']:.0f} ms", "label": "cold start",
-             "sub": f"Blender {bl['version'].split()[1]}: {fmt_int(bl['cold_ms'])} ms", "color": "teal", "src": tw_src},
+            {"value": f"{cs['task_ms']:.0f} ms", "label": "per task",
+             "sub": f"Blender {bl['version'].split()[1]}: {fmt_int(bl['task_ms'])} ms", "color": "teal", "src": tw_src},
             {"value": f"{cs['install_mb']:.1f} MB", "label": "CLI binary",
              "sub": f"no GPU · Blender {fmt_int(bl['install_mb'])} MB", "color": "magenta", "src": tw_src},
             {"value": f"{speed:.0f}×", "label": "faster booleans",

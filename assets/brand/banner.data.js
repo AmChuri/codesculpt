@@ -5,7 +5,7 @@ window.BANNER = {
   "date": "2026-12-15",
   "token_method": "tiktoken o200k_base",
   "approx": "",
-  "load_avg": 1.42,
+  "load_avg": 3.89,
   "arms": {
    "codesculpt": {
     "version": "codesculpt 0.6.0",
@@ -13,7 +13,8 @@ window.BANNER = {
     "tasks": 7,
     "tokens": 505,
     "sliced": 7,
-    "cold_ms": 16.1,
+    "cold_ms": 42.7,
+    "task_ms": 9.5,
     "install_mb": 4.568208,
     "colour_ok": 3,
     "colour_tasks": 3
@@ -24,7 +25,8 @@ window.BANNER = {
     "tasks": 7,
     "tokens": 865,
     "sliced": 7,
-    "cold_ms": 12.0,
+    "cold_ms": 6.4,
+    "task_ms": 12.1,
     "install_mb": 3.398272,
     "colour_ok": 0,
     "colour_tasks": 3
@@ -35,7 +37,8 @@ window.BANNER = {
     "tasks": 7,
     "tokens": 7158,
     "sliced": 7,
-    "cold_ms": 1829.7,
+    "cold_ms": 1535.2,
+    "task_ms": 965.7,
     "install_mb": 950.43584,
     "colour_ok": 0,
     "colour_tasks": 3
@@ -48,19 +51,19 @@ window.BANNER = {
     "codesculpt": {
      "passed": 12,
      "tasks": 12,
-     "median_ms": 7.9,
+     "median_ms": 7.3,
      "tokens": 967
     },
     "sculta": {
      "passed": 12,
      "tasks": 12,
-     "median_ms": 10.65,
+     "median_ms": 7.5,
      "tokens": 967
     },
     "blender": {
      "passed": 12,
      "tasks": 12,
-     "median_ms": 1303.6,
+     "median_ms": 868.2,
      "tokens": 9603
     }
    }
@@ -96,9 +99,9 @@ window.BANNER = {
     "src": "bench/results/three_way_2026-12-15.md"
    },
    {
-    "value": "16 ms",
-    "label": "cold start",
-    "sub": "Blender 5.2.0: 1,830 ms",
+    "value": "10 ms",
+    "label": "per task",
+    "sub": "Blender 5.2.0: 966 ms",
     "color": "teal",
     "src": "bench/results/three_way_2026-12-15.md"
    },
@@ -135,7 +138,7 @@ window.BANNER = {
  "run": {
   "cmd": "codesculpt eval --terse --print nametag.sculpt --out tag.bambu.3mf --out tag.html",
   "out": [
-   "OK [8.69ms] parts=2 unit=mm",
+   "OK [5.65ms] parts=2 unit=mm",
    "- name ok size=[33.48,10.03,1.2] at=[-16.47,-5.01,3] vol=158.618 g=2",
    "- tag ok size=[70,26,4] at=[-35,-13,0] vol=5580.720",
    "diff: +name (vol=158.618); +tag (vol=5580.720)",
