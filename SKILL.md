@@ -104,6 +104,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
 ## 3. CodeSculpt-Pipe Language Reference
 
 - **Syntax:** `name = expr | op | op` (multi-line `|` supported).
+- **Comments** start with `#` and run to the end of the line; a line that starts with `//` is a comment too. Elsewhere `//` is floor division. Block comments (`/* */`) are unsupported.
 - **Parametric helpers:**
   - Persistent scalars across MCP `eval` calls (`m = 2.0`, `h = 8.0`; rolled back by `tx`).
   - Macros: `def name(p1, p2=default) = expr`

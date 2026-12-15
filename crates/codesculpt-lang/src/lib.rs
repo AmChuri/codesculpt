@@ -311,6 +311,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
 
 /// Concise reference and EBNF for CodeSculpt-DSL (compact positional notation).
 pub const SPEC_COMPACT: &str = r#"CodeSculpt-DSL (Z-up, default meters, watertight 3D line DSL; last modified part exports):
+# starts a comment.
 EBNF:
   stmt := 'new' ID prim | ('add'|'sub'|'int') ID (ID|prim) ['@' x y z (',' x y z)*] | mod | tx
   prim := 'box' sx sy sz [opts] | 'cyl' r h [segs] [ax] [opts] | 'cone' r0 r1 h [segs] [ax] [opts]
