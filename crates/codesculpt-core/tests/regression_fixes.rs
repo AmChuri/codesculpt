@@ -775,11 +775,15 @@ fn glb_with_extension(glb: &[u8], ext: &str, required: bool) -> Vec<u8> {
 #[test]
 fn glb_import_names_a_required_compression_extension() {
     let plain = quantized_box_glb(5123, false, [0.0, 65535.0]);
-    for ext in ["KHR_draco_mesh_compression", "EXT_meshopt_compression"] {
+    for (ext, command) in [
+        ("KHR_draco_mesh_compression", "gltf-transform copy"),
+        ("EXT_meshopt_compression", "gltf-transform copy"),
+        ("KHR_meshopt_compression", "gltfpack -i in.glb -o out.glb -noq"),
+    ] {
         // Required: the geometry is only in compressed form, so the error names the extension, not a buffer.
         match read_glb_bytes(&glb_with_extension(&plain, ext, true)) {
             Ok(_) => panic!("{ext} is required but the import went ahead"),
-            Err(e) => assert!(e.contains(&format!("'{ext}'")) && e.contains("gltf-transform copy"), "{ext}: {e}"),
+            Err(e) => assert!(e.contains(&format!("'{ext}'")) && e.contains(command), "{ext}: {e}"),
         }
         // Only used: the uncompressed data is there for loaders without a decoder, so the import goes ahead.
         let mesh = read_glb_bytes(&glb_with_extension(&plain, ext, false))
