@@ -1,0 +1,8 @@
+units("mm")
+# desk tidy: seven hexagonal cells of different heights, sharing 2 mm walls
+R = 20                                      # cell corner radius
+_d = sqrt(3) * R - 1.7                      # cell spacing: neighbours share a wall
+_cells = [(0, 0, 100)] + [(_d * cos(k * pi / 3 + pi / 6), _d * sin(k * pi / 3 + pi / 6), 60 + 7 * k) for k in range(6)]
+tidy = [cyl(R, h, segs=6, z0=0, at=(x, y, 0)) for (x, y, h) in _cells]
+  | cut([cyl(R - 2.3, h, segs=6, z0=2, at=(x, y, 0)) for (x, y, h) in _cells])
+  | color(0.95, 0.75, 0.2)

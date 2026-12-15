@@ -1,0 +1,11 @@
+units("mm")
+# bag clip: roll the bag top round the square bar, then slide the sleeve over it
+L = 110                                     # clip length
+B = 6                                       # bar size
+G = 0.6                                     # room for the folded bag, per side
+bar = box(L - 8, B, B, z0=0) | fillet(1) | move(0, -16, 0) | color(0.95, 0.75, 0.15)
+_c = B + 2 * G                              # the channel is the bar turned 45°: no flat ceiling
+sleeve = box(L, _c * 1.42 + 5, _c * 1.42 + 3.5, z0=0) | fillet(vertical, 2)
+  | cut(box(L + 2, _c, _c) | rot(45, 0, 0) | move(0, 0, 2 + _c * 0.71))
+  | cut(box(L + 2, 3, 10, z0=2 + _c))
+  | move(0, 6, 0) | color(0.9, 0.2, 0.25)

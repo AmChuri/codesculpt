@@ -1,0 +1,10 @@
+units("mm")
+# desk lamp: a weighted base, a two-part arm with hinge joints, a tilted shade and a glowing bulb
+_J = [(0, 0, 20), (60, 0, 190), (190, 0, 250)]          # base, elbow, head joints
+base = cyl(70, 18, segs=64, z0=0) | fillet(top_rim, 5) | mat("matte_black", color=(0.1, 0.1, 0.11), roughness=0.7)
+arm = tube(_J, r=6) | add(sphere(11, segs=32, at=_J))
+  | mat("chrome", color=(0.85, 0.86, 0.88), metallic=1, roughness=0.15)
+shade = cone(62, 24, 80, segs=64) | cut(cone(59, 21, 80, segs=64) | move(0, 0, -2.5))
+  | rot(0, -35, 0) | move(230, 0, 210) | mat("shade", color=(0.9, 0.35, 0.15), roughness=0.4, double_sided=true)
+bulb = sphere(20, segs=40) | move(222, 0, 205)
+  | mat("bulb", color=(1, 0.95, 0.8), emissive=(1, 0.85, 0.55), emissive_strength=3)

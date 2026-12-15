@@ -1,0 +1,9 @@
+units("mm")
+# egg holder: six tapered cups on a plate keep eggs upright in the fridge
+EGG = 44                                    # egg width
+P = EGG + 6                                 # cup pitch
+_at = [((i % 3 - 1) * P, (floor(i / 3) - 0.5) * P, 0) for i in range(6)]
+rack = plaque(3 * P + 8, 2 * P + 8, t=3, r=8)
+  | add(cone(EGG * 0.5, EGG * 0.42, 16, z0=0, at=_at))
+  | cut(cone(EGG * 0.28, EGG * 0.4, 14, z0=3, at=_at))
+  | color(0.96, 0.93, 0.86)

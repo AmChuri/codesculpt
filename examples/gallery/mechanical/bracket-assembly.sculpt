@@ -1,0 +1,13 @@
+units("mm")
+# angle bracket assembly: a gusseted steel bracket bolted to a base plate with hex bolts, washers and nuts
+_holes = [(-20, -8, 0), (20, -8, 0)]
+plate = box(120, 80, 8, z0=-8) | fillet(vertical, 6) | cut(cyl(4.5, 20, segs=32, at=_holes))
+  | mat("anodised", color=(0.2, 0.35, 0.55), metallic=0.6, roughness=0.35)
+_gusset = extrude2d([(0, 0), (-38, 0), (0, 48)], -3, 3) | rot(90, 0, 90) | move(0, 19.01, 5.99)
+bracket = box(70, 50, 6, z0=0) | add(box(70, 6, 60, z0=0, at=(0, 22, 0))) | add(_gusset, at=[(-29, 0, 0), (29, 0, 0)])
+  | cut(cyl(4.5, 20, segs=32, at=_holes)) | cut(cyl(4.5, 20, segs=32, axis=y, at=[(-18, 22, 42), (18, 22, 42)]))
+  | mat("zinc_steel", color=(0.7, 0.72, 0.74), metallic=0.85, roughness=0.35)
+_bolt = cyl(9, 1.5, segs=32, z0=6) | add(cyl(7.5, 5, segs=6, z0=7.5)) | add(cyl(4, 28, segs=24, z0=-20))
+  | add(cyl(7.5, 6, segs=6, z0=-14))
+bolts = _bolt | move(-20, -8, 0) | add(_bolt | move(20, -8, 0))
+  | mat("black_oxide", color=(0.15, 0.15, 0.16), metallic=0.7, roughness=0.4)

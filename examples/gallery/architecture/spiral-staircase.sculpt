@@ -1,0 +1,13 @@
+units("mm")
+# spiral staircase: 16 instanced oak treads round a steel column, a swept handrail on posts
+N = 16
+RISE = 190                                  # step height
+TURN = 28.125                               # degrees per tread
+column = cyl(60, N * RISE + 1000, segs=48, z0=0) | mat("steel", color=(0.25, 0.27, 0.3), metallic=0.8, roughness=0.4)
+_tread = extrude2d([(0, -110), (900, -260), (900, 260), (0, 110)], 0, 40) | fillet(vertical, 10)
+  | mat("oak", color=(0.72, 0.52, 0.3), roughness=0.55)
+treads = inst(_tread, at=[(0, 0, (i + 1) * RISE - 40) for i in range(N)], rot=[(0, 0, i * TURN) for i in range(N)])
+def rail(t, z) = (860 * cos(t * pi / 180), 860 * sin(t * pi / 180), z)
+rail = [cyl(12, 900, segs=16, z0=(i + 1) * RISE, at=rail(i * TURN, 0)) for i in range(N)]
+  | add(tube([rail(t, (t / TURN + 1) * RISE + 900) for t in range(0, 425, 15)], r=20))
+  | mat("brushed_steel", color=(0.75, 0.76, 0.78), metallic=0.9, roughness=0.3)

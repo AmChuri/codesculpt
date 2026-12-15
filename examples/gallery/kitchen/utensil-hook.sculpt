@@ -1,0 +1,10 @@
+units("mm")
+# S-hook for a kitchen rail: the top fits a rail up to 16 mm, utensils hang from the bottom
+R = 11                                      # inside radius of each curl
+T = 5                                       # bar thickness
+def arc(cy, r, a0, a1) = [(r * cos((a0 + (a1 - a0) * i / 24) * pi / 180),
+                           cy + r * sin((a0 + (a1 - a0) * i / 24) * pi / 180)) for i in range(24)]
+_m = R + T / 2                              # centre-line radius
+_s = (arc(_m, _m + T / 2, 160, -90) + arc(-_m, _m - T / 2, 90, 340)
+      + arc(-_m, _m + T / 2, 340, 90) + arc(_m, _m - T / 2, -90, 160))
+hook = extrude2d(_s, 0, 8) | fillet(vertical, 0.8) | color(0.36, 0.38, 0.42)

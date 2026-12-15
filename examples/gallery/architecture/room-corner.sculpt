@@ -1,0 +1,13 @@
+units("mm")
+# room corner: two walls with a window, oak floor, a sofa, a round rug and a floor lamp
+room = box(3000, 120, 2600, z0=0, at=(0, 1560, 0)) | add(box(120, 3000, 2600, z0=0, at=(-1560, 0, 0)))
+  | cut(box(1200, 400, 1300, z0=900, at=(300, 1560, 0))) | mat("plaster", color=(0.92, 0.9, 0.86), roughness=0.9)
+floor = box(3240, 3240, 40, z0=-40, at=(-120, 120, 0)) | mat("oak_floor", color=(0.7, 0.5, 0.3), roughness=0.5)
+glass = box(1200, 20, 1300, z0=900, at=(300, 1560, 0)) | mat("glass", color=(0.7, 0.85, 0.95), transmission=0.9, roughness=0.05)
+sofa = box(2000, 900, 420, z0=0, at=(100, 1000, 0)) | fillet(40)
+  | add([box(2000, 220, 800, z0=0, at=(100, 1390, 0)), box(220, 900, 620, z0=0, at=[(-790, 1000, 0), (990, 1000, 0)])] | fillet(40))
+  | mat("velvet", color=(0.25, 0.32, 0.5), roughness=0.95)
+rug = cyl(1100, 12, segs=96, z0=0, at=(100, -200, 0)) | mat("rug", color=(0.85, 0.75, 0.6), roughness=1)
+lamp = cyl(160, 30, segs=48, z0=0, at=(-1250, 1250, 0)) | add(cyl(14, 1500, segs=24, z0=0, at=(-1250, 1250, 0)))
+  | add(cone(260, 160, 300, segs=48, z0=1500, at=(-1250, 1250, 0)))
+  | mat("lamp", color=(0.95, 0.92, 0.85), roughness=0.6, emissive=(1, 0.85, 0.6), emissive_strength=0.3)

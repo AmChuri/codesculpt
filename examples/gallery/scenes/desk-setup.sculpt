@@ -1,0 +1,13 @@
+units("mm")
+# desk setup: an oak desk with a monitor on its stand, keyboard with instanced keys, mouse and a mug
+desk = box(1400, 700, 30, z0=720) | fillet(vertical, 12) | add(box(40, 640, 720, z0=0, at=[(-660, 0, 0), (660, 0, 0)]))
+  | mat("oak", color=(0.74, 0.55, 0.34), roughness=0.5)
+monitor = box(620, 30, 360, at=(0, 170, 1100)) | fillet(vertical, 6) | add(box(60, 20, 220, z0=750, at=(0, 200, 0)))
+  | add(cyl(110, 10, segs=48, z0=750, at=(0, 170, 0))) | mat("graphite", color=(0.13, 0.13, 0.15), metallic=0.4, roughness=0.35)
+screen = box(590, 2, 330, at=(0, 154.5, 1105)) | mat("screen", color=(0.1, 0.3, 0.55), roughness=0.1, emissive=(0.2, 0.45, 0.8), emissive_strength=1.2)
+keyboard = box(440, 140, 14, z0=750, at=(0, -120, 0)) | fillet(vertical, 6) | mat("alu", color=(0.78, 0.79, 0.81), metallic=0.8, roughness=0.35)
+keys = inst(box(23, 23, 7, z0=0) | fillet(vertical, 3) | mat("keycap", color=(0.95, 0.95, 0.94), roughness=0.6),
+            at=[(-198 + 26.4 * i, -170 + 26 * j, 764) for i in range(16) for j in range(5)], name="key")
+mouse = sphere(32, segs=32) | scale(1, 1.7, 0.6) | align_z0(750) | move(320, -120, 0) | mat("mouse", color=(0.2, 0.2, 0.22), roughness=0.4)
+mug = cyl(42, 100, segs=48, z0=750, at=(-450, -40, 0)) | cut(cyl(38, 100, segs=48, z0=756, at=(-450, -40, 0)))
+  | add(arc_tube(center=(-406, -40, 805), rx=22, rz=28, start=-80, end=80, r=6)) | mat("mug", color=(0.92, 0.4, 0.2), roughness=0.25)

@@ -1,0 +1,7 @@
+units("mm")
+# low-poly rocks: a squashed icosphere sliced by eight random planes, instanced three times
+_cut = [box(200, 200, 200, z0=17 + 5 * rand(i, 1)) | rot(25 + 50 * rand(i, 2), 0, 360 * rand(i, 3)) for i in range(8)]
+_rock = icosphere(20, subdiv=1) | scale(1.4, 1.1, 0.8) | cut(_cut) | align_z0(0)
+  | mat("stone", color=(0.52, 0.52, 0.55), roughness=0.95) | flat()
+rocks = inst(_rock, at=[(0, 0, 0), (46, 16, 0), (18, -34, 0)], rot=[(0, 0, 0), (0, 0, 70), (0, 0, 150)],
+             scale=[(1, 1, 1), (0.6, 0.6, 0.7), (0.45, 0.5, 0.4)])

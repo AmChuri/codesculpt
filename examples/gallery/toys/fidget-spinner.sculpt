@@ -1,0 +1,9 @@
+units("mm")
+# fidget spinner: three rounded lobes round a press-fit 608 skate bearing (22 x 7 mm)
+B = 11 + fit("press")                       # bearing pocket radius
+_rim = [((30 + 9 * cos(3 * t * pi / 60)) * cos(t * pi / 60), (30 + 9 * cos(3 * t * pi / 60)) * sin(t * pi / 60))
+        for t in range(120)]
+spinner = extrude2d(_rim, 0, 7) | fillet(1)
+  | cut(cyl(B, 20, segs=96))
+  | cut(cyl(8, 20, segs=64, at=[(27 * cos(k * 2 * pi / 3), 27 * sin(k * 2 * pi / 3), 0) for k in range(3)]))
+  | color(0.1, 0.55, 0.85)

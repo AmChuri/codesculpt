@@ -1,0 +1,7 @@
+units("mm")
+# spiral sculpture: an eight-point star extruded and twisted 270°, polished copper on a stone base
+P = 8                                       # star points
+_star = [((40 if k % 2 == 0 else 24) * cos(k * pi / P), (40 if k % 2 == 0 else 24) * sin(k * pi / P)) for k in range(2 * P)]
+column = extrude2d(_star, 0, 260) | deform("twist", axis=z, angle=270) | move(0, 0, 30) | smooth(40)
+  | mat("copper", color=(0.85, 0.5, 0.32), metallic=1, roughness=0.22)
+base = box(120, 120, 30, z0=0) | fillet(vertical, 6) | mat("limestone", color=(0.85, 0.82, 0.76), roughness=0.8)

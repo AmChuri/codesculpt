@@ -1,0 +1,9 @@
+units("mm")
+# hex bit holder: three stepped rows of 1/4" bits, each row 6 mm higher than the one in front
+COLS = 8
+_r = (6.35 + 2 * fit("snug")) / sqrt(3)     # hexagon corner radius for 6.35 mm across flats
+_w = COLS * 10 + 4
+holder = [box(_w, 14, 14 + 6 * j, z0=0, at=(0, (j - 1) * 14, 0)) for j in range(3)]
+  | cut(cyl(_r, 12, segs=6, at=[((i - (COLS - 1) / 2) * 10, (j - 1) * 14, 10 + 6 * j)
+                                 for i in range(COLS) for j in range(3)]))
+  | color(0.85, 0.2, 0.2)

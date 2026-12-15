@@ -1,0 +1,14 @@
+units("mm")
+# low-poly cottage: walls with a door and windows, a gable roof and a chimney
+W = 80
+D = 60
+H = 48
+walls = box(W, D, H, z0=0) | cut(box(16, 8, 28, z0=-1, at=(0, -D / 2, 0)))
+  | cut(box(14, 6, 14, at=[(-24, -D / 2, 28), (24, -D / 2, 28), (W / 2, 0, 28)]))
+  | mat("plaster", color=(0.94, 0.88, 0.76), roughness=0.9)
+roof = extrude2d([(-D / 2 - 7, H - 2), (D / 2 + 7, H - 2), (0, H + 30)], -W / 2 - 6, W / 2 + 6) | rot(90, 0, 90)
+  | mat("tiles", color=(0.7, 0.25, 0.18), roughness=0.8) | flat()
+chimney = box(11, 11, 30, z0=H + 8, at=(22, 12, 0)) | mat("brick", color=(0.55, 0.3, 0.25), roughness=0.9)
+door = box(16, 2, 28, z0=0, at=(0, -D / 2 + 3, 0)) | mat("door", color=(0.4, 0.24, 0.12), roughness=0.7)
+glass = box(14, 2, 14, at=[(-24, -D / 2 + 2, 28), (24, -D / 2 + 2, 28)]) | add(box(2, 14, 14, at=(W / 2 - 2, 0, 28)))
+  | mat("glass", color=(0.55, 0.75, 0.9), roughness=0.1, emissive=(0.9, 0.75, 0.4), emissive_strength=0.4)

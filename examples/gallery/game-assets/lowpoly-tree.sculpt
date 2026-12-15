@@ -1,0 +1,7 @@
+units("mm")
+# low-poly pine: three faceted cones on a hexagonal trunk, flat-shaded like a game asset
+H = 30                                      # cone height
+trunk = cyl(6, 34, segs=6, z0=0) | mat("bark", color=(0.42, 0.27, 0.16), roughness=0.9) | flat()
+crown = [cone(34 - 8 * i, 3, H + 4, segs=7, z0=20 + 22 * i) | rot(0, 0, 23 * i) for i in range(3)]
+  | mat("pine", color=(0.16, 0.48, 0.26), roughness=0.85) | flat()
+ground = cyl(42, 4, segs=9, z0=-4) | mat("grass", color=(0.45, 0.62, 0.25), roughness=0.95) | flat()

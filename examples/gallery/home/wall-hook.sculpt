@@ -1,0 +1,10 @@
+units("mm")
+# wall hook: a round J-hook on a back plate with two screw holes; prints on its side
+W = 18                                      # hook width
+R = 12                                      # inside radius of the curl
+def arc(r, a0, a1) = [(R + 6 + r * cos((a0 + (a1 - a0) * i / 20) * pi / 180),
+                       r * sin((a0 + (a1 - a0) * i / 20) * pi / 180)) for i in range(21)]
+_side = [(0, 70)] + arc(R + 6, 180, 360) + [(2 * R + 12, 8), (2 * R + 6, 8)] + arc(R, 360, 180) + [(6, 70)]
+hook = extrude2d(_side, 0, W) | fillet(vertical, 1.5)
+  | cut(teardrop(4.4, 20) | rot(0, 0, -90), at=[(-5, 20, W / 2), (-5, 55, W / 2)])
+  | color(0.85, 0.65, 0.2)

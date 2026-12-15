@@ -1,0 +1,7 @@
+units("mm")
+# café table: a marble top on a revolved spline pedestal with a weighted cast-iron foot
+top = cyl(350, 24, segs=128, z0=726) | fillet(top_rim, 6)
+  | mat("marble", color=(0.93, 0.92, 0.9), roughness=0.2)
+_p = [(0, 0), (260, 0), (262, 8), (220, 22), (60, 60), (32, 200), (28, 600), (60, 700), (90, 726), (0, 726)]
+stand = revolve(spline(_p), segs=96) | smooth(50)
+  | mat("cast_iron", color=(0.13, 0.13, 0.14), metallic=0.7, roughness=0.45)

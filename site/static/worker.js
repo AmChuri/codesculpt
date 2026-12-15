@@ -1,8 +1,8 @@
 // The CodeSculpt engine in a Web Worker: the npm WebAssembly build (lib/edge.mjs + wasm/codesculpt.wasm,
 // copied next to this site at build time), so long scripts never freeze the page.
 // Messages in:  {id, type: "run", code, assets: [[name, Uint8Array], ...]}
-//               {id, type: "export", format: "glb"|"stl"|"3mf"|"bambu.3mf"|"html"|"studio.png"}
-// Messages out: {id, type: "result", ok, text, ms, parts, unit, glb}  {id, type: "file", bytes}
+//               {id, type: "export", format: "glb"|"obj"|"stl"|"3mf"|"bambu.3mf"|"html"|"studio.png"}
+// Messages out: {id, type: "result", ok, text, ms, parts, insts, unit, glb}  {id, type: "file", bytes}
 //               {id, type: "error", message}   and once {type: "ready", ms} when the engine is loaded.
 import { loadCodeSculpt } from "../lib/edge.mjs";
 
@@ -47,16 +47,18 @@ async function run({ code, assets }) {
     const ms = performance.now() - t0;
     const names = Object.keys(obs.parts || {});
     const unit = (/unit=(\w+)/.exec(obs.text || "") || [])[1] || "m";
+    const insts = +((/insts=(\d+)/.exec(obs.text || "") || [])[1] || 0); // inst() copies are not in obs.parts
+    const shown = obs.ok && (names.length > 0 || insts > 0);
     let glb = null;
-    if (obs.ok && names.length) glb = s.exportSceneBytes("glb");
-    session = obs.ok && names.length ? s : null;
+    if (shown) glb = s.exportSceneBytes("glb");
+    session = shown ? s : null;
     if (!session) s.free();
     const parts = {};
     for (const n of names) {
       const p = obs.parts[n];
       parts[n] = { tris: p.tris, watertight: p.watertight, volume: p.volume, min: p.bbox_min, max: p.bbox_max };
     }
-    return { ok: !!obs.ok, text: obs.text || "", ms, parts, unit, warnings: obs.warnings || [], glb };
+    return { ok: !!obs.ok, text: obs.text || "", ms, parts, insts, unit, warnings: obs.warnings || [], glb };
   } catch (err) {
     try { s.free(); } catch { /* a trapped engine is evicted by edge.mjs and re-instantiated next run */ }
     return { ok: false, text: "ERR: " + (err && err.message ? err.message : String(err)), ms: 0, parts: {}, unit: "", warnings: [], glb: null };

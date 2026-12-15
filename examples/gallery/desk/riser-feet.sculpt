@@ -1,0 +1,10 @@
+units("mm")
+# monitor riser feet: a plank or shelf board drops into the slot; four feet, printed on their sides
+BOARD = 18                                  # board thickness
+LIFT = 70                                   # height under the board
+_side = [(-35, 0), (35, 0), (22, LIFT + 12), (-22, LIFT + 12)]
+_win = [(-27, 6), (27, 6), (16, LIFT - 6), (-16, LIFT - 6)]
+feet = extrude2d(_side, 0, 30, holes=[_win]) | fillet(vertical, 2)
+  | cut(box(BOARD + 2 * fit("slip"), 24, 100, at=(0, LIFT + 12, 15)))
+  | pattern_linear(2, step=(80, 0, 0)) | pattern_linear(2, step=(0, 92, 0))
+  | color(0.85, 0.85, 0.82)

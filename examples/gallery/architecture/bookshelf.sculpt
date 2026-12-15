@@ -1,0 +1,11 @@
+units("mm")
+# bookshelf: a white carcass with four shelves of books, every book its own size and colour
+W = 800
+SH = 300                                    # shelf spacing
+shelf = box(W, 300, 4 * SH + 20, z0=0) | cut([box(W - 36, 300, SH - 18, z0=18 + k * SH, at=(0, -12, 0)) for k in range(4)])
+  | mat("white_lacquer", color=(0.95, 0.95, 0.94), roughness=0.35)
+_c = [(0.7, 0.15, 0.12), (0.12, 0.3, 0.55), (0.9, 0.7, 0.2), (0.15, 0.45, 0.3), (0.85, 0.85, 0.8), (0.3, 0.2, 0.35)]
+def book(k, i) = box(26 + 14 * rand(i, k), 200 + 50 * rand(i, 9), 160 + 100 * rand(i + 16 * k, 2), z0=18 + k * SH,
+                     at=(-W / 2 + 40 + i * 46, -20, 0))
+books = union([book(k, i) | mat("book_" + (i + k) % 6, color=_c[(i + k) % 6], roughness=0.7)
+               for k in range(4) for i in range(16)])

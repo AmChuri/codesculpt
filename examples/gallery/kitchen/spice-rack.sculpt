@@ -1,0 +1,11 @@
+units("mm")
+# spice rack: three steps for jars; hollow inside, with 45° roofs so it prints upright
+W = 150                                     # width
+D = 40                                      # step depth
+R = 25                                      # step rise
+T = 2.4                                     # wall
+_side = [(0, 0), (3 * D, 0), (3 * D, 3 * R), (2 * D, 3 * R), (2 * D, 2 * R), (D, 2 * R), (D, R), (0, R)]
+_g = D / 2 - T                              # roof rise at 45°
+_holes = [[(k * D + T, T), ((k + 1) * D - T, T), ((k + 1) * D - T, (k + 1) * R - T - _g),
+           (k * D + D / 2, (k + 1) * R - T), (k * D + T, (k + 1) * R - T - _g)] for k in range(3)]
+rack = extrude2d(_side, -W / 2, W / 2, holes=_holes) | rot(90, 0, 90) | color(0.55, 0.36, 0.2)

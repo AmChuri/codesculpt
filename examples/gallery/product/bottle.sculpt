@@ -1,0 +1,9 @@
+units("mm")
+# glass bottle: a spline-revolved body in green glass, a paper label and a cork
+_p = [(0, 0), (34, 0), (36, 6), (36, 120), (30, 150), (13, 185), (12, 225), (14, 228), (0, 228)]
+bottle = revolve(spline(_p), segs=96) | smooth(60)
+  | mat("green_glass", color=(0.35, 0.6, 0.45), transmission=0.85, ior=1.5, roughness=0.05)
+label = pipe(36.6, 35.6, 60, segs=96) | move(0, 0, 40)
+  | mat("paper", color=(0.95, 0.9, 0.78), roughness=0.9)
+cork = cone(11.5, 12.5, 26, segs=48, z0=214) | fillet(top_rim, 1.5)
+  | mat("cork", color=(0.72, 0.55, 0.36), roughness=0.95)

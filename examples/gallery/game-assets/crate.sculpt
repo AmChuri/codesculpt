@@ -1,0 +1,9 @@
+units("mm")
+# wooden crate: a framed box with a recessed panel and a diagonal brace on all six faces
+S = 100                                     # crate size
+_faces = [(0, 0, 0), (90, 0, 0), (-90, 0, 0), (0, 90, 0), (0, -90, 0), (180, 0, 0)]
+_panel = box(S - 24, S - 24, 8, at=(0, 0, S / 2))
+_brace = box(S * 1.2, 12, 4.5, at=(0, 0, S / 2 - 2.75)) | rot(0, 0, 45) | intersect(box(S - 24, S - 24, 40, at=(0, 0, S / 2)))
+crate = box(S, S, S) | cut([_panel | rot(a, b, c) for (a, b, c) in _faces])
+  | add([_brace | rot(a, b, c) for (a, b, c) in _faces]) | align_z0(0)
+  | mat("pine_boards", color=(0.66, 0.46, 0.25), roughness=0.85)
