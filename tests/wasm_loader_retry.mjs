@@ -7,7 +7,12 @@ import { pathToFileURL } from "node:url";
 const root = await mkdtemp(join(tmpdir(), "codesculpt-loader-retry-"));
 try {
   await cp(new URL("../lib/", import.meta.url), join(root, "lib"), { recursive: true });
-  const { loadCodeSculpt } = await import(pathToFileURL(join(root, "lib", "index.mjs")));
+  const { loadCodeSculpt, CodeSculptEngine } = await import(pathToFileURL(join(root, "lib", "index.mjs")));
+  // A module without the engine's memory and session exports is refused up front.
+  const exports = {};
+  assert.throws(() => new CodeSculptEngine({ exports }), /export 'memory'/);
+  exports.memory = new WebAssembly.Memory({ initial: 1 });
+  assert.throws(() => new CodeSculptEngine({ exports }), /export 'codesculpt_session_new'/);
   await assert.rejects(loadCodeSculpt(), { code: "ENOENT" });
   await mkdir(join(root, "wasm"));
   await copyFile(new URL("../wasm/codesculpt.wasm", import.meta.url), join(root, "wasm", "codesculpt.wasm"));
