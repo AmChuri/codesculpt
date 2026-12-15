@@ -289,7 +289,13 @@ impl Val {
     }
     pub(crate) fn as_vec3_list(&self, ctx: &str) -> Result<Vec<Vec3>, String> {
         match self {
-            Val::List(v) if v.len() == 3 && matches!(v[0], Val::Num(_)) => {
+            // Three elements with no tuple among them can only be one point, so a wrong
+            // element is reported as such, wherever it sits.
+            Val::List(v)
+                if v.len() == 3
+                    && (matches!(v[0], Val::Num(_))
+                        || !v.iter().any(|e| matches!(e, Val::List(_)))) =>
+            {
                 Ok(vec![self.as_vec3(ctx)?])
             }
             Val::List(items) => {
