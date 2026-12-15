@@ -405,3 +405,5 @@ see the print time and filament per colour.
   settings and mesh repair: [How to print and share](../how-to/print-and-share.md).
 - Flags and exit codes: [Reference: CLI](../reference/cli.md).
 - The general modelling tutorial (booleans, bevels, blueprints): [Build your first watertight part](first-part.md).
+- 58 finished scripts to copy from, things to print and 3D models to render: the
+  [gallery](https://amchuri.github.io/codesculpt/gallery.html) ([examples/gallery](../../examples/gallery/)).

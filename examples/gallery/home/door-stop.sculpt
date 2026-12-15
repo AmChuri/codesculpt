@@ -1,0 +1,9 @@
+units("mm")
+# door stop: a 15° wedge with grip ribs on top and a hole to hang it up
+L = 120                                     # length
+W = 40                                      # width
+H = L * tan(15 * pi / 180)                  # height at the back (32 mm)
+stop = extrude2d([(0, 0), (L, 0), (L, H), (L - 4, H), (0, 2)], 0, W) | rot(90, 0, 0) | move(-L / 2, W / 2, 0)
+  | cut(box(2, W + 2, 2, at=[(x - L / 2, 0, 2 + x * (H - 2) / (L - 4)) for x in range(14, 100, 10)]))
+  | cut(cyl(4, 50, segs=32, z0=-1, at=(L / 2 - 14, 0, 0)))
+  | color(0.9, 0.45, 0.1)

@@ -1,0 +1,6 @@
+units("mm")
+# SD card holder: 10 SD cards on the high back step, 12 microSD cards on the low front step
+holder = box(64, 38, 22, z0=0, at=(0, 9, 0)) | add(box(64, 20, 12, z0=0, at=(0, -19, 0)))
+  | cut(box(24 + 0.6, 2.1 + 0.5, 30, z0=6, at=[(x, -5 + 7 * j, 0) for x in [-14, 14] for j in range(5)]))
+  | cut(box(11 + 0.6, 0.8 + 0.6, 30, z0=3, at=[(x, -25 + 5 * j, 0) for x in [-21, -7, 7, 21] for j in range(3)]))
+  | color(0.25, 0.3, 0.85)

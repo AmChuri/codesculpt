@@ -1,0 +1,8 @@
+units("mm")
+# draining soap dish: raised ribs keep the bar dry, slots in the floor let the water out
+W = 110
+D = 75
+dish = tray(W, D, 14, wall=2.4, r=12, rim=1)
+  | cut(box(4, D - 30, 10, at=[((i - 3.5) * 10, 0, 0) for i in range(8)]))
+  | add(box(2.4, D - 14, 8, z0=0, at=[((i - 4) * 10, 0, 0) for i in range(9)]))
+  | color(0.55, 0.78, 0.8)

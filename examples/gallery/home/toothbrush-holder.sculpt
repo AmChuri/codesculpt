@@ -1,0 +1,9 @@
+units("mm")
+# toothbrush holder: a round cup and a drop-in top with four brush holes and one for the paste
+D = 70                                      # cup diameter
+H = 95                                      # cup height
+cup, top = lidbox(D, D, H, wall=2, r=D / 2 - 0.5, lid=8, fit="loose", rim=1)
+cup = cup | cut(cyl(3, 10, segs=24, at=[(x, y, 0) for x in [-12, 12] for y in [-12, 12]])) | color(0.6, 0.82, 0.78)
+_at = [(D + 6 + 19 * cos(a * pi / 2 + pi / 4), 19 * sin(a * pi / 2 + pi / 4), 0) for a in range(4)]
+top = top | cut(cyl(7, 30, segs=40, at=_at)) | cut(cyl(10, 30, segs=48, at=(D + 6, 0, 0)))
+  | color(0.95, 0.52, 0.45)

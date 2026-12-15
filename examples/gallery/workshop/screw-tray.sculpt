@@ -1,0 +1,10 @@
+units("mm")
+# screw sorting tray: 4 x 3 compartments, dividers a little lower than the rim
+NX = 4
+NY = 3
+C = 36                                      # compartment size
+H = 22                                      # tray height
+tray_ = tray(NX * C + 4, NY * C + 4, H, wall=2, r=6, rim=1)
+  | add([box(1.6, NY * C, H - 4, z0=0, at=((i - NX / 2) * C, 0, 0)) for i in range(1, NX)])
+  | add([box(NX * C, 1.6, H - 4, z0=0, at=(0, (j - NY / 2) * C, 0)) for j in range(1, NY)])
+  | color(0.95, 0.6, 0.1)

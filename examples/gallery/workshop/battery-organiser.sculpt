@@ -1,0 +1,11 @@
+units("mm")
+# battery organiser: 10 AA, 12 AAA and two 9 V cells stand in 24 mm deep pockets
+H = 27                                      # block height (pockets 24 deep)
+_aa = [(-44.5 + 17 * i, -27 + 17 * j, 0) for i in range(5) for j in range(2)]
+_aaa = [(-46.5 + 13 * i, 6 + 13 * j, 0) for i in range(6) for j in range(2)]
+_9v = [(43.4, -21.25, 0), (43.4, 9.75, 0)]
+org = box(112, 66, H, z0=0, at=(0, -5, 0)) | fillet(vertical, 5)
+  | cut(cyl(7.25 + fit("loose"), H, segs=48, z0=3, at=_aa))
+  | cut(cyl(5.25 + fit("loose"), H, segs=40, z0=3, at=_aaa))
+  | cut(box(17.5 + 1, 26.5 + 1, H, z0=3, at=_9v))
+  | color(0.15, 0.55, 0.3)

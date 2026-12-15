@@ -1,0 +1,8 @@
+units("mm")
+# double coat hook: a long lower arm for coats, a short upper one for hats; prints on its side
+W = 22                                      # hook width
+_side = [(0, 0), (8, 0), (8, 10), (52, 22), (58, 34), (52, 36), (46, 28), (8, 18), (8, 52), (30, 66),
+         (34, 76), (28, 78), (24, 71), (8, 62), (8, 100), (0, 100)]
+hook = extrude2d(_side, 0, W) | fillet(vertical, 2)
+  | cut(teardrop(4.4, 20) | rot(0, 0, -90), at=[(-5, 36, W / 2), (-5, 88, W / 2)])
+  | color(0.45, 0.3, 0.2)

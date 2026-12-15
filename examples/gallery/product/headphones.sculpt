@@ -1,0 +1,10 @@
+units("mm")
+# over-ear headphones: an arched headband, steel sliders, two ear cups with soft cushions
+band = arc_tube(center=(0, 0, 60), rx=82, rz=90, start=8, end=172, r=5)
+  | mat("band", color=(0.12, 0.12, 0.13), roughness=0.6)
+sliders = box(6, 12, 44, at=(-82, 0, 48)) | fillet(vertical, 2) | pattern_linear(2, step=(164, 0, 0))
+  | mat("brushed_steel", color=(0.72, 0.74, 0.78), metallic=0.9, roughness=0.3)
+cups = cyl(40, 26, segs=64) | fillet(6) | rot(0, 90, 0) | move(-88, 0, 0) | pattern_linear(2, step=(176, 0, 0))
+  | mat("cup_shell", color=(0.16, 0.17, 0.2), metallic=0.3, roughness=0.35)
+cushions = torus(30, 9, segs=48, rings=16) | rot(0, 90, 0) | move(-68, 0, 0) | pattern_linear(2, step=(136, 0, 0))
+  | mat("leatherette", color=(0.08, 0.08, 0.09), roughness=0.75)

@@ -1,0 +1,14 @@
+units("mm")
+# two-stage gear train: pinion, compound idler and output wheel on steel shafts over a housing plate
+M = 2                                       # gear module
+_c1 = M * (12 + 30) / 2                     # pinion to idler
+_c2 = M * (14 + 28) / 2                     # idler to output
+plate = box(_c1 + _c2 + 70, 80, 8, z0=-8, at=((_c1 + _c2) / 2, 0, 0)) | fillet(vertical, 8)
+  | mat("cast_alu", color=(0.62, 0.64, 0.67), metallic=0.6, roughness=0.5)
+gears = gear(12, module=M, h=10, bore=3, z0=0)
+  | add(gear(30, module=M, h=10, bore=3, z0=0) | rot(0, 0, 6) | move(_c1, 0, 0))
+  | add(gear(14, module=M, h=12, bore=3, z0=10) | move(_c1, 0, 0))
+  | add(gear(28, module=M, h=12, bore=3, z0=10) | rot(0, 0, 180 / 28) | move(_c1 + _c2, 0, 0))
+  | mat("brass", color=(0.82, 0.66, 0.3), metallic=0.9, roughness=0.3)
+shafts = cyl(3, 40, segs=24, z0=-8, at=[(0, 0, 0), (_c1, 0, 0), (_c1 + _c2, 0, 0)])
+  | mat("steel", color=(0.78, 0.8, 0.83), metallic=1, roughness=0.2)

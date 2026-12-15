@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+{{social}}
+{{head}}
+<link rel="modulepreload" href="static/gallery.js">
+<script type="application/json" id="gallery-data">{{gallery_json}}</script>
+<script type="module" src="static/gallery.js"></script>
+</head>
+<body class="gallery-page">
+{{header}}
+<main id="main">
+<section class="gl-hero">
+  <div class="wrap">
+    <p class="kicker">Gallery</p>
+    <h1>Model, view, render and print</h1>
+    <p class="lede">{{gallery_count}} short scripts, each a few lines of CodeSculpt: everyday things to 3D print, and 3D models
+      for games, product design, architecture, art and machines. Every model is watertight and rendered by
+      <code>codesculpt</code> itself; the printable ones pass the print check and are sliced in OrcaSlicer for print time and grams.</p>
+  </div>
+</section>
+
+<div class="gl-controls" id="controls">
+  <div class="wrap">
+    <div class="gl-row">
+      <div class="gl-kind" role="radiogroup" aria-label="Kind of model">{{gallery_kinds}}</div>
+      <label class="gl-search"><span class="sr">Search the gallery</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+        <input type="search" id="q" placeholder="Search: hook, gear, lamp…" autocomplete="off" spellcheck="false"></label>
+    </div>
+    <div class="gl-chips" id="chips" role="group" aria-label="Category">{{gallery_chips}}</div>
+  </div>
+</div>
+
+<section class="gl-body" aria-label="Models">
+  <div class="wrap">
+    <p class="gl-count" id="count" aria-live="polite">{{gallery_count}} models</p>
+    <div class="gl-grid" id="grid">
+{{gallery_cards}}
+    </div>
+    <p class="gl-empty" id="empty" hidden>No model matches. <button type="button" class="linkbtn" id="reset">Show all</button></p>
+    <p class="caption">Renders: <code>codesculpt eval --scene --out x.studio.png --spp {{gallery_spp}}</code>, light and dark backdrop.
+      Print models: <code>eval --print</code> for the check and <code>codesculpt slice --slicer orca</code> for time and grams
+      ({{gallery_slicer}}). Downloads are made in your browser by the same engine compiled to WebAssembly.
+      Data: <a href="{{gh}}/blob/main/examples/gallery/gallery.json" rel="noopener">gallery.json</a>,
+      scripts: <a href="{{gh}}/tree/main/examples/gallery" rel="noopener">examples/gallery</a>.</p>
+  </div>
+</section>
+</main>
+
+<dialog class="gl-dialog" id="detail" aria-labelledby="d-title">
+  <div class="gl-dlg">
+    <div class="gl-dlg-head">
+      <div><p class="gl-dlg-cat" id="d-cat"></p><h2 id="d-title"></h2></div>
+      <button type="button" class="iconbtn" id="d-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="gl-dlg-body">
+      <div class="gl-dlg-left">
+        <div class="gl-dlg-img"><img id="d-img" alt="" width="800" height="600"></div>
+        <p class="gl-dlg-desc" id="d-desc"></p>
+        <dl class="gl-stats" id="d-stats"></dl>
+        <p class="gl-dlg-note" id="d-note" hidden></p>
+      </div>
+      <div class="gl-dlg-right">
+        <div class="gl-actions">
+          <a class="btn primary small" id="d-play" href="playground.html">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z"/></svg>Open in playground</a>
+          <button type="button" class="btn small" id="d-copy">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>Copy script</button>
+          <a class="btn small ghost" id="d-src" href="{{gh}}" rel="noopener">Source ↗</a>
+        </div>
+        <div class="code gl-code"><div class="gl-code-head"><span class="file" id="d-file"></span><span class="meta" id="d-meta"></span></div>
+          <pre><code id="d-code"></code></pre></div>
+        <div class="gl-dl">
+          <h3>Download</h3>
+          <div class="gl-dl-list" id="d-dl"></div>
+          <p class="gl-dl-status" id="d-status" aria-live="polite"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+</dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+{{footer}}
+</body>
+</html>

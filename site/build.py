@@ -8,6 +8,8 @@ Python standard library only: no Rust, no npm, no network. It reads
   assets/brand/            tokens.css, OFL fonts, logo, banner.data.js (the sourced benchmark numbers)
   assets/brand/renders/    the six banner scripts (README, landing page), also playground examples
   examples/playground/     the other playground examples and the files they read
+  examples/gallery/        the gallery scripts and gallery.json (site/make_gallery.py), some also playground examples
+  assets/gallery/          the gallery renders, light and dark WebP (site/make_gallery.py)
   docs/**.md, CHANGELOG.md the docs, turned into HTML by the small Markdown converter below
   wasm/codesculpt.wasm, lib/edge.mjs   the npm WebAssembly build, which runs the playground
 
@@ -52,6 +54,7 @@ DOC_BY_SRC = {d[0]: d for d in DOCS}
 # ids of assets/brand/build.py CARDS (the landing page links to playground.html#ex=<id>); the rest
 # live in examples/playground/. An id is also the share link (#ex=<id>) and the download name.
 PG = "examples/playground/"
+GAL = "examples/gallery/"
 EXAMPLES = [
     ("Everyday prints", "nametag", "Name tag", "assets/brand/renders/nametag.sculpt"),
     ("Everyday prints", "lidbox", "Lidded box", "assets/brand/renders/lidbox.sculpt"),
@@ -76,6 +79,16 @@ EXAMPLES = [
     ("Language features", "batteries", "Sizes + assert: battery holder", PG + "batteries.sculpt"),
     ("Language features", "twistcup", "def + loft: twisted cup", PG + "twistcup.sculpt"),
     ("Language features", "bracket", "lay_flat(): shelf bracket", PG + "bracket.sculpt"),
+    # the best of the gallery (examples/gallery, gallery.html): id = gallery id, so gallery.html links #ex=<id>
+    ("Gallery picks", "spice-rack", "Spice rack (45° hollow steps)", GAL + "kitchen/spice-rack.sculpt"),
+    ("Gallery picks", "egg-holder", "Egg holder", GAL + "kitchen/egg-holder.sculpt"),
+    ("Gallery picks", "fidget-spinner", "Fidget spinner (608 bearing)", GAL + "toys/fidget-spinner.sculpt"),
+    ("Gallery picks", "dice-tower", "Dice tower", GAL + "toys/dice-tower.sculpt"),
+    ("Gallery picks", "watch", "Wristwatch (materials)", GAL + "product/watch.sculpt"),
+    ("Gallery picks", "desk-lamp", "Desk lamp (glowing bulb)", GAL + "product/desk-lamp.sculpt"),
+    ("Gallery picks", "spiral-staircase", "Spiral staircase (inst)", GAL + "architecture/spiral-staircase.sculpt"),
+    ("Gallery picks", "trefoil-knot", "Trefoil knot (sweep)", GAL + "art/trefoil-knot.sculpt"),
+    ("Gallery picks", "cottage", "Low-poly cottage", GAL + "game-assets/cottage.sculpt"),
 ]
 # Files the examples read, attached in the playground under these names (only to a script that
 # names them). Binary files travel as data: URLs in the page's JSON.
@@ -596,6 +609,7 @@ def header(root: str, current: str) -> str:
         f'<a class="brandlink" href="{root}index.html" aria-label="CodeSculpt home">{wordmark("wm")}'
         f'{svg_inline(ROOT / "assets/brand/logo/mark.svg", "mk")}</a>'
         '<nav class="nav" aria-label="Main">'
+        + nav(f"{root}gallery.html", "Gallery", "gallery")
         + nav(f"{root}playground.html", "Playground", "playground")
         + nav(f"{root}docs/index.html", "Docs", "docs")
         + nav(f"{root}index.html#install", "Install", "install", "hide-sm")
@@ -611,6 +625,7 @@ def footer(root: str, version: str) -> str:
     <p>Code-first 3D modelling for makers and LLM agents. Version {esc(version)}.</p>
     <p>No cookies, no analytics, no third-party requests. The playground runs in your browser.</p></div>
   <div><h2>Use it</h2><ul>
+    <li><a href="{root}gallery.html">Gallery</a></li>
     <li><a href="{root}playground.html">Playground</a></li>
     <li><a href="{root}index.html#install">Install</a></li>
     <li><a href="{root}docs/maker-quickstart.html">Maker quickstart</a></li>
@@ -768,6 +783,84 @@ def examples_json() -> str:
     return s.replace("</", "<\\/")
 
 
+# ============================================================================== gallery
+GALLERY_JSON = ROOT / GAL / "gallery.json"
+KIND_LABEL = {"print": "3D printing", "model": "3D modelling"}
+CALL_RE = re.compile(r"\b([a-z_][a-z0-9_]*)\s*\(")
+
+
+def fmt_tris(n: int) -> str:
+    return f"{n:,}" if n < 10000 else f"{n / 1000:.0f}k"
+
+
+def fmt_size(size: list) -> str:
+    return " × ".join(f"{v:.0f}" for v in size) + " mm"
+
+
+def fmt_print_time(s: dict) -> str:
+    t = s["time"]  # "1h33m" or "37m39s": the cards show hours and minutes only
+    return re.sub(r"(\d+h\d+m)\d+s$", r"\1", t)
+
+
+def gallery_parts(out: Path) -> dict:
+    """The gallery page: cards rendered here (they work without JavaScript), plus the data the page script
+    needs for filters, the detail panel and in-browser downloads. Renders are copied to static/gallery/."""
+    doc = json.loads(GALLERY_JSON.read_text(encoding="utf-8"))
+    cats = {c["id"]: c for c in doc["categories"]}
+    picks = {eid for _g, eid, _l, path in EXAMPLES if path.startswith(GAL)}
+    (out / "static/gallery").mkdir(parents=True, exist_ok=True)
+    cards, data = [], []
+    for m in doc["models"]:
+        mid, kind, cat = m["id"], m["kind"], cats[m["category"]]
+        for bg in ("light", "dark"):
+            src = ROOT / m["renders"][bg]
+            if not src.exists():
+                sys.exit(f"gallery: missing render {m['renders'][bg]} (python3 site/make_gallery.py --only {mid})")
+            shutil.copy2(src, out / "static/gallery" / src.name)
+        light, dark = f"static/gallery/{mid}-light.webp", f"static/gallery/{mid}-dark.webp"
+        code = (ROOT / m["script"]).read_text(encoding="utf-8")
+        calls = sorted(set(CALL_RE.findall(code)) - {"units", "color", "mat", "move", "rot", "range", "cos", "sin"})
+        if kind == "print":
+            s = m["slice"]
+            stats = (f'<span class="stat" title="OrcaSlicer, Bambu Lab A1, 0.20 mm, PLA">{esc(fmt_print_time(s))} · {s["grams"]:.0f} g</span>'
+                     + ('<span class="badge ok">PRINT ok</span>' if m.get("print_ok") else '<span class="badge">PRINT note</span>'))
+        else:
+            n, k = m["parts"], m.get("instances", 0)
+            objs = (f'{n} part{"s" if n != 1 else ""}' if n else "") + (" + " if n and k else "") + (f"{k} instances" if k else "")
+            stats = (f'<span class="stat">{objs} · {fmt_tris(m["tris"])} tris</span>'
+                     f'<span class="stat">{esc(fmt_size(m["size"]))}</span>')
+        q = " ".join([m["title"], m["description"], cat["label"], KIND_LABEL[kind], kind, mid.replace("-", " ")] + calls).lower()
+        cards.append(
+            f'<a class="panel gl-card" href="#m={mid}" id="card-{mid}" data-id="{mid}" data-kind="{kind}" data-cat="{esc(cat["id"])}" data-q="{esc(q)}">'
+            f'<div class="ph"><img data-light="{light}" data-dark="{dark}" width="800" height="600" '
+            f'alt="{esc(m["title"])}, rendered by codesculpt" loading="lazy" decoding="async">'
+            f'<noscript><img src="{light}" width="800" height="600" alt="{esc(m["title"])}"></noscript>'
+            f'<span class="kind {kind}">{"3D print" if kind == "print" else "3D model"}</span>'
+            f'<span class="lines">{m["lines"]} lines</span></div>'
+            f'<div class="info"><h3>{esc(m["title"])}</h3><p class="desc">{esc(m["description"])}</p>'
+            f'<div class="meta">{stats}</div></div></a>')
+        d = {k: m[k] for k in ("id", "title", "kind", "description", "script", "lines", "parts", "tris", "size", "volume")}
+        d.update(cat=cat["id"], catLabel=cat["label"], code=code, light=light, dark=dark, pick=mid in picks,
+                 insts=m.get("instances", 0))
+        for k in ("print", "print_ok", "print_note", "slice"):
+            if k in m:
+                d[k] = m[k]
+        data.append(d)
+    count = {k: sum(1 for m in doc["models"] if m["kind"] == k) for k in KIND_LABEL}
+    kinds = (f'<button type="button" role="radio" aria-checked="true" data-kind="all">All <small>{len(doc["models"])}</small></button>'
+             + "".join(f'<button type="button" role="radio" aria-checked="false" data-kind="{k}">{esc(l)} <small>{count[k]}</small></button>'
+                       for k, l in KIND_LABEL.items()))
+    chips = '<button type="button" class="gl-chip" aria-pressed="true" data-cat="">All categories</button>' + "".join(
+        f'<button type="button" class="gl-chip {"c-orange" if c["kind"] == "print" else "c-teal"}" aria-pressed="false" '
+        f'data-cat="{esc(c["id"])}" data-kind="{c["kind"]}"><span class="k"></span>{esc(c["label"])} '
+        f'<small>{sum(1 for m in doc["models"] if m["category"] == c["id"])}</small></button>' for c in doc["categories"])
+    js = json.dumps({"models": data, "spp": doc["render"]["spp"], "slicer": doc["slicer"], "gh": GH},
+                    ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    return {"gallery_cards": "\n".join(cards), "gallery_json": js, "gallery_kinds": kinds, "gallery_chips": chips,
+            "gallery_count": str(len(doc["models"])), "gallery_spp": str(doc["render"]["spp"]),
+            "gallery_slicer": esc(doc["slicer"]), "n_print": count["print"], "n_model": count["model"]}
+
+
 # ============================================================================== pages
 def fill(template: str, values: dict, name: str) -> str:
     def repl(m):
@@ -840,15 +933,22 @@ def build(out: Path) -> dict:
         vals.update(extra)
         (out / dest).write_text(fill(t, vals, tpl), encoding="utf-8")
 
+    gp = gallery_parts(out)
     page("index.html", "index.html", "", "home", "CodeSculpt: code-first 3D modelling for makers and LLM agents",
          "Short scripts in; watertight, print-ready parts out, with a Bambu Studio project, a 3D viewer and a studio photo. "
-         "One small Rust binary, CLI, MCP server and WebAssembly.", landing_parts(data, version))
+         "One small Rust binary, CLI, MCP server and WebAssembly.",
+         dict(landing_parts(data, version), gallery_count=gp["gallery_count"], gallery_n_print=gp["n_print"],
+              gallery_n_model=gp["n_model"]))
     page("playground.html", "playground.html", "", "playground", "CodeSculpt playground",
-         "Write a CodeSculpt script and see the 3D model live in your browser. Download STL, 3MF, Bambu Studio projects and GLB.",
+         "Write a CodeSculpt script and see the 3D model live in your browser. Download STL, 3MF, Bambu Studio projects, GLB and OBJ.",
          {"examples_json": ex_json}, "playground.css")
+    page("gallery.html", "gallery.html", "", "gallery", "CodeSculpt gallery: model, view, render and print",
+         f"{gp['gallery_count']} short CodeSculpt scripts: {gp['n_print']} everyday things to 3D print (print-checked and sliced) "
+         f"and {gp['n_model']} 3D models for games, product design, architecture, art and machines. "
+         "Open any of them in the playground or download STL, 3MF, GLB and OBJ.", gp, "gallery.css")
     page("selftest.html", "selftest.html", "", "", "CodeSculpt playground self-test",
-         "Runs every playground example through the WebAssembly engine and checks the exports.", {"examples_json": ex_json},
-         "playground.css")
+         "Runs every playground example through the WebAssembly engine and checks the exports.",
+         {"examples_json": ex_json, "gallery_json": gp["gallery_json"]}, "playground.css")
 
     pages, broken = render_docs()
     for p in pages:

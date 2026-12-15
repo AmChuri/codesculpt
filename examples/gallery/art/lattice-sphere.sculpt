@@ -1,0 +1,10 @@
+units("mm")
+# lattice sphere: three batched grids of struts clipped to a ball, polished brass on a dark plinth
+R = 50                                      # sphere radius
+P = 12                                      # strut pitch
+_k = [(i - 4) * P for i in range(9)]
+_struts = [cyl(1.6, 2 * R + 4, segs=12, axis=x, at=[(0, a, b) for a in _k for b in _k]),
+           cyl(1.6, 2 * R + 4, segs=12, axis=y, at=[(a, 0, b) for a in _k for b in _k]),
+           cyl(1.6, 2 * R + 4, segs=12, axis=z, at=[(a, b, 0) for a in _k for b in _k])]
+ball = _struts | intersect(sphere(R, segs=64)) | move(0, 0, R + 14) | mat("brass", color=(0.86, 0.68, 0.32), metallic=1, roughness=0.25)
+plinth = cyl(32, 14, segs=64, z0=0) | fillet(top_rim, 2) | mat("slate", color=(0.12, 0.12, 0.13), roughness=0.6)

@@ -1,0 +1,9 @@
+units("mm")
+# game controller wall holder: the grips rest on two forks, the middle stays open; prints on its back
+W = 110                                     # holder width
+GAP = 56                                    # open middle for the controller body
+_side = [(0, 0), (6, 0), (6, 14), (40, 26), (46, 26), (46, 40), (36.9, 30.9), (6, 20), (6, 60), (0, 60)]
+holder = extrude2d(_side, -W / 2, W / 2) | fillet(vertical, 1.5)
+  | cut(box(60, 60, GAP, at=(39, 30, 0)))
+  | cut(cyl(2.2, 30, segs=32, axis=x, at=[(0, 48, -W / 2 + 12), (0, 48, W / 2 - 12)]))
+  | lay_flat() | color(0.1, 0.1, 0.12)

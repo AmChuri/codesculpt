@@ -1,0 +1,15 @@
+units("mm")
+# bookshelf speaker: a walnut cabinet, woofer cone with surround and dust cap, tweeter dome, bass port
+W = 160
+D = 200
+H = 280
+_dish = cone(20, 64, 30, segs=64) | rot(90, 0, 0) | move(0, -D / 2 + 14.9, 125)
+cabinet = box(W, D, H, z0=0) | fillet(vertical, 10) | cut(_dish)
+  | cut(cyl(16, 60, segs=48, axis=y, at=(0, -D / 2, 38)))                   # bass port
+  | mat("walnut", color=(0.42, 0.26, 0.15), roughness=0.55)
+woofer = _dish | cut(_dish | move(0, -2, 0)) | add(torus(62, 4, segs=64, rings=12) | rot(90, 0, 0) | move(0, -D / 2, 125))
+  | add(sphere(20, segs=48) | scale(1, 0.4, 1) | move(0, -D / 2 + 26, 125))
+  | mat("cone", color=(0.1, 0.1, 0.11), roughness=0.6)
+tweeter = sphere(16, segs=48) | scale(1, 0.55, 1) | move(0, -D / 2, 228)
+  | add(pipe(26, 16, 3, segs=48) | rot(90, 0, 0) | move(0, -D / 2 - 1, 228))
+  | mat("silk_dome", color=(0.75, 0.72, 0.68), metallic=0.4, roughness=0.3)

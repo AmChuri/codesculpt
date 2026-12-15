@@ -2,6 +2,7 @@
 
 <p align="center"><a href="https://amchuri.github.io/codesculpt/"><b>Website</b></a> ·
 <a href="https://amchuri.github.io/codesculpt/playground.html"><b>Live playground</b></a> (runs in your browser) ·
+<a href="https://amchuri.github.io/codesculpt/gallery.html"><b>Gallery</b></a> (58 models to print, view and render) ·
 <a href="https://amchuri.github.io/codesculpt/docs/index.html"><b>Docs</b></a></p>
 
 <p align="center">
@@ -94,6 +95,17 @@ letters on two filaments,
 Under it is Sculta's kernel: strict manifold booleans with automatic fallbacks, semantic edge
 selectors (`top_rim`, `vertical` ...), bevels, shells, loft, sweep, threads, gears, transactions,
 lint, blueprint drawings and `.step` export.
+
+## Gallery
+
+The [gallery](https://amchuri.github.io/codesculpt/gallery.html) has 58 models, each a script of
+6 to 15 lines in [examples/gallery](examples/gallery/): 30 everyday things to 3D print (desk, kitchen,
+home, workshop, gadgets, toys), each passing `eval --print` and sliced in OrcaSlicer for print time
+and grams, and 28 3D models (low-poly game assets, product design, architecture and interior,
+procedural art, mechanical assemblies, scenes) with materials, instancing, loft, sweep and revolve.
+Open any of them in the playground, look at it in 3D, or download STL, 3MF, `.bambu.3mf`, GLB, OBJ or
+an HTML viewer, made in the browser. `python3 site/make_gallery.py` re-checks, re-slices and
+re-renders them into [gallery.json](examples/gallery/gallery.json).
 
 ## Install
 

@@ -1,0 +1,8 @@
+units("mm")
+# spinning top: a revolved body printed flat face down, and a stem that presses into it
+R = 26                                      # body radius
+_prof = [(0, 0), (R, 0), (R, 4), (R - 3, 7), (6, 22), (2, 26), (0, 26.5)]
+body = revolve(_prof, segs=96) | cut(cyl(3 + fit("press"), 10, segs=48, z0=-1))
+  | color(0.9, 0.25, 0.3)
+stem = cyl(3, 22, segs=48, z0=0) | fillet(top_rim, 1) | add(cyl(6, 3, segs=48, z0=0) | fillet(1))
+  | move(R + 12, 0, 0) | color(0.95, 0.8, 0.2)

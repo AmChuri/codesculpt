@@ -1,0 +1,12 @@
+units("mm")
+# angle gauge: V-notches to check drill points, chamfers and knife bevels, each one labelled
+A = [30, 45, 60, 90, 118, 135]              # notch angles in degrees
+P = 23                                      # notch pitch
+def notch(x, a, d) = extrude2d([(x, 22 - d), (x + (d + 2) * tan(a * pi / 360), 24),
+                                (x - (d + 2) * tan(a * pi / 360), 24)], -1, 5)
+_n = [((i - 2.5) * P, A[i]) for i in range(len(A))]
+gauge = plaque(len(A) * P + 8, 44, t=3, r=4)
+  | cut([notch(x, a, min(14, 9 / tan(a * pi / 360))) for (x, a) in _n])
+  | cut([text3d("" + a, height=7, depth=1, at=(x, -10, 2.4)) for (x, a) in _n])
+  | cut(cyl(3, 10, segs=32, at=(-len(A) * P / 2 + 2, 14, 0)))
+  | color(0.18, 0.5, 0.62)

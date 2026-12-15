@@ -1,0 +1,8 @@
+units("mm")
+# low-poly barrel: twelve flat staves bulging to the middle and three iron hoops
+_p = [(0, 0), (38, 0), (44, 30), (46, 60), (44, 90), (38, 120), (0, 120)]
+barrel = revolve(_p, segs=12) | cut(cyl(33, 10, segs=12, z0=116)) | flat()
+  | mat("oak", color=(0.55, 0.34, 0.17), roughness=0.85)
+hoops = pipe(42.4, 39.5, 6, segs=12) | move(0, 0, 12) | add(pipe(47, 45, 6, segs=12) | move(0, 0, 57))
+  | add(pipe(42.4, 39.5, 6, segs=12) | move(0, 0, 102)) | flat()
+  | mat("iron", color=(0.28, 0.28, 0.3), metallic=0.85, roughness=0.45)

@@ -75,10 +75,11 @@ for (const ex of DATA.examples) {
   });
   await check(`exports ${ex.id}`, async () => {
     const sizes = [];
-    for (const f of ["glb", "stl", "3mf", "bambu.3mf", "html"]) {
+    for (const f of ["glb", "obj", "stl", "3mf", "bambu.3mf", "html"]) {
       const b = await engine.export(f);
       assert(b && b.length > 100, `${f} is empty`);
       if (f === "glb") assert(ascii(b, 4) === "glTF", "glb magic");
+      if (f === "obj") assert(/^o \S+$/m.test(new TextDecoder().decode(b.subarray(0, 4000))), "obj has no object");
       if (f === "stl") { const n = new DataView(b.buffer, b.byteOffset).getUint32(80, true); assert(84 + 50 * n === b.length, "binary STL size"); }
       if (f.endsWith("3mf")) assert(ascii(b, 2) === "PK", `${f} is not a zip`);
       if (f === "html") assert(/<html/i.test(new TextDecoder().decode(b.subarray(0, 400))), "html page");
@@ -132,6 +133,23 @@ await check("example share links (#ex=<id>)", async () => {
   assert(new Set(DATA.examples.map((e) => e.id)).size === DATA.examples.length, "duplicate example ids");
   return `${DATA.examples.length} ids`;
 });
+
+// the gallery page runs every gallery model in this worker for its 3D view and downloads
+const GALLERY = JSON.parse(document.getElementById("gallery-data")?.textContent || '{"models":[]}').models;
+for (const m of GALLERY) {
+  await check(`gallery ${m.id}`, async () => {
+    const r = await engine.run(m.code);
+    assert(r.ok, r.text);
+    const parts = Object.values(r.parts);
+    assert(parts.length + (r.insts || 0) > 0, "no parts or instances");
+    assert(parts.every((p) => p.watertight), "a part is not watertight");
+    assert(r.glb && ascii(r.glb, 4) === "glTF", "no GLB for the 3D view");
+    const f = m.kind === "print" ? "stl" : "glb";
+    const b = await engine.export(f);
+    assert(b && b.length > 100, `${f} is empty`);
+    return `${m.kind} · ${parts.length} parts${r.insts ? ` + ${r.insts} instances` : ""} · ${f} ${(b.length / 1024).toFixed(0)} KB · ${r.ms.toFixed(0)} ms`;
+  });
+}
 
 const canvas = document.getElementById("st-gl");
 const viewer = new Viewer(canvas);

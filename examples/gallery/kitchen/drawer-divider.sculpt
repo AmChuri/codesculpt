@@ -1,0 +1,10 @@
+units("mm")
+# drawer divider: identical slats lock into a grid (turn every other one over); print as many as you need
+L = 200                                     # slat length
+H = 50                                      # slat height = drawer depth
+N = 3                                       # slots per slat
+T = 2.4                                     # slat thickness
+_x = [(i + 1) * L / (N + 1) - L / 2 for i in range(N)]
+_slat = box(L, H, T, z0=0) | fillet(vertical, 3)
+  | cut(box(T + 2 * fit("slip"), H / 2 + 1, 10, at=[(x, H / 4 + 0.5, 0) for x in _x]))
+slats = _slat | pattern_linear(2, step=(0, H + 6, 0)) | color(0.4, 0.62, 0.45)

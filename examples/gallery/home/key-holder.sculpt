@@ -1,0 +1,11 @@
+units("mm")
+# key holder: four pegs with a lip on a wall plate, two countersunk screw holes; prints flat
+N = 4                                       # pegs
+_pegs = [((i - (N - 1) / 2) * 30, -8, 0) for i in range(N)]
+_screws = [(-N * 15 + 4, 12, 0), (N * 15 - 4, 12, 0)]
+board = plaque(N * 30 + 16, 52, t=5, r=8) | fillet(top_rim, 1.5)
+  | add(cyl(4, 22, segs=48, z0=4.9, at=_pegs)) | add(cone(4, 6.5, 2.5, z0=26.8, at=_pegs))
+  | add(cyl(6.5, 2, segs=48, z0=29.29, at=_pegs))
+  | cut(cyl(2.2, 20, segs=32, z0=-1, at=_screws)) | cut(cone(2.2, 4.6, 2.4, z0=2.61, at=_screws))
+  | cut(text3d("KEYS", height=9, depth=2, at=(0, 12, 4.4)))
+  | color(0.2, 0.38, 0.55)

@@ -19,7 +19,7 @@ function scriptAssets(code) {
   for (const [name, bytes] of userFiles) m.set(name, bytes);
   return m;
 }
-const MIME = { stl: "model/stl", "3mf": "model/3mf", "bambu.3mf": "model/3mf", glb: "model/gltf-binary", html: "text/html",
+const MIME = { stl: "model/stl", "3mf": "model/3mf", "bambu.3mf": "model/3mf", glb: "model/gltf-binary", obj: "model/obj", html: "text/html",
   "studio.png": "image/png", sculpt: "text/plain" };
 const DRAFT_KEY = "cs-playground-draft", LIVE_KEY = "cs-playground-live";
 
@@ -252,7 +252,7 @@ function show(r, keepView) {
       out.append("\n", b);
     }
   } else {
-    state.lastOk = names.length > 0;
+    state.lastOk = names.length > 0 || r.insts > 0;
     $("main").classList.remove("stale");
     setStatus(`OK · ${r.ms.toFixed(1)} ms in WebAssembly`, "ok");
     if (r.glb) {
@@ -276,8 +276,10 @@ function info(r, tris) {
     for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p.min[k]); hi[k] = Math.max(hi[k], p.max[k]); }
     if (!p.watertight) open++;
   }
-  const size = hi.map((h, k) => fmt(h - lo[k])).join(" × ");
-  const pills = [`${size} ${esc(r.unit)}`, `${names.length} part${names.length > 1 ? "s" : ""}`, `${Math.round(tris).toLocaleString("en-US")} tris`];
+  const pills = [];
+  if (names.length) pills.push(`${hi.map((h, k) => fmt(h - lo[k])).join(" × ")} ${esc(r.unit)}`, `${names.length} part${names.length > 1 ? "s" : ""}`);
+  if (r.insts) pills.push(`${r.insts} instance${r.insts > 1 ? "s" : ""}`);
+  pills.push(`${Math.round(tris).toLocaleString("en-US")} tris`);
   $("info").innerHTML = pills.map((t) => `<span class="pill">${t}</span>`).join("") +
     (open ? `<span class="pill bad">${open} open part${open > 1 ? "s" : ""}</span>` : `<span class="pill ok">watertight</span>`);
 }

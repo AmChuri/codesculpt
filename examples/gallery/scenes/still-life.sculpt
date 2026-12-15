@@ -1,0 +1,12 @@
+units("mm")
+# still life: a linen-covered table, a spline vase, a fruit bowl with apples and an orange, and a pear
+cloth = box(520, 360, 12, z0=-12) | fillet(vertical, 20) | mat("linen", color=(0.9, 0.86, 0.78), roughness=0.95)
+vase = revolve(spline([(0, 0), (40, 0), (55, 60), (30, 150), (22, 190), (32, 215), (0, 215)]), segs=96)
+  | move(-150, 60, 0) | smooth(60) | mat("celadon", color=(0.55, 0.72, 0.65), roughness=0.15)
+bowl = revolve([(0, 0), (45, 0), (95, 50), (100, 60), (95, 61), (41, 6), (0, 6)], segs=96) | move(40, 20, 0)
+  | mat("walnut_bowl", color=(0.45, 0.28, 0.15), roughness=0.4)
+apples = sphere(30, segs=40) | scale(1, 1, 0.88) | move(10, 30, 38) | add(sphere(30, segs=40) | scale(1, 1, 0.88) | move(70, 0, 38))
+  | mat("apple", color=(0.75, 0.1, 0.1), roughness=0.3)
+orange = sphere(33, segs=40) | displace("dots", depth=0.4, repeat=(24, 12)) | move(45, 60, 52) | mat("orange", color=(0.95, 0.5, 0.08), roughness=0.55)
+pear = revolve(spline([(0, 0), (30, 4), (34, 30), (16, 62), (12, 80), (0, 86)]), segs=64) | add(cyl(2, 16, segs=12, z0=82))
+  | rot(0, 0, 0) | move(190, -70, 0) | mat("pear", color=(0.72, 0.75, 0.25), roughness=0.45)

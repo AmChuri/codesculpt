@@ -1,0 +1,1771 @@
+{
+ "generated": "2026-12-15",
+ "codesculpt": "0.6.0",
+ "render": {
+  "spp": 48,
+  "size": "800x600",
+  "webp_quality": 80
+ },
+ "slicer": "OrcaSlicer, Bambu Lab A1 0.4 nozzle, 0.20mm Standard @BBL A1, Bambu PLA Basic",
+ "categories": [
+  {
+   "id": "desk",
+   "label": "Desk",
+   "kind": "print"
+  },
+  {
+   "id": "kitchen",
+   "label": "Kitchen",
+   "kind": "print"
+  },
+  {
+   "id": "home",
+   "label": "Home",
+   "kind": "print"
+  },
+  {
+   "id": "workshop",
+   "label": "Workshop",
+   "kind": "print"
+  },
+  {
+   "id": "gadgets",
+   "label": "Gadgets",
+   "kind": "print"
+  },
+  {
+   "id": "toys",
+   "label": "Toys & fun",
+   "kind": "print"
+  },
+  {
+   "id": "game-assets",
+   "label": "Low-poly game assets",
+   "kind": "model"
+  },
+  {
+   "id": "product",
+   "label": "Product design",
+   "kind": "model"
+  },
+  {
+   "id": "architecture",
+   "label": "Architecture & interior",
+   "kind": "model"
+  },
+  {
+   "id": "art",
+   "label": "Procedural & art",
+   "kind": "model"
+  },
+  {
+   "id": "mechanical",
+   "label": "Mechanical & CAD",
+   "kind": "model"
+  },
+  {
+   "id": "scenes",
+   "label": "Scenes",
+   "kind": "model"
+  }
+ ],
+ "models": [
+  {
+   "id": "pen-cup",
+   "title": "Ribbed pen cup",
+   "kind": "print",
+   "category": "desk",
+   "description": "72 mm round, 100 mm tall, 2.4 mm wall, a smooth band round the rim",
+   "script": "examples/gallery/desk/pen-cup.sculpt",
+   "lines": 8,
+   "parts": 1,
+   "instances": 0,
+   "tris": 69148,
+   "size": [
+    74.6,
+    74.6,
+    100.0
+   ],
+   "volume": 74919,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "3h03m",
+    "time_s": 11035.0,
+    "grams": 66.45,
+    "layers": 500,
+    "colour_changes": 0,
+    "summary": "print 3h03m, 66.45 g PLA, 500 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/pen-cup-light.webp",
+    "dark": "assets/gallery/pen-cup-dark.webp"
+   }
+  },
+  {
+   "id": "cable-organiser",
+   "title": "Cable organiser",
+   "kind": "print",
+   "category": "desk",
+   "description": "Keyhole slots hold five cables; prints on its back, tape it down",
+   "script": "examples/gallery/desk/cable-organiser.sculpt",
+   "lines": 10,
+   "parts": 1,
+   "instances": 0,
+   "tris": 1504,
+   "size": [
+    76.0,
+    16.0,
+    22.0
+   ],
+   "volume": 19712,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "37m04s",
+    "time_s": 2224.0,
+    "grams": 11.31,
+    "layers": 110,
+    "colour_changes": 0,
+    "summary": "print 37m04s, 11.31 g PLA, 110 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/cable-organiser-light.webp",
+    "dark": "assets/gallery/cable-organiser-dark.webp"
+   }
+  },
+  {
+   "id": "headphone-hook",
+   "title": "Under-desk headphone hook",
+   "kind": "print",
+   "category": "desk",
+   "description": "Two screws into the desk top, prints on its side",
+   "script": "examples/gallery/desk/headphone-hook.sculpt",
+   "lines": 9,
+   "parts": 1,
+   "instances": 0,
+   "tris": 652,
+   "size": [
+    86.0,
+    51.0,
+    30.0
+   ],
+   "volume": 35984,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "48m00s",
+    "time_s": 2880.0,
+    "grams": 19.35,
+    "layers": 150,
+    "colour_changes": 0,
+    "summary": "print 48m00s, 19.35 g PLA, 150 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/headphone-hook-light.webp",
+    "dark": "assets/gallery/headphone-hook-dark.webp"
+   }
+  },
+  {
+   "id": "riser-feet",
+   "title": "Monitor riser feet",
+   "kind": "print",
+   "category": "desk",
+   "description": "A plank or shelf board drops into the slot; four feet, printed on their sides",
+   "script": "examples/gallery/desk/riser-feet.sculpt",
+   "lines": 10,
+   "parts": 1,
+   "instances": 0,
+   "tris": 576,
+   "size": [
+    149.4,
+    174.0,
+    30.0
+   ],
+   "volume": 234534,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "3h36m",
+    "time_s": 13006.0,
+    "grams": 117.52,
+    "layers": 150,
+    "colour_changes": 0,
+    "summary": "print 3h36m, 117.52 g PLA, 150 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/riser-feet-light.webp",
+    "dark": "assets/gallery/riser-feet-dark.webp"
+   }
+  },
+  {
+   "id": "card-holder",
+   "title": "Business-card holder",
+   "kind": "print",
+   "category": "desk",
+   "description": "A stack of 90 x 55 mm cards leans back 15° behind a front lip",
+   "script": "examples/gallery/desk/card-holder.sculpt",
+   "lines": 6,
+   "parts": 1,
+   "instances": 0,
+   "tris": 124,
+   "size": [
+    96.0,
+    47.7,
+    45.7
+   ],
+   "volume": 35400,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "54m13s",
+    "time_s": 3253.0,
+    "grams": 23.48,
+    "layers": 229,
+    "colour_changes": 0,
+    "summary": "print 54m13s, 23.48 g PLA, 229 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/card-holder-light.webp",
+    "dark": "assets/gallery/card-holder-dark.webp"
+   }
+  },
+  {
+   "id": "tablet-stand",
+   "title": "Tablet stand",
+   "kind": "print",
+   "category": "desk",
+   "description": "Leans a tablet or e-reader back 21°, slot for cases up to 12 mm thick",
+   "script": "examples/gallery/desk/tablet-stand.sculpt",
+   "lines": 8,
+   "parts": 1,
+   "instances": 0,
+   "tris": 168,
+   "size": [
+    120.0,
+    85.0,
+    70.0
+   ],
+   "volume": 201290,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "2h41m",
+    "time_s": 9681.0,
+    "grams": 95.71,
+    "layers": 350,
+    "colour_changes": 0,
+    "summary": "print 2h41m, 95.71 g PLA, 350 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/tablet-stand-light.webp",
+    "dark": "assets/gallery/tablet-stand-dark.webp"
+   }
+  },
+  {
+   "id": "spice-rack",
+   "title": "Spice rack",
+   "kind": "print",
+   "category": "kitchen",
+   "description": "Three steps for jars; hollow inside, with 45° roofs so it prints upright",
+   "script": "examples/gallery/kitchen/spice-rack.sculpt",
+   "lines": 11,
+   "parts": 1,
+   "instances": 0,
+   "tris": 100,
+   "size": [
+    150.0,
+    120.0,
+    75.0
+   ],
+   "volume": 323424,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "4h48m",
+    "time_s": 17314.0,
+    "grams": 185.36,
+    "layers": 375,
+    "colour_changes": 0,
+    "summary": "print 4h48m, 185.36 g PLA, 375 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/spice-rack-light.webp",
+    "dark": "assets/gallery/spice-rack-dark.webp"
+   }
+  },
+  {
+   "id": "bag-clip",
+   "title": "Bag clip",
+   "kind": "print",
+   "category": "kitchen",
+   "description": "Roll the bag top round the square bar, then slide the sleeve over it",
+   "script": "examples/gallery/kitchen/bag-clip.sculpt",
+   "lines": 11,
+   "parts": 2,
+   "instances": 0,
+   "tris": 292,
+   "size": [
+    110.0,
+    32.6,
+    13.7
+   ],
+   "volume": 20040,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "1h19m",
+    "time_s": 4781.0,
+    "grams": 21.31,
+    "layers": 69,
+    "colour_changes": 30,
+    "summary": "print 1h19m, 21.31 g: slot1 5.99 g PLA #F2BF26, slot2 15.32 g PLA #E63340, 30 colour changes (flush 3.78 g), 69 layers",
+    "filaments": 2
+   },
+   "renders": {
+    "light": "assets/gallery/bag-clip-light.webp",
+    "dark": "assets/gallery/bag-clip-dark.webp"
+   }
+  },
+  {
+   "id": "egg-holder",
+   "title": "Egg holder",
+   "kind": "print",
+   "category": "kitchen",
+   "description": "Six tapered cups on a plate keep eggs upright in the fridge",
+   "script": "examples/gallery/kitchen/egg-holder.sculpt",
+   "lines": 9,
+   "parts": 1,
+   "instances": 0,
+   "tris": 1676,
+   "size": [
+    158.0,
+    108.0,
+    16.0
+   ],
+   "volume": 94092,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "1h53m",
+    "time_s": 6835.0,
+    "grams": 62.44,
+    "layers": 80,
+    "colour_changes": 0,
+    "summary": "print 1h53m, 62.44 g PLA, 80 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/egg-holder-light.webp",
+    "dark": "assets/gallery/egg-holder-dark.webp"
+   }
+  },
+  {
+   "id": "drawer-divider",
+   "title": "Drawer divider",
+   "kind": "print",
+   "category": "kitchen",
+   "description": "Identical slats lock into a grid (turn every other one over); print as many as you need",
+   "script": "examples/gallery/kitchen/drawer-divider.sculpt",
+   "lines": 10,
+   "parts": 1,
+   "instances": 0,
+   "tris": 376,
+   "size": [
+    200.0,
+    106.0,
+    2.4
+   ],
+   "volume": 46918,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "1h01m",
+    "time_s": 3697.0,
+    "grams": 44.33,
+    "layers": 12,
+    "colour_changes": 0,
+    "summary": "print 1h01m, 44.33 g PLA, 12 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/drawer-divider-light.webp",
+    "dark": "assets/gallery/drawer-divider-dark.webp"
+   }
+  },
+  {
+   "id": "soap-dish",
+   "title": "Draining soap dish",
+   "kind": "print",
+   "category": "kitchen",
+   "description": "Raised ribs keep the bar dry, slots in the floor let the water out",
+   "script": "examples/gallery/kitchen/soap-dish.sculpt",
+   "lines": 8,
+   "parts": 1,
+   "instances": 0,
+   "tris": 2438,
+   "size": [
+    110.0,
+    75.0,
+    14.0
+   ],
+   "volume": 32769,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "1h04m",
+    "time_s": 3890.0,
+    "grams": 33.24,
+    "layers": 70,
+    "colour_changes": 0,
+    "summary": "print 1h04m, 33.24 g PLA, 70 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/soap-dish-light.webp",
+    "dark": "assets/gallery/soap-dish-dark.webp"
+   }
+  },
+  {
+   "id": "utensil-hook",
+   "title": "S-hook for a rail",
+   "kind": "print",
+   "category": "kitchen",
+   "description": "The top fits a rail up to 16 mm, utensils hang from the bottom",
+   "script": "examples/gallery/kitchen/utensil-hook.sculpt",
+   "lines": 10,
+   "parts": 1,
+   "instances": 0,
+   "tris": 420,
+   "size": [
+    31.9,
+    59.0,
+    8.0
+   ],
+   "volume": 4602,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "16m22s",
+    "time_s": 982.0,
+    "grams": 3.41,
+    "layers": 40,
+    "colour_changes": 0,
+    "summary": "print 16m22s, 3.41 g PLA, 40 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/utensil-hook-light.webp",
+    "dark": "assets/gallery/utensil-hook-dark.webp"
+   }
+  },
+  {
+   "id": "wall-hook",
+   "title": "Wall hook",
+   "kind": "print",
+   "category": "home",
+   "description": "A round J-hook on a back plate with two screw holes; prints on its side",
+   "script": "examples/gallery/home/wall-hook.sculpt",
+   "lines": 10,
+   "parts": 1,
+   "instances": 0,
+   "tris": 668,
+   "size": [
+    36.0,
+    88.0,
+    18.0
+   ],
+   "volume": 13261,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "26m53s",
+    "time_s": 1613.0,
+    "grams": 8.08,
+    "layers": 90,
+    "colour_changes": 0,
+    "summary": "print 26m53s, 8.08 g PLA, 90 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/wall-hook-light.webp",
+    "dark": "assets/gallery/wall-hook-dark.webp"
+   }
+  },
+  {
+   "id": "key-holder",
+   "title": "Key holder",
+   "kind": "print",
+   "category": "home",
+   "description": "Four pegs with a lip on a wall plate, two countersunk screw holes; prints flat",
+   "script": "examples/gallery/home/key-holder.sculpt",
+   "lines": 11,
+   "parts": 1,
+   "instances": 0,
+   "tris": 4442,
+   "size": [
+    136.0,
+    52.0,
+    31.3
+   ],
+   "volume": 40871,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "57m42s",
+    "time_s": 3462.0,
+    "grams": 24.64,
+    "layers": 156,
+    "colour_changes": 0,
+    "summary": "print 57m42s, 24.64 g PLA, 156 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/key-holder-light.webp",
+    "dark": "assets/gallery/key-holder-dark.webp"
+   }
+  },
+  {
+   "id": "plant-pot",
+   "title": "Plant pot and saucer",
+   "kind": "print",
+   "category": "home",
+   "description": "Plant pot with a drainage hole and a matching saucer, printed side by side",
+   "script": "examples/gallery/home/plant-pot.sculpt",
+   "lines": 8,
+   "parts": 2,
+   "instances": 0,
+   "tris": 48956,
+   "size": [
+    199.0,
+    100.0,
+    90.0
+   ],
+   "volume": 75712,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "2h03m",
+    "time_s": 7414.0,
+    "grams": 85.5,
+    "layers": 450,
+    "colour_changes": 0,
+    "summary": "print 2h03m, 85.50 g PLA, 450 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/plant-pot-light.webp",
+    "dark": "assets/gallery/plant-pot-dark.webp"
+   }
+  },
+  {
+   "id": "coat-hook",
+   "title": "Double coat hook",
+   "kind": "print",
+   "category": "home",
+   "description": "A long lower arm for coats, a short upper one for hats; prints on its side",
+   "script": "examples/gallery/home/coat-hook.sculpt",
+   "lines": 8,
+   "parts": 1,
+   "instances": 0,
+   "tris": 854,
+   "size": [
+    57.3,
+    100.0,
+    22.0
+   ],
+   "volume": 31468,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "42m12s",
+    "time_s": 2532.0,
+    "grams": 15.97,
+    "layers": 110,
+    "colour_changes": 0,
+    "summary": "print 42m12s, 15.97 g PLA, 110 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/coat-hook-light.webp",
+    "dark": "assets/gallery/coat-hook-dark.webp"
+   }
+  },
+  {
+   "id": "door-stop",
+   "title": "Door stop",
+   "kind": "print",
+   "category": "home",
+   "description": "A 15° wedge with grip ribs on top and a hole to hang it up",
+   "script": "examples/gallery/home/door-stop.sculpt",
+   "lines": 9,
+   "parts": 1,
+   "instances": 0,
+   "tris": 294,
+   "size": [
+    120.0,
+    40.0,
+    32.2
+   ],
+   "volume": 82186,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "1h05m",
+    "time_s": 3916.0,
+    "grams": 30.28,
+    "layers": 161,
+    "colour_changes": 0,
+    "summary": "print 1h05m, 30.28 g PLA, 161 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/door-stop-light.webp",
+    "dark": "assets/gallery/door-stop-dark.webp"
+   }
+  },
+  {
+   "id": "toothbrush-holder",
+   "title": "Toothbrush holder",
+   "kind": "print",
+   "category": "home",
+   "description": "A round cup and a drop-in top with four brush holes and one for the paste",
+   "script": "examples/gallery/home/toothbrush-holder.sculpt",
+   "lines": 9,
+   "parts": 2,
+   "instances": 0,
+   "tris": 3764,
+   "size": [
+    146.0,
+    70.0,
+    95.0
+   ],
+   "volume": 55267,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "3h04m",
+    "time_s": 11051.0,
+    "grams": 71.45,
+    "layers": 475,
+    "colour_changes": 41,
+    "summary": "print 3h04m, 71.45 g: slot1 58.32 g PLA #99D1C7, slot2 13.13 g PLA #F28573, 41 colour changes (flush 5.17 g), 475 layers",
+    "filaments": 2
+   },
+   "renders": {
+    "light": "assets/gallery/toothbrush-holder-light.webp",
+    "dark": "assets/gallery/toothbrush-holder-dark.webp"
+   }
+  },
+  {
+   "id": "hex-bit-holder",
+   "title": "Hex bit holder",
+   "kind": "print",
+   "category": "workshop",
+   "description": "Three stepped rows of 1/4\" bits, each row 6 mm higher than the one in front",
+   "script": "examples/gallery/workshop/hex-bit-holder.sculpt",
+   "lines": 9,
+   "parts": 1,
+   "instances": 0,
+   "tris": 616,
+   "size": [
+    84.0,
+    42.0,
+    26.0
+   ],
+   "volume": 61369,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "1h15m",
+    "time_s": 4545.0,
+    "grams": 29.76,
+    "layers": 130,
+    "colour_changes": 0,
+    "summary": "print 1h15m, 29.76 g PLA, 130 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/hex-bit-holder-light.webp",
+    "dark": "assets/gallery/hex-bit-holder-dark.webp"
+   }
+  },
+  {
+   "id": "screw-tray",
+   "title": "Screw sorting tray",
+   "kind": "print",
+   "category": "workshop",
+   "description": "4 x 3 compartments, dividers a little lower than the rim",
+   "script": "examples/gallery/workshop/screw-tray.sculpt",
+   "lines": 10,
+   "parts": 1,
+   "instances": 0,
+   "tris": 2330,
+   "size": [
+    148.0,
+    112.0,
+    22.0
+   ],
+   "volume": 68416,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "1h38m",
+    "time_s": 5933.0,
+    "grams": 78.03,
+    "layers": 110,
+    "colour_changes": 0,
+    "summary": "print 1h38m, 78.03 g PLA, 110 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/screw-tray-light.webp",
+    "dark": "assets/gallery/screw-tray-dark.webp"
+   }
+  },
+  {
+   "id": "battery-organiser",
+   "title": "Battery organiser",
+   "kind": "print",
+   "category": "workshop",
+   "description": "10 AA, 12 AAA and two 9 V cells stand in 24 mm deep pockets",
+   "script": "examples/gallery/workshop/battery-organiser.sculpt",
+   "lines": 11,
+   "parts": 1,
+   "instances": 0,
+   "tris": 4014,
+   "size": [
+    112.0,
+    66.0,
+    27.0
+   ],
+   "volume": 101808,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "2h43m",
+    "time_s": 9789.0,
+    "grams": 67.97,
+    "layers": 135,
+    "colour_changes": 0,
+    "summary": "print 2h43m, 67.97 g PLA, 135 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/battery-organiser-light.webp",
+    "dark": "assets/gallery/battery-organiser-dark.webp"
+   }
+  },
+  {
+   "id": "angle-gauge",
+   "title": "Angle gauge",
+   "kind": "print",
+   "category": "workshop",
+   "description": "V-notches to check drill points, chamfers and knife bevels, each one labelled",
+   "script": "examples/gallery/workshop/angle-gauge.sculpt",
+   "lines": 12,
+   "parts": 1,
+   "instances": 0,
+   "tris": 4222,
+   "size": [
+    146.0,
+    44.0,
+    3.0
+   ],
+   "volume": 17774,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "29m57s",
+    "time_s": 1797.0,
+    "grams": 14.9,
+    "layers": 15,
+    "colour_changes": 0,
+    "summary": "print 29m57s, 14.90 g PLA, 15 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/angle-gauge-light.webp",
+    "dark": "assets/gallery/angle-gauge-dark.webp"
+   }
+  },
+  {
+   "id": "cable-chain",
+   "title": "Cable chain links",
+   "kind": "print",
+   "category": "workshop",
+   "description": "Links snap pin-into-hole into a drag chain; print as many as the run needs",
+   "script": "examples/gallery/workshop/cable-chain.sculpt",
+   "lines": 14,
+   "parts": 1,
+   "instances": 0,
+   "tris": 2364,
+   "size": [
+    28.0,
+    70.0,
+    12.0
+   ],
+   "volume": 4950,
+   "print": "PRINT a1/pla: 1 issue: 6 unsupported ceiling 10 mm² from z=4 on 'link' (support, chamfer or lay_flat)",
+   "print_ok": false,
+   "print_note": "The 4 mm snap pins stick out 2 mm from the walls: their small undersides print as short overhangs without supports.",
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "24m57s",
+    "time_s": 1497.0,
+    "grams": 5.74,
+    "layers": 60,
+    "colour_changes": 0,
+    "summary": "print 24m57s, 5.74 g PLA, 60 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/cable-chain-light.webp",
+    "dark": "assets/gallery/cable-chain-dark.webp"
+   }
+  },
+  {
+   "id": "controller-holder",
+   "title": "Controller wall holder",
+   "kind": "print",
+   "category": "gadgets",
+   "description": "The grips rest on two forks, the middle stays open; prints on its back",
+   "script": "examples/gallery/gadgets/controller-holder.sculpt",
+   "lines": 9,
+   "parts": 1,
+   "instances": 0,
+   "tris": 566,
+   "size": [
+    110.0,
+    60.0,
+    46.0
+   ],
+   "volume": 55007,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "1h06m",
+    "time_s": 4010.0,
+    "grams": 29.84,
+    "layers": 230,
+    "colour_changes": 0,
+    "summary": "print 1h06m, 29.84 g PLA, 230 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/controller-holder-light.webp",
+    "dark": "assets/gallery/controller-holder-dark.webp"
+   }
+  },
+  {
+   "id": "sd-card-holder",
+   "title": "SD card holder",
+   "kind": "print",
+   "category": "gadgets",
+   "description": "10 SD cards on the high back step, 12 microSD cards on the low front step",
+   "script": "examples/gallery/gadgets/sd-card-holder.sculpt",
+   "lines": 6,
+   "parts": 1,
+   "instances": 0,
+   "tris": 382,
+   "size": [
+    64.0,
+    57.0,
+    22.0
+   ],
+   "volume": 56108,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "1h18m",
+    "time_s": 4720.0,
+    "grams": 34.41,
+    "layers": 110,
+    "colour_changes": 0,
+    "summary": "print 1h18m, 34.41 g PLA, 110 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/sd-card-holder-light.webp",
+    "dark": "assets/gallery/sd-card-holder-dark.webp"
+   }
+  },
+  {
+   "id": "earbud-case",
+   "title": "Earbud case",
+   "kind": "print",
+   "category": "gadgets",
+   "description": "A rounded pebble box with a slip-fit plug lid, both print flat",
+   "script": "examples/gallery/gadgets/earbud-case.sculpt",
+   "lines": 8,
+   "parts": 2,
+   "instances": 0,
+   "tris": 3920,
+   "size": [
+    134.0,
+    48.0,
+    26.0
+   ],
+   "volume": 19431,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "1h43m",
+    "time_s": 6213.0,
+    "grams": 28.31,
+    "layers": 130,
+    "colour_changes": 40,
+    "summary": "print 1h43m, 28.31 g: slot1 19.00 g PLA #F28CA6, slot2 9.31 g PLA #FAE6EB, 40 colour changes (flush 2.52 g), 130 layers",
+    "filaments": 2
+   },
+   "renders": {
+    "light": "assets/gallery/earbud-case-light.webp",
+    "dark": "assets/gallery/earbud-case-dark.webp"
+   }
+  },
+  {
+   "id": "spinning-top",
+   "title": "Spinning top",
+   "kind": "print",
+   "category": "toys",
+   "description": "A revolved body printed flat face down, and a stem that presses into it",
+   "script": "examples/gallery/toys/spinning-top.sculpt",
+   "lines": 8,
+   "parts": 2,
+   "instances": 0,
+   "tris": 2562,
+   "size": [
+    70.0,
+    52.0,
+    26.5
+   ],
+   "volume": 25984,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "3h13m",
+    "time_s": 11638.0,
+    "grams": 32.75,
+    "layers": 132,
+    "colour_changes": 110,
+    "summary": "print 3h13m, 32.75 g: slot1 21.79 g PLA #E6404D, slot2 10.96 g PLA #F2CC33, 110 colour changes (flush 13.86 g), 132 layers",
+    "filaments": 2
+   },
+   "renders": {
+    "light": "assets/gallery/spinning-top-light.webp",
+    "dark": "assets/gallery/spinning-top-dark.webp"
+   }
+  },
+  {
+   "id": "fidget-spinner",
+   "title": "Fidget spinner",
+   "kind": "print",
+   "category": "toys",
+   "description": "Three rounded lobes round a press-fit 608 skate bearing (22 x 7 mm)",
+   "script": "examples/gallery/toys/fidget-spinner.sculpt",
+   "lines": 9,
+   "parts": 1,
+   "instances": 0,
+   "tris": 3084,
+   "size": [
+    65.5,
+    71.0,
+    7.0
+   ],
+   "volume": 13629,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "24m58s",
+    "time_s": 1498.0,
+    "grams": 8.38,
+    "layers": 35,
+    "colour_changes": 0,
+    "summary": "print 24m58s, 8.38 g PLA, 35 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/fidget-spinner-light.webp",
+    "dark": "assets/gallery/fidget-spinner-dark.webp"
+   }
+  },
+  {
+   "id": "dice-tower",
+   "title": "Dice tower",
+   "kind": "print",
+   "category": "toys",
+   "description": "Drop dice in the top, two baffles and a ramp (all 45°) tumble them out into the tray",
+   "script": "examples/gallery/toys/dice-tower.sculpt",
+   "lines": 12,
+   "parts": 1,
+   "instances": 0,
+   "tris": 454,
+   "size": [
+    51.0,
+    90.5,
+    110.0
+   ],
+   "volume": 84904,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "2h29m",
+    "time_s": 8959.0,
+    "grams": 82.84,
+    "layers": 550,
+    "colour_changes": 0,
+    "summary": "print 2h29m, 82.84 g PLA, 550 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/dice-tower-light.webp",
+    "dark": "assets/gallery/dice-tower-dark.webp"
+   }
+  },
+  {
+   "id": "desk-tidy",
+   "title": "Honeycomb desk tidy",
+   "kind": "print",
+   "category": "toys",
+   "description": "Seven hexagonal cells of different heights, sharing 2 mm walls",
+   "script": "examples/gallery/toys/desk-tidy.sculpt",
+   "lines": 8,
+   "parts": 1,
+   "instances": 0,
+   "tris": 376,
+   "size": [
+    97.1,
+    100.5,
+    100.0
+   ],
+   "volume": 108578,
+   "print": "PRINT a1/pla: ok",
+   "print_ok": true,
+   "slice": {
+    "slicer": "orca",
+    "printer": "Bambu Lab A1 0.4 nozzle",
+    "process": "0.20mm Standard @BBL A1",
+    "time": "3h13m",
+    "time_s": 11632.0,
+    "grams": 125.53,
+    "layers": 500,
+    "colour_changes": 0,
+    "summary": "print 3h13m, 125.53 g PLA, 500 layers",
+    "filaments": 1
+   },
+   "renders": {
+    "light": "assets/gallery/desk-tidy-light.webp",
+    "dark": "assets/gallery/desk-tidy-dark.webp"
+   }
+  },
+  {
+   "id": "lowpoly-tree",
+   "title": "Low-poly pine",
+   "kind": "model",
+   "category": "game-assets",
+   "description": "Three faceted cones on a hexagonal trunk, flat-shaded like a game asset",
+   "script": "examples/gallery/game-assets/lowpoly-tree.sculpt",
+   "lines": 7,
+   "parts": 3,
+   "instances": 0,
+   "tris": 132,
+   "size": [
+    81.5,
+    82.7,
+    102.0
+   ],
+   "volume": 94047,
+   "renders": {
+    "light": "assets/gallery/lowpoly-tree-light.webp",
+    "dark": "assets/gallery/lowpoly-tree-dark.webp"
+   }
+  },
+  {
+   "id": "rocks",
+   "title": "Low-poly rocks",
+   "kind": "model",
+   "category": "game-assets",
+   "description": "A squashed icosphere sliced by eight random planes, instanced three times",
+   "script": "examples/gallery/game-assets/rocks.sculpt",
+   "lines": 7,
+   "parts": 0,
+   "instances": 3,
+   "tris": 396,
+   "size": [
+    86.9,
+    77.0,
+    32.0
+   ],
+   "volume": 46236,
+   "renders": {
+    "light": "assets/gallery/rocks-light.webp",
+    "dark": "assets/gallery/rocks-dark.webp"
+   }
+  },
+  {
+   "id": "crate",
+   "title": "Wooden crate",
+   "kind": "model",
+   "category": "game-assets",
+   "description": "A framed box with a recessed panel and a diagonal brace on all six faces",
+   "script": "examples/gallery/game-assets/crate.sculpt",
+   "lines": 9,
+   "parts": 1,
+   "instances": 0,
+   "tris": 204,
+   "size": [
+    100.0,
+    100.0,
+    100.0
+   ],
+   "volume": 886949,
+   "renders": {
+    "light": "assets/gallery/crate-light.webp",
+    "dark": "assets/gallery/crate-dark.webp"
+   }
+  },
+  {
+   "id": "barrel",
+   "title": "Barrel",
+   "kind": "model",
+   "category": "game-assets",
+   "description": "Twelve flat staves bulging to the middle and three iron hoops",
+   "script": "examples/gallery/game-assets/barrel.sculpt",
+   "lines": 8,
+   "parts": 2,
+   "instances": 0,
+   "tris": 454,
+   "size": [
+    94.0,
+    94.0,
+    120.0
+   ],
+   "volume": 666474,
+   "renders": {
+    "light": "assets/gallery/barrel-light.webp",
+    "dark": "assets/gallery/barrel-dark.webp"
+   }
+  },
+  {
+   "id": "sword",
+   "title": "Sword",
+   "kind": "model",
+   "category": "game-assets",
+   "description": "A lofted diamond blade, crossguard, a grip wrapped in leather bands and a faceted pommel",
+   "script": "examples/gallery/game-assets/sword.sculpt",
+   "lines": 10,
+   "parts": 4,
+   "instances": 0,
+   "tris": 916,
+   "size": [
+    99.9,
+    22.0,
+    269.0
+   ],
+   "volume": 38962,
+   "renders": {
+    "light": "assets/gallery/sword-light.webp",
+    "dark": "assets/gallery/sword-dark.webp"
+   }
+  },
+  {
+   "id": "cottage",
+   "title": "Cottage",
+   "kind": "model",
+   "category": "game-assets",
+   "description": "Walls with a door and windows, a gable roof and a chimney",
+   "script": "examples/gallery/game-assets/cottage.sculpt",
+   "lines": 14,
+   "parts": 5,
+   "instances": 0,
+   "tris": 144,
+   "size": [
+    92.0,
+    74.0,
+    86.0
+   ],
+   "volume": 341538,
+   "renders": {
+    "light": "assets/gallery/cottage-light.webp",
+    "dark": "assets/gallery/cottage-dark.webp"
+   }
+  },
+  {
+   "id": "headphones",
+   "title": "Over-ear headphones",
+   "kind": "model",
+   "category": "product",
+   "description": "An arched headband, steel sliders, two ear cups with soft cushions",
+   "script": "examples/gallery/product/headphones.sculpt",
+   "lines": 10,
+   "parts": 4,
+   "instances": 0,
+   "tris": 8292,
+   "size": [
+    202.0,
+    80.0,
+    195.0
+   ],
+   "volume": 370891,
+   "renders": {
+    "light": "assets/gallery/headphones-light.webp",
+    "dark": "assets/gallery/headphones-dark.webp"
+   }
+  },
+  {
+   "id": "speaker",
+   "title": "Bookshelf speaker",
+   "kind": "model",
+   "category": "product",
+   "description": "A walnut cabinet, woofer cone with surround and dust cap, tweeter dome, bass port",
+   "script": "examples/gallery/product/speaker.sculpt",
+   "lines": 15,
+   "parts": 3,
+   "instances": 0,
+   "tris": 7308,
+   "size": [
+    160.0,
+    208.8,
+    280.0
+   ],
+   "volume": 8796370,
+   "renders": {
+    "light": "assets/gallery/speaker-light.webp",
+    "dark": "assets/gallery/speaker-dark.webp"
+   }
+  },
+  {
+   "id": "desk-lamp",
+   "title": "Desk lamp",
+   "kind": "model",
+   "category": "product",
+   "description": "A weighted base, a two-part arm with hinge joints, a tilted shade and a glowing bulb",
+   "script": "examples/gallery/product/desk-lamp.sculpt",
+   "lines": 10,
+   "parts": 4,
+   "instances": 0,
+   "tris": 6136,
+   "size": [
+    373.7,
+    140.0,
+    261.0
+   ],
+   "volume": 443687,
+   "renders": {
+    "light": "assets/gallery/desk-lamp-light.webp",
+    "dark": "assets/gallery/desk-lamp-dark.webp"
+   }
+  },
+  {
+   "id": "bottle",
+   "title": "Glass bottle",
+   "kind": "model",
+   "category": "product",
+   "description": "A spline-revolved body in green glass, a paper label and a cork",
+   "script": "examples/gallery/product/bottle.sculpt",
+   "lines": 9,
+   "parts": 3,
+   "instances": 0,
+   "tris": 6908,
+   "size": [
+    73.2,
+    73.2,
+    240.0
+   ],
+   "volume": 659742,
+   "renders": {
+    "light": "assets/gallery/bottle-light.webp",
+    "dark": "assets/gallery/bottle-dark.webp"
+   }
+  },
+  {
+   "id": "mug",
+   "title": "Mug and saucer",
+   "kind": "model",
+   "category": "product",
+   "description": "Glazed ceramic, an arched handle and a cup of coffee",
+   "script": "examples/gallery/product/mug.sculpt",
+   "lines": 8,
+   "parts": 3,
+   "instances": 0,
+   "tris": 6924,
+   "size": [
+    156.0,
+    156.0,
+    103.0
+   ],
+   "volume": 215653,
+   "renders": {
+    "light": "assets/gallery/mug-light.webp",
+    "dark": "assets/gallery/mug-dark.webp"
+   }
+  },
+  {
+   "id": "watch",
+   "title": "Wristwatch",
+   "kind": "model",
+   "category": "product",
+   "description": "Steel case and crown, a dark dial with markers and hands at 10:10, a curved leather strap",
+   "script": "examples/gallery/product/watch.sculpt",
+   "lines": 12,
+   "parts": 4,
+   "instances": 0,
+   "tris": 2976,
+   "size": [
+    43.0,
+    67.4,
+    70.4
+   ],
+   "volume": 23173,
+   "renders": {
+    "light": "assets/gallery/watch-light.webp",
+    "dark": "assets/gallery/watch-dark.webp"
+   }
+  },
+  {
+   "id": "chair",
+   "title": "Lounge chair",
+   "kind": "model",
+   "category": "architecture",
+   "description": "An oak frame with tapered splayed legs, upholstered seat and a tilted back cushion",
+   "script": "examples/gallery/architecture/chair.sculpt",
+   "lines": 10,
+   "parts": 3,
+   "instances": 0,
+   "tris": 1988,
+   "size": [
+    430.0,
+    426.1,
+    793.3
+   ],
+   "volume": 23837285,
+   "renders": {
+    "light": "assets/gallery/chair-light.webp",
+    "dark": "assets/gallery/chair-dark.webp"
+   }
+  },
+  {
+   "id": "cafe-table",
+   "title": "Café table",
+   "kind": "model",
+   "category": "architecture",
+   "description": "A marble top on a revolved spline pedestal with a weighted cast-iron foot",
+   "script": "examples/gallery/architecture/cafe-table.sculpt",
+   "lines": 7,
+   "parts": 2,
+   "instances": 0,
+   "tris": 8508,
+   "size": [
+    700.0,
+    700.0,
+    750.0
+   ],
+   "volume": 20051749,
+   "renders": {
+    "light": "assets/gallery/cafe-table-light.webp",
+    "dark": "assets/gallery/cafe-table-dark.webp"
+   }
+  },
+  {
+   "id": "bookshelf",
+   "title": "Bookshelf",
+   "kind": "model",
+   "category": "architecture",
+   "description": "A white carcass with four shelves of books, every book its own size and colour",
+   "script": "examples/gallery/architecture/bookshelf.sculpt",
+   "lines": 11,
+   "parts": 2,
+   "instances": 0,
+   "tris": 844,
+   "size": [
+    800.0,
+    300.0,
+    1220.0
+   ],
+   "volume": 145383734,
+   "renders": {
+    "light": "assets/gallery/bookshelf-light.webp",
+    "dark": "assets/gallery/bookshelf-dark.webp"
+   }
+  },
+  {
+   "id": "room-corner",
+   "title": "Room corner",
+   "kind": "model",
+   "category": "architecture",
+   "description": "Two walls with a window, oak floor, a sofa, a round rug and a floor lamp",
+   "script": "examples/gallery/architecture/room-corner.sculpt",
+   "lines": 13,
+   "parts": 6,
+   "instances": 0,
+   "tris": 1642,
+   "size": [
+    3240.0,
+    3240.0,
+    2640.0
+   ],
+   "volume": 3252326441,
+   "renders": {
+    "light": "assets/gallery/room-corner-light.webp",
+    "dark": "assets/gallery/room-corner-dark.webp"
+   }
+  },
+  {
+   "id": "spiral-staircase",
+   "title": "Spiral staircase",
+   "kind": "model",
+   "category": "architecture",
+   "description": "16 instanced oak treads round a steel column, a swept handrail on posts",
+   "script": "examples/gallery/architecture/spiral-staircase.sculpt",
+   "lines": 13,
+   "parts": 2,
+   "instances": 16,
+   "tris": 4312,
+   "size": [
+    1862.0,
+    1862.0,
+    4040.0
+   ],
+   "volume": 273128546,
+   "renders": {
+    "light": "assets/gallery/spiral-staircase-light.webp",
+    "dark": "assets/gallery/spiral-staircase-dark.webp"
+   }
+  },
+  {
+   "id": "house-massing",
+   "title": "House massing model",
+   "kind": "model",
+   "category": "architecture",
+   "description": "White volumes with a cantilevered upper floor, roof terrace and glazing on a site plate",
+   "script": "examples/gallery/architecture/house-massing.sculpt",
+   "lines": 11,
+   "parts": 4,
+   "instances": 0,
+   "tris": 426,
+   "size": [
+    30000.0,
+    22000.0,
+    6700.0
+   ],
+   "volume": 1013149325751,
+   "renders": {
+    "light": "assets/gallery/house-massing-light.webp",
+    "dark": "assets/gallery/house-massing-dark.webp"
+   }
+  },
+  {
+   "id": "terrain",
+   "title": "Procedural terrain",
+   "kind": "model",
+   "category": "art",
+   "description": "Summed sine waves on a 60 x 60 grid, thickened into a tile and coloured by height",
+   "script": "examples/gallery/art/terrain.sculpt",
+   "lines": 10,
+   "parts": 2,
+   "instances": 0,
+   "tris": 14892,
+   "size": [
+    242.7,
+    242.0,
+    50.2
+   ],
+   "volume": 365962,
+   "renders": {
+    "light": "assets/gallery/terrain-light.webp",
+    "dark": "assets/gallery/terrain-dark.webp"
+   }
+  },
+  {
+   "id": "lattice-sphere",
+   "title": "Lattice sphere",
+   "kind": "model",
+   "category": "art",
+   "description": "Three batched grids of struts clipped to a ball, polished brass on a dark plinth",
+   "script": "examples/gallery/art/lattice-sphere.sculpt",
+   "lines": 10,
+   "parts": 2,
+   "instances": 0,
+   "tris": 38156,
+   "size": [
+    100.0,
+    100.0,
+    114.0
+   ],
+   "volume": 114534,
+   "renders": {
+    "light": "assets/gallery/lattice-sphere-light.webp",
+    "dark": "assets/gallery/lattice-sphere-dark.webp"
+   }
+  },
+  {
+   "id": "twisted-column",
+   "title": "Twisted column",
+   "kind": "model",
+   "category": "art",
+   "description": "An eight-point star extruded and twisted 270°, polished copper on a stone base",
+   "script": "examples/gallery/art/twisted-column.sculpt",
+   "lines": 7,
+   "parts": 2,
+   "instances": 0,
+   "tris": 1608,
+   "size": [
+    120.0,
+    120.0,
+    290.0
+   ],
+   "volume": 1205147,
+   "renders": {
+    "light": "assets/gallery/twisted-column-light.webp",
+    "dark": "assets/gallery/twisted-column-dark.webp"
+   }
+  },
+  {
+   "id": "trefoil-knot",
+   "title": "Trefoil knot",
+   "kind": "model",
+   "category": "art",
+   "description": "A circle swept round a (2, 3) torus-knot path, closed, in glossy enamel",
+   "script": "examples/gallery/art/trefoil-knot.sculpt",
+   "lines": 8,
+   "parts": 2,
+   "instances": 0,
+   "tris": 11868,
+   "size": [
+    122.2,
+    127.6,
+    77.0
+   ],
+   "volume": 177690,
+   "renders": {
+    "light": "assets/gallery/trefoil-knot-light.webp",
+    "dark": "assets/gallery/trefoil-knot-dark.webp"
+   }
+  },
+  {
+   "id": "bracket-assembly",
+   "title": "Bracket assembly",
+   "kind": "model",
+   "category": "mechanical",
+   "description": "A gusseted steel bracket bolted to a base plate with hex bolts, washers and nuts",
+   "script": "examples/gallery/mechanical/bracket-assembly.sculpt",
+   "lines": 13,
+   "parts": 3,
+   "instances": 0,
+   "tris": 1722,
+   "size": [
+    120.0,
+    80.0,
+    80.0
+   ],
+   "volume": 134594,
+   "renders": {
+    "light": "assets/gallery/bracket-assembly-light.webp",
+    "dark": "assets/gallery/bracket-assembly-dark.webp"
+   }
+  },
+  {
+   "id": "gearbox",
+   "title": "Gear train",
+   "kind": "model",
+   "category": "mechanical",
+   "description": "Pinion, compound idler and output wheel on steel shafts over a housing plate",
+   "script": "examples/gallery/mechanical/gearbox.sculpt",
+   "lines": 14,
+   "parts": 3,
+   "instances": 0,
+   "tris": 5126,
+   "size": [
+    154.0,
+    80.0,
+    40.0
+   ],
+   "volume": 168209,
+   "renders": {
+    "light": "assets/gallery/gearbox-light.webp",
+    "dark": "assets/gallery/gearbox-dark.webp"
+   }
+  },
+  {
+   "id": "pulley-drive",
+   "title": "Belt drive",
+   "kind": "model",
+   "category": "mechanical",
+   "description": "Two V-groove pulleys (revolved profiles) and a closed belt swept round them",
+   "script": "examples/gallery/mechanical/pulley-drive.sculpt",
+   "lines": 14,
+   "parts": 2,
+   "instances": 0,
+   "tris": 3920,
+   "size": [
+    243.0,
+    118.0,
+    26.0
+   ],
+   "volume": 269160,
+   "renders": {
+    "light": "assets/gallery/pulley-drive-light.webp",
+    "dark": "assets/gallery/pulley-drive-dark.webp"
+   }
+  },
+  {
+   "id": "hinge",
+   "title": "Butt hinge",
+   "kind": "model",
+   "category": "mechanical",
+   "description": "Two brass leaves with alternating knuckles on a steel pin, countersunk screw holes, opened 120°",
+   "script": "examples/gallery/mechanical/hinge.sculpt",
+   "lines": 14,
+   "parts": 2,
+   "instances": 0,
+   "tris": 3480,
+   "size": [
+    85.0,
+    43.1,
+    29.4
+   ],
+   "volume": 13840,
+   "renders": {
+    "light": "assets/gallery/hinge-light.webp",
+    "dark": "assets/gallery/hinge-dark.webp"
+   }
+  },
+  {
+   "id": "desk-setup",
+   "title": "Desk setup",
+   "kind": "model",
+   "category": "scenes",
+   "description": "An oak desk with a monitor on its stand, keyboard with instanced keys, mouse and a mug",
+   "script": "examples/gallery/scenes/desk-setup.sculpt",
+   "lines": 13,
+   "parts": 6,
+   "instances": 80,
+   "tris": 13640,
+   "size": [
+    1400.0,
+    700.0,
+    1280.0
+   ],
+   "volume": 75391862,
+   "renders": {
+    "light": "assets/gallery/desk-setup-light.webp",
+    "dark": "assets/gallery/desk-setup-dark.webp"
+   }
+  },
+  {
+   "id": "still-life",
+   "title": "Still life",
+   "kind": "model",
+   "category": "scenes",
+   "description": "A linen-covered table, a spline vase, a fruit bowl with apples and an orange, and a pear",
+   "script": "examples/gallery/scenes/still-life.sculpt",
+   "lines": 12,
+   "parts": 6,
+   "instances": 0,
+   "tris": 66706,
+   "size": [
+    520.0,
+    360.0,
+    227.0
+   ],
+   "volume": 3942693,
+   "renders": {
+    "light": "assets/gallery/still-life-light.webp",
+    "dark": "assets/gallery/still-life-dark.webp"
+   }
+  }
+ ]
+}

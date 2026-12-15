@@ -1,0 +1,14 @@
+units("mm")
+# belt drive: two V-groove pulleys (revolved profiles) and a closed belt swept round them
+R1 = 30                                     # small pulley pitch radius
+R2 = 55                                     # large pulley pitch radius
+C = 150                                     # centre distance
+def pulley(r) = revolve([(4, -9), (r + 4, -9), (r + 4, -6), (r - 2, -1.5), (r - 2, 1.5), (r + 4, 6), (r + 4, 9), (4, 9), (4, -9)], segs=96)
+pulleys = pulley(R1) | add(pulley(R2) | move(C, 0, 0)) | add(cyl(12, 26, segs=48, at=[(0, 0, 0), (C, 0, 0)]))
+  | cut(cyl(4, 40, segs=24, at=[(0, 0, 0), (C, 0, 0)]))
+  | mat("alu", color=(0.75, 0.77, 0.8), metallic=0.85, roughness=0.3)
+_a = asin((R2 - R1) / C)                    # tangent angle of the straight runs
+_path = ([(R1 * cos(t), R1 * sin(t), 0) for t in [pi / 2 + _a + i * (pi - 2 * _a) / 30 for i in range(31)]]
+         + [(C + R2 * cos(t), R2 * sin(t), 0) for t in [-pi / 2 + _a + i * (pi + 2 * _a) / 50 for i in range(51)]])
+belt = sweep([(-2.5, -4), (2.5, -4), (3.5, 4), (-3.5, 4)], _path, closed=true)
+  | mat("rubber", color=(0.08, 0.08, 0.08), roughness=0.85)

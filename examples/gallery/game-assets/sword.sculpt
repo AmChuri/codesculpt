@@ -1,0 +1,10 @@
+units("mm")
+# low-poly sword: a lofted diamond blade, crossguard, a grip wrapped in leather bands and a faceted pommel
+def dia(w, t) = [(w / 2, 0), (0, t / 2), (-w / 2, 0), (0, -t / 2)]
+blade = loft([(0, dia(30, 7)), (150, dia(24, 5)), (180, dia(1, 1))])
+  | mat("steel", color=(0.78, 0.8, 0.84), metallic=0.95, roughness=0.2) | flat()
+guard = box(84, 14, 10, at=(0, 0, -5)) | fillet(vertical, 4) | add(icosphere(7, subdiv=0, at=[(-44, 0, -5), (44, 0, -5)]))
+  | mat("gold", color=(0.85, 0.65, 0.25), metallic=1, roughness=0.3) | flat()
+grip = cyl(6.5, 62, segs=8, z0=-71) | add([torus(6.6, 1.4, segs=8, rings=6, at=(0, 0, z)) for z in range(-64, -12, 9)])
+  | mat("leather", color=(0.35, 0.2, 0.12), roughness=0.8) | flat()
+pommel = icosphere(11, subdiv=1) | move(0, 0, -78) | mat("gold", color=(0.85, 0.65, 0.25), metallic=1, roughness=0.3) | flat()

@@ -1,0 +1,12 @@
+units("mm")
+# dice tower: drop dice in the top, two baffles and a ramp (all 45°) tumble them out into the tray
+W = 46                                      # inside width
+H = 110                                     # tower height
+_in = box(W, W, H, z0=2.5)
+def baffle(s, y, z, l) = box(W + 1, l, 3) | rot(45 * s, 0, 0) | move(0, y, z) | intersect(_in)
+_exit = [box(W, 12, 14, z0=2.5), box(W * 0.71, 12, W * 0.71) | rot(0, 45, 0) | move(0, 0, 16.5)]
+  | intersect(box(W, 12, 60, z0=2.5)) | move(0, -W / 2, 0)
+tower = box(W + 5, W + 5, H, z0=0) | cut(_in)
+  | add(tray(W + 5, 42, 14, wall=2.5, r=3) | move(0, -W / 2 - 21, 0)) | cut(_exit)
+  | add([baffle(1, 9, 88, W), baffle(-1, -9, 62, W), baffle(1, 0, 25, W * 1.42 + 6)])
+  | color(0.4, 0.2, 0.6)

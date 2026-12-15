@@ -1,0 +1,8 @@
+units("mm")
+# plant pot with a drainage hole and a matching saucer, printed side by side
+H = 90                                      # pot height
+D = 100                                     # widest diameter
+planter = pot(H, D, base=0.7 * D, neck=0.92 * D, belly=0.75, wall=2, rim=1)
+  | cut(cyl(6, 10, segs=48)) | color(0.78, 0.4, 0.25)
+saucer = cyl(0.35 * D + 8, 12, segs=96, z0=0) | cut(cyl(0.35 * D + 5.6, 12, segs=96, z0=2))
+  | fillet(top_rim, 1) | move(D + 6, 0, 0) | color(0.78, 0.4, 0.25)

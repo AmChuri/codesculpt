@@ -1,0 +1,14 @@
+units("mm")
+# butt hinge: two brass leaves with alternating knuckles on a steel pin, countersunk screw holes, opened 120°
+L = 80                                      # hinge length
+K = 5                                       # knuckles
+_k = L / K
+_screws = [(x, 18, 0) for x in [-26, 0, 26]]
+def leaf(first) = box(L, 26, 2.5, z0=-1.25, at=(0, 15, 0)) | fillet(vertical, 3)
+  | add(cyl(4.5, _k - 0.4, segs=32, axis=x, at=[(-L / 2 + _k * (i + 0.5), 0, 0) for i in range(first, K, 2)]))
+  | cut(cyl(2.2, 10, segs=24, at=_screws)) | cut(cone(2.2, 4.6, 2.4, segs=24, at=_screws, z0=-1.19))
+  | cut(cyl(2.1, L + 2, segs=24, axis=x))
+leaves = leaf(0) | add(leaf(1) | rot(0, 0, 180) | rot(-60, 0, 0))
+  | mat("brass", color=(0.8, 0.62, 0.3), metallic=1, roughness=0.3)
+pin = cyl(2, L + 2, segs=24, axis=x) | add(sphere(3, segs=24, at=(L / 2 + 1, 0, 0)))
+  | mat("steel", color=(0.8, 0.82, 0.85), metallic=1, roughness=0.2)

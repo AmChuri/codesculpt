@@ -1,0 +1,10 @@
+units("mm")
+# procedural terrain: summed sine waves on a 60 x 60 grid, thickened into a tile and coloured by height
+N = 60                                      # grid cells per side
+S = 4                                       # cell size
+_g = [[(x * S - N * S / 2, y * S - N * S / 2,
+        14 * sin(x / 9) * cos(y / 11) + 7 * sin((x + y) / 5) + 4 * cos(x / 3.3 - y / 4.1))
+       for x in range(N + 1)] for y in range(N + 1)]
+land = sheet(_g, t=4) | smooth(60) | mat("land", color=(0.4, 0.58, 0.3), roughness=0.9)
+  | vcolor(low=(0.25, 0.45, 0.2), high=(0.95, 0.95, 0.97), axis=z)        # height colours in the GLB
+lake = box(N * S - 8, N * S - 8, 2, at=(0, 0, -9)) | mat("water", color=(0.2, 0.45, 0.7), roughness=0.05, transmission=0.4)

@@ -1,0 +1,10 @@
+units("mm")
+# desk cable organiser: keyhole slots hold five cables; prints on its back, tape it down
+N = 5
+CABLE = 6                                   # cable diameter
+P = CABLE + 8                               # slot pitch
+_x = [(i - (N - 1) / 2) * P for i in range(N)]
+organiser = box(N * P + 6, 16, 22, z0=0) | fillet(2)
+  | cut(cyl(CABLE / 2 + fit("loose"), 30, segs=48, z0=-1, at=[(x, -1, 0) for x in _x]))
+  | cut(box(CABLE * 0.7, 10, 30, z0=-1, at=[(x, 6, 0) for x in _x]))
+  | color(0.2, 0.2, 0.23)

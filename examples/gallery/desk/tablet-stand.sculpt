@@ -1,0 +1,8 @@
+units("mm")
+# tablet stand: leans a tablet or e-reader back 21°, slot for cases up to 12 mm thick
+W = 120                                     # stand width
+T = 12                                      # slot width
+_side = [(0, 0), (85, 0), (85, 5), (46, 70), (40, 70), (T + 6, 10), (T + 6, 8), (6, 8), (6, 20), (0, 20)]
+_win = [(26, 8), (76, 8), (45, 60)]
+stand = extrude2d(_side, -W / 2, W / 2, holes=[_win]) | fillet(vertical, 1) | rot(90, 0, 90)
+  | color(0.3, 0.32, 0.36)

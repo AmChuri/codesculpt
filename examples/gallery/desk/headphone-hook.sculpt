@@ -1,0 +1,9 @@
+units("mm")
+# under-desk headphone hook: two screws into the desk top, prints on its side
+W = 30                                      # hook width
+D = 45                                      # drop below the desk
+_side = [(0, 0), (86, 0), (86, -6), (8, -6), (8, -D), (42, -D), (42, -D + 10),
+         (50, -D + 10), (50, -D - 6), (0, -D - 6)]
+hook = extrude2d(_side, 0, W) | fillet(vertical, 1.5)
+  | cut(teardrop(4.4, 20) | move(62, -12, W / 2)) | cut(teardrop(4.4, 20) | move(78, -12, W / 2))
+  | color(0.12, 0.12, 0.14)
