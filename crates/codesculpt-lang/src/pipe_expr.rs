@@ -77,6 +77,7 @@ pub(crate) fn expect_comp_list(val: Val, max_iters: usize, ctx: &str) -> Result<
         Val::Num(n) => format!("number '{n}'"),
         Val::Bool(b) => format!("bool '{b}'"),
         Val::Str(s) => format!("string \"{s}\""),
+        Val::BareAxis(s) => format!("axis name '{s}'"),
         Val::Mesh(_) => "a mesh".to_string(),
     };
     Err(format!("{ctx}: expected 'range(...)' or list after 'in', got {got}"))
