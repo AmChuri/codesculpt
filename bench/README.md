@@ -68,7 +68,8 @@ Slicing uses OrcaSlicer only, through `codesculpt slice --slicer orca --json` (B
 to `--work-dir` (default under `$CODESCULPT_BENCH_CACHE`), never into the repository, and local folders
 are scrubbed from the saved results (`python3 scripts/check_local_paths.py` must stay clean).
 Wall times include process start and depend on other work on the host, so the reports record the load
-average at the start of a run.
+average at the start of a run and, on macOS, the power source and Low Power Mode (which slows every arm
+about 2x). Start timing runs on an idle host (1-minute load average below 1.5), ideally on AC power.
 
 ### How to run
 
@@ -118,7 +119,8 @@ Every arm writes one scene GLB; parts are matched by name and converted to Z-up 
 Blender harness footer exports every visible mesh object, 1 Blender unit = 1 mm). Checks per task:
 part names / count, watertight, dimensions within 0.1 mm, measured fit clearance (lid plug vs box
 cavity, pin vs hole, magnet pocket), floor / open top / wall / texture relief for the pot, logo area
-and orientation for the SVG coaster, colours for the plaque, volume and hole for the repair. IoU is
+and orientation for the SVG coaster, part colours for the name tag, coaster and plaque, volume and
+hole for the repair. IoU is
 exact (manifold3d booleans) against the neutral reference in `ref_maker/`; the `verify.py` 24^3
 winding-number IoU and Chamfer are recorded too (`iou_grid_verify_py`, `chamfer_mm`).
 "Cold start" is the first launch in the harness process (an empty OS file cache needs root).
@@ -142,8 +144,9 @@ no 3MF exporter, so that arm is `n/a` and its colours are checked in the GLB onl
 part's slot from the project (`Metadata/model_settings.config`; slot 1 when absent) and passes when
 every part sits on its own slot (as many slots as the prompt's filaments), every used slot gets grams,
 the G-code has colour changes, each slot's grams are 0.9x to 1.15x of its parts sliced alone (plus the
-flush / prime-tower grams), and colours the prompt names (plaque: white plate, red deco) land on a slot
-of that colour.
+flush / prime-tower grams), and the colours the prompt names land on a slot of that colour (name tag:
+black tag, white text; coaster: white disc, blue logo; plaque: white plate, red deco). The same colours
+are task checks on the GLB for every arm (`*.colour`).
 
 `llm_three_way.py` gives every arm the same user prompt, temperature, completion cap, turn cap and
 feedback format; the system prompt is the tool's own `spec` text (CodeSculpt: base + `maker`, `remesh`;

@@ -213,6 +213,20 @@ def scrub(text: Any, *dirs: Path) -> Any:
     return text
 
 
+def host_power() -> Optional[str]:
+    """macOS power source and Low Power Mode (timings drop about 2x on battery in Low Power Mode)."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        batt = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=10).stdout
+        cfg = subprocess.run(["pmset", "-g"], capture_output=True, text=True, timeout=10).stdout
+    except Exception:  # noqa: BLE001
+        return None
+    src = "AC power" if "AC Power" in batt else ("battery" if "Battery Power" in batt else "unknown power source")
+    low = re.search(r"lowpowermode\s+1", cfg) is not None
+    return src + (", Low Power Mode" if low else "")
+
+
 def _version(cmd: List[str]) -> str:
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
@@ -549,7 +563,7 @@ def markdown_report(doc: Dict[str, Any]) -> str:
     L: List[str] = []
     L.append(f"# Three-way maker benchmark (reference solutions, offline) - {doc['date']}")
     L.append("")
-    L.append(f"Host: {doc['host']}. Script tokens: {doc['token_method']}. Slicer: OrcaSlicer via `codesculpt slice --slicer orca`"
+    L.append(f"Host: {doc['host']}" + (f" ({doc['power']})" if doc.get("power") else "") + f". Script tokens: {doc['token_method']}. Slicer: OrcaSlicer via `codesculpt slice --slicer orca`"
              f" (Bambu A1 0.4, 0.20 mm Standard, PLA). Wall time = median of {doc['repeat']} runs incl. process start"
              + (f" (host load average {doc['load_avg_1_5_15'][0]} at the start)." if doc.get("load_avg_1_5_15") else "."))
     L.append("")
@@ -647,6 +661,7 @@ def main() -> int:
         print(md)
         return 0
 
+    load0 = [round(x, 2) for x in os.getloadavg()]  # before any child process of this run
     arm_names = [a.strip() for a in args.arms.split(",") if a.strip()]
     task_ids = [t.strip() for t in args.tasks.split(",") if t.strip()]
     tasks = [mt.TASKS_BY_ID[t] for t in task_ids]
@@ -667,7 +682,8 @@ def main() -> int:
         "host": f"{platform.system()} {platform.release()} {platform.machine()}",
         "python": sys.version.split()[0],
         "token_method": TOKEN_METHOD,
-        "load_avg_1_5_15": [round(x, 2) for x in os.getloadavg()],  # timings are sensitive to other work on the host
+        "load_avg_1_5_15": load0,  # at the start of the run: timings are sensitive to other work on the host
+        "power": host_power(),
         "repeat": args.repeat,
         "slicer": None if args.no_slice else "orca (codesculpt slice --slicer orca)",
         "arms": {},

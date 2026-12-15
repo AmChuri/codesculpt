@@ -4,10 +4,11 @@
   "python": "3.13.10",
   "token_method": "tiktoken o200k_base",
   "load_avg_1_5_15": [
-    2.92,
-    4.74,
-    14.01
+    1.42,
+    2.13,
+    3.03
   ],
+  "power": "battery, Low Power Mode",
   "repeat": 3,
   "slicer": "orca (codesculpt slice --slicer orca)",
   "arms": {
@@ -15,8 +16,8 @@
       "exe": "./target/release/codesculpt",
       "version": "codesculpt 0.6.0",
       "install_bytes": 4568208,
-      "cold_start_ms": 15.8,
-      "warm_start_ms": 7.7,
+      "cold_start_ms": 16.1,
+      "warm_start_ms": 7.1,
       "startup_rss_mb": 3.4,
       "startup_ok": true
     },
@@ -25,8 +26,8 @@
       "version": "sculta 0.4.6",
       "install_bytes": 3398272,
       "commit": "ef4024e",
-      "cold_start_ms": 13.5,
-      "warm_start_ms": 8.6,
+      "cold_start_ms": 12.0,
+      "warm_start_ms": 7.1,
       "startup_rss_mb": 3.1,
       "startup_ok": true
     },
@@ -34,9 +35,9 @@
       "exe": "/Applications/Blender.app/Contents/MacOS/Blender",
       "version": "Blender 5.2.0 LTS",
       "install_bytes": 950435840,
-      "cold_start_ms": 1732.5,
-      "warm_start_ms": 1346.3,
-      "startup_rss_mb": 245.4,
+      "cold_start_ms": 1829.7,
+      "warm_start_ms": 1275.5,
+      "startup_rss_mb": 257.8,
       "startup_ok": true
     }
   },
@@ -47,28 +48,38 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 12.4,
+      "wall_ms_median": 12.5,
       "wall_ms_all": [
-        24.3,
-        12.3,
-        12.4
+        19.6,
+        12.5,
+        12.0
       ],
       "peak_rss_mb": 6.3,
-      "output_bytes": 37336,
-      "script_bytes": 160,
-      "script_tokens": 82,
+      "output_bytes": 37696,
+      "script_bytes": 200,
+      "script_tokens": 110,
       "helper_tokens": 0,
       "passed": true,
-      "checks_passed": 9,
-      "checks_total": 9,
+      "checks_passed": 11,
+      "checks_total": 11,
       "iou": 0.9999,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 0.511,
+      "chamfer_mm": 0.506,
       "iou_ok": true,
       "error": null,
       "colours": {
-        "tag": null,
-        "name": null
+        "tag": [
+          0.012,
+          0.012,
+          0.012,
+          1.0
+        ],
+        "name": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
       },
       "failed_checks": [],
       "slice": {
@@ -80,30 +91,35 @@
         "grams": 4.75,
         "layers": 21,
         "warnings": [],
-        "wall_ms": 2503.1,
+        "wall_ms": 2308.4,
         "error": null
       },
       "colour": {
         "filaments_expected": 2,
-        "ok": false,
+        "ok": true,
         "project": "project.bambu.3mf",
         "part_slot": {
           "tag": 1,
-          "name": 1
+          "name": 2
         },
         "slice_ok": true,
         "slots": [
           {
             "slot": 1,
-            "grams": 4.74,
-            "colour": "#CCCCCC"
+            "grams": 5.38,
+            "colour": "#1A1A1A"
+          },
+          {
+            "slot": 2,
+            "grams": 0.57,
+            "colour": "#FFFFFF"
           }
         ],
-        "colour_changes": 0,
-        "flush_g": null,
-        "grams": 4.74,
-        "time": "14m56s",
-        "slice_wall_ms": 978.8,
+        "colour_changes": 6,
+        "flush_g": 0.49,
+        "grams": 5.95,
+        "time": "24m16s",
+        "slice_wall_ms": 1298.5,
         "solo_grams": {
           "tag": 4.53,
           "name": 0.27
@@ -111,22 +127,23 @@
         "checks": [
           {
             "name": "distinct_slots",
-            "ok": false,
-            "value": 1,
+            "ok": true,
+            "value": 2,
             "expect": 2
           },
           {
             "name": "used_slots_have_grams",
             "ok": true,
             "value": {
-              "1": 4.74
+              "1": 5.38,
+              "2": 0.57
             },
             "expect": "> 0"
           },
           {
             "name": "colour_changes",
-            "ok": false,
-            "value": 0,
+            "ok": true,
+            "value": 6,
             "expect": "> 0"
           },
           {
@@ -134,12 +151,29 @@
             "ok": true,
             "value": {
               "1": {
-                "grams": 4.74,
-                "expected": 4.8,
+                "grams": 5.38,
+                "expected": 4.53,
+                "ok": true
+              },
+              "2": {
+                "grams": 0.57,
+                "expected": 0.27,
                 "ok": true
               }
             },
-            "expect": "0.9 x parts-alone .. 1.15 x + 0.00 g flush/tower"
+            "expect": "0.9 x parts-alone .. 1.15 x + 1.15 g flush/tower"
+          },
+          {
+            "name": "tag.slot_colour",
+            "ok": true,
+            "value": "#1A1A1A (black)",
+            "expect": "black"
+          },
+          {
+            "name": "name.slot_colour",
+            "ok": true,
+            "value": "#FFFFFF (white)",
+            "expect": "white"
           }
         ]
       }
@@ -150,28 +184,38 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 21.3,
+      "wall_ms_median": 20.0,
       "wall_ms_all": [
-        27.7,
-        19.8,
-        21.3
+        25.0,
+        20.0,
+        19.8
       ],
-      "peak_rss_mb": 5.9,
-      "output_bytes": 50120,
-      "script_bytes": 170,
-      "script_tokens": 89,
+      "peak_rss_mb": 6.0,
+      "output_bytes": 50480,
+      "script_bytes": 210,
+      "script_tokens": 117,
       "helper_tokens": 0,
       "passed": true,
-      "checks_passed": 9,
-      "checks_total": 9,
+      "checks_passed": 11,
+      "checks_total": 11,
       "iou": 0.9999,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 0.5072,
+      "chamfer_mm": 0.5089,
       "iou_ok": true,
       "error": null,
       "colours": {
-        "tag": null,
-        "name": null
+        "tag": [
+          0.012,
+          0.012,
+          0.012,
+          1.0
+        ],
+        "name": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
       },
       "failed_checks": [],
       "slice": {
@@ -183,7 +227,7 @@
         "grams": 4.71,
         "layers": 21,
         "warnings": [],
-        "wall_ms": 1672.9,
+        "wall_ms": 1046.3,
         "error": null
       },
       "colour": {
@@ -206,7 +250,7 @@
         "flush_g": null,
         "grams": 4.7,
         "time": "14m49s",
-        "slice_wall_ms": 933.3,
+        "slice_wall_ms": 920.2,
         "solo_grams": {
           "tag": 4.53,
           "name": 0.23
@@ -243,6 +287,18 @@
               }
             },
             "expect": "0.9 x parts-alone .. 1.15 x + 0.00 g flush/tower"
+          },
+          {
+            "name": "tag.slot_colour",
+            "ok": false,
+            "value": "#F2754E (red)",
+            "expect": "black"
+          },
+          {
+            "name": "name.slot_colour",
+            "ok": false,
+            "value": "#F2754E (red)",
+            "expect": "white"
           }
         ]
       }
@@ -253,28 +309,38 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 1384.9,
+      "wall_ms_median": 1335.0,
       "wall_ms_all": [
-        2403.9,
-        1290.5,
-        1384.9
+        2276.0,
+        1335.0,
+        1298.3
       ],
-      "peak_rss_mb": 260.5,
-      "output_bytes": 30964,
-      "script_bytes": 3256,
-      "script_tokens": 1105,
+      "peak_rss_mb": 261.1,
+      "output_bytes": 31296,
+      "script_bytes": 3322,
+      "script_tokens": 1143,
       "helper_tokens": 1031,
       "passed": true,
-      "checks_passed": 9,
-      "checks_total": 9,
+      "checks_passed": 11,
+      "checks_total": 11,
       "iou": 0.9999,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 0.5007,
+      "chamfer_mm": 0.5011,
       "iou_ok": true,
       "error": null,
       "colours": {
-        "tag": null,
-        "name": null
+        "tag": [
+          0.102,
+          0.102,
+          0.102,
+          1.0
+        ],
+        "name": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
       },
       "failed_checks": [],
       "slice": {
@@ -286,7 +352,7 @@
         "grams": 4.71,
         "layers": 21,
         "warnings": [],
-        "wall_ms": 1809.0,
+        "wall_ms": 999.8,
         "error": null
       },
       "colour": {
@@ -302,11 +368,11 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 12.8,
+      "wall_ms_median": 12.7,
       "wall_ms_all": [
-        25.3,
-        12.8,
-        12.6
+        13.4,
+        12.7,
+        12.7
       ],
       "peak_rss_mb": 5.8,
       "output_bytes": 22316,
@@ -318,7 +384,7 @@
       "checks_total": 10,
       "iou": 0.9995,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 1.013,
+      "chamfer_mm": 1.0037,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -335,7 +401,7 @@
         "grams": 19.0,
         "layers": 125,
         "warnings": [],
-        "wall_ms": 1433.9,
+        "wall_ms": 1160.4,
         "error": null
       }
     },
@@ -345,11 +411,11 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 15.5,
+      "wall_ms_median": 16.1,
       "wall_ms_all": [
-        25.7,
-        15.0,
-        15.5
+        28.9,
+        15.8,
+        16.1
       ],
       "peak_rss_mb": 5.9,
       "output_bytes": 19700,
@@ -361,7 +427,7 @@
       "checks_total": 10,
       "iou": 0.9995,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 1.0123,
+      "chamfer_mm": 1.0099,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -378,7 +444,7 @@
         "grams": 19.0,
         "layers": 125,
         "warnings": [],
-        "wall_ms": 1337.9,
+        "wall_ms": 1173.8,
         "error": null
       }
     },
@@ -388,13 +454,13 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 1535.3,
+      "wall_ms_median": 1295.2,
       "wall_ms_all": [
-        2552.9,
-        1535.3,
-        1446.3
+        2117.4,
+        1291.4,
+        1295.2
       ],
-      "peak_rss_mb": 244.9,
+      "peak_rss_mb": 259.8,
       "output_bytes": 26136,
       "script_bytes": 3379,
       "script_tokens": 1167,
@@ -404,7 +470,7 @@
       "checks_total": 10,
       "iou": 0.9995,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 1.0145,
+      "chamfer_mm": 1.0133,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -416,12 +482,12 @@
         "ok": true,
         "exit_code": 0,
         "slicer": "orca",
-        "time_s": 2302.0,
-        "time": "38m22s",
+        "time_s": 2298.0,
+        "time": "38m18s",
         "grams": 19.0,
         "layers": 125,
         "warnings": [],
-        "wall_ms": 1626.2,
+        "wall_ms": 1156.1,
         "error": null
       }
     },
@@ -431,11 +497,11 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 107.5,
+      "wall_ms_median": 98.0,
       "wall_ms_all": [
-        123.2,
-        107.5,
-        105.0
+        101.4,
+        98.0,
+        97.6
       ],
       "peak_rss_mb": 46.1,
       "output_bytes": 850300,
@@ -447,7 +513,7 @@
       "checks_total": 9,
       "iou": 0.1443,
       "iou_grid_verify_py": 0.0548,
-      "chamfer_mm": 4.3615,
+      "chamfer_mm": 4.2909,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -463,7 +529,7 @@
         "grams": 33.57,
         "layers": 300,
         "warnings": [],
-        "wall_ms": 5763.3,
+        "wall_ms": 5191.9,
         "error": null
       }
     },
@@ -473,11 +539,11 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 28.0,
+      "wall_ms_median": 27.7,
       "wall_ms_all": [
-        35.9,
-        28.0,
-        25.1
+        35.7,
+        27.7,
+        27.5
       ],
       "peak_rss_mb": 6.3,
       "output_bytes": 33680,
@@ -489,7 +555,7 @@
       "checks_total": 9,
       "iou": 0.6963,
       "iou_grid_verify_py": 0.8146,
-      "chamfer_mm": 1.4993,
+      "chamfer_mm": 1.5054,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -505,7 +571,7 @@
         "grams": 38.93,
         "layers": 300,
         "warnings": [],
-        "wall_ms": 3402.6,
+        "wall_ms": 4154.2,
         "error": null
       }
     },
@@ -515,13 +581,13 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 1276.5,
+      "wall_ms_median": 1329.9,
       "wall_ms_all": [
-        2137.8,
-        1276.5,
-        1276.1
+        2193.7,
+        1329.9,
+        1287.7
       ],
-      "peak_rss_mb": 260.5,
+      "peak_rss_mb": 258.2,
       "output_bytes": 49136,
       "script_bytes": 3502,
       "script_tokens": 1193,
@@ -531,7 +597,7 @@
       "checks_total": 9,
       "iou": 0.6965,
       "iou_grid_verify_py": 0.8146,
-      "chamfer_mm": 1.4978,
+      "chamfer_mm": 1.5038,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -542,12 +608,12 @@
         "ok": true,
         "exit_code": 0,
         "slicer": "orca",
-        "time_s": 5918.0,
-        "time": "1h38m",
+        "time_s": 5963.0,
+        "time": "1h39m",
         "grams": 38.92,
         "layers": 300,
         "warnings": [],
-        "wall_ms": 3508.7,
+        "wall_ms": 3743.5,
         "error": null
       }
     },
@@ -557,28 +623,38 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 13.1,
+      "wall_ms_median": 12.4,
       "wall_ms_all": [
-        18.6,
-        13.0,
-        13.1
+        17.8,
+        12.1,
+        12.4
       ],
-      "peak_rss_mb": 5.5,
-      "output_bytes": 39012,
-      "script_bytes": 104,
-      "script_tokens": 43,
+      "peak_rss_mb": 5.6,
+      "output_bytes": 39368,
+      "script_bytes": 144,
+      "script_tokens": 71,
       "helper_tokens": 0,
       "passed": true,
-      "checks_passed": 8,
-      "checks_total": 8,
+      "checks_passed": 10,
+      "checks_total": 10,
       "iou": 0.9996,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 0.9603,
+      "chamfer_mm": 0.9429,
       "iou_ok": true,
       "error": null,
       "colours": {
-        "logo": null,
-        "coaster": null
+        "logo": [
+          0.012,
+          0.075,
+          0.604,
+          1.0
+        ],
+        "coaster": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
       },
       "failed_checks": [],
       "slice": {
@@ -590,30 +666,35 @@
         "grams": 17.4,
         "layers": 25,
         "warnings": [],
-        "wall_ms": 1260.2,
+        "wall_ms": 1409.8,
         "error": null
       },
       "colour": {
         "filaments_expected": 2,
-        "ok": false,
+        "ok": true,
         "project": "project.bambu.3mf",
         "part_slot": {
           "coaster": 1,
-          "logo": 1
+          "logo": 2
         },
         "slice_ok": true,
         "slots": [
           {
             "slot": 1,
-            "grams": 17.74,
-            "colour": "#CCCCCC"
+            "grams": 17.65,
+            "colour": "#FFFFFF"
+          },
+          {
+            "slot": 2,
+            "grams": 1.69,
+            "colour": "#1A4DCC"
           }
         ],
-        "colour_changes": 0,
-        "flush_g": null,
-        "grams": 17.74,
-        "time": "29m42s",
-        "slice_wall_ms": 968.7,
+        "colour_changes": 6,
+        "flush_g": 0.88,
+        "grams": 19.34,
+        "time": "39m25s",
+        "slice_wall_ms": 1273.6,
         "solo_grams": {
           "coaster": 16.65,
           "logo": 1.16
@@ -621,22 +702,23 @@
         "checks": [
           {
             "name": "distinct_slots",
-            "ok": false,
-            "value": 1,
+            "ok": true,
+            "value": 2,
             "expect": 2
           },
           {
             "name": "used_slots_have_grams",
             "ok": true,
             "value": {
-              "1": 17.74
+              "1": 17.65,
+              "2": 1.69
             },
             "expect": "> 0"
           },
           {
             "name": "colour_changes",
-            "ok": false,
-            "value": 0,
+            "ok": true,
+            "value": 6,
             "expect": "> 0"
           },
           {
@@ -644,12 +726,29 @@
             "ok": true,
             "value": {
               "1": {
-                "grams": 17.74,
-                "expected": 17.81,
+                "grams": 17.65,
+                "expected": 16.65,
+                "ok": true
+              },
+              "2": {
+                "grams": 1.69,
+                "expected": 1.16,
                 "ok": true
               }
             },
-            "expect": "0.9 x parts-alone .. 1.15 x + 0.00 g flush/tower"
+            "expect": "0.9 x parts-alone .. 1.15 x + 1.53 g flush/tower"
+          },
+          {
+            "name": "coaster.slot_colour",
+            "ok": true,
+            "value": "#FFFFFF (white)",
+            "expect": "white"
+          },
+          {
+            "name": "logo.slot_colour",
+            "ok": true,
+            "value": "#1A4DCC (blue)",
+            "expect": "blue"
           }
         ]
       }
@@ -660,28 +759,38 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 15.3,
+      "wall_ms_median": 15.2,
       "wall_ms_all": [
-        22.7,
-        15.3,
-        14.7
+        22.6,
+        15.2,
+        14.8
       ],
       "peak_rss_mb": 5.9,
-      "output_bytes": 41856,
-      "script_bytes": 329,
-      "script_tokens": 148,
+      "output_bytes": 42212,
+      "script_bytes": 369,
+      "script_tokens": 176,
       "helper_tokens": 0,
       "passed": true,
-      "checks_passed": 8,
-      "checks_total": 8,
+      "checks_passed": 10,
+      "checks_total": 10,
       "iou": 0.9997,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 0.9524,
+      "chamfer_mm": 0.9598,
       "iou_ok": true,
       "error": null,
       "colours": {
-        "logo": null,
-        "coaster": null
+        "logo": [
+          0.012,
+          0.075,
+          0.604,
+          1.0
+        ],
+        "coaster": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
       },
       "failed_checks": [],
       "slice": {
@@ -693,7 +802,7 @@
         "grams": 17.4,
         "layers": 25,
         "warnings": [],
-        "wall_ms": 1521.6,
+        "wall_ms": 1382.5,
         "error": null
       },
       "colour": {
@@ -716,7 +825,7 @@
         "flush_g": null,
         "grams": 17.74,
         "time": "29m41s",
-        "slice_wall_ms": 1070.8,
+        "slice_wall_ms": 1035.4,
         "solo_grams": {
           "coaster": 16.65,
           "logo": 1.16
@@ -753,6 +862,18 @@
               }
             },
             "expect": "0.9 x parts-alone .. 1.15 x + 0.00 g flush/tower"
+          },
+          {
+            "name": "coaster.slot_colour",
+            "ok": false,
+            "value": "#F2754E (red)",
+            "expect": "white"
+          },
+          {
+            "name": "logo.slot_colour",
+            "ok": false,
+            "value": "#F2754E (red)",
+            "expect": "blue"
           }
         ]
       }
@@ -763,40 +884,50 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 1341.0,
+      "wall_ms_median": 1317.9,
       "wall_ms_all": [
-        2356.8,
-        1341.0,
-        1301.6
+        2309.0,
+        1315.9,
+        1317.9
       ],
-      "peak_rss_mb": 259.8,
-      "output_bytes": 56704,
-      "script_bytes": 3430,
-      "script_tokens": 1163,
+      "peak_rss_mb": 261.1,
+      "output_bytes": 57036,
+      "script_bytes": 3493,
+      "script_tokens": 1201,
       "helper_tokens": 1031,
       "passed": true,
-      "checks_passed": 8,
-      "checks_total": 8,
+      "checks_passed": 10,
+      "checks_total": 10,
       "iou": 0.9997,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 0.9618,
+      "chamfer_mm": 0.9547,
       "iou_ok": true,
       "error": null,
       "colours": {
-        "logo": null,
-        "coaster": null
+        "logo": [
+          0.102,
+          0.302,
+          0.8,
+          1.0
+        ],
+        "coaster": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
       },
       "failed_checks": [],
       "slice": {
         "ok": true,
         "exit_code": 0,
         "slicer": "orca",
-        "time_s": 1875.0,
-        "time": "31m15s",
+        "time_s": 1876.0,
+        "time": "31m16s",
         "grams": 17.4,
         "layers": 25,
         "warnings": [],
-        "wall_ms": 1554.4,
+        "wall_ms": 1504.6,
         "error": null
       },
       "colour": {
@@ -812,11 +943,11 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 13.9,
+      "wall_ms_median": 10.7,
       "wall_ms_all": [
-        14.1,
-        12.4,
-        13.9
+        13.6,
+        10.7,
+        10.5
       ],
       "peak_rss_mb": 5.4,
       "output_bytes": 19800,
@@ -828,7 +959,7 @@
       "checks_total": 9,
       "iou": 0.9989,
       "iou_grid_verify_py": 0.9991,
-      "chamfer_mm": 0.4206,
+      "chamfer_mm": 0.4196,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -845,7 +976,7 @@
         "grams": 3.75,
         "layers": 80,
         "warnings": [],
-        "wall_ms": 981.5,
+        "wall_ms": 935.7,
         "error": null
       }
     },
@@ -855,13 +986,13 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 16.2,
+      "wall_ms_median": 15.7,
       "wall_ms_all": [
-        21.0,
-        16.2,
-        15.8
+        23.5,
+        15.4,
+        15.7
       ],
-      "peak_rss_mb": 5.7,
+      "peak_rss_mb": 5.8,
       "output_bytes": 31224,
       "script_bytes": 150,
       "script_tokens": 86,
@@ -871,7 +1002,7 @@
       "checks_total": 9,
       "iou": 0.9996,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 0.4155,
+      "chamfer_mm": 0.4144,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -888,7 +1019,7 @@
         "grams": 3.75,
         "layers": 80,
         "warnings": [],
-        "wall_ms": 1038.4,
+        "wall_ms": 1097.7,
         "error": null
       }
     },
@@ -898,13 +1029,13 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 1359.7,
+      "wall_ms_median": 1370.6,
       "wall_ms_all": [
-        1884.0,
-        1359.7,
-        1302.1
+        2423.4,
+        1370.6,
+        1292.7
       ],
-      "peak_rss_mb": 259.9,
+      "peak_rss_mb": 258.3,
       "output_bytes": 34180,
       "script_bytes": 3252,
       "script_tokens": 1102,
@@ -914,7 +1045,7 @@
       "checks_total": 9,
       "iou": 0.9999,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 0.4143,
+      "chamfer_mm": 0.4201,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -926,12 +1057,12 @@
         "ok": true,
         "exit_code": 0,
         "slicer": "orca",
-        "time_s": 1175.0,
-        "time": "19m35s",
+        "time_s": 1177.0,
+        "time": "19m37s",
         "grams": 3.75,
         "layers": 80,
         "warnings": [],
-        "wall_ms": 1211.9,
+        "wall_ms": 1280.3,
         "error": null
       }
     },
@@ -941,13 +1072,13 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 15.9,
+      "wall_ms_median": 15.8,
       "wall_ms_all": [
-        15.7,
-        15.9,
-        16.0
+        18.3,
+        15.8,
+        15.0
       ],
-      "peak_rss_mb": 6.3,
+      "peak_rss_mb": 6.4,
       "output_bytes": 43824,
       "script_bytes": 218,
       "script_tokens": 117,
@@ -957,7 +1088,7 @@
       "checks_total": 9,
       "iou": 1.0,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 0.8792,
+      "chamfer_mm": 0.8996,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -984,7 +1115,7 @@
         "grams": 15.55,
         "layers": 20,
         "warnings": [],
-        "wall_ms": 1049.0,
+        "wall_ms": 1072.1,
         "error": null
       },
       "colour": {
@@ -1012,7 +1143,7 @@
         "flush_g": 0.88,
         "grams": 17.38,
         "time": "37m32s",
-        "slice_wall_ms": 1227.6,
+        "slice_wall_ms": 1312.4,
         "solo_grams": {
           "plate": 14.36,
           "deco": 1.5
@@ -1077,11 +1208,11 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 15.9,
+      "wall_ms_median": 15.1,
       "wall_ms_all": [
-        23.7,
-        15.9,
-        15.7
+        26.2,
+        15.1,
+        15.1
       ],
       "peak_rss_mb": 6.3,
       "output_bytes": 52728,
@@ -1093,7 +1224,7 @@
       "checks_total": 9,
       "iou": 1.0,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 0.8728,
+      "chamfer_mm": 0.8861,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -1120,7 +1251,7 @@
         "grams": 15.53,
         "layers": 20,
         "warnings": [],
-        "wall_ms": 1040.6,
+        "wall_ms": 1006.3,
         "error": null
       },
       "colour": {
@@ -1143,7 +1274,7 @@
         "flush_g": null,
         "grams": 15.77,
         "time": "27m50s",
-        "slice_wall_ms": 917.5,
+        "slice_wall_ms": 930.6,
         "solo_grams": {
           "plate": 14.36,
           "deco": 1.48
@@ -1202,13 +1333,13 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 1298.3,
+      "wall_ms_median": 1639.6,
       "wall_ms_all": [
-        2167.3,
-        1298.3,
-        1297.0
+        2767.5,
+        1639.6,
+        1478.2
       ],
-      "peak_rss_mb": 261.4,
+      "peak_rss_mb": 246.3,
       "output_bytes": 37752,
       "script_bytes": 3348,
       "script_tokens": 1161,
@@ -1218,7 +1349,7 @@
       "checks_total": 9,
       "iou": 1.0,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 0.8766,
+      "chamfer_mm": 0.8904,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -1245,7 +1376,7 @@
         "grams": 15.5,
         "layers": 20,
         "warnings": [],
-        "wall_ms": 984.6,
+        "wall_ms": 1815.6,
         "error": null
       },
       "colour": {
@@ -1261,13 +1392,13 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 7.8,
+      "wall_ms_median": 7.2,
       "wall_ms_all": [
-        8.1,
-        7.5,
-        7.8
+        17.3,
+        7.0,
+        7.2
       ],
-      "peak_rss_mb": 4.4,
+      "peak_rss_mb": 4.3,
       "output_bytes": 7492,
       "script_bytes": 59,
       "script_tokens": 18,
@@ -1277,7 +1408,7 @@
       "checks_total": 5,
       "iou": 1.0,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 0.5915,
+      "chamfer_mm": 0.5878,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -1293,7 +1424,7 @@
         "grams": 9.22,
         "layers": 100,
         "warnings": [],
-        "wall_ms": 1039.1,
+        "wall_ms": 993.5,
         "error": null
       }
     },
@@ -1303,13 +1434,13 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 716.7,
+      "wall_ms_median": 725.6,
       "wall_ms_all": [
-        726.8,
-        716.7,
-        716.0
+        733.7,
+        724.9,
+        725.6
       ],
-      "peak_rss_mb": 95.9,
+      "peak_rss_mb": 97.0,
       "output_bytes": 3225092,
       "script_bytes": 74,
       "script_tokens": 26,
@@ -1319,7 +1450,7 @@
       "checks_total": 5,
       "iou": 0.9863,
       "iou_grid_verify_py": 0.9706,
-      "chamfer_mm": 0.7319,
+      "chamfer_mm": 0.7266,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -1342,7 +1473,7 @@
         "grams": 9.88,
         "layers": 100,
         "warnings": [],
-        "wall_ms": 2825.5,
+        "wall_ms": 2946.2,
         "error": null
       }
     },
@@ -1352,13 +1483,13 @@
       "ran": true,
       "exit_code": 0,
       "timed_out": false,
-      "wall_ms_median": 1293.2,
+      "wall_ms_median": 1281.0,
       "wall_ms_all": [
-        2215.2,
-        1293.2,
-        1278.9
+        2131.0,
+        1279.5,
+        1281.0
       ],
-      "peak_rss_mb": 258.0,
+      "peak_rss_mb": 257.9,
       "output_bytes": 9504,
       "script_bytes": 605,
       "script_tokens": 191,
@@ -1368,7 +1499,7 @@
       "checks_total": 5,
       "iou": 1.0,
       "iou_grid_verify_py": 1.0,
-      "chamfer_mm": 0.5817,
+      "chamfer_mm": 0.592,
       "iou_ok": true,
       "error": null,
       "colours": {
@@ -1384,7 +1515,7 @@
         "grams": 9.22,
         "layers": 100,
         "warnings": [],
-        "wall_ms": 1029.5,
+        "wall_ms": 995.0,
         "error": null
       }
     }

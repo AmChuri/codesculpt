@@ -149,7 +149,7 @@ def _fmt(v: Any, nd: int = 0) -> str:
 
 def markdown_report(doc: Dict[str, Any]) -> str:
     L: List[str] = [f"# Canonical 12-task three-way benchmark (reference solutions, offline) - {doc['date']}", ""]
-    L.append(f"Host: {doc['host']}. Script tokens: {doc['token_method']}. Wall time = median of {doc['repeat']} runs incl. "
+    L.append(f"Host: {doc['host']}" + (f" ({doc['power']})" if doc.get("power") else "") + f". Script tokens: {doc['token_method']}. Wall time = median of {doc['repeat']} runs incl. "
              "process start" + (f" (host load average {doc['load_avg_1_5_15'][0]} at the start)" if doc.get("load_avg_1_5_15") else "")
              + ". Verifier: `bench/verify.py` against `bench/ref_meshes/` (units: metres)"
              + (" plus a stock Blender import of every GLB." if doc.get("blender_import") else "."))
@@ -212,6 +212,7 @@ def main() -> int:
         print(md)
         return 0
 
+    load0 = [round(x, 2) for x in os.getloadavg()]  # before any child process of this run
     arms = tw.get_arms([a.strip() for a in args.arms.split(",") if a.strip()], build=not args.no_build)
     tasks = [ct.TASK_BY_ID[t.strip()] for t in args.tasks.split(",") if t.strip()]
     date = _dt.date.today().isoformat()
@@ -224,7 +225,8 @@ def main() -> int:
         "host": f"{platform.system()} {platform.release()} {platform.machine()}",
         "python": sys.version.split()[0],
         "token_method": tw.TOKEN_METHOD,
-        "load_avg_1_5_15": [round(x, 2) for x in os.getloadavg()],  # timings are sensitive to other work on the host
+        "load_avg_1_5_15": load0,  # at the start of the run: timings are sensitive to other work on the host
+        "power": tw.host_power(),
         "repeat": args.repeat,
         "blender_import": blender_import,
         "arms": {},

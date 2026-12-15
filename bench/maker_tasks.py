@@ -217,6 +217,8 @@ def classify_colour(rgba: Optional[Sequence[float]]) -> str:
         return "red"
     if max(r, g, b) < 0.2:
         return "black"
+    if b > 0.3 and r < 0.5 * b and g < 0.75 * b:
+        return "blue"
     return "other"
 
 
@@ -405,6 +407,8 @@ def _checks_name_tag(p: Parts, c: Colours) -> List[Check]:
     out = [check_parts_exact(p, ["tag", "name"]), *check_watertight(p)]
     out.append(check_box(p, "tag", (-35, -13, 0), (35, 13, 3)))
     out.append(check_box(p, "name", (None, None, 3.0), (None, None, 4.2)))
+    out.append(Check("tag.colour", classify_colour(c.get("tag")) == "black", c.get("tag"), "black"))
+    out.append(Check("name.colour", classify_colour(c.get("name")) == "white", c.get("name"), "white"))
     if "name" in p:
         b0, b1 = bbox(p["name"])
         cap = float(b1[1] - b0[1])
@@ -431,32 +435,36 @@ NAME_TAG = MakerTask(
     prompt=(
         "Design a printable name tag. " + COMMON_RULES + "\n"
         "- Part `tag`: a 70 x 26 mm plate with 3 mm rounded corners, 3.0 mm thick (z 0..3), centred on the "
-        "origin in X and Y.\n"
+        "origin in X and Y, coloured black (RGB 0.1, 0.1, 0.1).\n"
         "- Part `name`: the text \"AMAY\" in a bold sans font, capital height 10 mm (+-1), raised 1.2 mm on top "
-        "of the plate (z 3.0..4.2), centred on the plate.\n"
+        "of the plate (z 3.0..4.2), centred on the plate, coloured white (RGB 1, 1, 1).\n"
         "- Under the plate, a round pocket for a 15 x 1 mm disc magnet: diameter 15.10 mm (0.05 mm press "
         "clearance per side), 1.2 mm deep, open at the bottom face (z 0..1.2), centred.\n"
-        "Both parts must be watertight solids; they print in two colours."
+        "Give each part its colour as a material / colour so the slicer assigns two filaments. Both parts must "
+        "be watertight solids."
     ),
     parts=["tag", "name"],
     iou_parts=["tag"],
     checks=_checks_name_tag,
     ref_builder=_ref_name_tag,
-    filaments=2,  # "they print in two colours" (no colours named)
+    filaments=2,
+    part_colours={"tag": "black", "name": "white"},
     solutions={
         "codesculpt": '''units("mm")
-tag = plaque(70, 26, t=3, r=3) | cut(cyl(7.5 + fit("magnet"), 1.21, z0=-0.01, segs=96))
-name = text3d("AMAY", height=10, depth=1.2) | move(0, 0, 3)
+tag = plaque(70, 26, t=3, r=3) | cut(cyl(7.5 + fit("magnet"), 1.21, z0=-0.01, segs=96)) | color(0.1, 0.1, 0.1)
+name = text3d("AMAY", height=10, depth=1.2) | move(0, 0, 3) | color(1, 1, 1)
 ''',
         "sculta": '''units("mm")
-tag = box(70, 26, 3, z0=0) | bevel(vertical, 3, segs=8) | cut(cyl(7.55, 1.21, segs=96, z0=-0.01))
-name = text3d("AMAY", height=10, depth=1.2) | move(0, 0, 3)
+tag = box(70, 26, 3, z0=0) | bevel(vertical, 3, segs=8) | cut(cyl(7.55, 1.21, segs=96, z0=-0.01)) | color(0.1, 0.1, 0.1)
+name = text3d("AMAY", height=10, depth=1.2) | move(0, 0, 3) | color(1, 1, 1)
 ''',
         "blender": BPY_HELPERS + '''
 tag = prism("tag", rrect(70, 26, 3), 0, 3)
 pocket = prism("pocket", circle(7.55), -0.01, 1.2)
 boolean(tag, pocket)
-text_mesh("name", "AMAY", 10, 1.2, 3.0)
+colour(tag, (0.1, 0.1, 0.1))
+name = text_mesh("name", "AMAY", 10, 1.2, 3.0)
+colour(name, (1.0, 1.0, 1.0))
 ''',
     },
 )
@@ -625,6 +633,8 @@ def _checks_svg_coaster(p: Parts, c: Colours) -> List[Check]:
     out = [check_parts_exact(p, ["coaster", "logo"]), *check_watertight(p)]
     out.append(check_box(p, "coaster", (-45, -45, 0), (45, 45, 4)))
     out.append(check_box(p, "logo", (-29, -29, 4), (29, 29, 5)))
+    out.append(Check("coaster.colour", classify_colour(c.get("coaster")) == "white", c.get("coaster"), "white"))
+    out.append(Check("logo.colour", classify_colour(c.get("logo")) == "blue", c.get("logo"), "blue"))
     if "logo" in p:
         polys = section_polygons(p["logo"], 4.5)
         area = float(sum(q.area for q in polys))
@@ -664,28 +674,31 @@ SVG_COASTER = MakerTask(
         "The SVG units are mm; the drawing is 60 x 60 with its centre at (30, 30), and SVG y points down, so "
         "flip y so the logo reads correctly from above. Its content:\n"
         "```svg\n" + LOGO_SVG + "```\n"
-        "- Part `coaster`: a round disc 90 mm in diameter, 4.0 mm thick (z 0..4), centred on the origin.\n"
+        "- Part `coaster`: a round disc 90 mm in diameter, 4.0 mm thick (z 0..4), centred on the origin, "
+        "coloured white (RGB 1, 1, 1).\n"
         "- Part `logo`: the filled shapes of the SVG (a ring with its hole, and a star) extruded 1.0 mm on top "
-        "of the disc (z 4.0..5.0), with the drawing's centre at the origin.\n"
-        "Both parts must be watertight solids."
+        "of the disc (z 4.0..5.0), with the drawing's centre at the origin, coloured blue (RGB 0.1, 0.3, 0.8).\n"
+        "Give each part its colour as a material / colour so the slicer assigns two filaments. Both parts must "
+        "be watertight solids."
     ),
     parts=["coaster", "logo"],
     iou_parts=["coaster", "logo"],
     checks=_checks_svg_coaster,
     ref_builder=_ref_svg_coaster,
-    filaments=2,  # "a two-colour coaster" (no colours named)
+    filaments=2,
+    part_colours={"coaster": "white", "logo": "blue"},
     assets=["logo.svg"],
     solutions={
         "codesculpt": '''units("mm")
-coaster = cyl(45, 4, segs=128, z0=0)
-logo = outline("{ASSETS}/logo.svg", 4, 5, center=true)
+coaster = cyl(45, 4, segs=128, z0=0) | color(1, 1, 1)
+logo = outline("{ASSETS}/logo.svg", 4, 5, center=true) | color(0.1, 0.3, 0.8)
 ''',
         "sculta": '''units("mm")
 def circ(r, n=96) = [(r*cos(2*pi*i/n), r*sin(2*pi*i/n)) for i in range(n)]
-coaster = cyl(45, 4, segs=128, z0=0)
+coaster = cyl(45, 4, segs=128, z0=0) | color(1, 1, 1)
 _ring = extrude2d(circ(29), 4, 5, holes=[circ(26.5)])
 _star = extrude2d([((14 + 6*cos(pi*i))*cos(pi/2 + pi*i/5), (14 + 6*cos(pi*i))*sin(pi/2 + pi*i/5)) for i in range(10)], 4, 5)
-logo = _ring | add(_star)
+logo = _ring | add(_star) | color(0.1, 0.3, 0.8)
 ''',
         "blender": BPY_HELPERS + '''
 coaster = prism("coaster", circle(45, 128), 0, 4)
@@ -693,6 +706,8 @@ logo = prism("logo", circle(29), 4, 5, holes=[circle(26.5)])
 star = [((20 if i % 2 == 0 else 8) * math.cos(math.radians(90 + 36 * i)),
          (20 if i % 2 == 0 else 8) * math.sin(math.radians(90 + 36 * i))) for i in range(10)]
 boolean(logo, prism("star", star, 4, 5), 'UNION')
+colour(coaster, (1.0, 1.0, 1.0))
+colour(logo, (0.1, 0.3, 0.8))
 ''',
     },
 )
