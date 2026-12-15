@@ -35,6 +35,7 @@ One run checks every part, prints one line per healthy part (`--terse`), adds on
 - **Imported meshes:** `load("scan.stl") | repair()` welds, fixes winding, fills holes and reports what it changed.
 - **From Blender:** `codesculpt from-blender model.blend -o model.sculpt` turns a `.blend` into a script (primitives + Boolean/Bevel/Solidify/Array/Mirror as code, other objects as `.glb` assets), checked part by part against Blender; `load_scene("model.blend")` reads it directly. Needs a local Blender.
 - **Colour printing:** each colour gets a filament slot; parts in the same `| group("x")` become one multi-part object (inlays); `color_change(z, slot)` swaps filament at that height.
+- **Batches and plates:** `copies(tile, 12)` prints a part (or group) 12 times; `arrange(printer="a1")` packs every object onto beds and spills to plate 2, 3 ... (real plates in `.bambu.3mf`); `lid = lid | print(layer=0.12, ironing=true)` gives one object its own slicer settings.
 - **Gallery:** `codesculpt view a.sculpt b.stl -o gallery.html`.
 
 ## Cross-engine goal planner

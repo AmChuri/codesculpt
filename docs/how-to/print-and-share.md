@@ -105,9 +105,64 @@ changes filament at that layer without extra settings. Notes:
   it. The slot list shows them as `(color_change)`. Choose their filaments in your slicer.
 - `color_change` affects only `.bambu.3mf` files.
 
+### Print a batch on several plates with `arrange()` and `copies()`
+
+`copies(part, n)` prints a part (or a group, such as a two-colour tile) `n` times, and
+`arrange()` packs everything onto your printer's plates, starting a new plate when one is full:
+
+```python
+units("mm")
+base = plaque(50, 50, t=3) | color(0.83, 0.64, 0.22) | group("tile")
+dot = cyl(10, 1.2, z0=2.99) | color(0.8, 0.1, 0.1) | group("tile")
+box1, lid = lidbox(90, 60, 30)
+copies("tile", 20)
+arrange(printer="a1")
+```
+
+```text
+query: arrange: 22 parts on 2 plates (a1 256x256): plate 1 13 parts 58%, plate 2 9 parts 34%; back-left corner kept for the prime tower
+```
+
+- Objects keep their orientation (the same face stays down) and may turn 90 degrees about z to
+  fit. A group moves as one object.
+- `gap=5` mm is kept between objects and from the bed edge; multi-colour plates keep the back-left
+  corner free for the prime tower.
+- The plates sit side by side in the scene, so `--out batch.html` and `--render` show them all.
+- In the `.bambu.3mf`, Bambu Studio and OrcaSlicer open real plates: plate 1, plate 2 ..., each
+  object where `arrange()` put it. `codesculpt slice` reports time and grams per plate.
+- PrusaSlicer has no plates in 3MF: it loads the objects of every plate onto its one bed, the
+  extra plates beside it, off the bed. Arrange there (`A`) and print in batches, or use Bambu
+  Studio / OrcaSlicer for multi-plate projects.
+
+See [Print plates](../reference/maker.md#print-plates) in the maker reference for every option of
+`arrange()` and `copies()`.
+
+### Set print settings per object with `| print()`
+
+`| print(layer=0.12, infill=15, walls=3, ironing=true)` gives one object its own slicer settings,
+for example fine layers and ironing on a lid while the box prints fast:
+
+```python
+units("mm")
+box1, lid = lidbox(70, 50, 30)
+lid = lid | print(layer=0.12, ironing=true)
+box1 = box1 | print(infill=10, walls=2)
+arrange()
+```
+
+Bambu Studio and OrcaSlicer show them as the object's own settings; they are also written as
+PrusaSlicer object settings. Everything not named comes from the process preset you pick. Settings:
+`layer`, `infill`, `pattern`, `walls`, `top`, `bottom`, `ironing`, `support`, `brim` (see
+[Print plates](../reference/maker.md#print-plates)).
+A plate with a prime tower (more than one colour) must have one layer height, so `arrange()` gives
+objects with their own `layer=` plates of their own.
+
 ### What is (and is not) in the file
 
-- The parts, in millimetres, centred as one layout on a 256 x 256 mm bed (plate 1).
+- The parts, in millimetres, centred as one layout on a 256 x 256 mm bed (plate 1). After
+  `arrange()`, each object stays where it was placed instead, on its own plate: one Bambu Studio /
+  OrcaSlicer plate per bed, at the slicer's plate positions, and a small
+  `Metadata/codesculpt_layout.config` that records the bed (slicers ignore it; `load()` reads it).
 - One object per group (or per ungrouped part), with each part's filament slot, written three
   ways so each slicer finds it:
 
@@ -117,11 +172,13 @@ changes filament at that layer without extra settings. Notes:
   | PrusaSlicer (and SuperSlicer) | `Metadata/Slic3r_PE_model.config`: one extruder per part |
   | Cura and other 3MF readers | 3MF colour groups: one named object per colour, which you assign to an extruder yourself |
 
-- No printer, process or filament settings. Your slicer applies the printer and filaments you
-  have selected, so the same file works for any printer.
-- A part wider than the 256 mm layout adds a note, for example
-  `NOTE: bambu: wider than a 256 mm bed (mm): 'shelf' 300x40`. Smaller beds are not checked by the
-  export; use [`--print`](#check-that-a-model-will-print---print) for your printer.
+- No printer, process or filament settings, apart from the per-object settings of `| print()`.
+  Your slicer applies the printer and filaments you have selected, so the same file works for any
+  printer.
+- A part wider than the 256 mm layout (or the `arrange()` bed) adds a note, for example
+  `NOTE: bambu: wider than a 256 mm bed (mm): 'shelf' 300x40`. Without `arrange()`, smaller beds
+  are not checked by the export; use [`--print`](#check-that-a-model-will-print---print) for your
+  printer. An arranged scene with several plates adds `NOTE: bambu: 2 plates (a1 256x256)`.
 
 ## Check that a model will print (`--print`)
 
@@ -370,6 +427,7 @@ WARN: bed_temperature_too_high_than_filament
 | `--process NAME` | Picked from `--layer` | Process (print settings) preset by its full name, such as `"0.20mm Standard @BBL A1"`. |
 | `--filament NAME[,NAME...]` | `PLA` | Filament preset or type (`PLA`, `PETG`, or a full preset name). A comma list gives slot 1, slot 2, ...; the last one repeats for the remaining slots. |
 | `--layer MM` | `0.2` | Layer height. Picks the "Standard" (or "Optimal"/"Balanced") process for that height; if none exists, the nearest process is used with the layer height changed, and a `NOTE:` says so. |
+| `--plate N` | All plates | Slice only plate `N` of a multi-plate project. |
 | `--out FILE` | Not kept | Keep the sliced result: `x.gcode.3mf` (Bambu Studio, OrcaSlicer) or `x.gcode`. A multi-plate project writes one `x_plateN.gcode` per extra plate. PrusaSlicer writes `.gcode` only. |
 | `--timeout S` | `300` | Seconds before the slicer is stopped. |
 | `--json` | Off | Print one JSON object instead of the two lines. |
@@ -379,7 +437,31 @@ A `.3mf` that already holds slicer settings (a project you saved in Bambu Studio
 sliced with those settings when you give no `--printer`, `--process`, `--filament` or `--layer`.
 A `NOTE:` says `sliced with the settings saved in the 3mf`.
 
-On a printer whose bed is not 256 mm, the slicer arranges the parts on its own bed.
+On a printer whose bed is not 256 mm, the slicer arranges the parts on its own bed. A script
+that calls `arrange()` is laid out by CodeSculpt instead: for a printer with another bed it is
+arranged again for that bed (a `NOTE:` says so), and the slicer keeps every object where it was
+placed. A saved `.bambu.3mf` laid out for another bed is left to the slicer to re-arrange; when it
+needs more plates than the slicer makes on its own, the error says to slice the script instead.
+
+### Multi-plate projects
+
+A project with several plates (from `arrange()`, or a Bambu Studio / OrcaSlicer project) is sliced
+plate by plate, every object where it stands. The first line adds the time and grams of each
+plate. For the tile batch [above](#print-a-batch-on-several-plates-with-arrange-and-copies):
+
+```bash
+codesculpt slice --slicer orca batch.sculpt
+```
+
+```text
+print 4h41m, 174.68 g: slot1 118.00 g PLA #D4A338, slot2 9.40 g PLA #CC1A1A, slot3 47.28 g PLA #CCCCCC, 23 colour changes (flush 2.92 g), 171 layers, 2 plates (1: 3h13m 117.83 g, 2: 1h28m 56.84 g)
+orca: Bambu Lab A1 0.4 nozzle | 0.20mm Standard @BBL A1 | Bambu PLA Basic @BBL A1
+```
+
+`--plate 2` slices plate 2 alone (`..., 21 layers, plate 2`). `--json` adds
+`"per_plate": [{"plate": 1, "time_s": ..., "time": "...", "grams": ..., "objects": ...}, ...]`.
+`--out x.gcode` writes plate 1 to `x.gcode` and the others to `x_plate2.gcode`, `x_plate3.gcode` ...
+PrusaSlicer has no plates and stops with an error on a multi-plate project; use `--slicer orca`.
 
 Filament presets must suit each other: `--filament PLA,PETG` on one printer fails in OrcaSlicer
 with `Selected nozzle temperatures are incompatible`.

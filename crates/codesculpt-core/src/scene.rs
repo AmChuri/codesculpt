@@ -168,6 +168,7 @@ struct SceneSnapshot {
     op_counter: u32,
     unit: Unit,
     export_settings: ExportSettings,
+    slicer: Box<crate::arrange::SlicerPlan>,
     /// Monotonic checkpoint save order (0 for undo/tx snapshots; >0 for saved checkpoints).
     saved_seq: u64,
 }
@@ -221,6 +222,9 @@ pub struct Scene {
     pub terse: bool,
     /// Layer colour changes written into `*.bambu.3mf` (script: `color_change(z, slot)`).
     pub bambu_changes: Vec<crate::bambu::LayerChange>,
+    /// What the scene asks of the slicer: the `arrange()` plate layout and per-part settings
+    /// (`| print(...)`), written into `*.bambu.3mf`. Boxed to keep `Scene` compact in enums.
+    pub slicer: Box<crate::arrange::SlicerPlan>,
     pub allow_fs_import: bool,
     pub fs_import_root: Option<std::path::PathBuf>,
     /// Additional allowed root directories for filesystem imports (e.g. repeatable MCP `--root`).
@@ -269,6 +273,7 @@ impl Scene {
             strict_manifold: false,
             terse: false,
             bambu_changes: Vec::new(),
+            slicer: Box::default(),
             allow_fs_import: true,
             fs_import_root: None,
             fs_import_roots: None,
@@ -843,6 +848,7 @@ impl Scene {
         out.strict_manifold = self.strict_manifold;
         out.terse = self.terse;
         out.bambu_changes = self.bambu_changes.clone();
+        out.slicer = self.slicer.clone();
         out.max_faces_per_part = self.max_faces_per_part;
         out
     }
@@ -1034,6 +1040,7 @@ impl Scene {
             op_counter: self.op_counter,
             unit: self.unit,
             export_settings: self.export_settings,
+            slicer: self.slicer.clone(),
             saved_seq: 0,
         }
     }
@@ -1049,6 +1056,7 @@ impl Scene {
         self.op_counter = snap.op_counter;
         self.unit = snap.unit;
         self.export_settings = snap.export_settings;
+        self.slicer = snap.slicer;
     }
 
     /// Execute `f` inside an isolated transaction: commits on `Ok`, rolls back completely on `Err`.
@@ -1313,10 +1321,32 @@ impl Scene {
         if self.instances.get(name).is_some_and(|members| members.len() == 1) {
             return Some(name);
         }
-        let (set, index) = name.rsplit_once('_')?;
-        let index: usize = index.parse().ok()?;
-        let (set, members) = self.instances.get_key_value(set)?;
-        (members.len() > 1 && index < members.len()).then_some(set.as_str())
+        let numbered = name.rsplit_once('_').and_then(|(set, index)| {
+            let index: usize = index.parse().ok()?;
+            let (set, members) = self.instances.get_key_value(set)?;
+            (members.len() > 1 && index < members.len()).then_some(set.as_str())
+        });
+        // `copies()` names its nodes after the part (`tile_2`, `tile_3`, ...)
+        numbered.or_else(|| self.instances.iter().find(|(_, members)| members.iter().any(|m| m.name == name)).map(|(set, _)| set.as_str()))
+    }
+
+    /// The instance set `set`, for in-crate edits (`copies()` names, `arrange()` placement).
+    pub(crate) fn instance_set_mut(&mut self, set: &str) -> Option<&mut Vec<SceneInstance>> {
+        let list = self.instances.get_mut(set)?;
+        self.revision += 1;
+        Some(list)
+    }
+
+    /// The placed instance node called `node` (any set), for in-crate placement edits.
+    pub(crate) fn instance_node_mut(&mut self, node: &str) -> Option<&mut SceneInstance> {
+        let inst = self.instances.values_mut().flatten().find(|i| i.name == node)?;
+        self.revision += 1;
+        Some(inst)
+    }
+
+    /// True when an instance set called `set` exists.
+    pub fn has_instance_set(&self, set: &str) -> bool {
+        self.instances.contains_key(set)
     }
 
     pub fn set_part(&mut self, name: impl Into<String>, mesh: PolyMesh) -> Result<MeshInvariants, SceneError> {
@@ -1436,6 +1466,7 @@ impl Scene {
         self.instance_walls.remove(name);
         self.part_groups.remove(name);
         self.consumed_operands.remove(name);
+        self.slicer.settings.remove(name);
         if removed_part || removed_inst {
             if removed_part {
                 self.part_order.retain(|part| part != name);
@@ -1854,11 +1885,15 @@ impl Scene {
             let m = self.get_part(&p)?;
             vec![(p, std::borrow::Cow::Owned((**m).clone()))]
         };
+        // instances (and `copies()`) carry their own group
+        let groups: BTreeMap<&str, &str> = self.placed_nodes().filter_map(|n| Some((n.name, n.group?))).collect();
         let parts: Vec<crate::bambu::BambuPart> = meshes
             .iter()
-            .map(|(n, m)| crate::bambu::BambuPart { name: n, mesh: m.as_ref(), group: self.part_groups.get(n).map(String::as_str) })
+            .map(|(n, m)| crate::bambu::BambuPart { name: n, mesh: m.as_ref(), group: groups.get(n.as_str()).copied(), settings: self.slicer.settings.get(n) })
             .collect();
-        crate::bambu::bambu_3mf(&parts, self.unit, &self.bambu_changes).map_err(SceneError::OpFailed)
+        // one part alone is not the arranged plate set: it keeps the classic centred layout
+        let layout = if all { self.slicer.layout.as_ref() } else { None };
+        crate::bambu::bambu_3mf_with(&parts, self.unit, &self.bambu_changes, layout).map_err(SceneError::OpFailed)
     }
 
     pub fn export(&self, path: &Path, part_opt: Option<&str>) -> Result<MeshInvariants, SceneError> {

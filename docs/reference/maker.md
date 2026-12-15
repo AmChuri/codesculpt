@@ -1,9 +1,10 @@
 # Maker toolkit reference
 
 This page lists every maker call that CodeSculpt adds on top of the Sculta kernel: the print recipes,
-joints and fits, text, SVG and picture input, print orientation, multi-colour helpers, mesh repair,
-edge rounding, surface textures, the language additions that let one script cover several
-variants, and the checks that turn silent mistakes into errors.
+joints and fits, text, SVG and picture input, print orientation, multi-colour helpers, print plates
+(arrange, copies, per-object slicer settings), mesh repair, edge rounding, surface textures, the
+language additions that let one script cover several variants, and the checks that turn silent
+mistakes into errors.
 
 All examples use millimetres (`units("mm")`) and were run with:
 
@@ -702,7 +703,8 @@ Printables or MakerWorld, and CodeSculpt's own `.3mf` and `.bambu.3mf`.
 - Modifier, negative and support-blocker volumes, `support` objects, MMU painting and textures
   are skipped.
 - Plates: Bambu Studio and OrcaSlicer keep plates 2, 3 ... in a grid beside and below the first
-  plate (each 1.2 bed widths further on). CodeSculpt reads the plate list in
+  plate (each 1.2 bed widths further on; the bed comes from the project's printer, or from the
+  layout an `arrange()`d `.bambu.3mf` records, else 256 mm). CodeSculpt reads the plate list in
   `Metadata/model_settings.config` (objects missing from it go by where they stand) and:
   - with no `plate=`, moves each plate's objects back onto the bed and lays the plates left to
     right, plate `N` shifted `(N - 1) * (bed width + 20 mm)` along x (276 mm on a 256 mm bed). Part
@@ -865,7 +867,8 @@ Two forms:
 - Statement: `group("name", ["a", "b"])`.
 
 Parts that share a group become one multi-part object in `.bambu.3mf` (so colour inlays and raised
-letters stay registered to their base), and one parent node in `.glb`. Nested paths such as
+letters stay registered to their base), and one parent node in `.glb`. `arrange()` and `copies()`
+move and copy a group as one object. Nested paths such as
 `"shelf/box"` build a hierarchy in `.glb`.
 
 ```python
@@ -884,6 +887,130 @@ diff: +coaster (vol=24727.068); +inlay (vol=701.669)
 
 See [How to print and share](../how-to/print-and-share.md#what-is-and-is-not-in-the-file) for what the
 `.bambu.3mf` project contains and how each slicer reads it.
+
+## Print plates
+
+### `arrange(parts=, printer="a1", bed=, gap=5, plate=1, rotate=true, tower=)`
+
+Statement. Lays the scene's objects out on printer plates: packs them onto the bed, starts a new
+plate when one is full, centres each plate's layout and stands every object on `z = 0`. The
+`.bambu.3mf` export then writes one slicer plate per bed (see
+[What is in the file](../how-to/print-and-share.md#what-is-and-is-not-in-the-file)).
+
+- An object is what the slicer gets as one object: a part, all parts of one `group()` (they move
+  together and keep their places relative to each other), an instance, or a copy from
+  `copies()`.
+- Each object keeps its orientation: the same face stays on the bed. It may turn 90 degrees about
+  z when that packs better (`rotate=false` stops that). Use `| lay_flat()` first to choose the face.
+- The footprint is the bounding box of the object seen from above, so round parts leave their
+  corners empty.
+- `printer=` takes a short name: `a1`, `a1_mini`, `a2l`, `p1s`, `p1p`, `x1c`, `x1e`, `h2d`,
+  `h2d_dual`, `mk4s`, `core_one`, `xl`, `k1c`, `k2_plus`, `kobra_3_v2`, `voron_24_250`,
+  `voron_24_300`, `voron_24_350` (`"A1 mini"` and `"Bambu Lab P1S"` work too). `bed=256` or
+  `bed=(250, 210)` gives the printable width and depth instead. Without either, the bed of an
+  earlier `arrange()` in the scene is kept; the first one uses the A1 (256 x 256 mm).
+- `gap` is the space in millimetres between objects and from the bed edge.
+- `parts=` (or the first argument) arranges only those parts or groups: a name, a part, or a list
+  (`arrange(["box", lid], plate=2)`). Everything else stays where it is and keeps its space.
+  `plate=N` fills plates from `N` on.
+- Multi-colour scenes keep the back-left 60 x 60 mm corner of every plate free for the prime tower,
+  where Bambu Studio and OrcaSlicer put it (`tower=false` uses the corner too, `tower=true` keeps
+  it on single-colour scenes). A prime tower needs one layer height per plate, so in a
+  multi-colour scene an object with its own `| print(layer=...)` gets plates of its own.
+- Bed sizes and the gap are in millimetres whatever the script's `units()`.
+- In the scene, plate `n` is centred on `x = (n - 1) * (bed width + 20 mm)`, `y = 0`: the plates
+  sit side by side in the viewer and renders, as `load()` shows a multi-plate project.
+
+Returns: the number of the last plate used. A `query:` line reports the layout: objects per
+plate and the share of the bed their footprints cover.
+
+```python
+units("mm")
+base = plaque(40, 40, t=3, border=1.5) | color(0.83, 0.64, 0.22) | group("tile")
+dot = cyl(8, 1.2, z0=2.99) | color(0.8, 0.1, 0.1) | group("tile")
+box1, lid = lidbox(70, 50, 30)
+copies("tile", 12)
+arrange()
+```
+
+```text
+OK [15.13ms] parts=4 insts=22 unit=mm
+- base ok size=[40,40,4] at=[32.5,-96.5,0] vol=5001.349
+- box1 ok size=[70,50,30] at=[-117.5,-96.5,0] vol=19668.692
+- dot ok size=[16,16,1.2] at=[44.5,-84.5,2.99] vol=239.727
+- lid ok size=[70,50,6] at=[-42.5,-96.5,0] vol=8673.124
+instances: 22 (2 protos: base_copies x11 [tile_2], dot_copies x11 [tile_2])
+diff: +base (vol=5001.349); +box1 (vol=19668.692); +dot (vol=239.727); +lid (vol=8673.124)
+query: arrange: 14 parts on 1 plate (a1 256x256): plate 1 14 parts 40%; back-left corner kept for the prime tower
+```
+
+Gotchas:
+
+- Call it after the last part and `copies()`: it places what exists when it runs. Parts you add or
+  move afterwards go on the plate they stand over, at the place they stand.
+- An object larger than the bed gets a plate of its own, centred, and the line ends with
+  `larger than the bed: 'shelf' 300x40 mm`.
+- `--print` checks an arranged scene plate by plate: each plate must fit the bed and the AMS.
+- `codesculpt slice --printer` with a different bed arranges the script again for that printer.
+
+### `copies(part, n, gap=5)`
+
+Statement. Prints `part` `n` times in all: the `n - 1` copies are added beside it in a grid,
+ready for `arrange()`. `part` is a part, a part name or a group name; a grouped part copies its
+whole group, and each copy is a group of its own (`tile_2`, `tile_3` ...).
+
+- Copies are instances (one line in the report: `instances: 11 (1 proto: tile_copies x11)`),
+  named after the part: `tile_2` ... `tile_12`. In `.bambu.3mf` each copy is its own object.
+- They copy the part as it is now: geometry, colour and `| print()` settings. Change the part
+  first, then call `copies()`.
+- Calling `copies()` again replaces the earlier copies; `copies(tile, 1)` removes them.
+  `del("tile_copies")` also removes them.
+- `n` is at most 500. A part that already has a copy's name (`tile_2`) is an error.
+
+```python
+units("mm")
+tile = plaque(40, 40, t=3) | color(0.9, 0.2, 0.2)
+copies(tile, 8)
+arrange(printer="a1_mini")
+```
+
+### `| print(layer=, infill=, walls=, top=, bottom=, ironing=, support=, brim=, pattern=)`
+
+Per-object slicer settings, written into `.bambu.3mf` for that object only; everything you leave
+out comes from the process preset in your slicer. The pipe form sets them on the part it is
+assigned to; the statement `print(part_or_group, layer=0.12, ...)` sets them on a part, or on
+every part of a group. Settings of the parts of one group are merged into their object.
+
+| Setting | Meaning | Bambu Studio / OrcaSlicer key | PrusaSlicer key |
+| --- | --- | --- | --- |
+| `layer=0.12` | Layer height, mm (0.04 to 0.6) | `layer_height` | `layer_height` |
+| `infill=15` | Sparse infill, percent | `sparse_infill_density` | `fill_density` |
+| `pattern="gyroid"` | Infill pattern: `grid`, `gyroid`, `cubic`, `adaptivecubic`, `honeycomb`, `3dhoneycomb`, `line`, `triangles`, `concentric`, `lightning` | `sparse_infill_pattern` | `fill_pattern` |
+| `walls=3` | Wall loops | `wall_loops` | `perimeters` |
+| `top=5`, `bottom=4` | Top and bottom shell layers | `top_shell_layers`, `bottom_shell_layers` | `top_solid_layers`, `bottom_solid_layers` |
+| `ironing=true` | Iron the top surfaces | `ironing_type` (`top` or `no ironing`) | `ironing` |
+| `support=true` | Supports on or off | `enable_support` | `support_material` |
+| `brim=5` | Outer brim width, mm; `0` = no brim | `brim_type`, `brim_width` | `brim_width` |
+
+```python
+units("mm")
+box1, lid = lidbox(70, 50, 30)
+lid = lid | print(layer=0.12, ironing=true)
+box1 = box1 | print(infill=10, walls=2)
+arrange()
+```
+
+Checked with OrcaSlicer 2.4: a `layer=0.12` object slices at 0.12 mm beside one at the preset's
+0.2 mm, `ironing=true` adds an ironing pass to that object only, and `infill=60, walls=5, top=6` on
+one of two equal 40 mm boxes raised the plate from 23.2 g to 39.2 g.
+
+Gotchas:
+
+- A plate with a prime tower must have one layer height: Bambu Studio and OrcaSlicer refuse
+  `The prime tower requires that all objects have the same layer heights`. `arrange()` puts such
+  objects on plates of their own.
+- An unknown setting or a value out of range is an error that names it.
+- Only `.bambu.3mf` carries the settings.
 
 ## Mesh repair
 

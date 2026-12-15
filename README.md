@@ -86,6 +86,7 @@ letters on two filaments,
 | Broken meshes | `load("scan.stl") \| repair()` welds, fixes winding, fills holes, drops debris |
 | Coming from Blender | `codesculpt from-blender model.blend` writes a readable script: plain boxes, cylinders, cones, spheres and tori with Boolean, Bevel, Solidify, Array and Mirror modifiers become code, everything else a `.glb` it loads, all checked against Blender's own mesh; `load("model.blend")` / `load_scene()` read it directly (needs a local Blender) |
 | Multi-colour printing | `--out x.bambu.3mf`: one file for Bambu Studio, OrcaSlicer and PrusaSlicer (Cura gets one named object per colour); one filament per colour in script order, `group("x")` for inlays, `color_change(z, slot)` for layer swaps |
+| Batches on plates | `copies(tile, 12)` and `arrange(printer="a1")`: every object packed onto beds, plate 2, 3 ... when full, real Bambu Studio / OrcaSlicer plates in `.bambu.3mf`; `\| print(layer=0.12, infill=15)` per-object settings |
 | Will it print? | `eval --print` (or `--print p1s/petg`): one `PRINT` line with overhangs, bridges, thin walls, bed fit, floating parts; `\| lay_flat()` puts a part on its best face |
 | Slice it | `codesculpt slice x.sculpt [--printer P1S] [--filament PETG]`: runs OrcaSlicer, Bambu Studio or PrusaSlicer headless and reports time, grams per colour, colour changes and flush |
 | Show it | `--out x.html` or `codesculpt view a.sculpt b.stl -o gallery.html` (offline WebGL viewer), `--out x.studio.png` (path-traced still) |
