@@ -745,14 +745,38 @@ fn offset_polygon_2d(pts: &[(f64, f64)], dist: f64) -> Option<Vec<(f64, f64)>> {
         }
 
         let mut drop_idx = None;
+        let mut first_collapse = f64::INFINITY;
         for i in 0..m {
             let p_start = q[(i + m - 1) % m];
             let p_end = q[i];
             let dir = lines[i].1;
             let proj = (p_end.0 - p_start.0) * dir.0 + (p_end.1 - p_start.1) * dir.1;
             if proj <= 1e-9 {
-                drop_idx = Some(i);
-                break;
+                // Several edges can be inverted at `dist`; drop the one that collapsed first
+                // (each vertex moves linearly with the offset, so its length does too). Dropping
+                // a later one first joins the wrong neighbours and leaves walls thinner than `dist`.
+                let at_zero = |k: usize| {
+                    let (o, d) = lines[k];
+                    (o.0 + d.1 * dist, o.1 - d.0 * dist)
+                };
+                let meet0 = |a: usize, b: usize| {
+                    let (o1, d1) = (at_zero(a), lines[a].1);
+                    let (o2, d2) = (at_zero(b), lines[b].1);
+                    let det = d1.0 * d2.1 - d1.1 * d2.0;
+                    let t = ((o2.0 - o1.0) * d2.1 - (o2.1 - o1.1) * d2.0) / det;
+                    (o1.0 + t * d1.0, o1.1 + t * d1.1)
+                };
+                let (s0, e0) = (meet0((i + m - 1) % m, i), meet0(i, (i + 1) % m));
+                let proj0 = (e0.0 - s0.0) * dir.0 + (e0.1 - s0.1) * dir.1;
+                let when = if proj0 > proj && proj0.is_finite() {
+                    dist * proj0 / (proj0 - proj)
+                } else {
+                    f64::NEG_INFINITY
+                };
+                if drop_idx.is_none() || when < first_collapse {
+                    drop_idx = Some(i);
+                    first_collapse = when;
+                }
             }
         }
         if let Some(idx) = drop_idx {
@@ -765,16 +789,150 @@ fn offset_polygon_2d(pts: &[(f64, f64)], dist: f64) -> Option<Vec<(f64, f64)>> {
         if simp.len() < 3 {
             return None;
         }
+        if poly_has_self_intersection_2d(&simp) {
+            // Offsets of two non-adjacent edges can cross without either edge inverting: a gear
+            // tooth whose neck is narrower than `2 * dist` under a wider tip (upstream issue
+            // #767). The region at least `dist` inside is then the main loop plus small islands
+            // in the tips; keep the main loop and leave the tips solid, which only thickens
+            // walls. Thicker offsets collapse the whole tooth edge by edge and never get here,
+            // so without this a band of thicknesses failed while thinner and thicker ones worked.
+            let main = largest_uncrossed_loop_2d(&simp, orig_area)?;
+            let main = simplify_collinear_2d(&main, 1e-7);
+            if main.len() < 3
+                || poly_has_self_intersection_2d(&main)
+                || !offset_keeps_distance_2d(&main, pts, dist.abs())
+            {
+                return None;
+            }
+            return Some(main);
+        }
         let new_area = poly_area_2d(&simp);
         if (orig_area > 0.0 && new_area <= 1e-12) || (orig_area < 0.0 && new_area >= -1e-12) {
             return None;
         }
-        if poly_has_self_intersection_2d(&simp) {
+        // Dropping collapsed edges follows the wavefront only until two fronts meet (a split
+        // event); past that the joined lines can cut into a wall. Refuse rather than return a
+        // shell thinner than asked.
+        if !offset_keeps_distance_2d(&simp, pts, dist.abs()) {
             return None;
         }
         return Some(simp);
     }
     None
+}
+
+/// Split a closed polygon at its proper self-crossings into loops that only touch at those
+/// points (at each crossing the walk continues along the other branch), and return the largest
+/// loop whose signed area has the sign of `orient`.
+fn largest_uncrossed_loop_2d(poly: &[(f64, f64)], orient: f64) -> Option<Vec<(f64, f64)>> {
+    let n = poly.len();
+    // Proper crossings as (edge, param along it, crossing id); each crossing is on two edges.
+    let mut on_edge: Vec<(usize, f64, usize)> = Vec::new();
+    let mut points: Vec<(f64, f64)> = Vec::new();
+    let mut order: Vec<usize> = (0..n).collect();
+    let lo_x = |i: usize| poly[i].0.min(poly[(i + 1) % n].0);
+    let hi_x = |i: usize| poly[i].0.max(poly[(i + 1) % n].0);
+    order.sort_by(|&a, &b| lo_x(a).total_cmp(&lo_x(b)));
+    for (k, &i) in order.iter().enumerate() {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        for &j in &order[k + 1..] {
+            if lo_x(j) > hi_x(i) {
+                break;
+            }
+            if j == (i + 1) % n || i == (j + 1) % n {
+                continue;
+            }
+            let (c, d) = (poly[j], poly[(j + 1) % n]);
+            if !segs_properly_intersect(a, b, c, d) {
+                continue;
+            }
+            let r = (b.0 - a.0, b.1 - a.1);
+            let s = (d.0 - c.0, d.1 - c.1);
+            let den = r.0 * s.1 - r.1 * s.0;
+            if den.abs() < 1e-300 {
+                return None;
+            }
+            let ti = ((c.0 - a.0) * s.1 - (c.1 - a.1) * s.0) / den;
+            let tj = ((c.0 - a.0) * r.1 - (c.1 - a.1) * r.0) / den;
+            let id = points.len();
+            points.push((a.0 + ti * r.0, a.1 + ti * r.1));
+            on_edge.push((i, ti, id));
+            on_edge.push((j, tj, id));
+        }
+    }
+    if points.is_empty() {
+        return None;
+    }
+    // Walk sequence: each vertex followed by the crossings on its outgoing edge, in order.
+    on_edge.sort_by(|x, y| x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)));
+    let mut seq: Vec<((f64, f64), usize)> = Vec::with_capacity(n + on_edge.len());
+    let mut k = 0;
+    for (i, &p) in poly.iter().enumerate() {
+        seq.push((p, usize::MAX));
+        while k < on_edge.len() && on_edge[k].0 == i {
+            seq.push((points[on_edge[k].2], on_edge[k].2));
+            k += 1;
+        }
+    }
+    let mut twin = vec![[usize::MAX; 2]; points.len()];
+    for (pos, &(_, id)) in seq.iter().enumerate() {
+        if id != usize::MAX {
+            let slot = &mut twin[id];
+            slot[usize::from(slot[0] != usize::MAX)] = pos;
+        }
+    }
+    let m = seq.len();
+    let mut visited = vec![false; m];
+    let mut best: Option<(f64, Vec<(f64, f64)>)> = None;
+    for start in 0..m {
+        if visited[start] {
+            continue;
+        }
+        let mut lp = Vec::new();
+        let mut pos = start;
+        while !visited[pos] {
+            visited[pos] = true;
+            let (p, id) = seq[pos];
+            lp.push(p);
+            let from = if id == usize::MAX {
+                pos
+            } else if twin[id][0] == pos {
+                twin[id][1]
+            } else {
+                twin[id][0]
+            };
+            pos = (from + 1) % m;
+        }
+        let area = poly_area_2d(&lp);
+        if area * orient > 0.0 && best.as_ref().is_none_or(|(b, _)| area.abs() > *b) {
+            best = Some((area.abs(), lp));
+        }
+    }
+    best.map(|(_, lp)| lp)
+}
+
+/// True when the closed polygons `offset` and `src` stay at least `dist` apart (a small relative
+/// tolerance allowed): no wall between them is thinner than requested. Two segments that do not
+/// cross are nearest at an end point of one of them, so checking every vertex of each polygon
+/// against every edge of the other is exact.
+fn offset_keeps_distance_2d(offset: &[(f64, f64)], src: &[(f64, f64)], dist: f64) -> bool {
+    let min_d = dist * (1.0 - 1e-6) - 1e-12;
+    let seg_dist = |p: (f64, f64), a: (f64, f64), b: (f64, f64)| {
+        let ab = (b.0 - a.0, b.1 - a.1);
+        let len_sq = ab.0 * ab.0 + ab.1 * ab.1;
+        let t = if len_sq < 1e-300 {
+            0.0
+        } else {
+            (((p.0 - a.0) * ab.0 + (p.1 - a.1) * ab.1) / len_sq).clamp(0.0, 1.0)
+        };
+        (p.0 - a.0 - t * ab.0).hypot(p.1 - a.1 - t * ab.1)
+    };
+    let clear = |pts: &[(f64, f64)], poly: &[(f64, f64)]| {
+        let k = poly.len();
+        pts.iter()
+            .all(|&p| (0..k).all(|i| seg_dist(p, poly[i], poly[(i + 1) % k]) >= min_d))
+    };
+    clear(offset, src) && clear(src, offset)
 }
 
 /// Exact 2D corner-fillet + Z-extrusion for vertical edges of an axis-aligned Z-prism/box
