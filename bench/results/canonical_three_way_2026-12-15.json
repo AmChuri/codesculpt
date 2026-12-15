@@ -5,11 +5,11 @@
   "python": "3.13.10",
   "token_method": "tiktoken o200k_base",
   "load_avg_1_5_15": [
-    1.42,
-    2.22,
-    2.83
+    5.08,
+    4.88,
+    3.8
   ],
-  "power": "battery, Low Power Mode",
+  "power": "battery",
   "repeat": 3,
   "blender_import": true,
   "arms": {
@@ -37,13 +37,13 @@
       "arm": "codesculpt",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 15.3,
+      "wall_ms_median": 10.3,
       "wall_ms_all": [
-        30.0,
-        15.3,
-        12.8
+        17.0,
+        9.6,
+        10.3
       ],
-      "peak_rss_mb": 6.1,
+      "peak_rss_mb": 6.0,
       "output_bytes": 20980,
       "script_bytes": 119,
       "script_tokens": 84,
@@ -57,11 +57,11 @@
       "faces": 672,
       "volume": 2.57571,
       "bbox_err": 0.0,
-      "chamfer": 0.03569,
-      "hausdorff_99": 0.08496,
+      "chamfer": 0.03588,
+      "hausdorff_99": 0.08555,
       "iou": 1.0,
       "iou_exact": 0.9992,
-      "normal_consistency": 0.9323,
+      "normal_consistency": 0.9373,
       "blender_import_ok": true
     },
     {
@@ -70,11 +70,11 @@
       "arm": "sculta",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 20.8,
+      "wall_ms_median": 15.1,
       "wall_ms_all": [
-        31.6,
-        20.8,
-        20.3
+        20.6,
+        15.1,
+        14.9
       ],
       "peak_rss_mb": 6.3,
       "output_bytes": 21020,
@@ -90,11 +90,11 @@
       "faces": 676,
       "volume": 2.57571,
       "bbox_err": 0.0,
-      "chamfer": 0.0352,
-      "hausdorff_99": 0.08526,
+      "chamfer": 0.03544,
+      "hausdorff_99": 0.08581,
       "iou": 1.0,
       "iou_exact": 0.9992,
-      "normal_consistency": 0.9338,
+      "normal_consistency": 0.9381,
       "blender_import_ok": true
     },
     {
@@ -103,13 +103,13 @@
       "arm": "blender",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 1321.4,
+      "wall_ms_median": 877.1,
       "wall_ms_all": [
-        1321.4,
-        1393.3,
-        1298.8
+        967.3,
+        877.1,
+        854.2
       ],
-      "peak_rss_mb": 260.0,
+      "peak_rss_mb": 259.9,
       "output_bytes": 23316,
       "script_bytes": 1931,
       "script_tokens": 657,
@@ -124,10 +124,10 @@
       "volume": 2.57727,
       "bbox_err": 0.0,
       "chamfer": 0.03589,
-      "hausdorff_99": 0.0867,
+      "hausdorff_99": 0.08459,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9376,
+      "normal_consistency": 0.9359,
       "blender_import_ok": true
     },
     {
@@ -136,13 +136,13 @@
       "arm": "codesculpt",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 10.5,
+      "wall_ms_median": 7.3,
       "wall_ms_all": [
-        20.8,
-        10.5,
-        10.1
+        17.5,
+        7.3,
+        7.1
       ],
-      "peak_rss_mb": 5.2,
+      "peak_rss_mb": 5.1,
       "output_bytes": 9904,
       "script_bytes": 153,
       "script_tokens": 99,
@@ -156,11 +156,11 @@
       "faces": 294,
       "volume": 1.28393,
       "bbox_err": 0.0,
-      "chamfer": 0.02577,
-      "hausdorff_99": 0.06046,
+      "chamfer": 0.02547,
+      "hausdorff_99": 0.06024,
       "iou": 1.0,
       "iou_exact": 0.9992,
-      "normal_consistency": 0.9453,
+      "normal_consistency": 0.9449,
       "blender_import_ok": true
     },
     {
@@ -169,11 +169,11 @@
       "arm": "sculta",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 13.0,
+      "wall_ms_median": 9.9,
       "wall_ms_all": [
-        20.6,
-        13.0,
-        12.9
+        10.1,
+        9.6,
+        9.9
       ],
       "peak_rss_mb": 5.1,
       "output_bytes": 10148,
@@ -189,11 +189,11 @@
       "faces": 306,
       "volume": 1.28393,
       "bbox_err": 0.0,
-      "chamfer": 0.02607,
-      "hausdorff_99": 0.06316,
+      "chamfer": 0.02623,
+      "hausdorff_99": 0.06336,
       "iou": 1.0,
       "iou_exact": 0.9992,
-      "normal_consistency": 0.9419,
+      "normal_consistency": 0.9356,
       "blender_import_ok": true
     },
     {
@@ -202,13 +202,13 @@
       "arm": "blender",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 1299.7,
+      "wall_ms_median": 886.8,
       "wall_ms_all": [
-        1274.6,
-        1351.3,
-        1299.7
+        862.4,
+        886.8,
+        891.1
       ],
-      "peak_rss_mb": 260.2,
+      "peak_rss_mb": 260.5,
       "output_bytes": 10016,
       "script_bytes": 2005,
       "script_tokens": 711,
@@ -222,11 +222,11 @@
       "faces": 226,
       "volume": 1.28471,
       "bbox_err": 0.0,
-      "chamfer": 0.02621,
-      "hausdorff_99": 0.0645,
+      "chamfer": 0.02641,
+      "hausdorff_99": 0.06337,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9458,
+      "normal_consistency": 0.944,
       "blender_import_ok": true
     },
     {
@@ -235,13 +235,13 @@
       "arm": "codesculpt",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 13.1,
+      "wall_ms_median": 9.9,
       "wall_ms_all": [
-        23.8,
-        13.1,
-        12.7
+        9.9,
+        9.3,
+        10.2
       ],
-      "peak_rss_mb": 5.6,
+      "peak_rss_mb": 5.5,
       "output_bytes": 16492,
       "script_bytes": 142,
       "script_tokens": 87,
@@ -255,11 +255,11 @@
       "faces": 516,
       "volume": 3.10742,
       "bbox_err": 0.0,
-      "chamfer": 0.04461,
-      "hausdorff_99": 0.10979,
+      "chamfer": 0.0454,
+      "hausdorff_99": 0.10556,
       "iou": 1.0,
       "iou_exact": 0.9893,
-      "normal_consistency": 0.9734,
+      "normal_consistency": 0.9686,
       "blender_import_ok": true
     },
     {
@@ -268,11 +268,11 @@
       "arm": "sculta",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 18.2,
+      "wall_ms_median": 12.3,
       "wall_ms_all": [
-        26.2,
-        18.2,
-        15.0
+        12.8,
+        12.3,
+        12.3
       ],
       "peak_rss_mb": 5.5,
       "output_bytes": 16472,
@@ -288,11 +288,11 @@
       "faces": 516,
       "volume": 3.10742,
       "bbox_err": 0.0,
-      "chamfer": 0.04444,
-      "hausdorff_99": 0.1101,
+      "chamfer": 0.04491,
+      "hausdorff_99": 0.1084,
       "iou": 1.0,
       "iou_exact": 0.9893,
-      "normal_consistency": 0.9669,
+      "normal_consistency": 0.9701,
       "blender_import_ok": true
     },
     {
@@ -301,13 +301,13 @@
       "arm": "blender",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 1287.5,
+      "wall_ms_median": 883.7,
       "wall_ms_all": [
-        1369.5,
-        1287.5,
-        1270.1
+        855.2,
+        883.7,
+        997.9
       ],
-      "peak_rss_mb": 259.8,
+      "peak_rss_mb": 259.7,
       "output_bytes": 25460,
       "script_bytes": 2042,
       "script_tokens": 711,
@@ -321,11 +321,11 @@
       "faces": 588,
       "volume": 3.11327,
       "bbox_err": 0.0,
-      "chamfer": 0.04521,
-      "hausdorff_99": 0.10837,
+      "chamfer": 0.04569,
+      "hausdorff_99": 0.11131,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9724,
+      "normal_consistency": 0.9744,
       "blender_import_ok": true
     },
     {
@@ -334,11 +334,11 @@
       "arm": "codesculpt",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 7.8,
+      "wall_ms_median": 7.3,
       "wall_ms_all": [
-        10.7,
-        7.8,
-        7.7
+        7.4,
+        7.0,
+        7.3
       ],
       "peak_rss_mb": 4.8,
       "output_bytes": 6176,
@@ -354,11 +354,11 @@
       "faces": 160,
       "volume": 5.30982,
       "bbox_err": 0.0,
-      "chamfer": 0.04128,
-      "hausdorff_99": 0.10084,
+      "chamfer": 0.04146,
+      "hausdorff_99": 0.10216,
       "iou": 1.0,
       "iou_exact": 0.9995,
-      "normal_consistency": 0.9423,
+      "normal_consistency": 0.9421,
       "blender_import_ok": true
     },
     {
@@ -367,11 +367,11 @@
       "arm": "sculta",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 10.4,
+      "wall_ms_median": 7.3,
       "wall_ms_all": [
-        18.3,
-        10.4,
-        10.2
+        7.5,
+        7.1,
+        7.3
       ],
       "peak_rss_mb": 4.6,
       "output_bytes": 6156,
@@ -387,11 +387,11 @@
       "faces": 160,
       "volume": 5.30982,
       "bbox_err": 0.0,
-      "chamfer": 0.04124,
-      "hausdorff_99": 0.09995,
+      "chamfer": 0.04108,
+      "hausdorff_99": 0.10005,
       "iou": 1.0,
       "iou_exact": 0.9995,
-      "normal_consistency": 0.9463,
+      "normal_consistency": 0.9464,
       "blender_import_ok": true
     },
     {
@@ -400,13 +400,13 @@
       "arm": "blender",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 1307.5,
+      "wall_ms_median": 878.4,
       "wall_ms_all": [
-        1280.9,
-        1326.1,
-        1307.5
+        864.6,
+        878.4,
+        892.9
       ],
-      "peak_rss_mb": 259.1,
+      "peak_rss_mb": 259.4,
       "output_bytes": 6176,
       "script_bytes": 1928,
       "script_tokens": 655,
@@ -420,8 +420,8 @@
       "faces": 128,
       "volume": 5.31177,
       "bbox_err": 0.0,
-      "chamfer": 0.04172,
-      "hausdorff_99": 0.10098,
+      "chamfer": 0.04142,
+      "hausdorff_99": 0.10137,
       "iou": 1.0,
       "iou_exact": 1.0,
       "normal_consistency": 0.9489,
@@ -433,13 +433,13 @@
       "arm": "codesculpt",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 7.5,
+      "wall_ms_median": 16.1,
       "wall_ms_all": [
-        20.3,
-        7.5,
-        7.4
+        54.7,
+        16.1,
+        9.0
       ],
-      "peak_rss_mb": 4.2,
+      "peak_rss_mb": 4.3,
       "output_bytes": 20288,
       "script_bytes": 126,
       "script_tokens": 87,
@@ -453,11 +453,11 @@
       "faces": 640,
       "volume": 3.57874,
       "bbox_err": 0.0,
-      "chamfer": 0.03322,
-      "hausdorff_99": 0.07957,
+      "chamfer": 0.03354,
+      "hausdorff_99": 0.08319,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9445,
+      "normal_consistency": 0.9424,
       "blender_import_ok": true
     },
     {
@@ -466,11 +466,11 @@
       "arm": "sculta",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 10.4,
+      "wall_ms_median": 7.6,
       "wall_ms_all": [
-        18.2,
-        10.4,
-        10.2
+        12.2,
+        7.4,
+        7.6
       ],
       "peak_rss_mb": 4.0,
       "output_bytes": 20268,
@@ -486,11 +486,11 @@
       "faces": 640,
       "volume": 3.57874,
       "bbox_err": 0.0,
-      "chamfer": 0.03364,
-      "hausdorff_99": 0.08352,
+      "chamfer": 0.03333,
+      "hausdorff_99": 0.08172,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.945,
+      "normal_consistency": 0.9441,
       "blender_import_ok": true
     },
     {
@@ -499,13 +499,13 @@
       "arm": "blender",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 1282.3,
+      "wall_ms_median": 921.7,
       "wall_ms_all": [
-        1294.3,
-        1278.8,
-        1282.3
+        883.7,
+        935.5,
+        921.7
       ],
-      "peak_rss_mb": 259.9,
+      "peak_rss_mb": 254.8,
       "output_bytes": 27700,
       "script_bytes": 2360,
       "script_tokens": 872,
@@ -519,11 +519,11 @@
       "faces": 636,
       "volume": 3.57874,
       "bbox_err": 0.0,
-      "chamfer": 0.03383,
-      "hausdorff_99": 0.08353,
+      "chamfer": 0.03423,
+      "hausdorff_99": 0.08201,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9472,
+      "normal_consistency": 0.9476,
       "blender_import_ok": true
     },
     {
@@ -532,13 +532,13 @@
       "arm": "codesculpt",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 7.9,
+      "wall_ms_median": 7.1,
       "wall_ms_all": [
-        18.8,
-        7.9,
-        7.6
+        22.9,
+        7.1,
+        6.9
       ],
-      "peak_rss_mb": 4.2,
+      "peak_rss_mb": 4.1,
       "output_bytes": 4356,
       "script_bytes": 134,
       "script_tokens": 92,
@@ -553,10 +553,10 @@
       "volume": 0.45389,
       "bbox_err": 0.0,
       "chamfer": 0.02365,
-      "hausdorff_99": 0.05843,
+      "hausdorff_99": 0.0567,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9235,
+      "normal_consistency": 0.9319,
       "blender_import_ok": true
     },
     {
@@ -565,13 +565,13 @@
       "arm": "sculta",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 7.8,
+      "wall_ms_median": 7.4,
       "wall_ms_all": [
-        15.6,
-        7.7,
-        7.8
+        12.5,
+        7.4,
+        7.2
       ],
-      "peak_rss_mb": 3.8,
+      "peak_rss_mb": 3.9,
       "output_bytes": 4336,
       "script_bytes": 134,
       "script_tokens": 92,
@@ -585,11 +585,11 @@
       "faces": 76,
       "volume": 0.45389,
       "bbox_err": 0.0,
-      "chamfer": 0.02339,
-      "hausdorff_99": 0.05796,
+      "chamfer": 0.02337,
+      "hausdorff_99": 0.05768,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.933,
+      "normal_consistency": 0.9301,
       "blender_import_ok": true
     },
     {
@@ -598,11 +598,11 @@
       "arm": "blender",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 1269.0,
+      "wall_ms_median": 873.3,
       "wall_ms_all": [
-        1274.5,
-        1269.0,
-        1264.4
+        941.1,
+        873.3,
+        828.8
       ],
       "peak_rss_mb": 259.1,
       "output_bytes": 4156,
@@ -618,11 +618,11 @@
       "faces": 76,
       "volume": 0.45389,
       "bbox_err": 0.0,
-      "chamfer": 0.02373,
-      "hausdorff_99": 0.05838,
+      "chamfer": 0.02377,
+      "hausdorff_99": 0.05667,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9279,
+      "normal_consistency": 0.9329,
       "blender_import_ok": true
     },
     {
@@ -631,11 +631,11 @@
       "arm": "codesculpt",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 7.9,
+      "wall_ms_median": 7.0,
       "wall_ms_all": [
-        13.6,
-        7.7,
-        7.9
+        22.0,
+        7.0,
+        6.8
       ],
       "peak_rss_mb": 4.6,
       "output_bytes": 4548,
@@ -651,11 +651,11 @@
       "faces": 108,
       "volume": 1.49728,
       "bbox_err": 0.0,
-      "chamfer": 0.03594,
-      "hausdorff_99": 0.08791,
+      "chamfer": 0.03589,
+      "hausdorff_99": 0.08402,
       "iou": 1.0,
       "iou_exact": 0.9966,
-      "normal_consistency": 0.954,
+      "normal_consistency": 0.9533,
       "blender_import_ok": true
     },
     {
@@ -664,11 +664,11 @@
       "arm": "sculta",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 7.6,
+      "wall_ms_median": 7.2,
       "wall_ms_all": [
-        10.2,
-        7.6,
-        7.6
+        12.4,
+        6.5,
+        7.2
       ],
       "peak_rss_mb": 4.1,
       "output_bytes": 4528,
@@ -684,11 +684,11 @@
       "faces": 108,
       "volume": 1.49728,
       "bbox_err": 0.0,
-      "chamfer": 0.0355,
-      "hausdorff_99": 0.08775,
+      "chamfer": 0.03572,
+      "hausdorff_99": 0.08509,
       "iou": 1.0,
       "iou_exact": 0.9966,
-      "normal_consistency": 0.9532,
+      "normal_consistency": 0.955,
       "blender_import_ok": true
     },
     {
@@ -697,13 +697,13 @@
       "arm": "blender",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 1277.2,
+      "wall_ms_median": 820.1,
       "wall_ms_all": [
-        1277.2,
-        1359.8,
-        1265.9
+        820.1,
+        815.3,
+        827.7
       ],
-      "peak_rss_mb": 259.1,
+      "peak_rss_mb": 259.3,
       "output_bytes": 6176,
       "script_bytes": 2441,
       "script_tokens": 837,
@@ -717,11 +717,11 @@
       "faces": 124,
       "volume": 1.50244,
       "bbox_err": 0.0,
-      "chamfer": 0.03604,
-      "hausdorff_99": 0.08684,
+      "chamfer": 0.03528,
+      "hausdorff_99": 0.08496,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9601,
+      "normal_consistency": 0.9555,
       "blender_import_ok": true
     },
     {
@@ -730,13 +730,13 @@
       "arm": "codesculpt",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 7.9,
+      "wall_ms_median": 6.8,
       "wall_ms_all": [
-        21.1,
-        7.9,
-        7.6
+        6.8,
+        6.8,
+        7.0
       ],
-      "peak_rss_mb": 4.9,
+      "peak_rss_mb": 4.8,
       "output_bytes": 7184,
       "script_bytes": 74,
       "script_tokens": 47,
@@ -750,11 +750,11 @@
       "faces": 176,
       "volume": 1.39648,
       "bbox_err": 3e-05,
-      "chamfer": 0.0247,
-      "hausdorff_99": 0.05945,
+      "chamfer": 0.0249,
+      "hausdorff_99": 0.05884,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9741,
+      "normal_consistency": 0.9695,
       "blender_import_ok": true
     },
     {
@@ -763,11 +763,11 @@
       "arm": "sculta",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 10.0,
+      "wall_ms_median": 6.9,
       "wall_ms_all": [
-        10.0,
-        9.8,
-        10.1
+        7.0,
+        6.9,
+        6.9
       ],
       "peak_rss_mb": 4.6,
       "output_bytes": 7164,
@@ -783,11 +783,11 @@
       "faces": 176,
       "volume": 1.39648,
       "bbox_err": 3e-05,
-      "chamfer": 0.02482,
-      "hausdorff_99": 0.06104,
+      "chamfer": 0.02468,
+      "hausdorff_99": 0.05882,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9695,
+      "normal_consistency": 0.9723,
       "blender_import_ok": true
     },
     {
@@ -796,11 +796,11 @@
       "arm": "blender",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 1287.6,
+      "wall_ms_median": 846.4,
       "wall_ms_all": [
-        1287.6,
-        1360.5,
-        1277.1
+        846.4,
+        824.1,
+        949.9
       ],
       "peak_rss_mb": 259.4,
       "output_bytes": 8504,
@@ -816,11 +816,11 @@
       "faces": 176,
       "volume": 1.39648,
       "bbox_err": 3e-05,
-      "chamfer": 0.02539,
-      "hausdorff_99": 0.062,
+      "chamfer": 0.02498,
+      "hausdorff_99": 0.06069,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9697,
+      "normal_consistency": 0.9681,
       "blender_import_ok": true
     },
     {
@@ -829,13 +829,13 @@
       "arm": "codesculpt",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 10.4,
+      "wall_ms_median": 10.0,
       "wall_ms_all": [
-        12.8,
-        10.2,
-        10.4
+        19.6,
+        9.8,
+        10.0
       ],
-      "peak_rss_mb": 5.7,
+      "peak_rss_mb": 5.6,
       "output_bytes": 16652,
       "script_bytes": 138,
       "script_tokens": 83,
@@ -849,11 +849,11 @@
       "faces": 664,
       "volume": 0.68847,
       "bbox_err": 0.00056,
-      "chamfer": 0.0266,
-      "hausdorff_99": 0.0639,
+      "chamfer": 0.02671,
+      "hausdorff_99": 0.06349,
       "iou": 1.0,
       "iou_exact": 0.9998,
-      "normal_consistency": 0.969,
+      "normal_consistency": 0.9673,
       "blender_import_ok": true
     },
     {
@@ -862,11 +862,11 @@
       "arm": "sculta",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 18.1,
+      "wall_ms_median": 12.7,
       "wall_ms_all": [
-        27.1,
-        16.4,
-        18.1
+        17.9,
+        12.7,
+        9.7
       ],
       "peak_rss_mb": 5.4,
       "output_bytes": 16704,
@@ -882,11 +882,11 @@
       "faces": 668,
       "volume": 0.68847,
       "bbox_err": 0.00056,
-      "chamfer": 0.02625,
-      "hausdorff_99": 0.06401,
+      "chamfer": 0.02643,
+      "hausdorff_99": 0.06356,
       "iou": 1.0,
       "iou_exact": 0.9998,
-      "normal_consistency": 0.9669,
+      "normal_consistency": 0.9695,
       "blender_import_ok": true
     },
     {
@@ -895,13 +895,13 @@
       "arm": "blender",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 1399.7,
+      "wall_ms_median": 863.1,
       "wall_ms_all": [
-        1700.4,
-        1399.7,
-        1364.2
+        819.5,
+        868.0,
+        863.1
       ],
-      "peak_rss_mb": 248.9,
+      "peak_rss_mb": 259.9,
       "output_bytes": 33152,
       "script_bytes": 2997,
       "script_tokens": 1052,
@@ -915,11 +915,11 @@
       "faces": 664,
       "volume": 0.68837,
       "bbox_err": 0.0,
-      "chamfer": 0.02686,
-      "hausdorff_99": 0.06672,
+      "chamfer": 0.0268,
+      "hausdorff_99": 0.06255,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9638,
+      "normal_consistency": 0.9687,
       "blender_import_ok": true
     },
     {
@@ -928,13 +928,13 @@
       "arm": "codesculpt",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 7.5,
+      "wall_ms_median": 7.3,
       "wall_ms_all": [
-        23.5,
-        7.5,
-        7.1
+        17.8,
+        7.3,
+        7.0
       ],
-      "peak_rss_mb": 4.3,
+      "peak_rss_mb": 4.2,
       "output_bytes": 24068,
       "script_bytes": 116,
       "script_tokens": 71,
@@ -948,11 +948,11 @@
       "faces": 768,
       "volume": 0.55366,
       "bbox_err": 0.0,
-      "chamfer": 0.02623,
-      "hausdorff_99": 0.06359,
+      "chamfer": 0.02599,
+      "hausdorff_99": 0.0647,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9399,
+      "normal_consistency": 0.9426,
       "blender_import_ok": true
     },
     {
@@ -961,11 +961,11 @@
       "arm": "sculta",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 10.4,
+      "wall_ms_median": 7.0,
       "wall_ms_all": [
-        21.3,
-        10.4,
-        10.1
+        14.8,
+        7.0,
+        6.9
       ],
       "peak_rss_mb": 4.0,
       "output_bytes": 24048,
@@ -981,11 +981,11 @@
       "faces": 768,
       "volume": 0.55366,
       "bbox_err": 0.0,
-      "chamfer": 0.02557,
-      "hausdorff_99": 0.06378,
+      "chamfer": 0.02632,
+      "hausdorff_99": 0.06268,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9409,
+      "normal_consistency": 0.951,
       "blender_import_ok": true
     },
     {
@@ -994,13 +994,13 @@
       "arm": "blender",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 2859.2,
+      "wall_ms_median": 850.9,
       "wall_ms_all": [
-        1499.2,
-        2859.2,
-        3769.3
+        850.9,
+        821.5,
+        988.9
       ],
-      "peak_rss_mb": 242.5,
+      "peak_rss_mb": 257.9,
       "output_bytes": 33088,
       "script_bytes": 2654,
       "script_tokens": 940,
@@ -1014,11 +1014,11 @@
       "faces": 768,
       "volume": 0.55366,
       "bbox_err": 0.0,
-      "chamfer": 0.0259,
-      "hausdorff_99": 0.06324,
+      "chamfer": 0.02591,
+      "hausdorff_99": 0.06268,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.946,
+      "normal_consistency": 0.9396,
       "blender_import_ok": true
     },
     {
@@ -1027,13 +1027,13 @@
       "arm": "codesculpt",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 7.9,
+      "wall_ms_median": 7.2,
       "wall_ms_all": [
-        23.8,
-        7.9,
-        7.6
+        17.4,
+        7.2,
+        6.9
       ],
-      "peak_rss_mb": 4.7,
+      "peak_rss_mb": 4.6,
       "output_bytes": 4188,
       "script_bytes": 79,
       "script_tokens": 50,
@@ -1047,11 +1047,11 @@
       "faces": 96,
       "volume": 5.38399,
       "bbox_err": 0.0,
-      "chamfer": 0.03764,
-      "hausdorff_99": 0.09075,
+      "chamfer": 0.03755,
+      "hausdorff_99": 0.09125,
       "iou": 1.0,
       "iou_exact": 0.9983,
-      "normal_consistency": 0.9644,
+      "normal_consistency": 0.967,
       "blender_import_ok": true
     },
     {
@@ -1060,11 +1060,11 @@
       "arm": "sculta",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 34.7,
+      "wall_ms_median": 7.9,
       "wall_ms_all": [
-        34.7,
-        72.9,
-        29.6
+        11.8,
+        7.4,
+        7.9
       ],
       "peak_rss_mb": 4.2,
       "output_bytes": 4188,
@@ -1080,11 +1080,11 @@
       "faces": 96,
       "volume": 5.38399,
       "bbox_err": 0.0,
-      "chamfer": 0.03826,
-      "hausdorff_99": 0.09467,
+      "chamfer": 0.03766,
+      "hausdorff_99": 0.09112,
       "iou": 1.0,
       "iou_exact": 0.9983,
-      "normal_consistency": 0.9642,
+      "normal_consistency": 0.9644,
       "blender_import_ok": true
     },
     {
@@ -1093,13 +1093,13 @@
       "arm": "blender",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 1347.9,
+      "wall_ms_median": 856.7,
       "wall_ms_all": [
-        1357.1,
-        1303.6,
-        1347.9
+        856.7,
+        813.9,
+        1089.1
       ],
-      "peak_rss_mb": 247.9,
+      "peak_rss_mb": 259.1,
       "output_bytes": 6860,
       "script_bytes": 2153,
       "script_tokens": 729,
@@ -1113,11 +1113,11 @@
       "faces": 136,
       "volume": 5.37587,
       "bbox_err": 0.0,
-      "chamfer": 0.03767,
-      "hausdorff_99": 0.09101,
+      "chamfer": 0.03808,
+      "hausdorff_99": 0.0936,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9717,
+      "normal_consistency": 0.9638,
       "blender_import_ok": true
     },
     {
@@ -1126,11 +1126,11 @@
       "arm": "codesculpt",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 10.8,
+      "wall_ms_median": 6.8,
       "wall_ms_all": [
-        22.9,
-        10.8,
-        7.7
+        6.9,
+        6.7,
+        6.8
       ],
       "peak_rss_mb": 4.2,
       "output_bytes": 24512,
@@ -1146,11 +1146,11 @@
       "faces": 960,
       "volume": 0.96534,
       "bbox_err": 0.0,
-      "chamfer": 0.0218,
-      "hausdorff_99": 0.05497,
+      "chamfer": 0.02196,
+      "hausdorff_99": 0.05292,
       "iou": 0.9969,
       "iou_exact": 0.9938,
-      "normal_consistency": 0.9587,
+      "normal_consistency": 0.9556,
       "blender_import_ok": true
     },
     {
@@ -1159,11 +1159,11 @@
       "arm": "sculta",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 10.9,
+      "wall_ms_median": 7.3,
       "wall_ms_all": [
-        18.9,
-        10.9,
-        10.6
+        7.8,
+        7.3,
+        6.8
       ],
       "peak_rss_mb": 4.2,
       "output_bytes": 24492,
@@ -1179,11 +1179,11 @@
       "faces": 960,
       "volume": 0.96534,
       "bbox_err": 0.0,
-      "chamfer": 0.02202,
-      "hausdorff_99": 0.05375,
+      "chamfer": 0.02194,
+      "hausdorff_99": 0.05332,
       "iou": 0.9969,
       "iou_exact": 0.9938,
-      "normal_consistency": 0.9558,
+      "normal_consistency": 0.9543,
       "blender_import_ok": true
     },
     {
@@ -1192,13 +1192,13 @@
       "arm": "blender",
       "ran": true,
       "exit_code": 0,
-      "wall_ms_median": 2179.8,
+      "wall_ms_median": 813.7,
       "wall_ms_all": [
-        1872.0,
-        3338.1,
-        2179.8
+        802.8,
+        813.7,
+        824.5
       ],
-      "peak_rss_mb": 238.1,
+      "peak_rss_mb": 258.2,
       "output_bytes": 72312,
       "script_bytes": 3014,
       "script_tokens": 1099,
@@ -1212,11 +1212,11 @@
       "faces": 1408,
       "volume": 0.97101,
       "bbox_err": 0.0,
-      "chamfer": 0.02169,
-      "hausdorff_99": 0.05257,
+      "chamfer": 0.02149,
+      "hausdorff_99": 0.05163,
       "iou": 1.0,
       "iou_exact": 1.0,
-      "normal_consistency": 0.9561,
+      "normal_consistency": 0.9596,
       "blender_import_ok": true
     }
   ]
