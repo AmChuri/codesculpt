@@ -13,16 +13,17 @@ use crate::primitives::{make_extrude_2d, make_revolve};
 
 type Pt = (f64, f64);
 
-/// Per-side clearance (mm) for a named fit, measured on FDM prints.
+/// Per-side clearance (mm) for a named fit, measured on FDM prints. Names are matched in any
+/// case (`"Slip"`, `"PRESS"`) and without surrounding spaces.
 pub fn fit(kind: &str) -> Result<f64, String> {
-    Ok(match kind {
+    Ok(match kind.trim().to_ascii_lowercase().as_str() {
         "press" | "tight" => 0.10,  // pressed in, holds without glue (saw-edged tiles)
         "snug" => 0.15,
         "slip" | "sliding" => 0.25, // slides in and out by hand
         "loose" | "free" => 0.40,   // moves freely (hinges, lids that lift off)
         "magnet" => 0.05,           // disc magnet pressed into a pocket
         "hole" => 0.15,             // vertical round hole around a pin (horizontal holes: use teardrop + 0.3)
-        other => return Err(format!("fit: unknown kind '{other}' (press, snug, slip, loose, magnet, hole)")),
+        _ => return Err(format!("fit: unknown kind '{kind}' (press, snug, slip, loose, magnet, hole)")),
     })
 }
 

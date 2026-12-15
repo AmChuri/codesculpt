@@ -256,7 +256,7 @@ impl Val {
             _ => Err(format!("{ctx}: expected number")),
         }
     }
-    fn as_bool(&self, ctx: &str) -> Result<bool, String> {
+    pub(crate) fn as_bool(&self, ctx: &str) -> Result<bool, String> {
         match self {
             Val::Bool(b) => Ok(*b),
             Val::Num(n) => Ok(*n != 0.0),
@@ -821,7 +821,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "magnet" => &["d", "h", "fit", "rot", "rotate", "at"],
         "color_change" => &["z", "slot"],
         "bezier" => &["points", "pts", "segs", "segments"],
-        "nurbs" | "bspline" | "spline" => &["points", "pts", "degree", "deg", "segs", "segments", "weights"],
+        "nurbs" | "bspline" | "spline" => &["points", "pts", "degree", "deg", "segs", "segments", "weights", "interp"],
         "clearance" => &["a", "b"],
         "section" => &["part", "p", "z"],
         "features" | "facts" => &["part", "p"],

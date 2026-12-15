@@ -127,9 +127,9 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
 | `icosphere(r, subdiv=1)` | Icosphere: near-equal triangles with no poles, `20 * 4^subdiv` faces (subdiv 0..5; the shape Blender calls Ico Sphere) |
 | `torus(R, r, segs=32, rings=)` | Major radius `R`, tube radius `r` (`segs` around the ring, `rings` around the tube, default `max(segs/2, 12)`; `segs=6, rings=4` is a low-poly ring) |
 | `pipe(ro, ri, h)` | Hollow cylindrical tube (`segs=32`, 3..128) |
-| `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0)` | Involute spur gear (tooth 0 on `+X`; mesh pair at center distance `m*(z1+z2)/2` with gear 2 rotated `180/z2` deg if `z2` is even, `0` deg if `z2` is odd) |
+| `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0)` | Involute spur gear, `bore` = shaft hole radius (tooth 0 on `+X`; mesh pair at center distance `m*(z1+z2)/2` with gear 2 rotated `180/z2` deg if `z2` is even, `0` deg if `z2` is odd) |
 | `extrude2d([(x,y), ...], z0, z1, holes=)` | Extrude closed 2D polygon with optional inner holes |
-| `revolve([(r,z), ...], segs=32)` | Lathe profile around Z (auto-closes at `r=0`; `segs` 3..128, so `segs=5` is a five-sided solid); `revolve(spline([(r,z), ...]))` for a smooth profile |
+| `revolve([(r,z), ...], segs=32)` | Lathe profile around Z (auto-closes at `r=0`; `segs` 3..128, so `segs=5` is a five-sided solid); `revolve(spline([(r,z), ...]))` for a smooth profile (passes through the end points only; `spline(..., interp=true)` through every point) |
 | `loft([(z, [(x,y), ...]), ...], segs=24)` | Multi-section smooth loft (`segs` 8..128; warns if clamped) |
 | `thread(r0, r1, pitch, turns)` | Watertight helical screw thread |
 | `arc_tube(center=(x,y,z), rx=, rz=, start=-90, end=90, r=0.08)` | Curved handle / arc sweep |

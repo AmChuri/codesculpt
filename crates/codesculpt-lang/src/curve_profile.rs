@@ -1,11 +1,12 @@
-//! Curve sampling (`bezier`, `nurbs`/`bspline`/`spline`) and `revolve()` profiles.
+//! Curve sampling (`bezier`, `nurbs`/`bspline`/`spline`, `interp=true` through every point) and
+//! `revolve()` profiles.
 //!
 //! Curves keep the dimension of their control points: 2D in gives 2D out (a lathe profile or a
 //! sketch outline), 3D in gives a 3D path. `revolve()` takes (r, z) pairs or a planar 3D curve in
 //! the (r, z, 0) or (r, 0, z) plane. Ported from upstream Sculta PR #390 (Greg Lum).
 
 use crate::pipeline::{warn_if_clamped, whole_count, Val};
-use codesculpt_core::curves::{eval_bezier_3d, eval_nurbs_3d};
+use codesculpt_core::curves::{eval_bezier_3d, eval_catmull_rom_3d, eval_nurbs_3d};
 use codesculpt_core::math::Vec3;
 use codesculpt_core::primitives::make_revolve_with_warning;
 use codesculpt_core::{PolyMesh, Scene};
@@ -49,6 +50,16 @@ pub(crate) fn eval_curve(
         let segs = whole_count(get_num(1, &["segs", "segments"], Some(24.0))?, ctx)?;
         warn_if_clamped(scene, "bezier", "segs", segs, 4, 128);
         eval_bezier_3d(&control, segs)
+    } else if kw.get("interp").map(|v| v.as_bool(ctx)).transpose()?.unwrap_or(false) {
+        // through every point instead of pulled toward them
+        if kw.contains_key("weights") || kw.contains_key("degree") || kw.contains_key("deg") || pos.len() > 1 {
+            return Err(format!(
+                "{ctx}: interp=true draws a curve through every point; degree= and weights= do not apply (pass points and segs= only)"
+            ));
+        }
+        let segs = whole_count(get_num(2, &["segs", "segments"], Some(32.0))?, ctx)?;
+        warn_if_clamped(scene, name, "segs", segs, 4, 128);
+        eval_catmull_rom_3d(&control, segs)
     } else {
         let degree = whole_count(get_num(1, &["degree", "deg"], Some(3.0))?, ctx)?;
         let segs = whole_count(get_num(2, &["segs", "segments"], Some(32.0))?, ctx)?;

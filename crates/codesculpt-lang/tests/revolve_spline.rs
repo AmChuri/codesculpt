@@ -130,7 +130,7 @@ fn spline_2d_extrude2d_flat_profile_and_hint_parity() {
         "{err}"
     );
     assert!(
-        err.contains("(usage: nurbs(points2d_or_3d, degree=3, segs=32, weights=))"),
+        err.contains("(usage: nurbs(points2d_or_3d, degree=3, segs=32, weights=, interp=false))"),
         "{err}"
     );
 

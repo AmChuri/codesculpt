@@ -78,6 +78,7 @@ Gotchas:
 - The value is per side. A 15 mm magnet needs a pocket of diameter `15 + 2 * fit("magnet")`, which
   is the same as radius `7.5 + fit("magnet")`.
 - Horizontal holes print about 0.3 mm small; use `teardrop()` with `d + 0.3` instead of `fit("hole")`.
+- Kind names are matched in any case: `fit("Slip")` is `fit("slip")`.
 - An unknown kind is an error: `fit("wobbly")` gives
   `fit: unknown kind 'wobbly' (press, snug, slip, loose, magnet, hole)`.
 - Every recipe that takes `fit=` (`lidbox`, `peg`, `dovetail`, `magnet`) accepts either a kind
@@ -459,6 +460,32 @@ Gotchas:
 - To pocket the bottom face (the usual place on a tag or a fridge magnet), flip the cutter with
   `| rot(180, 0, 0)`: it then reaches from `z = -0.01` up to `h + 0.05`.
 - `magnet` does not take `z0=`; use `move()`.
+
+### `gear(teeth, module=1, h=1, pressure_angle=20, bore=0)`
+
+An involute spur gear around the Z axis, centred on `z = 0` (pass `z0=0` to stand it on the bed),
+tooth 0 on `+X`. The outside diameter is `module * (teeth + 2)`.
+
+- `bore` is the **radius** of the shaft hole (`bore_r` is an alias), `0` for none. A 5 mm shaft
+  needs `bore=2.5 + fit("hole")`, not `bore=5`.
+- Two gears of the same module mesh at centre distance `module * (z1 + z2) / 2`; turn the second
+  by `180 / z2` degrees when `z2` is even.
+
+Keywords: `teeth` (aliases `z`, `n`), `module` (`m`), `h` (`height`), `pressure_angle` (`pa`),
+`bore` (`bore_r`), `rot, at, z0`. Positional: `teeth, module, h, pressure_angle, bore`.
+
+Returns: one solid.
+
+```python
+units("mm")
+g = gear(20, module=2, h=6, bore=2.5 + fit("hole"), z0=0)
+```
+
+```text
+OK [7.99ms] parts=1 unit=mm
+- g ok size=[44,44,6] at=[-22,-22,0] vol=7166.414 g=1
+diff: +g (vol=7166.414)
+```
 
 ## Text
 

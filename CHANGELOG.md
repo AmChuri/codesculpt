@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `spline()`, `bspline()` and `nurbs()` take `interp=true` for a curve through every point (centripetal
+  Catmull-Rom, no loops on uneven spacing; `segs=` pieces in all, every point a sample). The docs now say
+  the default curve approximates: it passes through the first and last point only.
+- `fit()` names match in any case: `fit("Slip")`, `lidbox(..., fit="SLIP")`.
+- Docs: `gear(bore=)` is the shaft hole's radius (spec, `maker.md` has a `gear` section now,
+  `language-and-formats.md`, SKILL.md, llms.txt).
+
 - `lay_flat()` scores a resting face with its holes filled. A shelf bracket (60 x 60 side with a
   triangular window, 45 deg brace) flipped onto its brace when its two bolt holes grew from 3.6 to 4 mm:
   the side counted only its raw face area (window left out) and the bigger holes' down-facing halves tipped

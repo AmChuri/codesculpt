@@ -102,6 +102,62 @@ pub fn eval_nurbs_3d(ctrl: &[Vec3], weights: Option<&[f64]>, degree: usize, segs
     Ok(out)
 }
 
+/// A smooth curve through every point of `pts` (centripetal Catmull-Rom, which does not loop or
+/// overshoot on uneven spacing), sampled with about `segs` pieces in all: each span between two
+/// points gets `ceil(segs / spans)` pieces and every input point is an output point. The ends
+/// are extended by mirroring the neighbouring point. B-splines and NURBS only pass through the
+/// end points; this is `spline(..., interp=true)`.
+pub fn eval_catmull_rom_3d(pts: &[Vec3], segs: usize) -> Result<Vec<Vec3>, String> {
+    let n = pts.len();
+    if n < 2 {
+        return Err("spline requires at least 2 points".into());
+    }
+    if n > 128 {
+        return Err("spline exceeds 128 points".into());
+    }
+    if pts.iter().any(|p| !p.is_finite()) {
+        return Err("spline points must be finite".into());
+    }
+    if pts.windows(2).any(|w| (w[1] - w[0]).len() <= 1e-12) {
+        return Err("spline interp=true needs distinct consecutive points".into());
+    }
+    let per = segs.clamp(4, 128).div_ceil(n - 1).max(1);
+    let at = |i: isize| -> Vec3 {
+        if i < 0 {
+            pts[0] * 2.0 - pts[1]
+        } else if i as usize >= n {
+            pts[n - 1] * 2.0 - pts[n - 2]
+        } else {
+            pts[i as usize]
+        }
+    };
+    let mut out = Vec::with_capacity((n - 1) * per + 1);
+    for i in 0..n - 1 {
+        let p = [at(i as isize - 1), pts[i], pts[i + 1], at(i as isize + 2)];
+        // centripetal knots: t_{k+1} = t_k + |p_{k+1} - p_k|^0.5
+        let mut t = [0.0f64; 4];
+        for k in 1..4 {
+            t[k] = t[k - 1] + (p[k] - p[k - 1]).len().sqrt().max(1e-12);
+        }
+        let lerp = |a: Vec3, b: Vec3, ta: f64, tb: f64, u: f64| a * ((tb - u) / (tb - ta)) + b * ((u - ta) / (tb - ta));
+        for j in 0..per {
+            if j == 0 {
+                out.push(pts[i]);
+                continue;
+            }
+            let u = t[1] + (t[2] - t[1]) * (j as f64 / per as f64);
+            let a1 = lerp(p[0], p[1], t[0], t[1], u);
+            let a2 = lerp(p[1], p[2], t[1], t[2], u);
+            let a3 = lerp(p[2], p[3], t[2], t[3], u);
+            let b1 = lerp(a1, a2, t[0], t[2], u);
+            let b2 = lerp(a2, a3, t[1], t[3], u);
+            out.push(lerp(b1, b2, t[1], t[2], u));
+        }
+    }
+    out.push(pts[n - 1]);
+    Ok(out)
+}
+
 pub(crate) fn poly_area_2d(pts: &[(f64, f64)]) -> f64 {
     let n = pts.len();
     let mut a = 0.0;
