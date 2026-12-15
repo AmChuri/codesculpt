@@ -91,6 +91,10 @@
   prefixed `p1_`, `p2_` ... and a note; `load("x.3mf", plate=N)` / `load_scene(..., plate=N)` reads
   one plate where it stands on the bed. `inspect` and `view` print a plate-count `NOTE:` (`plates` in
   `inspect --json`). One-plate projects and plain 3MF files are read as before.
+- Removed upstream Sculta's old images that the README no longer shows: `assets/readme_benchmarks.png`,
+  `assets/readme_quad_views.png` and the `assets/launch/` pack, with the only page that used the pack
+  (`docs/showcase.html`, also dropped from `docs/README.md`) and its generator
+  `bench/build_launch_assets.py` (about 3.2 MB less in the repository and the npm `docs/` folder).
 
 ## 0.6.0
 
