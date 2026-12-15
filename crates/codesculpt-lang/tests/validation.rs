@@ -799,3 +799,19 @@ fn pipe_warns_when_mat_with_only_a_name_does_not_reuse_the_material() {
     let w = eval(&mut s, "d = sphere(0.5, at=(4,0,0))");
     assert!(!w.contains("mat("), "{w}");
 }
+
+#[test]
+fn both_dialects_accept_a_single_leading_bom() {
+    for (dialect, src) in [
+        (Dialect::Pipe, "\u{feff}p = box(1,2,3)"),
+        (Dialect::Compact, "\u{feff}new p box 1 2 3"),
+    ] {
+        let mut scene = Scene::new();
+        eval_script(&mut scene, dialect, src).unwrap();
+        assert_eq!(scene.part_names(), ["p"]);
+    }
+
+    assert!(pipe_err("\u{feff}\u{feff}p = box(1,2,3)").contains("line 1:"));
+    assert!(pipe_err("p = box(1,2,3)\n\u{feff}q = p").contains("line 2:"));
+    assert!(compact_err("new p box 1 2 3\n\u{feff}del p").contains("line 2:"));
+}
