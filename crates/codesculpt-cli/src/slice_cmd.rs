@@ -1169,6 +1169,78 @@ fn bed_size(machine: &Obj) -> Option<(f64, f64)> {
     (!pts.is_empty()).then(|| pts.iter().fold((0.0f64, 0.0f64), |a, p| (a.0.max(p.0), a.1.max(p.1))))
 }
 
+/// A number from a preset value: `"35"`, `"150%"`, `["15"]` or a JSON number.
+fn preset_num(o: &Obj, k: &str) -> Option<f64> {
+    let v = o.get(k)?;
+    let v = v.as_array().and_then(|a| a.first()).unwrap_or(v);
+    v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().trim_end_matches('%').parse().ok()))
+}
+
+/// Height of the model in a 3MF: the z span of every mesh vertex (an upper bound for the tallest
+/// object, which sets the slicer's minimum prime tower depth).
+fn model_height(files: &[(String, Vec<u8>)]) -> f64 {
+    let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+    for (_, d) in files.iter().filter(|(n, _)| n.starts_with("3D/") && n.ends_with(".model")) {
+        for part in String::from_utf8_lossy(d).split(" z=\"").skip(1) {
+            if let Some(z) = part.split('"').next().and_then(|v| v.parse::<f64>().ok()) {
+                lo = lo.min(z);
+                hi = hi.max(z);
+            }
+        }
+    }
+    if hi >= lo {
+        hi - lo
+    } else {
+        0.0
+    }
+}
+
+/// Where the prime tower must go so it stays on the bed, or `None` when the preset spot fits.
+///
+/// Without `--arrange` the Bambu/Orca CLI keeps the preset spot (15, 220 on a 256 mm bed) and
+/// never checks the tower against the bed; its footprint grows with the filament count, so a
+/// 4-colour plate on an A1 ran off the back edge ("found gcode in unprintable area"). The
+/// footprint is estimated as OrcaSlicer 2.4 does (`PartPlate::estimate_wipe_tower_size`): rib
+/// wall towers are square, rectangle towers `prime_tower_width` wide. The tower then moves the
+/// least distance that keeps it, its brim and a 5 mm margin on the bed.
+fn tower_spot(process: &Obj, bed: (f64, f64), filaments: usize, height: f64) -> Option<(f64, f64)> {
+    if filaments < 2 || preset_num(process, "enable_prime_tower") == Some(0.0) {
+        return None;
+    }
+    let num = |k: &str, d: f64| preset_num(process, k).filter(|v| v.is_finite()).unwrap_or(d);
+    let layer = num("layer_height", 0.2).max(0.04);
+    let width = num("prime_tower_width", 35.0).max(1.0);
+    let volume = num("prime_volume", 45.0).max(0.0) * (filaments - 1) as f64;
+    let gap = num("prime_tower_infill_gap", 150.0) / 100.0;
+    // WipeTower::min_depth_per_height: a tall tower needs a wider base
+    let min_depth = {
+        let t = [(5.0, 5.0), (100.0, 20.0), (250.0, 40.0), (350.0, 60.0)];
+        match t.iter().position(|&(h, _)| h >= height) {
+            Some(0) => t[0].1,
+            Some(i) => t[i - 1].1 + (height - t[i - 1].0) / (t[i].0 - t[i - 1].0) * (t[i].1 - t[i - 1].1),
+            None => t[t.len() - 1].1,
+        }
+    };
+    let (w, d) = if process.get("wipe_tower_wall_type").and_then(Value::as_str).unwrap_or("rib") == "rib" {
+        let volume_depth = (volume / layer * gap).sqrt();
+        let depth = volume_depth.max(min_depth);
+        let rib = num("wipe_tower_rib_width", 8.0).min(depth / 2.0);
+        let side = rib / std::f64::consts::SQRT_2 + (depth + num("wipe_tower_extra_rib_length", 0.0)).max(volume_depth);
+        (side, side)
+    } else {
+        (width, (volume / (layer * width) * gap).max(min_depth))
+    };
+    let brim = match num("prime_tower_brim_width", 3.0) {
+        b if b < 0.0 => (height / 100.0).min(1.0) * 8.0,
+        b => b,
+    };
+    let reach = brim + 5.0;
+    let (x0, y0) = (num("wipe_tower_x", 15.0), num("wipe_tower_y", 220.0));
+    let x = x0.min(bed.0 - w - reach).max(brim);
+    let y = y0.min(bed.1 - d - reach).max(brim);
+    ((x - x0).abs() > 0.05 || (y - y0).abs() > 0.05).then_some(((x * 10.0).floor() / 10.0, (y * 10.0).floor() / 10.0))
+}
+
 pub fn run(args: &[String]) {
     let o = parse_args(args);
     let jm = o.json;
@@ -1336,6 +1408,11 @@ fn slice(o: &Opts, s: &Slicer, work: &Path, notes: &mut Vec<String>) -> Result<(
                 process.insert("wipe_tower_x".into(), json!(["15"]));
                 process.insert("wipe_tower_y".into(), json!([format!("{:.0}", (d - 60.0).max(0.0))]));
             }
+        }
+        if let Some((x, y)) = bed_size(&machine).and_then(|bed| tower_spot(&process, bed, slots, model_height(&files))) {
+            process.insert("wipe_tower_x".into(), json!([format!("{x}")]));
+            process.insert("wipe_tower_y".into(), json!([format!("{y}")]));
+            notes.push(format!("prime tower for {slots} filaments moved to x={x} y={y} to stay on the bed"));
         }
         // the CLI defaults to Cool Plate (35 C bed for PLA, refuses PETG); Bambu printers ship
         // with the Textured PEI plate
@@ -1534,6 +1611,38 @@ M83\nM620 S0A\nT0\nM621 S0A\nT1000\n; CHANGE_LAYER\nG1 X1 E2\nM620 S1A\nT1\n; FL
         assert!(ps.pick_filament("Printer X 0.4 nozzle", "PETG").is_err());
         assert!(ps.pick_machine("Nope 9000").is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prime_tower_stays_on_the_bed() {
+        // the A1 process as OrcaSlicer 2.4 ships it: no tower keys, so the defaults apply
+        let a1: Obj = serde_json::from_str(r#"{"layer_height":"0.2","prime_tower_width":"35","prime_tower_brim_width":"3","enable_prime_tower":"1"}"#).expect("json");
+        let bed = (256.0, 256.0);
+        assert_eq!(tower_spot(&a1, bed, 1, 10.0), None, "one filament: no tower");
+        assert_eq!(tower_spot(&a1, bed, 2, 10.0), None, "two filaments fit at the preset spot");
+        // measured with OrcaSlicer 2.4.2 (all filaments on every layer): 3 -> 37.3 mm square,
+        // 4 -> 44.0, 8 -> 62.7, brim included; the tower must end below y = 256
+        for (n, side) in [(3usize, 37.3), (4, 44.0), (5, 49.3), (6, 55.2), (8, 62.7)] {
+            let (x, y) = tower_spot(&a1, bed, n, 10.0).expect("moved");
+            assert_eq!(x, 15.0, "{n}: x stays");
+            let top = y - 3.2 + side;
+            assert!(top < 255.0 && top > 248.0, "{n} filaments: tower top {top:.1} (y {y})");
+        }
+        assert_eq!(tower_spot(&a1, bed, 4, 10.0), Some((15.0, 210.5)));
+        // finer layers need more tower; a tall model a deeper one
+        let fine: Obj = serde_json::from_str(r#"{"layer_height":"0.08"}"#).expect("json");
+        assert!(tower_spot(&fine, bed, 4, 10.0).expect("0.08").1 < 210.0);
+        assert!(tower_spot(&a1, bed, 2, 200.0).is_some(), "200 mm tall: the minimum tower depth pushes it off the bed");
+        // the preset spot is respected when it already fits, and a disabled tower is left alone
+        let low: Obj = serde_json::from_str(r#"{"wipe_tower_x":["15"],"wipe_tower_y":["120"]}"#).expect("json");
+        assert_eq!(tower_spot(&low, bed, 4, 10.0), None);
+        let off: Obj = serde_json::from_str(r#"{"enable_prime_tower":"0"}"#).expect("json");
+        assert_eq!(tower_spot(&off, bed, 8, 10.0), None);
+        // rectangle towers are prime_tower_width wide: a narrow bed pulls x in too
+        let rect: Obj = serde_json::from_str(r#"{"wipe_tower_wall_type":"rectangle","wipe_tower_x":["200"]}"#).expect("json");
+        let (x, y) = tower_spot(&rect, (220.0, 256.0), 4, 10.0).expect("moved");
+        assert!(x + 35.0 + 3.0 <= 220.0 && y + 28.9 + 3.0 <= 256.0, "{x} {y}");
+        assert_eq!(preset_num(&serde_json::from_str(r#"{"g":"150%"}"#).expect("json"), "g"), Some(150.0));
     }
 
     #[test]

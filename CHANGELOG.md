@@ -72,6 +72,10 @@
     render tests removed.
   - Tests: #493.
 - 3MF import takes up to 8M triangles (`CODESCULPT_3MF_MAX_FACES` to change).
+- `codesculpt slice` keeps the prime tower on the bed: a plate with 4 or more colours on the A1
+  (or 2 colours on a tall part) failed in OrcaSlicer with "found gcode in unprintable area", because
+  the slicer CLI keeps the preset tower spot (15, 220) whatever the tower size. The tower footprint
+  is estimated the way OrcaSlicer does and the tower is moved down just enough (a `NOTE:` says where).
 
 ## 0.6.0
 

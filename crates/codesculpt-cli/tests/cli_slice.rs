@@ -117,6 +117,50 @@ fn slice_failure_reports_the_slicer_error() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// `n` boxes, one colour each, side by side.
+fn boxes(dir: &Path, n: usize) -> PathBuf {
+    let p = dir.join(format!("boxes{n}.sculpt"));
+    let mut s = String::from("units(\"mm\")\n");
+    for i in 0..n {
+        let c = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 1.0, 0.0), (1.0, 0.0, 1.0), (0.0, 1.0, 1.0)][i % 6];
+        s.push_str(&format!("b{i} = box(12, 12, 6, z0=0) | move({}, 0, 0) | color({}, {}, {})\n", (i as f64 - (n - 1) as f64 / 2.0) * 16.0, c.0, c.1, c.2));
+    }
+    std::fs::write(&p, s).expect("write script");
+    p
+}
+
+/// The process preset a fake slicer was handed (its `wipe_tower_x` / `wipe_tower_y`).
+#[cfg(unix)]
+fn tower_settings(d: &Path, script: &Path) -> (Option<f64>, Option<f64>) {
+    let seen = d.join(format!("process-{}.json", script.file_stem().and_then(|s| s.to_str()).expect("stem")));
+    let (exe, prof) = fake_orca(d, &format!("cp process.json '{}'\nexit 9", seen.display()));
+    let o = slice(
+        &[script.to_str().expect("utf8"), "--printer", "Printer X"],
+        &[("CODESCULPT_SLICER", exe.to_str().expect("utf8")), ("CODESCULPT_SLICER_PROFILES", prof.to_str().expect("utf8"))],
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let p: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&seen).expect("fake slicer saw process.json")).expect("json");
+    let num = |k: &str| p[k][0].as_str().and_then(|s| s.parse::<f64>().ok());
+    (num("wipe_tower_x"), num("wipe_tower_y"))
+}
+
+/// A 4-colour plate on a 256 mm bed: OrcaSlicer's preset prime tower spot (15, 220) runs off the
+/// back edge ("found gcode in unprintable area"), so the tower is moved onto the bed.
+#[cfg(unix)]
+#[test]
+fn slice_keeps_the_prime_tower_on_the_bed() {
+    let d = tmp("tower");
+    assert_eq!(tower_settings(&d, &boxes(&d, 2)), (None, None), "2 colours: preset spot fits, nothing written");
+    let (x, y) = tower_settings(&d, &boxes(&d, 4));
+    let (x, y) = (x.expect("wipe_tower_x set"), y.expect("wipe_tower_y set"));
+    // 4 filaments at 0.2 mm: a ~37.5 mm square rib tower plus a 3 mm brim
+    assert_eq!(x, 15.0);
+    assert!(y + 37.5 + 3.0 <= 256.0 && y > 150.0, "tower y {y}");
+    let (_, y6) = tower_settings(&d, &boxes(&d, 6));
+    assert!(y6.expect("6 colours") < y, "more filaments, deeper tower, lower spot");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 fn orca() -> Option<PathBuf> {
     let mac = PathBuf::from("/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer");
     if mac.is_file() {
@@ -154,5 +198,13 @@ fn slice_with_orca_when_installed() {
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     let s = String::from_utf8_lossy(&o.stdout);
     assert!(s.starts_with("print ") && s.contains("slot1 ") && s.contains("slot2 ") && s.contains("colour change"), "{s}");
+
+    // four colours on the A1 (the prime tower used to run off the bed): every slot used
+    let o = slice(&[boxes(&d, 4).to_str().expect("utf8"), "--slicer", "orca", "--json"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("json");
+    let slots = v["slots"].as_array().expect("slots");
+    assert_eq!(slots.len(), 4, "{v}");
+    assert!(slots.iter().all(|s| s["grams"].as_f64().is_some_and(|g| g > 0.5)), "{v}");
     let _ = std::fs::remove_dir_all(&d);
 }
