@@ -69,9 +69,12 @@ letters on two filaments,
 ## Maker toolkit
 
 <p align="center">
-  <img src="assets/readme_hero.png" alt="Pots with weave and rib textures, a lidded box, a name plaque, a coin and a star, rendered by codesculpt" width="100%" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme-scene-dark.png">
+    <img src="assets/readme-scene-light.png" alt="A ribbed vase, a woven pot, a rounded-rim box and lid, a gear, a knurled knob and a two-colour MAKER name tag, rendered by codesculpt" width="100%">
+  </picture>
 </p>
-<p align="center"><sub>One scene, one script: rendered by <code>codesculpt</code> itself from <a href="examples/maker/shelf.sculpt">examples/maker/shelf.sculpt</a> (9 lines).</sub></p>
+<p align="center"><sub>One scene, one script: <a href="examples/maker/shelf.sculpt">examples/maker/shelf.sculpt</a> (9 lines), rendered by <code>codesculpt</code> itself with <code>--out scene.studio.png</code> (<code>--bg dark</code> for the dark version).</sub></p>
 
 | Need | CodeSculpt |
 |---|---|

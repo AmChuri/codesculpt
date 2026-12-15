@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- README scene picture redone in the brand style: dark and light renders that follow GitHub's theme, brand
+  filament colours, a tighter layout facing the camera, and newer parts (rounded-rim pot and box, gear, knurled
+  knob, two-colour name tag). `examples/maker/shelf.sculpt` builds it.
+
 - `install.sh`: one-line install for macOS and Linux
   (`curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/install.sh | sh`). Picks the release build
   for the machine, checks its SHA-256 (release `.sha256` file or GitHub's asset digest), installs `codesculpt` and
