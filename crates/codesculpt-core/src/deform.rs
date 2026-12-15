@@ -330,12 +330,13 @@ pub fn solidify_mesh(
 
     let mut outer_map: Vec<Option<usize>> = vec![None; nv];
     let mut inner_map: Vec<Option<usize>> = vec![None; nv];
+    let rim = if open_top { open_rim_slides(mesh, &keep_faces, bb.max.z, z_tol) } else { Vec::new() };
 
     for &fi in &keep_faces {
         for &vi in &mesh.faces[fi].verts {
             if outer_map[vi].is_none() {
-                let p_out = mesh.verts[vi] + v_disp[vi] * outer_fac;
-                let p_in = mesh.verts[vi] + v_disp[vi] * inner_fac;
+                let p_out = onto_rim(mesh.verts[vi] + v_disp[vi] * outer_fac, &rim, vi, bb.max.z);
+                let p_in = onto_rim(mesh.verts[vi] + v_disp[vi] * inner_fac, &rim, vi, bb.max.z);
                 outer_map[vi] = Some(out.add_vert(p_out));
                 inner_map[vi] = Some(out.add_vert(p_in));
             }
@@ -433,8 +434,8 @@ pub fn solidify_mesh(
     // An inward offset may shrink an edge but never turn it around. Where the part is thinner
     // than the wall (the narrow end of a cone, a thin rod) the inner surface runs past the middle
     // and comes out mirrored, its edges reversed: every face still points the right way and none
-    // cross cleanly, so the self-intersection check passes, yet the cavity is inside out and
-    // later booleans on the result fail. Checked here, reported after that check.
+    // cross cleanly, so the self-intersection check can pass, yet the cavity is inside out and
+    // later booleans on the result fail. Checked here, reported before the self-intersection check.
     let turned_inside_out = keep_faces.iter().any(|&fi| {
         let f = &mesh.faces[fi];
         let k = f.verts.len();
@@ -468,18 +469,73 @@ pub fn solidify_mesh(
     }
 
     out.ensure_outward_winding();
-    if out.faces.len() <= 8_000 && crate::boolean::has_self_intersections(&out) {
-        return Err(format!(
-            "solidify thickness ({thickness}) produces a self-intersecting shell; reduce thickness"
-        ));
-    }
+    // The more specific cause first: an inside-out inner wall usually also crosses itself.
     if turned_inside_out {
         return Err(format!(
             "solidify thickness ({thickness}) turns the inner wall inside out where the part is thinner than \
              the wall; reduce thickness"
         ));
     }
+    if out.faces.len() <= 8_000 && crate::boolean::has_self_intersections(&out) {
+        return Err(format!(
+            "solidify thickness ({thickness}) produces a self-intersecting shell; reduce thickness"
+        ));
+    }
     Ok(out)
+}
+
+/// For an opened top (`open_top`), the rim vertices (on the opening's boundary, at `z_top`), each
+/// with its steepest wall edge rising to the rim (`rim - below`, unnormalised); `None` elsewhere.
+///
+/// A rim vertex offset along its normal leaves the top plane wherever the wall is not vertical:
+/// up by `t * sin(flare)` on a flaring cup (the part grew taller), down on a tapering one.
+/// [`onto_rim`] slides it back along that edge, which lies in the offset wall, to `z_top`.
+fn open_rim_slides(mesh: &PolyMesh, keep_faces: &[usize], z_top: f64, z_tol: f64) -> Vec<Option<Vec3>> {
+    let nv = mesh.verts.len();
+    let mut half: Vec<(usize, usize)> = Vec::new();
+    for &fi in keep_faces {
+        let f = &mesh.faces[fi];
+        let k = f.verts.len();
+        half.extend((0..k).map(|ci| (f.verts[ci], f.verts[(ci + 1) % k])));
+    }
+    half.sort_unstable();
+    let mut on_rim = vec![false; nv];
+    for &(a, b) in &half {
+        if half.binary_search(&(b, a)).is_err() {
+            for v in [a, b] {
+                on_rim[v] |= (mesh.verts[v].z - z_top).abs() < z_tol;
+            }
+        }
+    }
+    let mut slide: Vec<Option<Vec3>> = vec![None; nv];
+    let mut best = vec![0.05f64; nv];
+    for &(a, b) in &half {
+        for (r, w) in [(a, b), (b, a)] {
+            if !on_rim[r] || on_rim[w] {
+                continue;
+            }
+            let d = mesh.verts[r] - mesh.verts[w];
+            let len = d.len();
+            if len > 1e-12 && d.z / len > best[r] {
+                best[r] = d.z / len;
+                slide[r] = Some(d);
+            }
+        }
+    }
+    slide
+}
+
+/// `p` (an offset copy of vertex `vi`) moved along the vertex's rim edge to `z = z_top` when
+/// `vi` is on an opened rim (see [`open_rim_slides`]).
+fn onto_rim(p: Vec3, rim: &[Option<Vec3>], vi: usize, z_top: f64) -> Vec3 {
+    match rim.get(vi).copied().flatten() {
+        Some(d) => {
+            let mut q = p + d * ((z_top - p.z) / d.z);
+            q.z = z_top;
+            q
+        }
+        None => p,
+    }
 }
 
 /// Check whether two 2D segments `(a, b)` and `(c, d)` properly cross.
@@ -893,6 +949,7 @@ fn solidify_trimmed_z_caps(
 
     let mut wall = PolyMesh::new();
     wall.materials = mesh.materials.clone();
+    let rim = if open_top { open_rim_slides(mesh, keep_faces, bb.max.z, z_tol) } else { Vec::new() };
     let mut orig_to_wall: Vec<Option<usize>> = vec![None; nv];
     let mut wall_orig_normals: Vec<Vec3> = Vec::with_capacity(side_faces.len() * 2);
     for &fi in &side_faces {
@@ -907,7 +964,7 @@ fn solidify_trimmed_z_caps(
                 tv[slot] = match orig_to_wall[vi] {
                     Some(id) => id,
                     None => {
-                        let p_in = mesh.verts[vi] + v_disp_side[vi] * inner_fac;
+                        let p_in = onto_rim(mesh.verts[vi] + v_disp_side[vi] * inner_fac, &rim, vi, bb.max.z);
                         let id = wall.add_vert(p_in);
                         orig_to_wall[vi] = Some(id);
                         id
@@ -950,7 +1007,7 @@ fn solidify_trimmed_z_caps(
             let oid = match outer_map[vi] {
                 Some(id) => id,
                 None => {
-                    let p_out = mesh.verts[vi] + outer_v_disp[vi] * outer_fac;
+                    let p_out = onto_rim(mesh.verts[vi] + outer_v_disp[vi] * outer_fac, &rim, vi, bb.max.z);
                     let id = out.add_vert(p_out);
                     outer_map[vi] = Some(id);
                     id

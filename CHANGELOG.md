@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `shell(t, open_top=true)` keeps the opening at the part's top on walls that lean: the inner rim was
+  offset along the wall normal, so a flaring cup grew taller (`cone(20, 30, 50) | shell(2, open_top=true)`
+  was 50.39 mm, the playground vase 130.51 instead of 130) and a tapering one got a sloped rim. The inner
+  rim now slides along the wall back to the top, flat at the original height (cones, revolves, lofts).
+  A shell whose inner wall turns inside out reports that before the self-intersection it causes.
+
 - `text3d(..., font="pixel")` says when it changes the text: the 5 x 7 block font has capitals only, so
   `"Hello"` now gives `WARN: text3d: font="pixel" has capitals only: "Hello" is drawn as "HELLO" (the
   default font has lowercase)` (upstream issue #765). The default outline font is unchanged. Docs say so
