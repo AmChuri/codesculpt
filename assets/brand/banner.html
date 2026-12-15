@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=2400">
+<title>CodeSculpt Banner</title>
+<!-- README banner (2400 x 1350) and social card (1280 x 640). Every number, badge and output line
+     comes from banner.data.js, which assets/brand/build.py writes from real runs.
+     URL options: ?theme=dark|light  &layout=banner|card -->
+<link rel="stylesheet" href="tokens.css">
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--cs-bg); }
+body { color: var(--cs-ink); font-family: var(--cs-font-body); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+.wm-light { display: none; }
+:root[data-theme="light"] .wm-light { display: block; }
+:root[data-theme="light"] .wm-dark { display: none; }
+.layout { display: none; position: relative; overflow: hidden; background: var(--cs-bg); }
+:root[data-layout="banner"] #banner, :root[data-layout="card"] #card { display: grid; }
+.layout::before { content: ""; position: absolute; inset: 0; background: var(--cs-layer-lines); pointer-events: none; }
+.layout::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(1100px 700px at 4% -12%, color-mix(in srgb, var(--cs-orange) 17%, transparent), transparent 70%),
+    radial-gradient(1000px 760px at 102% 112%, color-mix(in srgb, var(--cs-teal) 15%, transparent), transparent 70%);
+}
+:root[data-theme="light"] .layout::after { opacity: .7; }
+.layout > * { position: relative; z-index: 1; min-width: 0; }
+
+.chip { display: inline-flex; align-items: center; gap: 10px; font: 500 24px/1 var(--cs-font-mono); color: var(--cs-ink-2); background: var(--cs-bg-raised); border: 1.5px solid var(--cs-line); border-radius: var(--cs-radius-pill); padding: 10px 18px; white-space: nowrap; }
+.chip i { font-style: normal; color: var(--cs-ink-3); font-family: var(--cs-font-body); font-weight: 500; }
+.dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.c-orange { --c: var(--cs-orange); } .c-gold { --c: var(--cs-gold); } .c-teal { --c: var(--cs-teal); }
+.c-magenta { --c: var(--cs-magenta); } .c-sky { --c: var(--cs-sky); }
+
+/* ------------------------------------------------------------------ banner 2400 x 1350 */
+#banner { width: 2400px; height: 1350px; padding: 58px 72px 50px; grid-template-rows: auto auto 1fr auto; row-gap: 30px; }
+.hd { display: flex; justify-content: space-between; align-items: flex-start; gap: 40px; }
+.hd .wordmark { height: 104px; margin-left: -4px; }
+.tagline { font: 500 52px/1.15 var(--cs-font-display); letter-spacing: var(--cs-tracking-display); margin: 22px 0 0; }
+.tagline b { font-weight: 700; color: var(--cs-accent-ink); }
+.sub { font: 400 30px/1.35 var(--cs-font-body); color: var(--cs-ink-2); margin: 14px 0 0; }
+.hd-right { display: flex; flex-direction: column; align-items: flex-end; gap: 16px; padding-top: 14px; }
+.ifaces { display: flex; gap: 12px; }
+.ifaces .chip { font-size: 26px; color: var(--cs-ink); padding: 12px 22px; }
+.ifaces .chip .dot { background: var(--c); }
+.facts { font: 500 25px/1.3 var(--cs-font-mono); color: var(--cs-ink-3); white-space: nowrap; }
+.url { font: 600 19px/1 var(--cs-font-mono); color: var(--cs-accent-ink); margin: 18px 0 0; }
+
+.tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 22px; }
+.tile { position: relative; background: var(--cs-bg-raised); border: 1.5px solid var(--cs-line); border-radius: 18px; padding: 17px 24px 17px 34px; box-shadow: var(--cs-shadow); overflow: hidden; }
+.tile::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 9px; background: var(--c); }
+.tile .v { font: 700 50px/1.05 var(--cs-font-display); letter-spacing: -0.02em; white-space: nowrap; }
+.tile .l { font: 600 27px/1.2 var(--cs-font-body); margin-left: 12px; white-space: nowrap; }
+.tile .s { font: 400 25px/1.3 var(--cs-font-body); color: var(--cs-ink-3); margin-top: 6px; white-space: nowrap; }
+.tile .row { display: flex; align-items: baseline; }
+
+.main { display: grid; grid-template-columns: 920px 1fr; gap: 30px; min-height: 0; }
+.panel { background: var(--cs-bg-raised); border: 1.5px solid var(--cs-line); border-radius: 22px; box-shadow: var(--cs-shadow); overflow: hidden; }
+.code { display: flex; flex-direction: column; }
+.tabbar { display: flex; align-items: center; gap: 14px; padding: 0 26px; height: 60px; border-bottom: 1.5px solid var(--cs-line); }
+.tabbar .lights { display: flex; gap: 9px; margin-right: 6px; }
+.tabbar .lights span { width: 15px; height: 15px; border-radius: 50%; background: var(--cs-line-strong); }
+.tabbar .file { font: 600 25px/1 var(--cs-font-mono); color: var(--cs-ink); }
+.tabbar .meta { margin-left: auto; font: 500 23px/1 var(--cs-font-mono); color: var(--cs-ink-3); }
+pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
+.src { padding: 22px 26px 20px; font-size: 25px; line-height: 1.6; counter-reset: ln; }
+.src .ln { display: block; }
+.src .ln::before { counter-increment: ln; content: counter(ln); display: inline-block; width: 1.4em; margin-right: .7em; text-align: right; color: var(--cs-ink-3); opacity: .55; }
+.t-fn { color: var(--cs-syn-fn); } .t-str { color: var(--cs-syn-str); } .t-num { color: var(--cs-syn-num); }
+.t-op { color: var(--cs-syn-pipe); font-weight: 700; } .t-com { color: var(--cs-syn-com); font-style: italic; }
+.t-name { color: var(--cs-syn-name); font-weight: 600; } .t-p { color: var(--cs-ink-3); }
+.term { margin: 0 22px; padding: 16px 22px; background: var(--cs-bg-sunken); border: 1.5px solid var(--cs-line); border-radius: 14px; font-size: 22.5px; line-height: 1.5; color: var(--cs-ink-2); }
+.term .pr { color: var(--cs-syn-prompt); font-weight: 700; }
+.term .cmd { color: var(--cs-ink); }
+.term .ok { color: var(--cs-ok); font-weight: 700; }
+.cmp { padding: 18px 28px 0; }
+.cmp h3 { margin: 0 0 10px; font: 600 22px/1.25 var(--cs-font-body); color: var(--cs-ink-3); letter-spacing: .01em; }
+.bar { display: grid; grid-template-columns: 250px 1fr; align-items: center; gap: 14px; height: 36px; }
+.bar .who { font: 600 23px/1 var(--cs-font-body); white-space: nowrap; }
+.bar .track { position: relative; height: 26px; }
+.bar .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; background: var(--c); min-width: 8px; }
+.bar .num { position: absolute; top: 50%; transform: translateY(-50%); font: 600 22px/1 var(--cs-font-mono); white-space: nowrap; color: var(--cs-ink-2); }
+.bar .num.in { color: #fff; right: 14px; }
+.bar .num i { font-style: normal; font-family: var(--cs-font-body); font-weight: 400; color: var(--cs-ink-3); }
+
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 1fr); gap: 22px; min-height: 0; }
+.card { display: flex; flex-direction: column; min-height: 0; }
+.card .ph { flex: 1; min-height: 0; background: var(--cs-render-bg); position: relative; }
+.card .ph code { position: absolute; left: 14px; top: 14px; font: 500 19px/1 var(--cs-font-mono); color: var(--cs-ink); background: var(--cs-glass); border: 1px solid var(--cs-line); border-radius: 8px; padding: 7px 10px; backdrop-filter: blur(6px); }
+.card .ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.card .info { padding: 14px 18px 16px 20px; border-top: 1.5px solid var(--cs-line); }
+.card .t { display: flex; align-items: baseline; gap: 12px; }
+.card .t b { font: 700 27px/1.15 var(--cs-font-display); letter-spacing: -0.01em; white-space: nowrap; }
+.card .t span { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; font: 600 20px/1.15 var(--cs-font-mono); letter-spacing: -0.02em; color: var(--cs-ink-2); white-space: nowrap; }
+.card .t span::before { content: ""; width: 13px; height: 13px; border-radius: 50%; border: 3px solid var(--cs-accent); box-sizing: border-box; }
+.badges { display: flex; gap: 9px; margin-top: 11px; flex-wrap: nowrap; }
+.badge { display: inline-flex; align-items: center; gap: 7px; font: 600 21px/1 var(--cs-font-mono); padding: 7px 12px; border-radius: 8px; white-space: nowrap; }
+.badge.ok { color: var(--cs-ok); background: var(--cs-ok-bg); }
+.badge.ok::before { content: ""; width: 14px; height: 8px; border-left: 3.5px solid currentColor; border-bottom: 3.5px solid currentColor; transform: translateY(-3px) rotate(-45deg); }
+.badge.slice { color: var(--cs-ink-2); background: var(--cs-bg-hover); }
+.badge.slice::before { content: ""; width: 13px; height: 13px; border-radius: 50%; border: 3px solid currentColor; box-sizing: border-box; }
+
+.ft { display: flex; align-items: center; gap: 12px; flex-wrap: nowrap; }
+.ft .lbl { font: 700 20px/1 var(--cs-font-body); letter-spacing: var(--cs-tracking-caps); text-transform: uppercase; color: var(--cs-ink-3); margin: 0 4px 0 0; }
+.ft .lbl:not(:first-child) { margin-left: 30px; }
+.ft .chip { font-size: 24px; padding: 10px 16px; }
+.ft .chip.hi { color: var(--cs-ink); border-color: var(--cs-line-strong); }
+
+/* ------------------------------------------------------------------ social card 1280 x 640 */
+#card { width: 1280px; height: 640px; padding: 50px 52px; grid-template-columns: 600px 1fr; gap: 40px; }
+#card .left { display: flex; flex-direction: column; }
+#card .wordmark { height: 64px; margin-left: -3px; }
+#card .tagline { font-size: 39px; margin-top: 26px; line-height: 1.15; }
+#card .sub { font-size: 22px; margin-top: 14px; }
+#card .mini { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: auto; }
+#card .mini .tile { padding: 12px 14px 12px 22px; border-radius: 14px; }
+#card .mini .tile::before { width: 6px; }
+#card .mini .v { font-size: 34px; }
+#card .mini .s { font-size: 17px; margin-top: 4px; white-space: normal; line-height: 1.25; }
+#card .ifaces { margin-top: 18px; gap: 8px; }
+#card .ifaces .chip { font-size: 17px; padding: 8px 13px; gap: 7px; }
+#card .ifaces .chip .dot { width: 9px; height: 9px; }
+#card .grid { gap: 14px; }
+#card .card { border-radius: 16px; }
+#card .card .info { padding: 9px 12px 10px; }
+#card .card .t b { font-size: 16.5px; }
+#card .badges { margin-top: 6px; gap: 6px; }
+#card .badge { font-size: 13px; padding: 5px 8px; border-radius: 6px; gap: 5px; }
+#card .badge.ok::before { width: 9px; height: 5px; border-width: 2.5px; transform: translateY(-2px) rotate(-45deg); }
+#card .badge.slice::before { width: 9px; height: 9px; border-width: 2px; }
+#card .grid { grid-template-columns: repeat(2, 1fr); }
+#card .wordmark { align-self: flex-start; width: auto; }
+#card .card .ph code { font-size: 12.5px; padding: 5px 7px; left: 9px; top: 9px; border-radius: 6px; }
+#card .card .t span { font-size: 13.5px; gap: 5px; letter-spacing: -0.02em; }
+#card .card .t span::before { width: 9px; height: 9px; border-width: 2px; }
+</style>
+</head>
+<body>
+<main id="banner" class="layout" aria-label="CodeSculpt">
+  <header class="hd">
+    <div>
+      <img class="wordmark wm-dark" src="logo/wordmark-dark.svg" alt="CodeSculpt">
+      <img class="wordmark wm-light" src="logo/wordmark-light.svg" alt="CodeSculpt">
+      <p class="tagline">Code-first 3D modelling for <b>makers</b> and <b>LLM agents</b></p>
+      <p class="sub">Short scripts in; watertight, print-ready parts out, with a slicer project, 3D viewer and studio photo.</p>
+    </div>
+    <div class="hd-right">
+      <div class="ifaces" id="ifaces"></div>
+      <div class="facts" id="facts"></div>
+    </div>
+  </header>
+  <section class="tiles" id="tiles"></section>
+  <section class="main">
+    <div class="panel code">
+      <div class="tabbar"><span class="lights"><span></span><span></span><span></span></span><span class="file" id="file"></span><span class="meta" id="filemeta"></span></div>
+      <pre class="src" id="src"></pre>
+      <pre class="term" id="term"></pre>
+      <div class="cmp" id="cmp"></div>
+    </div>
+    <div class="grid" id="grid"></div>
+  </section>
+  <footer class="ft" id="ft"></footer>
+</main>
+
+<main id="card" class="layout" aria-label="CodeSculpt social card">
+  <div class="left">
+    <img class="wordmark wm-dark" src="logo/wordmark-dark.svg" alt="CodeSculpt">
+    <img class="wordmark wm-light" src="logo/wordmark-light.svg" alt="CodeSculpt">
+    <p class="tagline">Code-first 3D modelling for <b>makers</b> and <b>LLM agents</b></p>
+    <p class="sub">Short scripts in, watertight print-ready parts out.</p>
+    <p class="url">github.com/AmChuri/codesculpt</p>
+    <div class="mini" id="mini"></div>
+    <div class="ifaces" id="ifaces2"></div>
+  </div>
+  <div class="grid" id="grid2"></div>
+</main>
+
+<script src="banner.data.js"></script>
+<script>
+"use strict";
+const Q = new URLSearchParams(location.search);
+const theme = Q.get("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+document.documentElement.dataset.theme = theme;
+document.documentElement.dataset.layout = Q.get("layout") === "card" ? "card" : "banner";
+const D = window.BANNER;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const COLORS = ["orange", "teal", "gold", "magenta", "sky"];
+
+// interfaces and facts
+const IFACES = [["CLI", "orange"], ["MCP server", "teal"], ["npm · WASM", "gold"], ["Homebrew", "magenta"]];
+const ifaces = IFACES.map(([t, c]) => `<span class="chip c-${c}"><span class="dot"></span>${t}</span>`).join("");
+$("ifaces").innerHTML = ifaces;
+$("ifaces2").innerHTML = ifaces;
+const cs = D.stats.arms.codesculpt;
+$("facts").textContent = `GPL-3.0-or-later · v${D.version.split(" ").pop()}`;
+
+// stat tiles (values computed by build.py from bench/results)
+const tile = (t, full) => `<div class="tile c-${t.color}"><div class="row"><span class="v">${esc(t.value)}</span>${full ? `<span class="l">${esc(t.label)}</span>` : ""}</div><div class="s">${esc(full ? t.sub : t.label)}</div></div>`;
+$("tiles").innerHTML = D.stats.tiles.map((t) => tile(t, true)).join("");
+$("mini").innerHTML = [D.stats.tiles[1], D.stats.tiles[2], D.stats.tiles[0]].map((t) => tile(t, false)).join("");
+
+// CodeSculpt-Pipe syntax colouring
+function highlight(line) {
+  const re = /(#.*$)|("(?:[^"\\]|\\.)*")|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)(?=\s*\()|([A-Za-z_]\w*)|(\||=)|([(),\[\]])/g;
+  let out = "", last = 0, m;
+  while ((m = re.exec(line))) {
+    out += esc(line.slice(last, m.index));
+    const cls = m[1] ? "t-com" : m[2] ? "t-str" : m[3] ? "t-num" : m[4] ? "t-fn" : m[5] ? "t-name" : m[6] ? "t-op" : "t-p";
+    out += `<span class="${cls}">${esc(m[0])}</span>`;
+    last = re.lastIndex;
+  }
+  return out + esc(line.slice(last));
+}
+$("file").textContent = D.script.name;
+$("filemeta").textContent = `${D.script.lines.length} lines · ≈${D.script.tokens} tokens`;
+$("src").innerHTML = D.script.lines.map((l) => `<span class="ln">${highlight(l) || " "}</span>`).join("");
+
+// the real command and its real output (part lines shortened with …)
+const cmd = D.run.cmd, cut = cmd.indexOf(" --out");
+const termLines = [`<span class="pr">$</span> <span class="cmd">${esc(cmd.slice(0, cut))} \\</span>`, `    <span class="cmd">${esc(cmd.slice(cut + 1))}</span>`];
+for (const l of D.run.out) {
+  if (l.startsWith("OK ")) termLines.push(`<span class="ok">OK</span>${esc(l.slice(2))}`);
+  else if (l.startsWith("- tag ")) termLines.push(esc(l.replace(/ at=.*$/, " …")));
+  else if (l.startsWith("PRINT ")) termLines.push(esc(l.replace(/: ok$/, ": ")) + `<span class="ok">ok</span>`);
+}
+$("term").innerHTML = termLines.join("\n");
+
+// same task, benchmark reference scripts: tokens with the line counts behind them
+const tk = D.stats.nametag_tokens, ns = D.nametag_scripts, arms = D.stats.arms;
+const rows = [
+  ["CodeSculpt", tk.codesculpt, `${ns.codesculpt.lines} lines`, "orange"],
+  [`Sculta ${arms.sculta.version.split(" ")[1]}`, tk.sculta, `${ns.sculta.lines} lines`, "teal"],
+  [`Blender ${arms.blender.version.split(" ")[1]} bpy`, tk.blender, `${ns.blender.task_lines} lines + ${ns.blender.helper_lines}-line helper module`, "magenta"],
+];
+const max = Math.max(...rows.map((r) => r[1]));
+$("cmp").innerHTML = `<h3>Benchmark name-tag task (same tag, one colour): script tokens ≈ bytes/4</h3>` + rows.map(([who, n, note, c]) => {
+  const pct = (100 * n) / max, inside = pct > 60;
+  const label = `≈${n.toLocaleString("en-US")} <i>· ${esc(note)}</i>`;
+  return `<div class="bar c-${c}"><span class="who">${esc(who)}</span><span class="track"><span class="fill" style="width:${pct}%"></span>` +
+    (inside ? `<span class="num in" style="right:calc(${100 - pct}% + 14px)">${label.replace(/<i>/, '<i style="color:rgba(255,255,255,.8)">')}</span>`
+            : `<span class="num" style="left:calc(${pct}% + 14px)">${label}</span>`) + `</span></div>`;
+}).join("");
+
+// render cards: studio renders + checks from real output
+const card = (c) => `<div class="panel card"><div class="ph"><img src="renders/${c.id}-${theme}.studio.png" alt="${esc(c.label)}"><code>${esc(c.what)}</code></div>` +
+  `<div class="info"><div class="t"><b>${esc(c.label)}</b>${c.slice ? `<span title="OrcaSlicer, Bambu A1, PLA">${esc(c.slice)}</span>` : ""}</div>` +
+  `<div class="badges">${c.badges.map((b) => `<span class="badge ${b.kind}">${esc(b.text)}</span>`).join("")}</div></div></div>`;
+$("grid").innerHTML = D.cards.map(card).join("");
+$("grid2").innerHTML = D.cards.filter((c) => ["pot", "nametag", "lidbox", "plaque"].includes(c.id)).map(card).join("");
+
+// what goes in and out
+const OUT = [[".bambu.3mf", "Bambu · Orca · Prusa"], [".stl"], [".step"], [".glb"], [".html", "viewer"], [".studio.png"]];
+const IN = [[".sculpt"], [".svg"], [".png", "heightmap"], [".3mf"], [".blend"]];
+const chips = (xs, hi) => xs.map(([t, n]) => `<span class="chip${hi ? " hi" : ""}">${t}${n ? ` <i>${n}</i>` : ""}</span>`).join("");
+$("ft").innerHTML = `<span class="lbl">Out</span>${chips(OUT, true)}<span class="lbl">In</span>${chips(IN, false)}`;
+
+// ?debug=1: list overflowing boxes and the render slot size in <html data-debug> (read with --dump-dom)
+if (Q.get("debug")) {
+  addEventListener("load", () => {
+    const bad = [...document.querySelectorAll(".layout:not([style*=none]) *")].filter((e) => e.offsetParent && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1) && getComputedStyle(e).overflow !== "visible")
+      .map((e) => `${e.className || e.tagName}:${e.scrollWidth}x${e.scrollHeight}>${e.clientWidth}x${e.clientHeight}`);
+    const ph = document.querySelector(".layout .card .ph"), root = document.querySelector(`#${document.documentElement.dataset.layout}`);
+    const over = [...root.querySelectorAll("*")].filter((e) => { const r = e.getBoundingClientRect(), p = root.getBoundingClientRect(); return r.width && (r.right > p.right - 40 || r.bottom > p.bottom - 30); }).map((e) => e.className || e.tagName);
+    document.documentElement.dataset.debug = JSON.stringify({ slot: ph && [ph.clientWidth, ph.clientHeight], overflow: bad, nearEdge: [...new Set(over)].slice(0, 12) });
+  });
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+units("mm")
+# peg-and-hole joint: hole sized with the measured FDM clearance
+pin, _hole = peg(8, 16, fit="hole")
+block = box(30, 20, 12, z0=0) | cut(_hole | move(0, 0, 12)) | color(0.24, 0.6, 0.93)
+pin = pin | move(28, 0, 0) | color(0.24, 0.6, 0.93)

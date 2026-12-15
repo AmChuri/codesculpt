@@ -1,0 +1,4 @@
+units("mm")
+# coaster with a raised two-colour logo from an SVG file
+coaster = cyl(45, 4, segs=128, z0=0) | color(0.17, 0.24, 0.38) | group("coaster")
+logo = outline("../../../bench/maker_assets/logo.svg", 4, 5, center=true) | color(0.9, 0.68, 0.18) | group("coaster")

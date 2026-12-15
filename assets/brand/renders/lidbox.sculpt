@@ -1,0 +1,5 @@
+units("mm")
+# lidded box, slip-fit plug lid laid beside it, rounded rims
+box, lid = lidbox(50, 40, 25, wall=2, r=4, lid=6, fit="slip", rim=1)
+box = box | color(0.0, 0.53, 0.55)
+lid = lid | color(0.0, 0.53, 0.55)

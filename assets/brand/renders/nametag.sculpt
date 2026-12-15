@@ -1,0 +1,6 @@
+units("mm")
+tag = plaque(70, 26, t=3, border=2)
+  | cut(magnet(15, 1.2) | move(0, 0, 1.2))
+  | color(0.93, 0.9, 0.82) | group("tag")
+name = text3d("Hello", height=10, depth=1.2)
+  | move(0, 0, 3) | color(0.8, 0.6, 0.2) | group("tag")

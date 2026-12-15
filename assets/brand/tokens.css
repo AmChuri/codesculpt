@@ -1,0 +1,175 @@
+/* CodeSculpt design tokens: one file for the README banner, the HTML viewer and the docs site.
+ *
+ * Palette: filament colours (PLA orange, silk gold, teal, magenta, sky) on near-black in dark mode
+ * and on warm paper in light mode. Type: Space Grotesk (display), Inter (text), JetBrains Mono
+ * (code, numbers, badges), all SIL OFL 1.1, bundled in ./fonts (see fonts/OFL.txt).
+ *
+ * Theme: follows prefers-color-scheme; <html data-theme="dark|light"> forces one.
+ * Every token starts with --cs-. Full guide: assets/brand/README.md.
+ */
+
+@font-face { font-family: "Space Grotesk"; font-style: normal; font-weight: 500; font-display: swap; src: url("fonts/space-grotesk-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Space Grotesk"; font-style: normal; font-weight: 700; font-display: swap; src: url("fonts/space-grotesk-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/inter-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 500; font-display: swap; src: url("fonts/inter-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 600; font-display: swap; src: url("fonts/inter-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 700; font-display: swap; src: url("fonts/inter-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url("fonts/jetbrains-mono-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 700; font-display: swap; src: url("fonts/jetbrains-mono-latin-700-normal.woff2") format("woff2"); }
+
+/* ---------------------------------------------------------------- constants (both themes) */
+:root {
+  color-scheme: light dark;
+
+  /* filament palette: the brand colours, same in both themes (fills, bars, dots, accents) */
+  --cs-orange: #FF6A13;   /* PLA orange: primary brand colour */
+  --cs-gold: #F2B630;     /* silk gold */
+  --cs-teal: #12A8A2;     /* teal PLA */
+  --cs-magenta: #E5197E;  /* magenta PLA */
+  --cs-sky: #3D9DF2;      /* sky blue PETG */
+  --cs-near-black: #0E0F12;
+  --cs-paper: #F6F1E7;
+  --cs-brand-gradient: linear-gradient(180deg, var(--cs-orange), var(--cs-gold));
+
+  /* type */
+  --cs-font-display: "Space Grotesk", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --cs-font-body: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --cs-font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --cs-text-xs: 12px;
+  --cs-text-sm: 13px;
+  --cs-text-md: 15px;
+  --cs-text-lg: 18px;
+  --cs-text-xl: 24px;
+  --cs-text-2xl: 32px;
+  --cs-text-3xl: 48px;
+  --cs-leading: 1.5;
+  --cs-tracking-display: -0.02em;
+  --cs-tracking-caps: 0.08em;   /* small uppercase labels */
+
+  /* shape and space */
+  --cs-radius-sm: 6px;
+  --cs-radius-md: 10px;
+  --cs-radius-lg: 16px;
+  --cs-radius-pill: 999px;
+  --cs-space-1: 4px;
+  --cs-space-2: 8px;
+  --cs-space-3: 12px;
+  --cs-space-4: 16px;
+  --cs-space-5: 24px;
+  --cs-space-6: 32px;
+  --cs-space-7: 48px;
+  --cs-space-8: 64px;
+  --cs-ease: cubic-bezier(.2, .7, .2, 1);
+}
+
+/* ---------------------------------------------------------------- light: warm paper */
+:root,
+:root[data-theme="light"] {
+  --cs-bg: #F6F1E7;            /* page */
+  --cs-bg-raised: #FFFCF6;     /* cards, panels */
+  --cs-bg-sunken: #EFE8DA;     /* code blocks, wells */
+  --cs-bg-hover: #EDE4D3;
+  --cs-line: #E2D8C6;          /* borders, dividers */
+  --cs-line-strong: #CDBFA8;
+  --cs-ink: #1A1814;           /* text */
+  --cs-ink-2: #4A453C;         /* secondary text */
+  --cs-ink-3: #756E61;         /* captions, muted (AA on bg) */
+  --cs-accent: #E85A0C;        /* orange for fills: buttons, active states */
+  --cs-accent-ink: #B84300;    /* orange for text and links (AA on bg) */
+  --cs-on-accent: #FFFFFF;
+  --cs-ok: #17824A;
+  --cs-warn: #A86200;
+  --cs-err: #C42B2B;
+  --cs-ok-bg: #DDF1E4;
+  --cs-warn-bg: #F8E8CC;
+  --cs-err-bg: #F8DCDC;
+  --cs-render-bg: #E0E0E1;     /* the light studio backdrop of *.studio.png */
+  --cs-viewer-bg: #EFE9DD;     /* 3D viewport clear colour */
+  --cs-viewer-grid: rgba(90, 70, 40, 0.28);
+  --cs-shadow: 0 1px 2px rgba(60, 40, 10, .06), 0 10px 30px rgba(60, 40, 10, .08);
+  --cs-glass: rgba(255, 252, 246, .86);
+  --cs-layer-lines: repeating-linear-gradient(0deg, rgba(90, 60, 20, .035) 0 1px, transparent 1px 6px);
+
+  /* code: CodeSculpt-Pipe syntax colours */
+  --cs-syn-fn: #0A7F7A;        /* calls: plaque, cut, color */
+  --cs-syn-str: #8A5D00;       /* "strings" */
+  --cs-syn-num: #C24E00;       /* 3.5 */
+  --cs-syn-pipe: #C2185B;      /* | and = */
+  --cs-syn-name: #1A1814;      /* part names */
+  --cs-syn-kw: #6B3FC0;        /* if, else, for, def */
+  --cs-syn-com: #8A8274;       /* # comments */
+  --cs-syn-prompt: #B84300;    /* $ in a terminal */
+}
+
+/* ---------------------------------------------------------------- dark: near-black */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --cs-bg: #0E0F12;
+    --cs-bg-raised: #15171C;
+    --cs-bg-sunken: #0A0B0D;
+    --cs-bg-hover: #1E2129;
+    --cs-line: #262A33;
+    --cs-line-strong: #383D49;
+    --cs-ink: #F5EFE6;
+    --cs-ink-2: #C3BCB0;
+    --cs-ink-3: #8E887D;
+    --cs-accent: #FF6A13;
+    --cs-accent-ink: #FF8A47;
+    --cs-on-accent: #170A02;
+    --cs-ok: #3CCB7F;
+    --cs-warn: #F2B630;
+    --cs-err: #FF6B6B;
+    --cs-ok-bg: rgba(60, 203, 127, .14);
+    --cs-warn-bg: rgba(242, 182, 48, .14);
+    --cs-err-bg: rgba(255, 107, 107, .14);
+    --cs-render-bg: #1A1B1E;
+    --cs-viewer-bg: #121318;
+    --cs-viewer-grid: rgba(200, 190, 170, 0.16);
+    --cs-shadow: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 12px 32px rgba(0, 0, 0, .45);
+    --cs-glass: rgba(21, 23, 28, .84);
+    --cs-layer-lines: repeating-linear-gradient(0deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 6px);
+    --cs-syn-fn: #3FD0C8;
+    --cs-syn-str: #F2C14E;
+    --cs-syn-num: #FF9A5C;
+    --cs-syn-pipe: #F0609E;
+    --cs-syn-name: #F5EFE6;
+    --cs-syn-kw: #B39DFF;
+    --cs-syn-com: #7D776C;
+    --cs-syn-prompt: #FF8A47;
+  }
+}
+:root[data-theme="dark"] {
+  --cs-bg: #0E0F12;
+  --cs-bg-raised: #15171C;
+  --cs-bg-sunken: #0A0B0D;
+  --cs-bg-hover: #1E2129;
+  --cs-line: #262A33;
+  --cs-line-strong: #383D49;
+  --cs-ink: #F5EFE6;
+  --cs-ink-2: #C3BCB0;
+  --cs-ink-3: #8E887D;
+  --cs-accent: #FF6A13;
+  --cs-accent-ink: #FF8A47;
+  --cs-on-accent: #170A02;
+  --cs-ok: #3CCB7F;
+  --cs-warn: #F2B630;
+  --cs-err: #FF6B6B;
+  --cs-ok-bg: rgba(60, 203, 127, .14);
+  --cs-warn-bg: rgba(242, 182, 48, .14);
+  --cs-err-bg: rgba(255, 107, 107, .14);
+  --cs-render-bg: #1A1B1E;
+  --cs-viewer-bg: #121318;
+  --cs-viewer-grid: rgba(200, 190, 170, 0.16);
+  --cs-shadow: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 12px 32px rgba(0, 0, 0, .45);
+  --cs-glass: rgba(21, 23, 28, .84);
+  --cs-layer-lines: repeating-linear-gradient(0deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 6px);
+  --cs-syn-fn: #3FD0C8;
+  --cs-syn-str: #F2C14E;
+  --cs-syn-num: #FF9A5C;
+  --cs-syn-pipe: #F0609E;
+  --cs-syn-name: #F5EFE6;
+  --cs-syn-kw: #B39DFF;
+  --cs-syn-com: #7D776C;
+  --cs-syn-prompt: #FF8A47;
+}

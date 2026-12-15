@@ -1,0 +1,6 @@
+units("mm")
+# three-colour sign for an AMS: plate, border + stars, letters (one filament per colour)
+plate = plaque(100, 60, t=3, r=4) | color(0.96, 0.94, 0.9) | group("sign")
+border = extrude2d(rrect(100, 60, 4), 3, 4, holes=[rrect(92, 52, 1)]) | color(0.88, 0.1, 0.47) | group("sign")
+word = text3d("MAKE", height=16, depth=1.2) | move(0, 0, 3) | color(0.0, 0.53, 0.55) | group("sign")
+stars = star(5, 1) | move(-36, 0, 3) | add(star(5, 1) | move(36, 0, 3)) | color(0.88, 0.1, 0.47) | group("sign")

@@ -1,0 +1,3 @@
+units("mm")
+# textured planter: matki profile, basket-weave surface 0.8 mm deep, rounded lip
+planter = pot(60, 68.8, belly=0.5, wall=2.4, rim=1) | displace("weave", depth=0.8, repeat=(18, 8)) | color(0.8, 0.36, 0.14)
