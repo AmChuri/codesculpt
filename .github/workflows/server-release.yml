@@ -41,6 +41,7 @@ jobs:
           file "$out/codesculpt" "$out/codesculpt-mcp" "$out/codesculpt-server"
 
           tar -czf "codesculpt-linux-${{ matrix.arch }}-musl.tar.gz" -C "$out" codesculpt codesculpt-mcp
+          sha256sum "codesculpt-linux-${{ matrix.arch }}-musl.tar.gz" > "codesculpt-linux-${{ matrix.arch }}-musl.tar.gz.sha256"
           tar -czf "codesculpt-server-linux-${{ matrix.arch }}-musl.tar.gz" -C "$out" codesculpt-server
 
           # Single-file offline sandbox kit (ChatGPT VM, AWS Lambda Python, air-gapped containers)
