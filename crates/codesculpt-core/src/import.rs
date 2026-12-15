@@ -50,10 +50,20 @@ pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
     let mut raw_bb = Aabb::empty();
     let mut raw_faces: Vec<SmallVec<[usize; 4]>> = Vec::new();
 
-    for line in text.lines() {
-        let l = line.split('#').next().unwrap_or("").trim();
-        if l.is_empty() {
-            continue;
+    let mut lines = text.lines();
+    let mut continued = String::new();
+    while let Some(line) = lines.next() {
+        // OBJ records can span physical lines. Only copy records that actually wrap.
+        let mut l = obj_line(line);
+        continued.clear();
+        while let Some(prefix) = l.strip_suffix('\\') {
+            continued.push_str(prefix);
+            continued.push(' ');
+            l = obj_line(lines.next().ok_or("OBJ unfinished line continuation")?);
+        }
+        if !continued.is_empty() {
+            continued.push_str(l);
+            l = &continued;
         }
         let mut parts = l.split_whitespace();
         let Some(tag) = parts.next() else { continue };
@@ -123,6 +133,10 @@ pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
     }
     ensure_outward_winding_if_closed(&mut mesh);
     Ok(mesh)
+}
+
+fn obj_line(line: &str) -> &str {
+    line.split('#').next().unwrap_or("").trim_end()
 }
 
 /// Import a binary or ASCII `.stl` mesh from bytes with automatic vertex welding.
