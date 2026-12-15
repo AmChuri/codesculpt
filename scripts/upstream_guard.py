@@ -37,6 +37,7 @@ import sys
 from dataclasses import dataclass, field
 
 BLOCK, REVIEW = "BLOCK", "REVIEW"
+SELF = "scripts/upstream_guard.py"
 
 # ---------------------------------------------------------------------------------------- paths
 # (glob, severity, rule, why)
@@ -135,8 +136,10 @@ INJECTION_RULES = [
      REVIEW, "agent-config-edit", "tells an agent to edit its own or shell configuration"),
 ]
 
-HIDDEN_UNICODE = re.compile(
-    "[​-‏⁠-⁤⁦-⁩‪-‮﻿­᠎]|[\U000e0000-\U000e007f]")
+# built from code points so this file itself contains no invisible characters
+_HIDDEN_RANGES = [(0x200B, 0x200F), (0x2060, 0x2064), (0x2066, 0x2069), (0x202A, 0x202E), (0xFEFF, 0xFEFF),
+                  (0x00AD, 0x00AD), (0x180E, 0x180E), (0xE0000, 0xE007F)]
+HIDDEN_UNICODE = re.compile("[" + "".join(f"\\U{a:08x}-\\U{b:08x}" for a, b in _HIDDEN_RANGES) + "]")
 
 ALLOWED_URL_HOSTS = (
     "github.com/AmChuri/", "raw.githubusercontent.com/AmChuri/", "amchuri.github.io",
@@ -281,6 +284,8 @@ def scan(ch: Change, allows: list[tuple[str, str]], tree: bool = False) -> list[
             add(Finding(BLOCK, "binary", path, None, "binary file of an unexpected type"))
 
     for path, lines in ch.added.items():
+        if path == SELF:
+            continue  # the guard's own pattern list; changes to it are still BLOCKed by the scripts/ path rule
         is_code = path.endswith(CODE_EXT) or path == "<commit message>"
         is_text = True
         is_agent = any(glob_match(path, p) for p in AGENT_FACING) or path.endswith((".md", ".txt")) or path == "<commit message>"
