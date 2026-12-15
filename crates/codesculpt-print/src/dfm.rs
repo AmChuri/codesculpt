@@ -2148,8 +2148,16 @@ const KNIFE_MIN_ANGLE_DEG: f64 = 12.0;
 
 /// True when a thin reading only comes from the probe sitting near a sharp convex edge or tip:
 /// the two surfaces meet at `KNIFE_MIN_ANGLE_DEG` or more and the solid gets steadily thicker
-/// away from where they meet (a chamfered rim, a cone's tip). A fin or wall of even thickness
-/// (parallel faces), or a thin shell with a bumpy face, is not one.
+/// away from where they meet (a chamfered rim, a cone's tip, the corner of solid left between
+/// two engraved strokes, a thread crest). A fin or wall of even thickness (parallel faces), or a
+/// thin shell with a bumpy face, is not one.
+///
+/// The solid is sampled stepping back from the edge, a quarter, a half and all of the way to
+/// where a wedge would have grown by one minimum wall. A small feature (a notch between letter
+/// strokes, the last turn of a thread) ends before that, so samples that leave the solid are
+/// skipped; every sample inside it must show the wedge growing, and two such samples (or one,
+/// when the others are outside) are enough. A bump on a thin shell may thicken it once, but not
+/// in step with the distance.
 fn is_knife_edge_reading(bvh: &TriBvh, origin: Vec3, dir: Vec3, n1: Vec3, hit: &crate::bvh::RayHit, min_wall: f64) -> bool {
     let n2 = hit.normal;
     let sin_phi = n1.cross(n2).len();
@@ -2161,15 +2169,27 @@ fn is_knife_edge_reading(bvh: &TriBvh, origin: Vec3, dir: Vec3, n1: Vec3, hit: &
     let t_perp = hit.t * (-dir.dot(n1)).max(0.0);
     // Step back far enough that a wedge should have grown by about one minimum wall.
     let step = (min_wall / sin_phi).min(8.0 * min_wall);
-    let q = origin + dir * (0.5 * hit.t) - toward * step;
-    let thickness_along = |d: Vec3| -> Option<f64> {
-        let h = bvh.raycast_min_t(q, d, 1e-7, None)?;
-        (h.normal.dot(d) > 0.0).then_some(h.t)
-    };
-    let (Some(a), Some(b)) = (thickness_along(n1), thickness_along(-n1)) else {
-        return false;
-    };
-    a + b >= t_perp + 0.5 * step * sin_phi
+    let mid = origin + dir * (0.5 * hit.t);
+    let mut grew = 0;
+    for frac in [0.25, 0.5, 1.0] {
+        let s = frac * step;
+        let q = mid - toward * s;
+        let thickness_along = |d: Vec3| -> Option<f64> {
+            let h = bvh.raycast_min_t(q, d, 1e-7, None)?;
+            (h.normal.dot(d) > 0.0).then_some(h.t)
+        };
+        let (Some(a), Some(b)) = (thickness_along(n1), thickness_along(-n1)) else {
+            continue;
+        };
+        if a + b < t_perp + 0.5 * s * sin_phi {
+            return false;
+        }
+        grew += 1;
+        if grew == 2 {
+            break;
+        }
+    }
+    grew > 0
 }
 
 pub fn audit_scene(

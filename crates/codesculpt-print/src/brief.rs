@@ -490,6 +490,33 @@ mod tests {
     }
 
     #[test]
+    fn engraved_notches_and_thread_crests_are_not_thin_walls() {
+        // The corner of solid left where two engraved strokes meet, and a thread's crests near
+        // its ends, read as thin but end before a wedge would reach one wall: slicers print them.
+        for src in [
+            "units(\"mm\")\ng = box(60, 20, 5, z0=0) | cut(text3d(\"g\", height=7, depth=1, at=(0, 0, 4.4)))",
+            "units(\"mm\")\np = box(80, 20, 4, z0=0) | cut(text3d(\"Hello g&y 8%\", height=8, depth=1, at=(0, 0, 3.4)))",
+            "units(\"mm\")\nb = thread(3.3, 4, 1.25, 8)",
+            "units(\"mm\")\nb = thread(2.5, 3, 1.0, 10)",
+        ] {
+            let b = brief(src, "a1");
+            assert!(!b.issues.iter().any(|i| i.starts_with("wall ")), "{src}\n{}", b.line);
+        }
+        // Thin shells and walls between pockets stay flagged, smooth or bumpy.
+        for src in [
+            "units(\"mm\")\nb = box(30, 30, 20, z0=0) | shell(0.4)",
+            "units(\"mm\")\nc = cyl(10, 20, z0=0) | shell(0.3)",
+            "units(\"mm\")\nc = cone(20, 30, 40, z0=0) | shell(0.4, open_top=true)",
+            "units(\"mm\")\np = box(30, 20, 5, z0=0) | cut(box(10, 10, 10, at=(-5.15, 0, 2))) | cut(box(10, 10, 10, at=(5.15, 0, 2)))",
+            "units(\"mm\")\np = pot(60, 70, belly=0.5, wall=0.4) | displace(\"weave\", depth=0.3, repeat=(18, 8))",
+            "units(\"mm\")\np = pot(60, 70, belly=0.5, wall=0.5) | displace(\"ribs\", depth=0.3, repeat=(24, 1))",
+        ] {
+            let b = brief(src, "a1");
+            assert!(b.issues.iter().any(|i| i.starts_with("wall ")), "{src}\n{}", b.line);
+        }
+    }
+
+    #[test]
     fn colours_are_counted_over_the_whole_plate() {
         let mut src = String::from("units(\"mm\")\n");
         for (i, c) in ["1, 0, 0", "0, 0, 1", "0, 0.5, 0", "1, 1, 0", "1, 1, 1"].iter().enumerate() {

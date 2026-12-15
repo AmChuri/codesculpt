@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `--print` no longer reports engraved-text notches and thread crests as thin walls
+  (`box(60, 20, 5) | cut(text3d("g", height=7, depth=1, at=(0, 0, 4.4)))` gave "wall 0.01 < 0.84 mm",
+  `thread(3.3, 4, 1.25, 8)` "wall 0.37"). The knife-edge test stepped back the full distance a wedge needs
+  to grow by one wall, which leaves a small feature (the corner of solid between two strokes, the last turn
+  of a thread) and counted that as "not a wedge". It now samples a quarter, half and all of the way, skips
+  samples outside the solid and needs every sample inside to show the wedge growing. Even fins (0.3 mm),
+  tapering fins, needles, thin shells (smooth, ribbed or woven) and thin walls between pockets are still
+  reported; every repo script gives the same `PRINT` line as before.
+
 - `shell(t, open_top=true)` keeps the opening at the part's top on walls that lean: the inner rim was
   offset along the wall normal, so a flaring cup grew taller (`cone(20, 30, 50) | shell(2, open_top=true)`
   was 50.39 mm, the playground vase 130.51 instead of 130) and a tapering one got a sloped rim. The inner
