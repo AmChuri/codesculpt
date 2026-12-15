@@ -69,7 +69,9 @@ def _glb_is_codesculpt_yup(path: Path) -> bool:
             return False
         jlen = int.from_bytes(data[12:16], "little")
         meta = json.loads(data[20 : 20 + jlen].decode("utf-8"))
-        return bool(meta.get("asset", {}).get("extras", {}).get("codesculpt_yup"))
+        extras = meta.get("asset", {}).get("extras", {}) or {}
+        # CodeSculpt writes `codesculpt_yup`, upstream Sculta (0.4.x) `sculta_yup`: both are spec Y-up glTF
+        return bool(extras.get("codesculpt_yup") or extras.get("sculta_yup"))
     except Exception:
         return False
 
@@ -86,6 +88,7 @@ def load_unified_mesh(path: Path) -> trimesh.Trimesh:
     else:
         raise ValueError(f"Unsupported loaded type: {type(loaded)}")
     # Convert spec-compliant Y-up glTF exports (x, z, -y) back to Z-up for comparison against Z-up references
+    # (CodeSculpt and Sculta GLBs; Blender references are written Z-up with export_yup=False)
     if _glb_is_codesculpt_yup(path):
         yup_to_zup = np.array(
             [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]],

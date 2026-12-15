@@ -444,6 +444,60 @@ base = make_obj("chess_pawn", bm)
 
 TASK_BY_ID: Dict[str, TaskSpec] = {t.id: t for t in TASKS}
 
+# Reference solutions per arm (no LLM). The Pipe scripts are upstream's canonical scripts (written for
+# Sculta before the fork) and run unchanged on both CodeSculpt and Sculta 0.4.6; units are metres
+# (the CLI default), matching the reference meshes. The Blender solution is the `ref_bpy` script
+# with its helper header, i.e. the generator of `ref_meshes/` itself.
+PIPE_SOLUTIONS: Dict[str, str] = {
+    "flange_plate": (
+        "p = box(4, 2, 0.4) | cut(cyl(0.5, 1)) "
+        "| cut(cyl(0.25, 1), at=[(1.4,0.5,0), (-1.4,0.5,0), (1.4,-0.5,0), (-1.4,-0.5,0)])"
+    ),
+    "l_bracket": (
+        "p = box(2, 1, 0.4, at=(0,0,-0.8)) | add(box(0.4, 1, 2, at=(-0.8,0,0))) "
+        "| cut(cyl(0.25, 1, at=(0.4,0,-0.8))) | cut(cyl(0.25, 1, axis=x, at=(-0.8,0,0.4)))"
+    ),
+    "pipe_tee": (
+        "p = cyl(0.6, 4, segs=28, axis=x) | add(cyl(0.5, 2, segs=28, z0=0)) "
+        "| cut(cyl(0.4, 4.4, segs=28, axis=x)) | cut(cyl(0.32, 2.4, segs=28, z0=0))"
+    ),
+    "slotted_block": (
+        "p = box(3, 2, 1.2) | cut(box(3.4, 1, 0.7, at=(0,0,0.45))) "
+        "| cut(cyl(0.25, 2.6, axis=y, at=(0,0,-0.2)))"
+    ),
+    "stepped_shaft": (
+        "p = revolve([(0.9,0),(0.9,0.4),(0.5,0.4),(0.5,1.6),(0.75,1.6),(0.75,2.2),"
+        "(0.4,2.2),(0.4,3.2),(0.25,3.2),(0.25,3.6)], segs=32)"
+    ),
+    "table_frame": (
+        "p = box(2.4, 1.4, 0.12, z0=0.88) | add(box(0.12, 0.12, 0.88, z0=0), "
+        "at=[(-1.04,-0.54,0),(1.04,-0.54,0),(-1.04,0.54,0),(1.04,0.54,0)])"
+    ),
+    "beveled_enclosure": "p = box(2.4, 1.6, 1.0, z0=0) | bevel(vertical, 0.15, 3) | shell(0.15)",
+    "hex_nut": "p = cyl(1.0, 0.8, segs=6) | bevel(outer_rim, 0.1, 1) | cut(cyl(0.5, 1.2))",
+    "subdiv_mug": (
+        "p = cyl(0.6, 1.4, z0=0) "
+        "| add(arc_tube(center=(0.55,0,0.70), rx=0.42, rz=0.35, start=-90, end=90, r=0.08)) "
+        "| cut(cyl(0.48, 1.4, z0=0.14))"
+    ),
+    "pedestal_bowl": (
+        "p = revolve([(0.55,0),(0.55,0.15),(0.22,0.15),(0.22,0.60),(0.35,0.60),"
+        "(1.0,1.30),(0.90,1.30),(0.30,0.70)], segs=48)"
+    ),
+    "arched_bridge": "p = box(4, 1.2, 1.6, z0=0) | bevel(top_rim, 0.1, 2) | cut(cyl(1.1, 2, axis=y))",
+    "chess_pawn": (
+        "zj = 2.02 - sqrt(0.38*0.38 - 0.20*0.20)\n"
+        "p = revolve([(0.65,0),(0.65,0.20),(0.55,0.20),(0.28,0.70),(0.20,1.40),(0.36,1.40),"
+        "(0.36,1.55),(0.20,1.55),(0.20,zj),(0.30,1.79),(0.36,1.90),(0.38,2.02),(0.35,2.17),"
+        "(0.27,2.29),(0.14,2.37),(0,2.40)], segs=32)"
+    ),
+}
+
+
+def bpy_solution(task: TaskSpec) -> str:
+    """Blender reference script as an agent would write it: helper header + task code (no export)."""
+    return HEADER_BPY.lstrip("\n") + task.ref_bpy
+
 
 def generate_reference_meshes() -> None:
     REF_DIR.mkdir(parents=True, exist_ok=True)

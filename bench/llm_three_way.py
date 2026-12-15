@@ -205,6 +205,13 @@ def feedback_text(run: tw.RunStats, glb_ok: bool, grade: Dict[str, Any]) -> str:
     )
 
 
+def _saved(text: str, run_dir: Path) -> str:
+    """Text for the saved log: the trial folder as `{ASSETS}` (as in the prompt), no other local paths."""
+    for form in {str(run_dir), os.path.realpath(run_dir)}:
+        text = text.replace(form, "{ASSETS}")
+    return tw.scrub(text)
+
+
 def run_trial(client, model: str, arm: tw.Arm, task: mt.MakerTask, trial: int, sys_prompt: str, work: Path,
               max_turns: int, max_tokens: int, temperature: float) -> Dict[str, Any]:
     run_dir = work / model.replace("/", "_") / arm.name / task.id / f"trial{trial}"
@@ -245,14 +252,14 @@ def run_trial(client, model: str, arm: tw.Arm, task: mt.MakerTask, trial: int, s
             "checks_total": grade.get("checks_total"),
             "iou": grade.get("iou"),
             "code_tokens": tw.count_tokens(code),
-            "code": code,
+            "code": _saved(code, run_dir),
         })
         if ok:
             passed_turn = turn
             break
         fb = feedback_text(st, glb_ok, grade)
         tot["tool_result_tokens"] += tw.count_tokens(fb)
-        turns[-1]["feedback"] = fb
+        turns[-1]["feedback"] = _saved(fb, run_dir)
         messages += [{"role": "assistant", "content": reply}, {"role": "user", "content": fb}]
     return {
         "model": model,

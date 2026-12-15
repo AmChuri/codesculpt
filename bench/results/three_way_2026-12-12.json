@@ -2,7 +2,7 @@
   "date": "2026-12-12",
   "host": "Darwin 25.5.0 arm64",
   "python": "3.13.10",
-  "token_method": "estimate bytes/4 (tiktoken not installed)",
+  "token_method": "tiktoken o200k_base",
   "repeat": 3,
   "slicer": "orca (codesculpt slice --slicer orca)",
   "arms": {
@@ -51,7 +51,7 @@
       "peak_rss_mb": 6.1,
       "output_bytes": 37336,
       "script_bytes": 160,
-      "script_tokens": 40,
+      "script_tokens": 82,
       "passed": true,
       "checks_passed": 9,
       "checks_total": 9,
@@ -76,7 +76,8 @@
         "warnings": [],
         "wall_ms": 2623.7,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     },
     {
       "task": "name_tag",
@@ -93,7 +94,7 @@
       "peak_rss_mb": 5.9,
       "output_bytes": 50120,
       "script_bytes": 170,
-      "script_tokens": 43,
+      "script_tokens": 89,
       "passed": true,
       "checks_passed": 9,
       "checks_total": 9,
@@ -118,7 +119,8 @@
         "warnings": [],
         "wall_ms": 1371.7,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     },
     {
       "task": "name_tag",
@@ -135,7 +137,7 @@
       "peak_rss_mb": 260.6,
       "output_bytes": 30964,
       "script_bytes": 3256,
-      "script_tokens": 814,
+      "script_tokens": 1105,
       "passed": true,
       "checks_passed": 9,
       "checks_total": 9,
@@ -160,7 +162,8 @@
         "warnings": [],
         "wall_ms": 1309.5,
         "error": null
-      }
+      },
+      "helper_tokens": 1031
     },
     {
       "task": "lidded_box",
@@ -177,7 +180,7 @@
       "peak_rss_mb": 5.5,
       "output_bytes": 22316,
       "script_bytes": 75,
-      "script_tokens": 19,
+      "script_tokens": 36,
       "passed": true,
       "checks_passed": 10,
       "checks_total": 10,
@@ -202,7 +205,8 @@
         "warnings": [],
         "wall_ms": 1247.7,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     },
     {
       "task": "lidded_box",
@@ -219,7 +223,7 @@
       "peak_rss_mb": 5.9,
       "output_bytes": 19700,
       "script_bytes": 321,
-      "script_tokens": 81,
+      "script_tokens": 171,
       "passed": true,
       "checks_passed": 10,
       "checks_total": 10,
@@ -244,7 +248,8 @@
         "warnings": [],
         "wall_ms": 1115.9,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     },
     {
       "task": "lidded_box",
@@ -261,7 +266,7 @@
       "peak_rss_mb": 259.8,
       "output_bytes": 26136,
       "script_bytes": 3379,
-      "script_tokens": 845,
+      "script_tokens": 1167,
       "passed": true,
       "checks_passed": 10,
       "checks_total": 10,
@@ -286,7 +291,8 @@
         "warnings": [],
         "wall_ms": 1272.2,
         "error": null
-      }
+      },
+      "helper_tokens": 1031
     },
     {
       "task": "textured_pot",
@@ -303,7 +309,7 @@
       "peak_rss_mb": 46.0,
       "output_bytes": 850300,
       "script_bytes": 104,
-      "script_tokens": 26,
+      "script_tokens": 48,
       "passed": true,
       "checks_passed": 9,
       "checks_total": 9,
@@ -327,7 +333,8 @@
         "warnings": [],
         "wall_ms": 5609.7,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     },
     {
       "task": "textured_pot",
@@ -344,7 +351,7 @@
       "peak_rss_mb": 6.3,
       "output_bytes": 33680,
       "script_bytes": 287,
-      "script_tokens": 72,
+      "script_tokens": 133,
       "passed": true,
       "checks_passed": 9,
       "checks_total": 9,
@@ -368,7 +375,8 @@
         "warnings": [],
         "wall_ms": 3189.5,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     },
     {
       "task": "textured_pot",
@@ -385,7 +393,7 @@
       "peak_rss_mb": 260.4,
       "output_bytes": 49136,
       "script_bytes": 3502,
-      "script_tokens": 876,
+      "script_tokens": 1193,
       "passed": true,
       "checks_passed": 9,
       "checks_total": 9,
@@ -409,7 +417,8 @@
         "warnings": [],
         "wall_ms": 4418.4,
         "error": null
-      }
+      },
+      "helper_tokens": 1031
     },
     {
       "task": "svg_coaster",
@@ -426,7 +435,7 @@
       "peak_rss_mb": 5.9,
       "output_bytes": 27492,
       "script_bytes": 104,
-      "script_tokens": 26,
+      "script_tokens": 43,
       "passed": false,
       "checks_passed": 5,
       "checks_total": 8,
@@ -470,7 +479,8 @@
         "warnings": [],
         "wall_ms": 1374.7,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     },
     {
       "task": "svg_coaster",
@@ -487,7 +497,7 @@
       "peak_rss_mb": 5.9,
       "output_bytes": 41856,
       "script_bytes": 329,
-      "script_tokens": 83,
+      "script_tokens": 148,
       "passed": true,
       "checks_passed": 8,
       "checks_total": 8,
@@ -512,7 +522,8 @@
         "warnings": [],
         "wall_ms": 1404.6,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     },
     {
       "task": "svg_coaster",
@@ -529,7 +540,7 @@
       "peak_rss_mb": 260.1,
       "output_bytes": 56704,
       "script_bytes": 3430,
-      "script_tokens": 858,
+      "script_tokens": 1163,
       "passed": true,
       "checks_passed": 8,
       "checks_total": 8,
@@ -554,7 +565,8 @@
         "warnings": [],
         "wall_ms": 1476.3,
         "error": null
-      }
+      },
+      "helper_tokens": 1031
     },
     {
       "task": "peg_joint",
@@ -571,7 +583,7 @@
       "peak_rss_mb": 5.3,
       "output_bytes": 19800,
       "script_bytes": 218,
-      "script_tokens": 55,
+      "script_tokens": 105,
       "passed": true,
       "checks_passed": 9,
       "checks_total": 9,
@@ -596,7 +608,8 @@
         "warnings": [],
         "wall_ms": 1216.5,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     },
     {
       "task": "peg_joint",
@@ -613,7 +626,7 @@
       "peak_rss_mb": 5.8,
       "output_bytes": 31224,
       "script_bytes": 150,
-      "script_tokens": 38,
+      "script_tokens": 86,
       "passed": true,
       "checks_passed": 9,
       "checks_total": 9,
@@ -638,7 +651,8 @@
         "warnings": [],
         "wall_ms": 1087.3,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     },
     {
       "task": "peg_joint",
@@ -655,7 +669,7 @@
       "peak_rss_mb": 243.6,
       "output_bytes": 34180,
       "script_bytes": 3252,
-      "script_tokens": 813,
+      "script_tokens": 1102,
       "passed": true,
       "checks_passed": 9,
       "checks_total": 9,
@@ -680,7 +694,8 @@
         "warnings": [],
         "wall_ms": 1373.7,
         "error": null
-      }
+      },
+      "helper_tokens": 1031
     },
     {
       "task": "two_colour_plaque",
@@ -697,7 +712,7 @@
       "peak_rss_mb": 6.1,
       "output_bytes": 43824,
       "script_bytes": 218,
-      "script_tokens": 55,
+      "script_tokens": 117,
       "passed": true,
       "checks_passed": 9,
       "checks_total": 9,
@@ -732,7 +747,8 @@
         "warnings": [],
         "wall_ms": 1210.3,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     },
     {
       "task": "two_colour_plaque",
@@ -749,7 +765,7 @@
       "peak_rss_mb": 6.3,
       "output_bytes": 52728,
       "script_bytes": 296,
-      "script_tokens": 74,
+      "script_tokens": 156,
       "passed": true,
       "checks_passed": 9,
       "checks_total": 9,
@@ -784,7 +800,8 @@
         "warnings": [],
         "wall_ms": 1405.0,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     },
     {
       "task": "two_colour_plaque",
@@ -801,7 +818,7 @@
       "peak_rss_mb": 260.2,
       "output_bytes": 37752,
       "script_bytes": 3348,
-      "script_tokens": 837,
+      "script_tokens": 1161,
       "passed": true,
       "checks_passed": 9,
       "checks_total": 9,
@@ -836,7 +853,8 @@
         "warnings": [],
         "wall_ms": 1064.4,
         "error": null
-      }
+      },
+      "helper_tokens": 1031
     },
     {
       "task": "repair_stl",
@@ -853,7 +871,7 @@
       "peak_rss_mb": 4.2,
       "output_bytes": 7492,
       "script_bytes": 59,
-      "script_tokens": 15,
+      "script_tokens": 18,
       "passed": true,
       "checks_passed": 5,
       "checks_total": 5,
@@ -877,7 +895,8 @@
         "warnings": [],
         "wall_ms": 1268.3,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     },
     {
       "task": "repair_stl",
@@ -894,7 +913,7 @@
       "peak_rss_mb": 94.3,
       "output_bytes": 3225092,
       "script_bytes": 74,
-      "script_tokens": 19,
+      "script_tokens": 26,
       "passed": false,
       "checks_passed": 4,
       "checks_total": 5,
@@ -925,7 +944,8 @@
         "warnings": [],
         "wall_ms": 4063.5,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     },
     {
       "task": "repair_stl",
@@ -942,7 +962,7 @@
       "peak_rss_mb": 257.9,
       "output_bytes": 9504,
       "script_bytes": 605,
-      "script_tokens": 152,
+      "script_tokens": 191,
       "passed": true,
       "checks_passed": 5,
       "checks_total": 5,
@@ -966,7 +986,9 @@
         "warnings": [],
         "wall_ms": 1059.7,
         "error": null
-      }
+      },
+      "helper_tokens": 0
     }
-  ]
+  ],
+  "token_note": "script_tokens recounted on 2026-12-15 with tiktoken o200k_base from the unchanged reference scripts (byte length matched for all 21); the original run used a bytes/4 estimate"
 }

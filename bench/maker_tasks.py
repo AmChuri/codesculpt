@@ -299,6 +299,10 @@ class MakerTask:
     iou_parts: List[str] = field(default_factory=list)
     iou_min: Optional[float] = 0.85  # None = informational only
     assets: List[str] = field(default_factory=list)
+    # filaments the prompt asks for (> 1: the colour-to-extruder check slices the arm's own
+    # multi-colour project file); `part_colours` = colour class per part when the prompt names one
+    filaments: int = 1
+    part_colours: Dict[str, str] = field(default_factory=dict)
 
     def render_prompt(self, assets_dir: Path) -> str:
         return self.prompt.replace("{ASSETS}", str(assets_dir))
@@ -438,6 +442,7 @@ NAME_TAG = MakerTask(
     iou_parts=["tag"],
     checks=_checks_name_tag,
     ref_builder=_ref_name_tag,
+    filaments=2,  # "they print in two colours" (no colours named)
     solutions={
         "codesculpt": '''units("mm")
 tag = plaque(70, 26, t=3, r=3) | cut(cyl(7.5 + fit("magnet"), 1.21, z0=-0.01, segs=96))
@@ -668,6 +673,7 @@ SVG_COASTER = MakerTask(
     iou_parts=["coaster", "logo"],
     checks=_checks_svg_coaster,
     ref_builder=_ref_svg_coaster,
+    filaments=2,  # "a two-colour coaster" (no colours named)
     assets=["logo.svg"],
     solutions={
         "codesculpt": '''units("mm")
@@ -801,6 +807,8 @@ TWO_COLOUR_PLAQUE = MakerTask(
     iou_parts=["plate"],
     checks=_checks_two_colour_plaque,
     ref_builder=_ref_two_colour_plaque,
+    filaments=2,
+    part_colours={"plate": "white", "deco": "red"},
     solutions={
         "codesculpt": '''units("mm")
 plate = plaque(100, 60, t=3, r=4) | color(1, 1, 1)

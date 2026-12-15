@@ -4,7 +4,7 @@ Independent geometric verification, LLM benchmark harnesses, and archived evalua
 
 ## Requirements
 
-- Python 3.10+ with `trimesh`, `scipy`, `numpy`, `tiktoken` (and `matplotlib` for chart generation).
+- Python 3.10+ with `trimesh`, `scipy`, `numpy`, `tiktoken` (and `matplotlib` for chart generation); the three-way suites also need `shapely` and `manifold3d` (see [Setup](#setup)).
 - Compiled CodeSculpt binaries (`cargo build --release`).
 - Optional: local Blender executable for `bpy` comparison / `.blend` import checks. Set `BLENDER_BIN=/path/to/blender` if `blender` is not on `PATH`.
 - Optional: `OPENROUTER_API_KEY` for running LLM evaluation matrices (`eval_baseline.py`, `eval_ablation.py`, `eval_matrix.py`).
@@ -19,34 +19,39 @@ Independent geometric verification, LLM benchmark harnesses, and archived evalua
 | `verify_tier1_parity.py` | Parity checks for deformers, curves, LSCM UV packing, QEM decimation, and Surface Nets remeshing against Blender. |
 | `eval_baseline.py` / `eval_ablation.py` / `eval_matrix.py` | Multi-model LLM evaluation harnesses (`bpy` vs `CodeSculpt-Pipe` / `CodeSculpt-DSL`). |
 | `maker_tasks.py` | Maker / 3D-printing suite (7 tasks: name tag with magnet pocket, slip-fit lidded box, textured pot, SVG-logo coaster, peg-and-hole joint, two-colour plaque, broken-STL repair): prompts, one reference solution per arm, automatic checks, neutral manifold3d reference meshes (`ref_maker/`) and assets (`maker_assets/`). |
-| `three_way.py` | Offline CodeSculpt vs Sculta 0.4.6 vs Blender run of the reference solutions: success, wall time, cold start, peak RSS, output size, script tokens, OrcaSlicer printability. |
+| `three_way.py` | Offline CodeSculpt vs Sculta 0.4.6 vs Blender run of the maker reference solutions: success, wall time, cold start, peak RSS, output size, script tokens, OrcaSlicer printability and the colour-to-extruder check of each arm's multi-colour project file. |
+| `canonical_three_way.py` | Offline CodeSculpt vs Sculta 0.4.6 vs Blender run of the 12 canonical upstream tasks (`tasks.py`), every output verified with `verify.py` against `ref_meshes/` (pass, IoU, Chamfer, watertight, Blender import), plus wall time, peak RSS and script tokens. |
 | `llm_three_way.py` | LLM loop for the same three arms (OpenRouter): Pass@1 / Pass@3, prompt / completion / tool-result tokens, turns, cost. Defaults to an offline fake model. |
 | `csg_bench.py` | CSG wall-time benchmark over `bench/csg/*.sculpt` (multi-hole plates, sequential milling cuts, boss unions, an agent-style bracket); median of `--reps` runs, every part checked for `WT=ok NM=0 B=0`, optional `--baseline <codesculpt binary>` comparison of time and per-part genus/volume. |
 | `csg_parity.py` | Result parity of two `codesculpt` binaries over every script corpus in the repository (`bench/csg`, `tests/e2e/fixtures`, `examples`, the stress matrices): status, WT/NM/B, genus, volume and bbox per part, plus `.glb` determinism. |
 
 Run scripts directly from the repository root (e.g. `python3 bench/gate_verify.py`).
 
-## Three-way maker benchmark (CodeSculpt vs Sculta vs Blender)
+## Three-way benchmarks (CodeSculpt vs Sculta vs Blender)
 
-Python needs `numpy`, `scipy`, `trimesh`, `shapely` and `manifold3d` (`tiktoken` optional: without it
-script / prompt tokens are a bytes/4 estimate and the reports say so). The scripts add `bench/` to
-`sys.path` themselves, so `python3 -I` works.
+Two offline suites run one hand-written reference solution per arm and task (no LLM, no network), and
+`llm_three_way.py` runs the same maker tasks through an LLM loop:
+
+| Suite | Script | Tasks | Results |
+|---|---|---|---|
+| Canonical | `canonical_three_way.py` | the 12 upstream tasks in `tasks.py` (booleans, assemblies, subdiv / revolve), metres | `results/canonical_three_way_<date>.{json,md}` |
+| Maker | `three_way.py` | the 7 print tasks in `maker_tasks.py`, millimetres | `results/three_way_<date>.{json,md}` |
+| LLM loop | `llm_three_way.py` | the 7 maker tasks, 3 trials x up to 3 turns per model | `results/llm_three_way_<date>[_dryrun].{json,jsonl,md}` |
+
+### Setup
+
+Python 3.10+ with `numpy`, `scipy`, `trimesh`, `shapely`, `manifold3d` and `tiktoken`. Token counts are
+exact `o200k_base` counts only when `tiktoken` imports; without it the harnesses fall back to a bytes/4
+estimate and every report says so in its header (`token_method`). Keep the packages in a scratch venv
+rather than the system Python:
 
 ```bash
-# one-off: test assets and the arm-neutral reference meshes (already committed)
-python3 -I bench/maker_tasks.py assets
-python3 -I bench/maker_tasks.py refs
-
-# offline: run every arm's reference solution, grade it and slice it with OrcaSlicer
-python3 -I bench/three_way.py                    # -> bench/results/three_way_<date>.json + .md
-python3 -I bench/three_way.py --arms codesculpt,sculta --tasks peg_joint --repeat 1 --no-slice
-
-# LLM loop: dry run with the offline fake model (no network, no cost)
-python3 -I bench/llm_three_way.py               # -> bench/results/llm_three_way_<date>_dryrun.*
-# live (paid) run: 4 model families, 3 trials, up to 3 turns per trial
-OPENROUTER_API_KEY=... python3 -I bench/llm_three_way.py --live \
-  --models anthropic/claude-opus-5.5,google/gemini-4-neon,openai/gpt-6.2-astra,tencent/hy4-flash
+python3 -m venv "$TMPDIR/codesculpt-bench/venv"
+"$TMPDIR/codesculpt-bench/venv/bin/pip" install numpy scipy trimesh shapely manifold3d tiktoken
+PY="$TMPDIR/codesculpt-bench/venv/bin/python"
 ```
+
+The scripts add `bench/` to `sys.path` themselves, so `-I` (isolated mode) works.
 
 Arms and binaries:
 
@@ -54,21 +59,91 @@ Arms and binaries:
 - **sculta**: upstream Sculta 0.4.6 at fork commit `ef4024e`. `SCULTA_BIN` points at a built binary;
   otherwise the harness exports that commit with `git archive` from `SCULTA_REPO`
   (default `~/work/projects/sculta`) into `$CODESCULPT_BENCH_CACHE` (default `$TMPDIR/codesculpt-bench`)
-  and builds it there. The Sculta working tree is never touched.
+  and builds it there with its own `CARGO_TARGET_DIR`. The Sculta working tree is never touched.
 - **blender**: `BLENDER_BIN`, `blender` on `PATH` or `/Applications/Blender.app`; the arm is skipped
-  with a message when none is found. The harness appends a footer that exports every visible mesh
-  object (1 Blender unit = 1 mm).
+  with a message when none is found.
 
-Every arm writes one scene GLB; parts are matched by name and converted to Z-up millimetres. Checks
-per task: part names / count, watertight, dimensions within 0.1 mm, measured fit clearance (lid plug
-vs box cavity, pin vs hole, magnet pocket), floor / open top / wall / texture relief for the pot,
-logo area and orientation for the SVG coaster, colours for the plaque, volume and hole for the repair.
-IoU is exact (manifold3d booleans) against the neutral reference in `ref_maker/`; the `verify.py`
-24^3 winding-number IoU and Chamfer are recorded too (`iou_grid_verify_py`, `chamfer_mm`).
-Printability slices the produced parts as one STL with `codesculpt slice --slicer orca`
-(OrcaSlicer only; Bambu A1 0.4 mm, 0.20 mm Standard, PLA) and records print time and grams.
+Slicing uses OrcaSlicer only, through `codesculpt slice --slicer orca --json` (Bambu Lab A1 0.4 mm,
+0.20 mm Standard, Bambu PLA Basic); the harnesses never start Bambu Studio. Scripts, meshes and G-code go
+to `--work-dir` (default under `$CODESCULPT_BENCH_CACHE`), never into the repository, and local folders
+are scrubbed from the saved results (`python3 scripts/check_local_paths.py` must stay clean).
+Wall times include process start and depend on other work on the host, so the reports record the load
+average at the start of a run.
+
+### How to run
+
+```bash
+# canonical 12 tasks, 3 arms: verify.py vs ref_meshes/ + Blender import, 3 timing runs
+$PY -I bench/canonical_three_way.py              # -> bench/results/canonical_three_way_<date>.json + .md
+$PY -I bench/canonical_three_way.py --arms codesculpt,sculta --tasks hex_nut --repeat 1 --no-blender-import
+
+# maker 7 tasks, 3 arms: task checks, IoU, OrcaSlicer printability and colour slots
+$PY -I bench/maker_tasks.py assets               # one-off: test assets (already committed)
+$PY -I bench/maker_tasks.py refs                 # one-off: arm-neutral reference meshes (already committed)
+$PY -I bench/three_way.py                        # -> bench/results/three_way_<date>.json + .md
+$PY -I bench/three_way.py --arms codesculpt,sculta --tasks peg_joint --repeat 1 --no-slice
+
+# re-render a saved run's markdown (no runs)
+$PY -I bench/three_way.py --report bench/results/three_way_<date>.json
+
+# LLM loop: dry run with the offline fake model (no network, no cost)
+$PY -I bench/llm_three_way.py                    # -> bench/results/llm_three_way_<date>_dryrun.*
+# live (paid) run: 4 model families, 3 trials, up to 3 turns per trial
+OPENROUTER_API_KEY=... $PY -I bench/llm_three_way.py --live \
+  --models anthropic/claude-opus-5.5,google/gemini-4-neon,openai/gpt-6.2-astra,tencent/hy4-flash
+```
+
+### Canonical suite: reference solutions and columns
+
+CodeSculpt and Sculta run the same Pipe scripts (`tasks.PIPE_SOLUTIONS`, upstream's canonical scripts,
+unchanged) with `eval --scene --out scene.glb`; Blender runs `tasks.bpy_solution()`, the `ref_bpy`
+script with its helper header and the reference generator's Z-up export. That Blender script is what
+generated `ref_meshes/`, so the Blender arm is a round-trip check on the local Blender, not an
+independent solution; its time, memory and token numbers are the comparable ones.
+
+| Column | Meaning |
+|---|---|
+| Pass | `verify_mesh().passed`: loads, watertight with 0 non-manifold edges, outward volume, same component count as the reference, bbox error <= max(0.08, 3 % of the diagonal), Chamfer <= 2.5 % of the diagonal, IoU >= 0.80, normal consistency >= 0.85, and (default) a warning-free stock Blender import of the GLB |
+| IoU | `verify.py` 24^3 generalized-winding-number IoU, the metric of the upstream report |
+| exact IoU | manifold3d boolean IoU (`-` when a mesh is not a valid manifold) |
+| Upstream IoU | the Vol IoU in `docs/VERIFICATION_REPORT.md` (Sculta before the fork) for comparison |
+| Chamfer / H99 / bbox err | symmetric mean / 99th-percentile surface distance and worst bbox corner error, in metres |
+| WT / NM / Faces | watertight, non-manifold edge count, triangle count of the output |
+| Wall ms / Peak RSS MB / GLB KB | median wall time of `--repeat` runs incl. process start, the child's peak RSS, output size |
+| Script tok / of which helper | `o200k_base` tokens of the script as written; the bpy helper header share |
+
+### Maker suite: checks and columns
+
+Every arm writes one scene GLB; parts are matched by name and converted to Z-up millimetres (the
+Blender harness footer exports every visible mesh object, 1 Blender unit = 1 mm). Checks per task:
+part names / count, watertight, dimensions within 0.1 mm, measured fit clearance (lid plug vs box
+cavity, pin vs hole, magnet pocket), floor / open top / wall / texture relief for the pot, logo area
+and orientation for the SVG coaster, colours for the plaque, volume and hole for the repair. IoU is
+exact (manifold3d booleans) against the neutral reference in `ref_maker/`; the `verify.py` 24^3
+winding-number IoU and Chamfer are recorded too (`iou_grid_verify_py`, `chamfer_mm`).
 "Cold start" is the first launch in the harness process (an empty OS file cache needs root).
-Meshes, scripts and G-code go to `--work-dir` (default under `$CODESCULPT_BENCH_CACHE`), not the repo.
+
+| Column | Meaning |
+|---|---|
+| Passed / Checks | script ran, wrote a GLB and every task check plus the IoU gate passed |
+| Cold / Warm start ms | first and median-of-3 launch of a one-box script |
+| Wall ms / Peak RSS MB / GLB KB | median of `--repeat` runs incl. process start, the child's peak RSS, output size |
+| Script tok / of which helper | `o200k_base` tokens of the reference script as written; the pasted bpy helper block's share (the 78-line `BPY_HELPERS`) |
+| Install size | CodeSculpt / Sculta binary size, Blender `.app` folder size |
+| Slice / Print time / Grams | all parts as one mm STL sliced in OrcaSlicer: success, estimated time, grams |
+| Colour slots OK | multi-colour tasks (below) whose own project file passes the colour-to-extruder check |
+
+**Colour-to-extruder check.** Tasks whose prompt asks for more than one filament (`filaments` in
+`maker_tasks.py`: name tag, SVG coaster, two-colour plaque) are exported by the arm itself as a
+multi-colour project and that file (never an STL) is sliced with `codesculpt slice --slicer orca --json`:
+CodeSculpt `eval --scene --out project.bambu.3mf` (one filament slot per distinct part colour), Sculta
+`eval --scene --out project.3mf` (its only 3MF writer, core 3MF without slot metadata); stock Blender has
+no 3MF exporter, so that arm is `n/a` and its colours are checked in the GLB only. The check reads each
+part's slot from the project (`Metadata/model_settings.config`; slot 1 when absent) and passes when
+every part sits on its own slot (as many slots as the prompt's filaments), every used slot gets grams,
+the G-code has colour changes, each slot's grams are 0.9x to 1.15x of its parts sliced alone (plus the
+flush / prime-tower grams), and colours the prompt names (plaque: white plate, red deco) land on a slot
+of that colour.
 
 `llm_three_way.py` gives every arm the same user prompt, temperature, completion cap, turn cap and
 feedback format; the system prompt is the tool's own `spec` text (CodeSculpt: base + `maker`, `remesh`;

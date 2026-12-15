@@ -32,27 +32,37 @@ with three arms on the same tasks and the same LLMs:
 
 Tasks:
 
-- [ ] Keep the 12 canonical upstream tasks (`bench/tasks.py`) so results compare with the old report.
-- [ ] Add a maker/printing suite (`bench/maker_tasks.py`): name tag with magnet pocket, lidded box
+- [x] Keep the 12 canonical upstream tasks (`bench/tasks.py`) so results compare with the old report:
+      all three arms run them with reference solutions, verified by `bench/verify.py`
+      (`bench/canonical_three_way.py`).
+- [x] Add a maker/printing suite (`bench/maker_tasks.py`): name tag with magnet pocket, lidded box
       with a slip fit, textured pot (weave/ribs), coaster from an SVG logo, peg-and-hole joint,
       two-colour plaque for an AMS/MMU, and repairing a broken STL.
-- [ ] Reference geometry and checks per task (dimensions, fit clearance, watertight, IoU vs reference).
+- [x] Reference geometry and checks per task (dimensions, fit clearance, watertight, IoU vs reference).
 
 Metrics, per arm and model:
 
-- [ ] Pass@1 / Pass@3 and geometric accuracy (IoU, Chamfer, exact dimensions within 0.1 mm).
-- [ ] Tokens: prompt, completion and tool-result tokens; number of turns and tool calls.
-- [ ] Wall time per task and per tool call; cold start; peak memory; install size.
-- [ ] Printability: slices without errors in Bambu Studio / OrcaSlicer / PrusaSlicer
-      (`codesculpt slice`), print time and filament grams, colours on the right extruders.
+- [x] Geometric accuracy of the reference solutions (IoU, Chamfer, exact dimensions within 0.1 mm):
+      [`canonical_three_way_2026-12-15.md`](bench/results/canonical_three_way_2026-12-15.md),
+      [`three_way_2026-12-15.md`](bench/results/three_way_2026-12-15.md).
+- [ ] Pass@1 / Pass@3 per model (`bench/llm_three_way.py --live`).
+- [x] Exact `o200k_base` script tokens per task and arm (tiktoken, no bytes/4 estimate).
+- [ ] Prompt, completion and tool-result tokens; number of turns and tool calls per model (the
+      harness records them; needs the live run).
+- [x] Wall time per task and per tool call; cold start; peak memory; install size.
+- [x] Printability in OrcaSlicer (`codesculpt slice --slicer orca`): print time and filament grams,
+      and colours on the right extruders (each arm's own multi-colour project file sliced, grams per
+      filament slot checked).
+- [ ] Printability in Bambu Studio and PrusaSlicer.
 - [ ] Cost per solved task at current API prices.
 
 Method:
 
 - [ ] Same system prompt budget for each arm (each tool's own spec/skill file), same temperature,
-      3 trials per task and model, at least 4 model families.
-- [ ] Publish raw logs under `bench/results/` and a report in `docs/`; replace the README
-      "Benchmarks" pointer with the new numbers only after they are reproduced.
+      3 trials per task and model, at least 4 model families (`llm_three_way.py` enforces the budget
+      and settings; the live run is pending).
+- [ ] Publish raw logs under `bench/results/` (done for the offline runs) and a report in `docs/`;
+      replace the README "Benchmarks" pointer with the new numbers only after they are reproduced.
 
 ## Separate Companion Apps (Out of Core Scope)
 
