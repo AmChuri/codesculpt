@@ -1,4 +1,4 @@
-# CLI reference (codesculpt and codesculpt)
+# CLI reference (codesculpt and codesculpt-mcp)
 
 CodeSculpt ships two command-line executables backed by the same `codesculpt-lang` and `codesculpt-core` crates (`v0.6.0`):
 
