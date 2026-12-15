@@ -95,10 +95,11 @@ The default `quad` shows front, right, top and isometric views. When a projected
 
 ### `inspect`
 
-- `codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] FILE.(glb|3mf|obj|stl)`
+- `codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] FILE.(glb|3mf|obj|stl)`
 - Loads the file as one mesh in `--unit` (default `m`) and prints its invariants (vertices, faces, watertight, non-manifold and boundary edges, genus, volume, bounding box) and features (size, symmetry, wall thickness).
 - `.glb` and `.3mf` are converted from the unit they carry; `.obj` and `.stl` are read as `--unit`.
 - A `.3mf` is read with every build item placed by its transform, so a multi-plate project reports the whole build.
+- Planes and cylinders are searched only on meshes up to 300,000 faces: on a bigger mesh (a scan, a full slicer plate) that search takes minutes, so it is skipped and a `NOTE:` line (`features.skipped` in `--json`) says so. Size, symmetry and wall thickness are still measured. `--full` searches anyway (a 4.85M-triangle plate: about 9 s bounded, 2.5 min with `--full`).
 - `--json` prints one JSON object (`ok`, `unit`, `invariants`, `features`, `text`).
 
 ### `from-blender`

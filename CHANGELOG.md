@@ -76,6 +76,10 @@
   (or 2 colours on a tall part) failed in OrcaSlicer with "found gcode in unprintable area", because
   the slicer CLI keeps the preset tower spot (15, 220) whatever the tower size. The tower footprint
   is estimated the way OrcaSlicer does and the tower is moved down just enough (a `NOTE:` says where).
+- `codesculpt inspect` stays fast on huge meshes: above 300,000 faces the plane and cylinder search
+  (about 25 us a face on fine organic meshes) is skipped with a `NOTE:` line (`features.skipped` in
+  `--json`); size, symmetry and wall thickness are still measured. `--full` forces the search. A
+  4.85M-triangle 9-up slicer plate: 2.5 min -> 9 s. `features::extract_features_bounded` is the API.
 
 ## 0.6.0
 

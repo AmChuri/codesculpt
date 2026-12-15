@@ -61,6 +61,10 @@ pub struct MeshFeatures {
     pub wall_thickness: Option<WallThicknessReport>,
     pub planes: Vec<PlanarRegion>,
     pub cylinders: Vec<CylindricalFeature>,
+    /// Set when [`extract_features_bounded`] left out the plane and cylinder search on a mesh
+    /// over its face limit; says why and how to force it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<String>,
 }
 
 impl MeshFeatures {
@@ -112,6 +116,9 @@ impl MeshFeatures {
             z0(self.center[1]),
             z0(self.center[2]),
         ));
+        if let Some(why) = &self.skipped {
+            lines.push(format!("  NOTE: {why}"));
+        }
 
         if !self.planes.is_empty() {
             let shown = self.planes.len().min(6);
@@ -1438,9 +1445,39 @@ pub fn extract_features(mesh: &PolyMesh) -> MeshFeatures {
     extract_features_with_cached_wall(mesh, None)
 }
 
+/// Face count above which [`extract_features_bounded`] skips the plane and cylinder search. That
+/// search grows a patch from every face and runs about 25 us a face on a finely tessellated
+/// organic mesh (a 4.85M-triangle slicer plate took 2.5 minutes); size, area, symmetry and the
+/// sampled wall thickness stay well under a second a million faces.
+pub const FEATURE_FACE_LIMIT: usize = 300_000;
+
+/// [`extract_features`] with a bound: on a mesh with more than `max_faces` faces the plane and
+/// cylinder search is skipped and [`MeshFeatures::skipped`] says so. `None` never skips.
+pub fn extract_features_bounded(mesh: &PolyMesh, max_faces: Option<usize>) -> MeshFeatures {
+    let faces = mesh.faces.len();
+    match max_faces.filter(|&m| faces > m) {
+        Some(m) => {
+            let mut f = extract_features_impl(mesh, None, false);
+            f.skipped = Some(format!(
+                "planes and cylinders not searched: {faces} faces is over the {m} face limit (--full to search them)"
+            ));
+            f
+        }
+        None => extract_features(mesh),
+    }
+}
+
 pub(crate) fn extract_features_with_cached_wall(
     mesh: &PolyMesh,
     cached_wall: Option<Option<WallThicknessReport>>,
+) -> MeshFeatures {
+    extract_features_impl(mesh, cached_wall, true)
+}
+
+fn extract_features_impl(
+    mesh: &PolyMesh,
+    cached_wall: Option<Option<WallThicknessReport>>,
+    shapes: bool,
 ) -> MeshFeatures {
     let empty = || MeshFeatures {
         bbox_min: [0.0; 3],
@@ -1452,6 +1489,7 @@ pub(crate) fn extract_features_with_cached_wall(
         wall_thickness: None,
         planes: Vec::new(),
         cylinders: Vec::new(),
+        skipped: None,
     };
 
     let Some(FaceMetrics {
@@ -1469,16 +1507,61 @@ pub(crate) fn extract_features_with_cached_wall(
         return empty();
     };
 
-    let face_adj = build_face_adjacency(mesh, &face_valid);
+    let (planes, cylinders) = if shapes {
+        planes_and_cylinders(mesh, &face_valid, &face_n, &face_a, &face_c, total_area, diag)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+
+    let symmetry = detect_symmetry(mesh, &face_valid, &face_a, &surface_c, &bb, diag);
+    let wall_thickness = match cached_wall {
+        Some(wall) => wall,
+        None => estimate_wall_thickness(
+            mesh,
+            &face_valid,
+            &face_n,
+            &face_a,
+            &surface_c,
+            total_area,
+            diag,
+        ),
+    };
+
+    MeshFeatures {
+        bbox_min: bb.min.to_array(),
+        bbox_max: bb.max.to_array(),
+        size: size.to_array(),
+        center: bb.center().to_array(),
+        surface_area: total_area,
+        symmetry,
+        wall_thickness,
+        planes,
+        cylinders,
+        skipped: None,
+    }
+}
+
+/// Flat regions (largest 16) and cylinders (32) of `mesh`: grows coplanar face patches, then
+/// fits cylinders to clusters of them. The costly part of [`extract_features`].
+fn planes_and_cylinders(
+    mesh: &PolyMesh,
+    face_valid: &[bool],
+    face_n: &[Vec3],
+    face_a: &[f64],
+    face_c: &[Vec3],
+    total_area: f64,
+    diag: f64,
+) -> (Vec<PlanarRegion>, Vec<CylindricalFeature>) {
+    let face_adj = build_face_adjacency(mesh, face_valid);
     let (patches, patch_of_face) =
-        segment_coplanar_patches(mesh, &face_n, &face_a, &face_c, &face_adj, diag);
+        segment_coplanar_patches(mesh, face_n, face_a, face_c, &face_adj, diag);
     let (cylinders, claimed_by_cyl) = detect_cylinders(
         mesh,
         &patches,
         &patch_of_face,
         &face_adj,
-        &face_valid,
-        &face_c,
+        face_valid,
+        face_c,
         diag,
     );
 
@@ -1513,31 +1596,7 @@ pub(crate) fn extract_features_with_cached_wall(
     });
     planes.truncate(16);
 
-    let symmetry = detect_symmetry(mesh, &face_valid, &face_a, &surface_c, &bb, diag);
-    let wall_thickness = match cached_wall {
-        Some(wall) => wall,
-        None => estimate_wall_thickness(
-            mesh,
-            &face_valid,
-            &face_n,
-            &face_a,
-            &surface_c,
-            total_area,
-            diag,
-        ),
-    };
-
-    MeshFeatures {
-        bbox_min: bb.min.to_array(),
-        bbox_max: bb.max.to_array(),
-        size: size.to_array(),
-        center: bb.center().to_array(),
-        surface_area: total_area,
-        symmetry,
-        wall_thickness,
-        planes,
-        cylinders,
-    }
+    (planes, cylinders)
 }
 
 fn exact_analytic_plane(mesh: &PolyMesh, patch: &CoplanarPatch, diag: f64) -> Option<(Vec3, f64)> {
@@ -1589,6 +1648,25 @@ mod tests {
             }
             other => panic!("wall-only and full extraction diverged: {other:?}"),
         }
+    }
+
+    #[test]
+    fn bounded_extraction_skips_only_planes_and_cylinders() {
+        let pipe = make_pipe(1.0, 0.6, 2.0, 32, 1).expect("pipe");
+        let full = extract_features(&pipe);
+        assert!(!full.planes.is_empty() && !full.cylinders.is_empty() && full.skipped.is_none());
+        let unbounded = extract_features_bounded(&pipe, None);
+        assert_eq!(serde_json::to_string(&unbounded).ok(), serde_json::to_string(&full).ok());
+        let roomy = extract_features_bounded(&pipe, Some(pipe.faces.len()));
+        assert!(roomy.skipped.is_none() && roomy.planes.len() == full.planes.len());
+        let bounded = extract_features_bounded(&pipe, Some(10));
+        assert!(bounded.planes.is_empty() && bounded.cylinders.is_empty());
+        let why = bounded.skipped.as_deref().expect("skipped note");
+        assert!(why.contains("over the 10 face limit") && why.contains("--full"), "{why}");
+        assert!(bounded.summary("pipe", Unit::Millimeter).contains("NOTE: planes and cylinders not searched"));
+        // everything else is measured as before
+        assert_eq!((bounded.size, bounded.symmetry, bounded.surface_area), (full.size, full.symmetry, full.surface_area));
+        assert_eq!(bounded.wall_thickness.map(|w| w.min.to_bits()), full.wall_thickness.map(|w| w.min.to_bits()));
     }
 
     #[test]

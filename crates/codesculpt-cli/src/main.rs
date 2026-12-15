@@ -4,7 +4,7 @@
 //!   codesculpt eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--out FILE] [--render PNG] [--mode section|wire|scale] [--draw SVG] [file|-]
 //!   codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] --out preview.png [file|-]
 //!   codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]
-//!   codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|3mf|obj|stl)>
+//!   codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] <file.(glb|3mf|obj|stl)>
 //!   codesculpt spec [--dialect pipe|compact] [--topic TOPIC] [--gbnf]
 //!   codesculpt from-blender FILE.blend [-o OUT.sculpt] [--assets DIR] [--unit mm] [--scale K] [--blender PATH]
 //!   codesculpt version | --version | -V
@@ -48,7 +48,7 @@ const USAGES: &[(&str, &str)] = &[
     ("slice", slice_cmd::USAGE),
     ("from-blender", from_blender::USAGE),
     ("draw", "codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]"),
-    ("inspect", "codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|3mf|obj|stl)>"),
+    ("inspect", "codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] <file.(glb|3mf|obj|stl)>"),
     ("spec", "codesculpt spec [--dialect pipe|compact] [--topic maker|deform|curves|uv|remesh|scene] [--gbnf]"),
     ("version", "codesculpt version | --version | -V"),
 ];
@@ -261,6 +261,7 @@ fn main() {
         "inspect" => {
             let mut unit = Unit::default();
             let mut as_json = false;
+            let mut full = false;
             let mut yup: Option<bool> = None;
             let mut mesh_file: Option<String> = None;
             let mut i = 1;
@@ -279,6 +280,10 @@ fn main() {
                     }
                     "--json" => {
                         as_json = true;
+                        i += 1;
+                    }
+                    "--full" => {
+                        full = true;
                         i += 1;
                     }
                     "--yup" => {
@@ -329,7 +334,10 @@ fn main() {
                     let inv = MeshInvariants::compute(&mesh);
                     let part_invs: Vec<(String, MeshInvariants)> =
                         parts.iter().map(|(n, m)| (n.clone(), MeshInvariants::compute(m))).collect();
-                    let feats = codesculpt_core::features::extract_features(&mesh);
+                    // planes and cylinders cost ~25 us a face on big organic meshes: bounded
+                    // unless --full (a 4.85M-triangle plate took 2.5 min)
+                    let limit = (!full).then_some(codesculpt_core::features::FEATURE_FACE_LIMIT);
+                    let feats = codesculpt_core::features::extract_features_bounded(&mesh, limit);
                     let ms = t0.elapsed().as_secs_f64() * 1000.0;
                     let name = path
                         .file_stem()
