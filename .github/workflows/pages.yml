@@ -1,0 +1,52 @@
+name: Docs site
+
+# Builds the static site in site/ (landing page, live playground, docs) and deploys it to
+# GitHub Pages: https://amchuri.github.io/codesculpt/
+# The build is Python standard library only. The playground runs the committed npm WASM build
+# (wasm/codesculpt.wasm + lib/edge.mjs), so no Rust toolchain is needed here.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "docs/**"
+      - "assets/**"
+      - "wasm/**"
+      - "lib/**"
+      - "CHANGELOG.md"
+      - "package.json"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the site (python3 site/build.py)
+        run: python3 site/build.py --out _site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
