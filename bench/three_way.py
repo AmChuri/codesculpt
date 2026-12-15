@@ -179,6 +179,19 @@ def _du_bytes(path: Path) -> Optional[int]:
         return None
 
 
+def _portable(exe: Optional[Path]) -> Optional[str]:
+    """Binary path for the saved results without local home or scratch folders (they are committed)."""
+    if exe is None:
+        return None
+    exe = Path(exe)
+    for base, label in ((ROOT_DIR, "."), (CACHE_DIR, "<cache>"), (Path.home(), "~")):
+        try:
+            return f"{label}/{exe.relative_to(base)}"
+        except ValueError:
+            continue
+    return str(exe)
+
+
 def _version(cmd: List[str]) -> str:
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
@@ -477,7 +490,7 @@ def main() -> int:
         "results": [],
     }
     for name, arm in arms.items():
-        info: Dict[str, Any] = {"exe": str(arm.exe) if arm.exe else None, "version": arm.version, "install_bytes": arm.install_bytes, **arm.extra}
+        info: Dict[str, Any] = {"exe": _portable(arm.exe), "version": arm.version, "install_bytes": arm.install_bytes, **arm.extra}
         if not arm.available:
             print(f"[{name}] SKIPPED: {arm.skip_reason}", flush=True)
             info["skipped"] = arm.skip_reason
