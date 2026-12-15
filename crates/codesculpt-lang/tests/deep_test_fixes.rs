@@ -17,7 +17,7 @@ fn silent_noop_arguments_now_error() {
         ("a = box(1,1,1) | remesh(-1)", "remesh: voxel_size must be >= 0"),
         ("a = sphere(1) | decimate(2)", "decimate: ratio must be finite and in (0, 1]"),
         ("a = sphere(1, segs=8, segs=64)", "duplicate keyword argument 'segs'"),
-        ("a = box(1e-12,1,1)", "box requires dimensions > 1e-9"),
+        ("a = box(1e-12,1,1)", "box requires finite dimensions > 1e-9"),
     ] {
         let mut s = Scene::new();
         let err = eval_script(&mut s, Dialect::Pipe, src).unwrap_err();

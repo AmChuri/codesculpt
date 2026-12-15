@@ -2918,7 +2918,7 @@ impl<'a> Parser<'a> {
                 let sy = get_num_any(1, &["sy", "y", "d", "depth"], Some(sx))?;
                 let sz = get_num_any(2, &["sz", "z", "h", "height"], Some(sy))?;
                 if !sx.is_finite() || !sy.is_finite() || !sz.is_finite() || sx <= 1e-9 || sy <= 1e-9 || sz <= 1e-9 {
-                    return Err(format!("{ctx}: box requires dimensions > 1e-9 (sx={sx}, sy={sy}, sz={sz})"));
+                    return Err(format!("{ctx}: box requires finite dimensions > 1e-9 (sx={sx}, sy={sy}, sz={sz})"));
                 }
                 codesculpt_core::primitives::make_box(sx, sy, sz, op_id)
             }
