@@ -2071,6 +2071,10 @@ impl<'a> Parser<'a> {
                 }
                 if matches!(self.peek(), Tok::Comma) {
                     self.bump();
+                    // `for (i, j,) in pairs`: a trailing comma before ')' (upstream #499)
+                    if paren && matches!(self.peek(), Tok::RParen) {
+                        break;
+                    }
                 } else {
                     break;
                 }
