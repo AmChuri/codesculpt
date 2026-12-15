@@ -89,3 +89,97 @@ pub(crate) fn statement_for_error(stmt_line: usize) -> String {
         "line {stmt_line}: CodeSculpt-Pipe has no 'for' statement; use a list comprehension instead: [expr for x in range(n)] or [expr for x in list] (e.g. union([box(1, 1, 1, at=(x, 0, 0)) for x in [-2, 0, 2]]))"
     )
 }
+
+/// Binary operators and keywords that cannot begin an expression of their own. A line that
+/// starts with one was meant to carry on the line above (`xs = [1, 2]` / `   + [3, 4]`), but only
+/// `|` does that, so the rest would become a statement of its own and be thrown away.
+pub(crate) fn leading_operator(chars: &[char], i: usize) -> Option<&'static str> {
+    let next = chars.get(i + 1).copied();
+    let word = |w: &str| {
+        let end = i + w.len();
+        chars.get(i..end).is_some_and(|s| s.iter().copied().eq(w.chars()))
+            && !chars.get(end).is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_')
+    };
+    Some(match chars.get(i)? {
+        '+' => "+",
+        '-' => "-",
+        '*' => "*",
+        '/' => "/",
+        '%' => "%",
+        '<' if next == Some('=') => "<=",
+        '>' if next == Some('=') => ">=",
+        '<' => "<",
+        '>' => ">",
+        '=' if next == Some('=') => "==",
+        '=' => "=",
+        '!' if next == Some('=') => "!=",
+        'a' if word("and") => "and",
+        'o' if word("or") => "or",
+        'e' if word("else") => "else",
+        _ => return None,
+    })
+}
+
+/// Error for a line that starts with operator `op` at `chars[i]` (line `line`), naming the
+/// code line above it and the two ways to continue an expression onto the next line.
+pub(crate) fn leading_operator_error(chars: &[char], i: usize, line: usize, op: &str) -> String {
+    let line_start = chars[..i].iter().rposition(|&c| c == '\n').map_or(0, |p| p + 1);
+    let line_end = chars[i..].iter().position(|&c| c == '\n').map_or(chars.len(), |p| i + p);
+    let here: String = chars[i..line_end].iter().collect();
+    let here = here.trim_end();
+    // The nearest line above with code on it (blank and comment lines skipped).
+    let mut prev = None;
+    let mut end = line_start;
+    let mut n = line;
+    while end > 0 && prev.is_none() {
+        let start = chars[..end - 1].iter().rposition(|&c| c == '\n').map_or(0, |p| p + 1);
+        n -= 1;
+        let text: String = chars[start..end - 1].iter().collect();
+        let code = strip_line_comment(&text);
+        let code = code.trim();
+        if !code.is_empty() && !code.starts_with("//") {
+            prev = Some((n, code.to_string()));
+        }
+        end = start;
+    }
+    let shown = if here.chars().count() > 40 {
+        format!("{}...", here.chars().take(37).collect::<String>())
+    } else {
+        here.to_string()
+    };
+    match prev {
+        Some((p, code)) => {
+            // `name = rhs` opens the parenthesis after the `=`, anything else before the code.
+            let eq = code.find('=').filter(|&k| {
+                let lhs = code[..k].trim();
+                !lhs.is_empty()
+                    && lhs.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ',' || c == ' ')
+                    && !code[k + 1..].starts_with('=')
+            });
+            let open = match eq {
+                Some(k) => format!("{} = ({}", code[..k].trim_end(), code[k + 1..].trim_start()),
+                None => format!("({code}"),
+            };
+            format!(
+                "line {line}: a line cannot start with '{op}': only '|' carries an expression on from the line above, so '{shown}' would be a statement of its own and its value thrown away; fix: end line {p} with '{op}' ({code} {op}) or wrap the expression in parentheses ({open} ... {shown})"
+            )
+        }
+        None => format!(
+            "line {line}: a statement cannot start with '{op}' ('{shown}' would be thrown away); remove the '{op}' or assign the value (e.g. 'name = ...')"
+        ),
+    }
+}
+
+/// `text` without a trailing `#` comment (a `#` inside a string is kept).
+fn strip_line_comment(text: &str) -> &str {
+    let mut quote = None;
+    for (k, c) in text.char_indices() {
+        match (quote, c) {
+            (None, '#') => return &text[..k],
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(q), c) if c == q => quote = None,
+            _ => {}
+        }
+    }
+    text
+}

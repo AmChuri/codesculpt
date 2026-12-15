@@ -54,6 +54,29 @@ enum Tok {
 }
 
 impl Tok {
+    /// A line that ends in this token is not finished, so the newline after it does not end
+    /// the statement (`xs = [1, 2] +` / `   [3, 4]`).
+    fn continues_line(&self) -> bool {
+        match self {
+            Tok::Pipe
+            | Tok::Plus
+            | Tok::Minus
+            | Tok::Star
+            | Tok::Slash
+            | Tok::SlashSlash
+            | Tok::Percent
+            | Tok::Lt
+            | Tok::Gt
+            | Tok::Le
+            | Tok::Ge
+            | Tok::EqEq
+            | Tok::Ne
+            | Tok::Eq => true,
+            Tok::Ident(w) => matches!(w.as_str(), "and" | "or" | "not" | "if" | "else"),
+            _ => false,
+        }
+    }
+
     fn describe(&self) -> String {
         match self {
             Tok::Ident(s) => format!("identifier '{s}'"),
@@ -135,9 +158,19 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
                 if i < chars.len() && chars[i] == '|' {
                     continue;
                 }
+                // A line that ends in an operator (`xs = [1, 2] +`) is not finished: carry on.
+                if out.last().is_some_and(|(t, _): &(Tok, usize)| t.continues_line()) {
+                    at_line_start = false;
+                    continue;
+                }
                 out.push((Tok::Newline, line));
             }
             continue;
+        }
+        if at_line_start && depth == 0 {
+            if let Some(op) = pipe_expr::leading_operator(&chars, i) {
+                return Err(pipe_expr::leading_operator_error(&chars, i, line, op));
+            }
         }
         at_line_start = false;
         match c {

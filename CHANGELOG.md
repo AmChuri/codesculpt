@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- A line that starts with an operator is an error instead of a statement whose value is thrown
+  away. `_xs = [1, 2]` followed by `   + [3, 4]` gave `len(_xs) == 2` with no message (a list of
+  numbers on its own line was evaluated and dropped; only mesh lists already failed). Now
+  `line 3: a line cannot start with '+' ...; fix: end line 2 with '+' (_xs = [1, 2] +) or wrap the
+  expression in parentheses (_xs = ([1, 2] ... + [3, 4]))`, for `+ - * / % < > <= >= == != = and
+  or else`. A line that ends in one of these operators (or `|`, `not`, `if`) now carries on to the
+  next line, so that fix works; a leading `|` and line breaks inside `( )` and `[ ]` work as
+  before. The GBNF grammar follows: a bare statement never starts with `+`/`-`, a line break may
+  follow an operator, and inside brackets it may also come before one (three gallery scripts with
+  `(...\n + ...)` were refused by the grammar).
+
 - Print plates. `arrange(printer="a1")` (or `bed=(w, d)`, `gap=5`, `parts=`, `plate=`, `rotate=`,
   `tower=`) packs every object (a part, a `group()`, an instance) onto printer beds: bottom-left
   MaxRects on footprints, largest first, an object may turn 90 deg about z but keeps its face down, a new

@@ -16,8 +16,25 @@ Authoritative specification for CodeSculpt's two modeling dialects, semantic sel
 
 | Dialect | CLI `--dialect` values | Structure | Formal grammar |
 | --- | --- | --- | --- |
-| `CodeSculpt-Pipe` (default) | `pipe`, `codesculpt-pipe`, `a`, `default` | Expression pipeline: `name = prim \| op \| op` with multi-line `\|`, macros (`def name(p1, p2=default) = expr`), list comprehensions (`[expr for i in range(n)]`, 1/2/3-arg `range`), arithmetic (`+ - * / % sqrt sin cos tan asin acos atan atan2 abs deg rad floor ceil round min max clamp pow rand len sum pi`, see [Expression maths](#expression-maths)), keyword arguments, and coordinate lists `at=[(x,y,z), ...]`. | `grammar/codesculpt_pipe.gbnf` (`spec --gbnf`) |
+| `CodeSculpt-Pipe` (default) | `pipe`, `codesculpt-pipe`, `a`, `default` | Expression pipeline: `name = prim \| op \| op` with multi-line `\|` (see [Line breaks](#line-breaks)), macros (`def name(p1, p2=default) = expr`), list comprehensions (`[expr for i in range(n)]`, 1/2/3-arg `range`), arithmetic (`+ - * / % sqrt sin cos tan asin acos atan atan2 abs deg rad floor ceil round min max clamp pow rand len sum pi`, see [Expression maths](#expression-maths)), keyword arguments, and coordinate lists `at=[(x,y,z), ...]`. | `grammar/codesculpt_pipe.gbnf` (`spec --gbnf`) |
 | `CodeSculpt-DSL` (compact) | `compact`, `dsl`, `codesculpt-dsl`, `b` | Line-oriented imperative statements (`new`, `add`, `sub`, `int`, `bev`, `shl`, `ext`, `ins`, `subdiv`, `mov`, `rot`, `scl`, `z0`, `mir`, `del`, `ckpt`, `rb`, `undo`, `units`). | Built-in EBNF (`spec --dialect compact`) |
+
+## Line breaks
+
+A statement ends at the end of its line, except in three cases:
+
+- A line that starts with `|` carries on the pipe of the line above.
+- Inside `( )` and `[ ]`, line breaks are free.
+- A line that ends in an operator (`+ - * / // % < > <= >= == != = | and or not if else`) carries on to the next line.
+
+Any other line that starts with an operator is an error. `xs = [1, 2]` followed by `   + [3, 4]` would otherwise be a statement of its own whose value is thrown away, so the error names the line above and the fix: end it with the operator (`xs = [1, 2] +`), or wrap the whole expression in parentheses.
+
+```text
+_xs = [1, 2] +
+      [3, 4]
+_ys = ([1, 2]
+       + [3, 4])
+```
 
 ## Expression maths
 
