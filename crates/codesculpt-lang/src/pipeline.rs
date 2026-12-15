@@ -3252,7 +3252,13 @@ impl<'a> Parser<'a> {
                 let font = kw.get("font").map(|f| f.as_str(&ctx)).transpose()?;
                 let tol = kw.get("tol").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(2e-5 / self.scene.unit.meters_per_unit());
                 if font == Some("pixel") {
-                    // the old 5x7 block font
+                    // the old 5x7 block font: capitals only, so say when the text changes (#765)
+                    if txt.chars().any(|c| c.is_ascii_lowercase()) {
+                        self.scene.push_warning(format!(
+                            "text3d: font=\"pixel\" has capitals only: {txt:?} is drawn as {:?} (the default font has lowercase)",
+                            txt.to_ascii_uppercase()
+                        ));
+                    }
                     codesculpt_core::primitives::make_text_3d(txt, h, d, op_id)
                         .map_err(|e| format!("{ctx}: {e}"))?
                 } else if let Some(path) = font {

@@ -468,7 +468,8 @@ Extruded text, centred on the origin in X and Y, from `z = 0` up to `depth`.
 
 - Without `font=`, the built-in outline font (Nunito Bold) is used. It covers Latin text with
   Latin-1 accents and `₹ € – “ ” …`. The capital H is `height` tall.
-- `font="pixel"` uses the old 5 x 7 block font.
+- `font="pixel"` uses the old 5 x 7 block font. It has capitals only: lowercase is drawn as capitals
+  and the run says so in one `WARN` line.
 - `font="path/to/Font.ttf"` uses any TrueType font (`.ttf`, or `.ttc` with `index=` choosing the
   face in the collection). The capital H is `height` tall.
 - `\n` starts a new line; lines are centred.
@@ -482,7 +483,7 @@ Returns: one solid (several letters are one part).
 ```python
 units("mm")
 hello = text3d("Hello", height=10, depth=1.2)
-block = text3d("Hello", height=10, depth=1.2, font="pixel") | move(0, 20, 0)
+block = text3d("HELLO", height=10, depth=1.2, font="pixel") | move(0, 20, 0)
 two = text3d("Asha\nRavi", height=8, depth=1) | move(0, 50, 0)
 money = text3d("₹ 250 – “Café”…", height=8, depth=1) | move(0, 80, 0)
 ```

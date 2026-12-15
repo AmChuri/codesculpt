@@ -73,7 +73,7 @@ apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in ra
 | `loft` | `loft([(z, [(x, y), ...]), ...])` | Lofted solid between planar cross-sections at heights `z`. Equal-size profiles connect their original corners directly. With different vertex counts, `segs` (default 24, range 8-128) sets the ring size: shorter profiles gain points along edges, longer ones are resampled by perimeter and may lose corners. |
 | `thread` | `thread(r0, r1, pitch, turns)` | Helical screw thread solid (`r0`/`r_minor`, `r1`/`r_major`). |
 | `sweep` | `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` | Parallel-transport 3D rail sweep with optional taper and twist. |
-| `text3d` | `text3d("TEXT", height=0.5, depth=0.1)` | Watertight 3D extruded vector text (`size=` alias supported). 5x7 font: A-Z (lowercase renders as uppercase), 0-9, space and `- . _ : / , ' ! ? ( ) [ ] + = % # & ; < > * $`. |
+| `text3d` | `text3d("TEXT", height=0.5, depth=0.1)` | Watertight 3D extruded text (`size=` alias supported). Built-in rounded outline font (upper and lowercase, Latin-1 accents); `font="x.ttf"` any TrueType font; `font="pixel"` 5x7 block font with capitals only (lowercase is drawn as capitals, with a `WARN`), 0-9, space and `- . _ : / , ' ! ? ( ) [ ] + = % # & ; < > * $`. |
 
 ## Core `CodeSculpt-Pipe` operators and queries
 

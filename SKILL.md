@@ -135,7 +135,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
 | `arc_tube(center=(x,y,z), rx=, rz=, start=-90, end=90, r=0.08)` | Curved handle / arc sweep |
 | `tube([(x,y,z), ...], r=0.08)` | Polyline pipe sweep |
 | `sheet([[(x,y,z), ...], ...], t=0.02)` | Thickened surface through a grid of points (cloth, canopy, curved panel) |
-| `text3d("TEXT", height=, depth=, font=)` | Built-in rounded outline font (`\n` for lines, capital H = `height`); `font="x.ttf"` any TrueType, `font="pixel"` block font |
+| `text3d("TEXT", height=, depth=, font=)` | Built-in rounded outline font (`\n` for lines, capital H = `height`); `font="x.ttf"` any TrueType, `font="pixel"` block font (capitals only) |
 | `load("path.glb\|obj\|stl")` | Import existing `.glb`, `.obj`, or `.stl` mesh (or uploaded asset key in `codesculpt-server`) |
 | `outline("file.svg", z0, z1, scale=1, width=, height=, center=true, tol=)` | Extrude the filled shapes of an SVG (`path` incl. curves/arcs, `polygon`, `rect`, `circle`, `ellipse`, `transform=`); holes from winding or nesting; overlapping shapes are unioned; y flipped so it reads as drawn. `width=`/`height=` fit the drawing; `tol` = curve flattening (default 0.02 mm). Good for traced outlines and shaped text (any script) exported as SVG |
 

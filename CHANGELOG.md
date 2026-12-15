@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `text3d(..., font="pixel")` says when it changes the text: the 5 x 7 block font has capitals only, so
+  `"Hello"` now gives `WARN: text3d: font="pixel" has capitals only: "Hello" is drawn as "HELLO" (the
+  default font has lowercase)` (upstream issue #765). The default outline font is unchanged. Docs say so
+  (`maker.md`, `language-and-formats.md`, whose `text3d` row still described the pixel font as the default).
+
 - `shell()` on a prism (gears, extruded outlines) no longer fails for a band of thicknesses that thinner and
   thicker walls handle (upstream issue #767: `gear(20, m=0.1, h=0.3) | shell(t)` refused t = 0.074-0.088
   with "exceeds wall or notch width"). Where the inner offsets of a tooth's flanks cross at its neck, the
