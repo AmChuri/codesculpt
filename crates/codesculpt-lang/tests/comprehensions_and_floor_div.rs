@@ -68,9 +68,10 @@ fn line_start_slash_comments() {
 
 #[test]
 fn list_join_type_errors_and_cap() {
-    assert_eq!(err("v = [1] + 2"), "line 1: arithmetic: '+' needs two numbers, two lists or two strings");
-    assert_eq!(err("v = 2 + [1]"), "line 1: arithmetic: '+' needs two numbers, two lists or two strings");
-    assert_eq!(err("v = \"a\" + 1"), "line 1: arithmetic: '+' needs two numbers, two lists or two strings");
+    assert_eq!(err("v = [1] + 2"), "line 1: arithmetic: '+' needs two numbers, two lists, or a string and a string or number");
+    assert_eq!(err("v = 2 + [1]"), "line 1: arithmetic: '+' needs two numbers, two lists, or a string and a string or number");
+    // a string joins a number since upstream #532 ("tile_" + i)
+    run("v = \"a\" + 1").unwrap();
     assert_eq!(err("v = [1] - [2]"), "line 1: arithmetic: expected number");
     // long point lists still join (a 640-point outline from five curves)
     run("a = [(i, 0) for i in range(512)]\nb = a + [(i, 1) for i in range(128)]\nn = len(b)").unwrap();

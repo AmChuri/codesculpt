@@ -265,6 +265,13 @@ impl Val {
             _ => Err(format!("{ctx}: expected string")),
         }
     }
+    fn into_concat_text(self, ctx: &str) -> Result<String, String> {
+        match self {
+            Val::Str(s) => Ok(s),
+            Val::Num(n) if n.is_finite() => Ok(no_negative_zero(n).to_string()),
+            _ => Err(format!("{ctx}: expected number")),
+        }
+    }
     fn as_vec3(&self, ctx: &str) -> Result<Vec3, String> {
         match self {
             Val::List(v) if v.len() == 3 => Ok(Vec3::new(
@@ -361,6 +368,8 @@ fn mesh_list(items: Vec<Val>, ctx: &str) -> Result<Vec<PolyMesh>, String> {
         })
         .collect()
 }
+// Keep repeated string joins bounded across loops and macro calls in one evaluation.
+const MAX_JOIN_BYTES: usize = 16 * 1024 * 1024;
 const MAX_COMP_ITERS: usize = 512;
 const MAX_TOTAL_COMP_STEPS: usize = 8192;
 const MAX_MACRO_DEPTH: usize = 16;
@@ -921,6 +930,7 @@ struct Parser<'a> {
     depth: usize,
     stmts: usize,
     comp_steps: usize,
+    join_bytes_left: usize,
     macro_depth: usize,
     macro_calls: usize,
     scene: &'a mut Scene,
@@ -1774,7 +1784,19 @@ impl<'a> Parser<'a> {
             let op = self.bump();
             let rhs = self.parse_mul()?;
             let ctx = format!("line {line}: arithmetic");
-            // `+` joins lists ([a, b] + [c]) and strings ("ab" + "c")
+            // `"book_" + n` joins strings (and numbers) so a palette macro can
+            // mint a distinct material name per colour (#445). `-` never joins.
+            if op == Tok::Plus && (matches!(lhs, Val::Str(_)) || matches!(rhs, Val::Str(_))) {
+                let mut text = lhs.into_concat_text(&ctx)?;
+                let suffix = rhs.into_concat_text(&ctx)?;
+                self.join_bytes_left = self.join_bytes_left
+                    .checked_sub(text.len().saturating_add(suffix.len()))
+                    .ok_or_else(|| format!("{ctx}: string joins exceed {MAX_JOIN_BYTES} bytes per evaluation"))?;
+                text.push_str(&suffix);
+                lhs = Val::Str(text);
+                continue;
+            }
+            // `+` joins lists ([a, b] + [c]); strings were joined above
             if op == Tok::Plus {
                 match (lhs, rhs) {
                     (Val::List(mut a), Val::List(b)) => {
@@ -1789,17 +1811,9 @@ impl<'a> Parser<'a> {
                         lhs = Val::List(a);
                         continue;
                     }
-                    (Val::Str(mut a), Val::Str(b)) => {
-                        if a.len() + b.len() > 16 * pipe_expr::MAX_JOIN_LEN {
-                            return Err(format!("{ctx}: joined string is longer than {} bytes", 16 * pipe_expr::MAX_JOIN_LEN));
-                        }
-                        a.push_str(&b);
-                        lhs = Val::Str(a);
-                        continue;
-                    }
                     (a, b) => {
                         if !(matches!(a, Val::Num(_)) && matches!(b, Val::Num(_))) {
-                            return Err(format!("{ctx}: '+' needs two numbers, two lists or two strings"));
+                            return Err(format!("{ctx}: '+' needs two numbers, two lists, or a string and a string or number"));
                         }
                         let r = a.as_num(&ctx)? + b.as_num(&ctx)?;
                         lhs = Val::Num(check_finite(r, &ctx)?);
@@ -4262,6 +4276,7 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         depth: 0,
         stmts: 0,
         comp_steps: 0,
+        join_bytes_left: MAX_JOIN_BYTES,
         macro_depth: 0,
         macro_calls: 0,
         scene,
