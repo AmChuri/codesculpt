@@ -114,8 +114,8 @@ fn fillet_auto_segments_and_hollow_parts() {
     // auto segments stay inside bevel's 1..=8, so a 3 mm fillet does not warn about clamping
     let mut s = Scene::new();
     s.strict_manifold = true;
-    eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nb = box(20,20,10) | fillet(vertical, 3)").unwrap();
-    let w = s.take_warnings();
+    // warnings come back in the observation (the scene clears them after each eval)
+    let w = eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nb = box(20,20,10) | fillet(vertical, 3)").unwrap().warnings;
     assert!(!w.iter().any(|w| w.contains("clamped")), "{w:?}");
     let v = s.get_invariants("b").unwrap().volume;
     assert!((v - (4000.0 - 4.0 * (9.0 - 9.0 * std::f64::consts::PI / 4.0) * 10.0)).abs() < 3.0, "{v}");
@@ -123,8 +123,7 @@ fn fillet_auto_segments_and_hollow_parts() {
     // bottom edge, instead of a 0.0002 sliver chamfer or leaving it unchanged
     let mut s = Scene::new();
     s.strict_manifold = true;
-    eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nt = tray(60,40,20)\nf = tray(60,40,20) | fillet(2)").unwrap();
-    let w = s.take_warnings().join("\n");
+    let w = eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nt = tray(60,40,20)\nf = tray(60,40,20) | fillet(2)").unwrap().warnings.join("\n");
     assert!(w.contains("clamped to 0.9") && !w.contains("0.0002") && !w.contains("left unchanged"), "{w}");
     let (t, f) = (s.get_invariants("t").unwrap(), s.get_invariants("f").unwrap());
     assert!(f.watertight && f.volume < t.volume - 100.0 && (f.size[2] - 20.0).abs() < 1e-9, "{} vs {}", f.volume, t.volume);
@@ -138,8 +137,7 @@ fn fillet_auto_segments_and_hollow_parts() {
         d = pot(40,45) | fillet(2)\n\
         e, _lid = lidbox(50,40,16, rim=1)\n\
         g = tray(60,40,20) | fillet(vertical, 2)";
-    eval_script(&mut s, Dialect::Pipe, src).unwrap();
-    let w = s.take_warnings().join("\n");
+    let w = eval_script(&mut s, Dialect::Pipe, src).unwrap().warnings.join("\n");
     assert!(w.contains("no sharp vertical edges") && !w.contains("fell back"), "{w}");
     for p in ["a", "b", "c", "d", "e"] {
         let inv = s.get_invariants(p).unwrap();
@@ -151,8 +149,7 @@ fn fillet_auto_segments_and_hollow_parts() {
     // a plain box still rounds every edge
     let mut s = Scene::new();
     s.strict_manifold = true;
-    eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nb = box(20,20,10) | fillet(2)").unwrap();
-    assert!(s.take_warnings().is_empty());
+    assert!(eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\nb = box(20,20,10) | fillet(2)").unwrap().warnings.is_empty());
     assert!(s.get_invariants("b").unwrap().volume < 3900.0);
 }
 
