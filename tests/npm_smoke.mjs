@@ -221,6 +221,7 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
     'h = heightmap("photo.png", width=20)',
     't = text3d("A", height=8, depth=1, font="Some.ttf")',
     'k = box(10, 10, 10) | displace("tex.png", depth=0.5)',
+    'r = trace("drawing.png", 0, 2, width=20)',
   ]) {
     assert.throws(() => ms.eval(code, makerOpts), /filesystem import disabled|upload/, code);
     assert.ok(ms.inspect().text, "engine still healthy after asset error");
@@ -229,6 +230,19 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   const svgObs = ms.eval('o = outline("logo.svg", 0, 2, width=20)', makerOpts);
   assert.equal(svgObs.ok, true, svgObs.text);
   assert.ok(Math.abs(svgObs.parts.o.size[0] - 20) < 0.01, svgObs.text);
+  // trace() an uploaded picture: a 24 x 24 grey PGM with a dark 16 x 16 square and a light 4 x 4 hole
+  const pgm = new Uint8Array(24 * 24).map((_, i) => {
+    const [x, y] = [i % 24, Math.floor(i / 24)];
+    const inSquare = x >= 4 && x < 20 && y >= 4 && y < 20;
+    const inHole = x >= 10 && x < 14 && y >= 10 && y < 14;
+    return inSquare && !inHole ? 20 : 235;
+  });
+  ms.insertAsset("drawing.pgm", new Uint8Array([...new TextEncoder().encode("P5 24 24 255\n"), ...pgm]));
+  const traceObs = ms.eval('r = trace("drawing.pgm", 0, 2, width=20)', makerOpts);
+  assert.equal(traceObs.ok, true, traceObs.text);
+  assert.ok(Math.abs(traceObs.parts.r.size[0] - 20) < 0.01, traceObs.text);
+  assert.match(traceObs.text, /query: trace\("drawing\.pgm"\): 24x24 px/, traceObs.text);
+  assert.match(traceObs.text, /g=1/, traceObs.text);
   ms.free();
   // JavaScript numbers must not wrap or truncate as they cross the WASM u32 boundary.
   const previewSession = engine.createSession();

@@ -212,7 +212,7 @@ add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=
 bevel(edges,w,segs=1) fillet(edges,r) chamfer(edges,w) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,lay_flat) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst)"#;
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -231,6 +231,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "load_scene" => Some("load_scene(\"path.glb|3mf\", yup=, plate=)"),
         "outline" => Some("outline(\"file.svg\", z0, z1, scale=1, width=, height=, center=true, tol=)"),
         "heightmap" => Some("heightmap(\"img.png|pgm\", width=|height=, depth=1, base=1, invert=false, res=200, smooth=0, center=true)"),
+        "trace" => Some("trace(\"img.png|pgm\", z0, z1, width=|height=|scale=, threshold=\"auto\"|0..1, invert=false, smooth=0, simplify=, min_area=, stroke=, holes=true, center=true)"),
         "load_solid" => Some("load_solid(\"path.glb|3mf\", yup=, plate=)"),
         "load" | "import" => Some("load(\"path.glb|obj|stl|3mf\", yup=, plate=)"),
         "group" => Some("group(\"parent/child\") or group(\"parent/child\", [\"a\", \"b\"])"),
@@ -258,6 +259,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `text3d(\"Name\\nLine 2\", height=8, depth=1.2)` — built-in rounded outline font (Latin, ₹ €), capital H = height; `font=\"/path/Font.ttf\"` for others; Devanagari etc.: make an SVG and use outline()\n\
              - `fit(\"press\"|\"snug\"|\"slip\"|\"loose\"|\"magnet\"|\"hole\")` -> per-side clearance in mm (measured FDM prints)\n\
              - `outline(\"f.svg\", z0, z1, width=)` — SVG shapes/text; `heightmap(\"img.png\", width=, depth=1, base=1)` — picture relief\n\
+             - `trace(\"img.png\", z0, z1, width=, threshold=\"auto\", invert=false, smooth=0, simplify=, min_area=, stroke=, holes=true)` — extrude the dark shapes of a drawing/logo/silhouette (PNG; transparent = background; invert=true for light shapes); `stroke=2.4` draws every line of line art 2.4 wide (pencil drawing -> stencil); `min_area` drops specks\n\
              - Bambu: `--out name.bambu.3mf` -> one filament slot per part colour (order of first use), parts in the same `group(\"x\")` become one multi-part object; `color_change(z, slot)` adds a layer colour swap\n\
              - viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`\n\
              - photoreal still: `--render shot.studio.png --spp 32 --view iso|front|top`"
@@ -277,6 +279,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `extrude2d(outer, z0, z1, holes=[[(x,y),...], ...])` -> watertight extrusion with inner holes (no booleans)\n\
              - `outline(\"file.svg\", z0, z1, scale=1, width=, height=, center=true, tol=)` -> extrude an SVG's filled shapes (path/polygon/rect/circle/ellipse, transforms; holes by nesting; y flipped to read as drawn)\n\
              - `heightmap(\"img.png|pgm\", width=|height=, depth=1, base=1, invert=false, res=200, smooth=0, center=true)` -> relief solid from a picture (bright = high, flat bottom at z=0)\n\
+             - `trace(\"img.png|pgm\", z0, z1, width=|height=|scale=, threshold=\"auto\"|0..1, invert=false, smooth=0, simplify=, min_area=, stroke=, holes=true, center=true)` -> extrude a picture's dark shapes (sub-pixel outlines, holes by nesting)\n\
              - `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` -> tapered/twisted 3D rail sweep"
         ),
         "uv" | "normals" => Ok(

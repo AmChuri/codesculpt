@@ -642,7 +642,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "gear" => 5,
         "load_scene" | "load_solid" => 2,
         "load" | "import" => 2,
-        "outline" => 3,
+        "outline" | "trace" => 3,
         "heightmap" => 1,
         "pivot" => 2,
         "smooth" => 3,
@@ -706,7 +706,7 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
 
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "icosphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
-    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "load_scene", "load_solid", "bezier", "nurbs",
+    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "trace", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "spline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
 ];
@@ -851,6 +851,9 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "load" | "import" => &["path", "file", "yup", "plate", "rot", "rotate", "at", "center", "z0"],
         "outline" => &["path", "file", "z0", "z1", "scale", "width", "height", "center", "tol", "rot", "rotate", "at"],
         "heightmap" => &["path", "file", "width", "height", "depth", "base", "invert", "res", "smooth", "center", "rot", "rotate", "at", "z0"],
+        "trace" => &[
+            "path", "file", "z0", "z1", "width", "height", "scale", "threshold", "invert", "smooth", "simplify", "min_area", "stroke", "holes", "center", "rot", "rotate", "at",
+        ],
         "pivot" => &["mode", "at"],
         "smooth" => &["angle", "weighted"],
         "flat" => &[],
@@ -3358,6 +3361,49 @@ impl<'a> Parser<'a> {
                 let text = String::from_utf8(bytes).map_err(|_| format!("{ctx}: '{path_or_key}' is not UTF-8 SVG text"))?;
                 codesculpt_core::svg_outline::outline_mesh(&text, &opts, op_id).map_err(|e| format!("{ctx}: {e}"))?
             }
+            "trace" => {
+                // trace("img.png", z0, z1, width=|height=|scale=, threshold="auto", invert=false, smooth=0,
+                //       simplify=, min_area=, stroke=, holes=true, center=true)
+                let path_or_key = kw
+                    .get("path")
+                    .or_else(|| kw.get("file"))
+                    .or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: missing image path"))?
+                    .as_str(&ctx)?;
+                let opt = |k: &str| -> Result<Option<f64>, String> { kw.get(k).map(|v| v.as_num(&ctx)).transpose() };
+                let flag = |k: &str, d: bool| -> Result<bool, String> { Ok(kw.get(k).map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(d)) };
+                let threshold = match kw.get("threshold") {
+                    None => None,
+                    Some(Val::Str(s)) if s.eq_ignore_ascii_case("auto") => None,
+                    Some(v) => Some(v.as_num(&ctx).map_err(|_| format!("{ctx}: threshold= is \"auto\" or a brightness cut 0..1"))?),
+                };
+                let opts = codesculpt_core::trace::TraceOpts {
+                    z0: get_num(1, "z0", Some(0.0))?,
+                    z1: get_num(2, "z1", Some(1.0))?,
+                    width: opt("width")?,
+                    height: opt("height")?,
+                    scale: opt("scale")?,
+                    threshold,
+                    invert: flag("invert", false)?,
+                    smooth: whole_count(opt("smooth")?.unwrap_or(0.0), &ctx)?,
+                    simplify: opt("simplify")?,
+                    // never simplify finer than 0.02 mm in the scene unit by default
+                    default_tol: 2e-5 / self.scene.unit.meters_per_unit(),
+                    min_area: opt("min_area")?,
+                    stroke: opt("stroke")?,
+                    holes: flag("holes", true)?,
+                    center: flag("center", true)?,
+                };
+                let bytes = self.scene.load_asset_bytes(path_or_key).map_err(|e| format!("{ctx}: {e}"))?;
+                let img = codesculpt_core::image_io::decode(&bytes).map_err(|e| format!("{ctx}: {e}"))?;
+                let (mesh, traced) = codesculpt_core::trace::trace_mesh(&img, &opts, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+                let base = std::path::Path::new(path_or_key).file_name().and_then(|f| f.to_str()).unwrap_or(path_or_key);
+                self.scene.push_note(format!("{} {}", traced.summary(base), self.scene.unit.symbol()));
+                if let Some(hint) = traced.hint {
+                    self.scene.push_warning(hint);
+                }
+                mesh
+            }
             "load" | "import" => {
                 let path_or_key = kw
                     .get("path")
@@ -3400,7 +3446,7 @@ impl<'a> Parser<'a> {
             mesh.rotate_deg(rv.x, rv.y, rv.z);
         }
         if name != "arc_tube" {
-            if let Some(at) = kw.get("at").or_else(|| if name == "outline" || name == "heightmap" { None } else { kw.get("center") }) {
+            if let Some(at) = kw.get("at").or_else(|| if matches!(name, "outline" | "heightmap" | "trace") { None } else { kw.get("center") }) {
                 let pts = at.as_vec3_list(&ctx)?;
                 if pts.len() > MAX_BATCH_POINTS {
                     return Err(format!(
@@ -3449,7 +3495,7 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        if name != "extrude2d" && name != "outline" {
+        if !matches!(name, "extrude2d" | "outline" | "trace") {
             if let Some(z0v) = kw.get("z0") {
                 let z0 = z0v.as_num(&ctx)?;
                 let bb = mesh.aabb();

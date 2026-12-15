@@ -36,7 +36,7 @@ codesculpt spec              # the whole CodeSculpt-Pipe cheat sheet, including 
   a cutter a name without a leading underscore, it becomes a part and is exported with `--scene`.
   Name helpers `_hole`, `_socket` and so on to keep them local.
 - Defaults are the numbers in the signatures, in millimetres.
-- Relative file paths (in `outline`, `heightmap`, `displace`, `text3d(font=)` and `load`) are read
+- Relative file paths (in `outline`, `heightmap`, `trace`, `displace`, `text3d(font=)` and `load`) are read
   from the script's own folder, wherever you run `codesculpt eval`, `view` or `slice` from. A
   script read from stdin uses the current directory. An older script whose files sit in the
   current directory instead still works, with a `NOTE: asset paths were resolved from the current
@@ -653,6 +653,88 @@ Gotchas:
   `heightmap: give width= or height= (model units)`.
 - `base` must be greater than 0, and so must `base + depth`.
 - JPEG is not supported: convert the picture to PNG first.
+
+### `trace(path, z0=0, z1=1, width= | height= | scale=, threshold="auto", invert=false, smooth=0, simplify=, min_area=, stroke=, holes=true, center=true)`
+
+Extrudes the shapes of a picture from `z0` to `z1`: a drawing, a logo, a silhouette, line art, or
+a photo of a paper cut-out. Dark pixels are the shape; transparent pixels are always background,
+whatever their colour. Reads PNG (8 and 16 bit grey, RGB, RGBA, palette) and PGM/PPM. The
+outlines follow the picture to a fraction of a pixel (an anti-aliased edge is traced at its 50%
+point), holes come from nesting, and a piece inside a hole is a piece again.
+
+- `width=`, `height=` or `scale=`: fit the traced shapes' bounding box to that width or height
+  (`width` wins), or give the size of one pixel in model units. Two traces of one picture line up
+  when both use the same `scale=` and `center=false`.
+- `threshold`: the brightness cut, 0 to 1. Pixels darker than it are the shape (lighter with
+  `invert=true`). `"auto"` splits the picture's two main tones (Otsu) and traces halfway between
+  them. Pass a number for photos: shadows, glare and coloured areas confuse the automatic cut.
+- `invert=true`: trace the light parts, for white lines on black or a light logo on a
+  transparent background.
+- `smooth`: box-blur passes before the cut (up to 32), for pixel steps and ragged edges.
+- `simplify`: the largest distance an outline may move when points are dropped, in model units.
+  The default is a quarter pixel, at least 0.02 mm. A simplified outline never crosses another.
+- `min_area`: drop pieces and holes smaller than this area (model units squared), such as dust
+  and speckle. The default drops anything under 2 x 2 pixels.
+- `stroke`: for line art. Every line is grown or thinned from the drawing's line width to this
+  width, so pen and pencil lines become printable lines of one width. Junctions and line ends stay
+  as drawn, and lines closer than the new width merge.
+- `holes=false`: fill the holes (and drop what sits inside them), for a solid silhouette.
+- `center=true`: centre the traced shapes on the origin. With `false`, the picture's bottom-left
+  corner is the origin.
+
+Each call adds a `query:` line with the picture size, the threshold used, the number of pieces and
+holes, and the pixel size. A trace that fills most of the picture up to its edges usually traced
+the background; it adds a warning that suggests `invert=`.
+
+Keywords: `path` (alias `file`), `z0, z1, width, height, scale, threshold, invert, smooth,
+simplify, min_area, stroke, holes, center, rot, at`. Positional: `path, z0, z1`.
+
+Returns: one solid.
+
+Example `frame.pgm` (an 8 x 6 grey picture of a dark frame):
+
+```text
+P2
+8 6
+255
+255 255 255 255 255 255 255 255
+255   0   0   0   0   0   0 255
+255   0 255 255 255 255   0 255
+255   0 255 255 255 255   0 255
+255   0   0   0   0   0   0 255
+255 255 255 255 255 255 255 255
+```
+
+```python
+units("mm")
+f = trace("frame.pgm", 0, 2, width=30)
+```
+
+```text
+OK [8.87ms] parts=1 unit=mm
+- f ok size=[30,20,2] at=[-15,-10,0] vol=800.000 g=1
+diff: +f (vol=800.000)
+query: trace("frame.pgm"): 8x6 px, threshold 0.50 (auto), 1 piece(s), 1 hole(s), 1 px = 5 mm
+```
+
+A stencil from a pen drawing (black lines on white), every line 2.4 mm wide, and a white logo cut
+from a transparent PNG:
+
+```python
+units("mm")
+patti = trace("rangoli.png", 0, 4, width=240, stroke=2.4)
+logo = trace("logo.png", 0, 1.2, width=50, invert=true, min_area=0.5)
+```
+
+Gotchas:
+
+- One of `width=`, `height=` or `scale=` is required.
+- JPEG, GIF, WebP and HEIC are not read: the error names the format. Save the picture as PNG.
+- Use the positional `z0, z1` for the extrusion range, as with `outline()`.
+- Pictures over 8 million pixels are averaged down by a whole factor first (a 12 MP phone photo
+  is traced at 2016 x 1512).
+- `stroke` measures one line width for the whole drawing: lines drawn much thicker or thinner
+  than the rest keep that difference.
 
 ### `polyhedron(points, faces)`
 
