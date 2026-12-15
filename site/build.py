@@ -619,10 +619,26 @@ def bench_host(data: dict) -> str:
     src = data["stats"]["sources"]["three_way"]
     p = ROOT / src.replace(".md", ".json")
     try:
-        host = json.loads(p.read_text())["host"]
+        doc = json.loads(p.read_text())
+        host = doc["host"]
     except (OSError, KeyError, ValueError):
         return ""
-    return "an Apple-silicon Mac" if host.startswith("Darwin") and "arm64" in host else host
+    name = "an Apple-silicon Mac" if host.startswith("Darwin") and "arm64" in host else host
+    power = doc.get("power")  # e.g. "battery, Low Power Mode": it slows every arm alike
+    return f"{name} ({power.replace('battery', 'on battery')})" if power and power != "AC power" else name
+
+
+def canonical_caption(st: dict, blob: str) -> str:
+    """One sentence on the canonical 12-task run (bench/canonical_three_way.py), if banner.data has it."""
+    can, src = st.get("canonical"), st.get("sources", {}).get("canonical")
+    if not can or not src:
+        return ""
+    a = can["arms"]
+    return (f'Canonical upstream tasks: CodeSculpt {a["codesculpt"]["passed"]}/{a["codesculpt"]["tasks"]}, '
+            f'Sculta {a["sculta"]["passed"]}/{a["sculta"]["tasks"]}, Blender {a["blender"]["passed"]}/{a["blender"]["tasks"]} '
+            f'verified against the reference meshes, median {a["codesculpt"]["median_ms"]:.0f} ms vs {a["blender"]["median_ms"]:,.0f} ms '
+            f'(<a href="{blob}bench/canonical_three_way.py" rel="noopener">bench/canonical_three_way.py</a>, '
+            f'<a href="{blob}{esc(src)}" rel="noopener">results</a>). ')
 
 
 def landing_parts(data: dict, version: str) -> dict:
@@ -641,18 +657,23 @@ def landing_parts(data: dict, version: str) -> dict:
             (f'Blender {arms["blender"]["version"].split()[1]} bpy', tk["blender"],
              f'{ns["blender"]["task_lines"]} lines + {ns["blender"]["helper_lines"]}-line helper module', "magenta")]
     mx = max(r[1] for r in rows)
+    approx = st.get("approx", "≈" if "estimate" in st.get("token_method", "estimate") else "")
     bars = "".join(
         f'<div class="bar c-{c}"><span class="who">{esc(w)}<small>{esc(note)}</small></span>'
         f'<span class="track"><span class="fill" style="width:{100 * n / mx:.1f}%"></span></span>'
-        f'<span class="num">≈{n:,}</span></div>' for w, n, note, c in rows)
+        f'<span class="num">{approx}{n:,}</span></div>' for w, n, note, c in rows)
     host = bench_host(data)
     cs = arms["codesculpt"]
     caption = (f'Measured {esc(st["date"])} with {esc(data["version"])}' + (f" on {esc(host)}" if host else "") + ". "
-               f'Maker benchmark: {cs["tasks"]} print tasks with reference scripts, checked geometry and OrcaSlicer slicing '
-               f'(<a href="{blob}bench/three_way.py" rel="noopener">bench/three_way.py</a>, '
+               f'Maker benchmark: {cs["tasks"]} print tasks with reference scripts, checked geometry and OrcaSlicer slicing'
+               + (f', {cs["colour_ok"]}/{cs["colour_tasks"]} multi-colour <code>.bambu.3mf</code> projects with every part on its own filament slot'
+                  if cs.get("colour_tasks") else "")
+               + f' (<a href="{blob}bench/three_way.py" rel="noopener">bench/three_way.py</a>, '
                f'<a href="{blob}{esc(st["sources"]["three_way"])}" rel="noopener">results</a>). '
-               f'Tokens are a bytes/4 estimate; each bpy script carries a {ns["blender"]["helper_lines"]}-line helper module. '
-               f'Booleans: a 100-hole plate against Sculta {esc(arms["sculta"]["version"].split()[1])} '
+               + ('Tokens are a bytes/4 estimate' if approx else 'Tokens are exact o200k_base counts (tiktoken)')
+               + f'; each bpy script carries a {ns["blender"]["helper_lines"]}-line helper module. '
+               + canonical_caption(st, blob)
+               + f'Booleans: a 100-hole plate against Sculta {esc(arms["sculta"]["version"].split()[1])} '
                f'(<a href="{blob}bench/csg_bench.py" rel="noopener">bench/csg_bench.py</a>, '
                f'<a href="{blob}{esc(st["sources"]["csg"])}" rel="noopener">results</a>).')
 
@@ -685,7 +706,7 @@ def landing_parts(data: dict, version: str) -> dict:
     term += [hl_output_line(l) for l in data["run"]["out"]]
     hero_code = (
         f'<div class="tabbar"><span class="lights"><i></i><i></i><i></i></span><span class="file">{esc(data["script"]["name"])}</span>'
-        f'<span class="meta">{len(lines)} lines · ≈{data["script"]["tokens"]} tokens</span></div>'
+        f'<span class="meta">{len(lines)} lines · {"" if data["script"].get("tokens_exact") else "≈"}{data["script"]["tokens"]} tokens</span></div>'
         f'<pre class="src"><code>{src}</code></pre><pre class="term">{chr(10).join(term)}</pre>')
     return {
         "stat_tiles": "\n".join(tiles), "token_bars": bars, "stats_caption": caption, "cards": "\n".join(cards),
