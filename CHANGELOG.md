@@ -95,6 +95,9 @@
   `assets/readme_quad_views.png` and the `assets/launch/` pack, with the only page that used the pack
   (`docs/showcase.html`, also dropped from `docs/README.md`) and its generator
   `bench/build_launch_assets.py` (about 3.2 MB less in the repository and the npm `docs/` folder).
+- Playground: an example's own file (`logo.svg` of the SVG coaster) is attached and listed under
+  Files only for a script that names it, not for every example; the self-test runs each example
+  with just those files and checks that only the coaster gets `logo.svg`.
 
 ## 0.6.0
 

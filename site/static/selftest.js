@@ -9,6 +9,8 @@ import { encodeScript, decodeHash } from "./share.js";
 const DATA = JSON.parse(document.getElementById("examples").textContent);
 const enc = new TextEncoder();
 const assets = new Map(Object.entries(DATA.assets).map(([n, t]) => [n, enc.encode(t)]));
+// as in the playground: an example's own files (logo.svg) go only with a script that names them
+const scriptAssets = (code) => new Map([...assets].filter(([name]) => code.includes(name)));
 const rows = document.getElementById("st-rows");
 const results = [];
 
@@ -40,9 +42,15 @@ await check("engine loads (worker + WASM)", async () => {
   return `ready in ${r.ms.toFixed(0)} ms`;
 });
 
+await check("example files go only with their example", async () => {
+  const using = DATA.examples.filter((ex) => scriptAssets(ex.code).size > 0).map((ex) => ex.id);
+  assert(using.join() === "coaster" && scriptAssets(DATA.examples.find((e) => e.id === "coaster").code).has("logo.svg"), `files attached to: ${using.join() || "none"}`);
+  return `${[...assets.keys()].join(", ")} -> ${using.join()}`;
+});
+
 for (const ex of DATA.examples) {
   await check(`run ${ex.id}`, async () => {
-    const r = await engine.run(ex.code, assets);
+    const r = await engine.run(ex.code, scriptAssets(ex.code));
     assert(r.ok, r.text);
     const n = Object.keys(r.parts).length;
     assert(n > 0, "no parts");

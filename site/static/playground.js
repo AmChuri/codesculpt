@@ -10,9 +10,15 @@ const $ = (id) => document.getElementById(id);
 const DATA = JSON.parse($("examples").textContent);
 const EXAMPLES = new Map(DATA.examples.map((e) => [e.id, e]));
 const enc = new TextEncoder();
+// files that come with an example (logo.svg for the SVG coaster): attached only to a script that
+// names them, so the other examples do not show them
 const BUILTIN = new Map(Object.entries(DATA.assets).map(([n, t]) => [n, enc.encode(t)]));
-const assets = new Map(BUILTIN);
-const userFiles = new Set();
+const userFiles = new Map();
+function scriptAssets(code) {
+  const m = new Map([...BUILTIN].filter(([name]) => code.includes(name)));
+  for (const [name, bytes] of userFiles) m.set(name, bytes);
+  return m;
+}
 const MIME = { stl: "model/stl", "3mf": "model/3mf", "bambu.3mf": "model/3mf", glb: "model/gltf-binary", html: "text/html",
   "studio.png": "image/png", sculpt: "text/plain" };
 const DRAFT_KEY = "cs-playground-draft", LIVE_KEY = "cs-playground-live";
@@ -159,10 +165,11 @@ async function run(keepView) {
   if (state.inflight) { state.again = true; state.againKeep = keepView; return state.inflight; }
   const job = (async () => {
     const code = src.value;
+    renderAssets();
     const slow = setTimeout(() => setStatus("Running…", "busy"), 150);
     let r;
     try {
-      r = await engine.run(code, assets);
+      r = await engine.run(code, scriptAssets(code));
     } catch (err) {
       r = { ok: false, text: "ERR: " + err.message, parts: {}, ms: 0 };
     }
@@ -282,7 +289,7 @@ function applyFixes(fixes) {
 function renderAssets() {
   const box = $("assets");
   box.replaceChildren();
-  for (const [name, bytes] of assets) {
+  for (const [name, bytes] of scriptAssets(src.value)) {
     const chip = document.createElement("span");
     chip.className = "fchip";
     const kb = bytes.length < 1024 ? `${bytes.length} B` : `${(bytes.length / 1024).toFixed(bytes.length < 10240 ? 1 : 0)} KB`;
@@ -292,7 +299,6 @@ function renderAssets() {
       x.type = "button"; x.textContent = "×"; x.setAttribute("aria-label", `Remove ${name}`);
       x.addEventListener("click", () => {
         userFiles.delete(name);
-        if (BUILTIN.has(name)) assets.set(name, BUILTIN.get(name)); else assets.delete(name);
         renderAssets(); runNow();
       });
       chip.append(x);
@@ -303,8 +309,7 @@ function renderAssets() {
 $("attach").addEventListener("change", async (e) => {
   for (const f of e.target.files) {
     if (f.size > 25e6) { toast(`${f.name} is over 25 MB`); continue; }
-    assets.set(f.name, new Uint8Array(await f.arrayBuffer()));
-    userFiles.add(f.name);
+    userFiles.set(f.name, new Uint8Array(await f.arrayBuffer()));
   }
   e.target.value = "";
   renderAssets();
