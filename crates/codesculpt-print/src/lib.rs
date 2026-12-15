@@ -988,6 +988,13 @@ mod tests {
             )
         };
 
+        // A stride smaller than the six-byte element still fails the pre-check.
+        let invalid = build_glb(&json(r#","byteStride":4"#, 24), &[0; 36]);
+        assert!(matches!(
+            validate_glb_bytes(&invalid),
+            Err(PrintError::InvalidMesh(msg)) if msg.contains("POSITION buffer slice")
+        ));
+
         // Each vertex is 6 bytes padded to a stride of 8, or tightly packed at the buffer's end.
         for (stride, pad) in [(r#","byteStride":8"#, 2usize), ("", 0)] {
             let mut bin = indices.to_vec();
