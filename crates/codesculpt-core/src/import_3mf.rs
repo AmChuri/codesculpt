@@ -7,8 +7,10 @@
 //! transforms, and the model `unit`. Every build item becomes one named part.
 //!
 //! Plates: a Bambu Studio / OrcaSlicer project with several plates keeps plates 2+ at the
-//! slicer's grid offsets (plate `i` at `(col, -row) * 1.2 * bed`, `cols` from
-//! `compute_colum_count`). The plates are read from `<plate>` in `Metadata/model_settings.config`;
+//! slicer's grid offsets ([`crate::arrange::plate_origin`]: plate `i` at `(col, -row) * 1.2 * bed`,
+//! `cols` from `compute_colum_count`; the bed from `printable_area`, else from a CodeSculpt
+//! project's `Metadata/codesculpt_layout.config`, else 256 mm). The plates are read from `<plate>`
+//! in `Metadata/model_settings.config`;
 //! each plate's objects are moved back onto the bed and the plates are laid left to right,
 //! [`PLATE_GAP_MM`] apart, with part names prefixed `p1_`, `p2_` ... ([`read_3mf_plates`] with
 //! `plate: Some(n)` reads one plate at its bed position instead).
@@ -685,11 +687,10 @@ struct PlateGrid {
 }
 
 impl PlateGrid {
-    fn new(cfg: &BambuConfig, settings: Option<&serde_json::Value>) -> PlateGrid {
+    /// `layout`: a CodeSculpt project's recorded bed, used when no printer settings say it.
+    fn new(cfg: &BambuConfig, settings: Option<&serde_json::Value>, layout: Option<&crate::arrange::Layout>) -> PlateGrid {
         let count = cfg.plates.iter().map(|(id, _)| *id).max().unwrap_or(0).max(cfg.plates.len()).max(1);
-        // PartPlateList::compute_colum_count
-        let root = (count as f64).sqrt();
-        let cols = if root > root.round() { root.round() as usize + 1 } else { root.round() as usize }.max(1);
+        let cols = crate::arrange::plate_cols(count);
         let pts: Vec<(f64, f64)> = settings
             .and_then(|v| v.get("printable_area")?.as_array().cloned())
             .unwrap_or_default()
@@ -703,6 +704,8 @@ impl PlateGrid {
             let (x0, y0) = pts.iter().fold((f64::MAX, f64::MAX), |a, p| (a.0.min(p.0), a.1.min(p.1)));
             let (x1, y1) = pts.iter().fold((f64::MIN, f64::MIN), |a, p| (a.0.max(p.0), a.1.max(p.1)));
             (x1 - x0, y1 - y0, x0, y0)
+        } else if let Some(l) = layout {
+            (l.bed.0, l.bed.1, 0.0, 0.0)
         } else {
             (256.0, 256.0, 0.0, 0.0)
         };
@@ -711,9 +714,7 @@ impl PlateGrid {
     }
     /// Where plate `n` (1-based) sits in the slicer's coordinates (`compute_shape_position`).
     fn origin(&self, n: usize) -> (f64, f64) {
-        let i = n.saturating_sub(1);
-        let (row, col) = (i / self.cols, i % self.cols);
-        (col as f64 * self.bed.0 * 1.2, -(row as f64) * self.bed.1 * 1.2)
+        crate::arrange::plate_origin(n, self.count, (self.bed.0, self.bed.1))
     }
     /// The plate of a build item: from the project's plate list, else from where it stands.
     fn plate_of(&self, oid: u32, instance: u32, xf: &Xf) -> usize {
@@ -731,7 +732,7 @@ impl PlateGrid {
 pub fn count_3mf_plates(bytes: &[u8]) -> Result<usize, String> {
     let zip = Zip::open(bytes)?;
     let cfg = zip.read_text("Metadata/model_settings.config")?.map(|x| parse_bambu_config(&x)).unwrap_or_default();
-    Ok(PlateGrid::new(&cfg, None).count)
+    Ok(PlateGrid::new(&cfg, None, None).count)
 }
 
 /// One line for `inspect`, `view` and `load()` about a project read whole: how the plates were
@@ -772,7 +773,8 @@ pub fn read_3mf_plates(bytes: &[u8], unit: Unit, plate: Option<usize>) -> Result
         .as_ref()
         .and_then(|v| v.get("filament_colour")?.as_array().map(|a| a.iter().filter_map(|c| c.as_str().and_then(parse_hex_colour)).collect()))
         .unwrap_or_default();
-    let grid = PlateGrid::new(&cfg, settings.as_ref());
+    let layout = zip.read_text(crate::arrange::LAYOUT_CONFIG)?.and_then(|t| crate::arrange::Layout::from_config(&t));
+    let grid = PlateGrid::new(&cfg, settings.as_ref(), layout.as_ref());
     if let Some(n) = plate.filter(|&n| n == 0 || n > grid.count) {
         let has = if grid.count == 1 { "1 plate".to_string() } else { format!("{} plates", grid.count) };
         return Err(format!("3MF has {has}; plate={n} does not exist (plates count from 1)"));

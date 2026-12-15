@@ -117,10 +117,11 @@ The default `quad` shows front, right, top and isometric views. When a projected
 
 ### `slice`
 
-- Native only: `codesculpt slice FILE.(sculpt|3mf|stl) [--slicer auto|orca|prusa|bambu|cura] [--printer NAME] [--process NAME] [--filament NAME[,NAME...]] [--layer 0.2] [--out x.gcode|x.gcode.3mf] [--timeout 300] [--json] [--keep]`
+- Native only: `codesculpt slice FILE.(sculpt|3mf|stl) [--slicer auto|orca|prusa|bambu|cura] [--printer NAME] [--process NAME] [--filament NAME[,NAME...]] [--layer 0.2] [--plate N] [--out x.gcode|x.gcode.3mf] [--timeout 300] [--json] [--keep]`
 - A `.sculpt` script is evaluated with every named part (like `eval --strict --scene`) and turned into a `.bambu.3mf`; an `.stl` is read as millimetres; a `.3mf` is sliced as it is.
 - `--slicer`: `auto` (default) tries OrcaSlicer, then PrusaSlicer, then Bambu Studio, and skips Bambu Studio while its window is open. `cura` only prints how to open the file in Cura. `CODESCULPT_SLICER` picks the program directly.
 - `--printer` (default `Bambu Lab A1 0.4 nozzle`), `--process`, `--filament` (default `PLA`; a comma list gives one per slot) and `--layer` (default `0.2`) choose the slicer's own presets by name.
+- Multi-plate projects (`arrange()` in the script, or a Bambu Studio / OrcaSlicer project with plates) are sliced plate by plate where the objects stand; the summary adds time and grams per plate (`2 plates (1: 3h13m 117.83 g, 2: 1h28m 56.84 g)`, JSON `per_plate`). `--plate N` slices plate `N` alone. A script arranged for another bed than `--printer`'s is arranged again for it. PrusaSlicer has no plates and refuses a multi-plate project.
 - `--out` keeps the result as `.gcode` or `.gcode.3mf` (PrusaSlicer writes `.gcode` only). `--timeout` (seconds, default 300) stops a slicer that hangs. `--json` prints one JSON object. `--keep` keeps the work folder.
 - Prints a summary line such as `print 25m17s, 6.78 g: slot1 6.17 g PLA #EDE6D1, slot2 0.61 g PLA #D4A338, 5 colour changes (flush 0.63 g), 21 layers`, then the slicer and presets used.
 - Exit codes: `0` sliced, `1` script, preset or slicer error (including a timeout), `2` usage error or missing file, `3` no slicer found (or `--slicer cura`).

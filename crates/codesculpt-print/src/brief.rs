@@ -5,6 +5,9 @@
 //! separate bodies are audited one by one, plus plate-wide bed fit, part gaps and bodies that
 //! float above the bed. Only problems worth acting on are listed: minor warnings (moderate
 //! overhangs, purge waste, modest bed contact) are left to `codesculpt-print check`.
+//!
+//! A scene laid out by `arrange()` is checked plate by plate: each plate must fit the bed and the
+//! filament slots, not the whole row of plates.
 
 use crate::dfm::{audit_mesh, DfmIssue, DfmOptions, DfmReport, FaceSeverity};
 use crate::profiles::{default_material_for_printer, get_material, get_printer, MaterialProfile, PrinterProfile, Tech};
@@ -73,7 +76,9 @@ pub fn print_brief(scene: &Scene, spec: &str) -> Result<PrintBrief, String> {
     let mut groups: Vec<Option<String>> = Vec::new();
     // filament slots the plate needs: one per distinct part colour (as the .bambu.3mf assigns them)
     // or up to the highest color_change() slot
-    let mut colours: Vec<String> = Vec::new();
+    // ... per plate when arrange() laid the scene out on several
+    let plate_of = |m: &PolyMesh| scene.slicer.layout.as_ref().map_or(1, |l| l.plate_of(m.aabb().center().x));
+    let mut colours: Vec<(usize, String)> = Vec::new();
     for node in scene.placed_nodes() {
         if helpers.contains(&node.name) {
             continue;
@@ -85,7 +90,7 @@ pub fn print_brief(scene: &Scene, spec: &str) -> Result<PrintBrief, String> {
         if (to_mm - 1.0).abs() > 1e-12 {
             m.scale(Vec3::splat(to_mm));
         }
-        let c = codesculpt_core::bambu::part_slot_colour(&m);
+        let c = (plate_of(&m), codesculpt_core::bambu::part_slot_colour(&m));
         if !colours.contains(&c) {
             colours.push(c);
         }
@@ -100,9 +105,11 @@ pub fn print_brief(scene: &Scene, spec: &str) -> Result<PrintBrief, String> {
             notes: Vec::new(),
         });
     }
-    let slots_needed = scene.bambu_changes.iter().map(|c| c.slot).fold(colours.len(), usize::max);
+    let per_plate = colours.iter().map(|(p, _)| colours.iter().filter(|(q, _)| q == p).count()).max().unwrap_or(0);
+    let slots_needed = scene.bambu_changes.iter().map(|c| c.slot).fold(per_plate, usize::max);
     let (bodies, overlap_notes) = merge_touching(parts, &groups);
-    let mut brief = brief_bodies(&bodies, printer, material, &label, overlap_notes, slots_needed);
+    let plates: Vec<usize> = bodies.iter().map(|b| plate_of(&b.mesh)).collect();
+    let mut brief = brief_bodies(&bodies, &plates, printer, material, &label, overlap_notes, slots_needed);
     brief.line = brief.line.trim_end().to_string();
     Ok(brief)
 }
@@ -189,6 +196,7 @@ fn aabb_gap(a: &Aabb, b: &Aabb) -> f64 {
 
 fn brief_bodies(
     bodies: &[Body],
+    plates: &[usize],
     printer: &PrinterProfile,
     material: &MaterialProfile,
     label: &str,
@@ -222,10 +230,13 @@ fn brief_bodies(
         summarize_body(&b.name, &rep, printer, &mut issues, &mut notes);
     }
 
-    // Plate-wide: everything must fit the bed together.
-    if !any_body_oversize {
+    // Plate-wide: everything on a plate must fit the bed together.
+    let mut plate_ids: Vec<usize> = plates.to_vec();
+    plate_ids.sort_unstable();
+    plate_ids.dedup();
+    for &p in plate_ids.iter().filter(|_| !any_body_oversize) {
         let mut all = Aabb::empty();
-        for b in bodies {
+        for (b, _) in bodies.iter().zip(plates).filter(|(_, q)| **q == p) {
             all.include(b.bb.min);
             all.include(b.bb.max);
         }
@@ -233,7 +244,8 @@ fn brief_bodies(
         let (sx, sy) = (all.max.x - all.min.x, all.max.y - all.min.y);
         let fits = (sx <= bx + 1e-6 && sy <= by + 1e-6) || (sx <= by + 1e-6 && sy <= bx + 1e-6);
         if all.is_valid() && !fits {
-            issues.push(format!("plate {}x{} mm exceeds {}x{} bed (split plates or rearrange)", f0(sx), f0(sy), f0(bx), f0(by)));
+            let which = if plate_ids.len() > 1 { format!("plate {p} ") } else { "plate ".to_string() };
+            issues.push(format!("{which}{}x{} mm exceeds {}x{} bed (split plates or rearrange)", f0(sx), f0(sy), f0(bx), f0(by)));
         }
     }
 
@@ -538,5 +550,16 @@ mod tests {
         assert!(!standing.ok, "{}", standing.line);
         let flat = brief("units(\"mm\")\nc = cone(10, 0.5, 20) | rot(180, 0, 0) | lay_flat() | move(50, 0, 0)", "a1");
         assert!(flat.ok, "{}", flat.line);
+    }
+    #[test]
+    fn an_arranged_scene_is_checked_plate_by_plate() {
+        // 30 tiles in two colours need two plates: together they are far wider than the bed, each
+        // plate fits and needs only two filaments
+        let src = "units(\"mm\")\nt = plaque(45, 45, t=3) | color(0.9, 0.2, 0.2)\nu = plaque(45, 45, t=3) | color(0.2, 0.2, 0.9)\ncopies(t, 15)\ncopies(u, 15)\narrange()";
+        let b = brief(src, "a1");
+        assert!(b.ok, "{}", b.line);
+        // without the layout the same scene is one plate that does not fit
+        let unarranged = brief("units(\"mm\")\nt = plaque(45, 45, t=3)\ncopies(t, 30)", "a1");
+        assert!(unarranged.line.contains("exceeds 256x256 bed"), "{}", unarranged.line);
     }
 }

@@ -617,6 +617,8 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "snap_hook" => 4,
         "magnet" => 2,
         "color_change" => 2,
+        "arrange" | "print" => 1,
+        "copies" => 2,
         "bezier" => 2,
         "nurbs" | "bspline" | "spline" => 3,
         "clearance" | "section" => 2,
@@ -671,6 +673,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "pattern_linear" | "array" | "pattern_radial" | "radial" => 3,
         "decimate" | "lod" | "remesh" | "group" => 1,
         "flat" | "lay_flat" => 0,
+        "print" => 0,
         "pivot" => 1,
         "smooth" | "unwrap" | "uv" => 2,
         "vcolor" | "bake_color" => 1,
@@ -709,6 +712,7 @@ const CALL_NAMES: &[&str] = &[
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "spline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
+    "arrange", "copies", "print",
 ];
 
 const PIPE_OP_NAMES: &[&str] = &[
@@ -716,6 +720,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "subdiv", "move", "translate", "rot", "rotate", "scale", "align_z0", "align", "on", "place_on", "mat", "material",
     "color", "mirror", "pattern_linear", "array", "pattern_radial", "radial", "decimate", "lod", "smooth", "flat",
     "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "repair", "fillet", "chamfer", "displace", "lay_flat",
+    "print",
 ];
 
 /// Names an agent reaches for to set up a shot; a near-miss suggestion for them (`sun` -> `sin`) would mislead.
@@ -820,6 +825,9 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "snap_hook" => &["w", "t", "len", "bead", "rot", "rotate", "at", "z0"],
         "magnet" => &["d", "h", "fit", "rot", "rotate", "at"],
         "color_change" => &["z", "slot"],
+        "arrange" => crate::arrange_ops::ARRANGE_KW,
+        "copies" => crate::arrange_ops::COPIES_KW,
+        "print" => crate::arrange_ops::PRINT_KW,
         "bezier" => &["points", "pts", "segs", "segments"],
         "nurbs" | "bspline" | "spline" => &["points", "pts", "degree", "deg", "segs", "segments", "weights", "interp"],
         "clearance" => &["a", "b"],
@@ -904,6 +912,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "remesh" => &["voxel_size", "size"],
         "bisect" => &["normal", "offset", "clear_inner"],
         "group" => &["path", "name"],
+        "print" => &crate::arrange_ops::PRINT_KW[1..],
         _ => return None,
     })
 }
@@ -944,6 +953,8 @@ struct Parser<'a> {
     /// Part being assigned by the current `name = ...` statement (for warning locations).
     current_target: Option<String>,
     pending_group: Option<String>,
+    /// `| print(...)` settings for the part this statement assigns
+    pending_print: Option<codesculpt_core::bambu::ObjectSettings>,
     bool_read_depth: usize,
     consumed_reads: Vec<String>,
     refined_reads: Vec<String>,
@@ -1163,6 +1174,9 @@ impl<'a> Parser<'a> {
                     self.scene
                         .set_part_certified(name.clone(), Arc::unwrap_or_clone(m), val_certs)
                         .map_err(|e| self.map_scene_err(&ctx, e))?;
+                    if let Some(st) = self.pending_print.take() {
+                        self.scene.slicer.settings.entry(name.clone()).or_default().merge(&st);
+                    }
                     if let Some(grp) = self.pending_group.take() {
                         self.scene
                             .set_part_group(&name, grp)
@@ -1206,6 +1220,7 @@ impl<'a> Parser<'a> {
         self.last_stmt_bare_selector = None;
         self.current_target = None;
         self.pending_group = None;
+        self.pending_print = None;
         self.consumed_reads.clear();
         self.refined_reads.clear();
         // Check `def name(p1, p2=default) = expr`
@@ -2526,6 +2541,21 @@ impl<'a> Parser<'a> {
                 }
                 self.scene.bambu_changes.push(codesculpt_core::bambu::LayerChange { z, slot });
                 return Ok(Val::Bool(true));
+            }
+            "arrange" | "copies" | "print" => {
+                let first = arg_names.pos.first().and_then(|o| o.as_deref());
+                let out = match name {
+                    "arrange" => crate::arrange_ops::eval_arrange(self.scene, &pos, &kw, first, &ctx)?,
+                    "copies" => crate::arrange_ops::eval_copies(self.scene, &pos, &kw, first, &ctx)?,
+                    _ => crate::arrange_ops::eval_print_call(self.scene, &pos, &kw, first, &ctx)?,
+                };
+                // arrange() moved parts in the scene: names now read the moved meshes
+                for (k, v) in self.vars.iter_mut() {
+                    if let (Val::Mesh(_), Ok(m)) = (&v, self.scene.get_part(k)) {
+                        *v = Val::Mesh(Arc::clone(m));
+                    }
+                }
+                return Ok(out);
             }
             "peg" | "dovetail" => {
                 let fitc = match kw.get("fit") {
@@ -4307,6 +4337,11 @@ impl<'a> Parser<'a> {
                 self.pending_group = Some(path.to_string());
                 Ok(mesh)
             }
+            "print" => {
+                let st = crate::arrange_ops::print_settings(&kw, &ctx)?;
+                self.pending_print.get_or_insert_with(Default::default).merge(&st);
+                Ok(mesh)
+            }
             _ => Err(format!("{ctx}: unknown pipeline op '{op_name}'{}", unknown_name_hint(op_name, PIPE_OP_NAMES))),
         }
     }
@@ -4337,6 +4372,7 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         last_stmt_bare_selector: None,
         current_target: None,
         pending_group: None,
+        pending_print: None,
         bool_read_depth: 0,
         consumed_reads: Vec::new(),
         refined_reads: Vec::new(),

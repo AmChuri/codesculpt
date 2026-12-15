@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- Print plates. `arrange(printer="a1")` (or `bed=(w, d)`, `gap=5`, `parts=`, `plate=`, `rotate=`,
+  `tower=`) packs every object (a part, a `group()`, an instance) onto printer beds: bottom-left
+  MaxRects on footprints, largest first, an object may turn 90 deg about z but keeps its face down, a new
+  plate when one is full, each plate centred, `z = 0`. Multi-colour plates keep the back-left 60 mm corner
+  for the prime tower, and an object with its own layer height gets its own plate there (Bambu/Orca refuse
+  a prime tower over mixed layer heights). One line reports it:
+  `arrange: 22 parts on 2 plates (a1 256x256): plate 1 13 parts 58%, plate 2 9 parts 34%`. Plates sit side
+  by side in the scene (plate n at x = (n - 1) * (bed + 20 mm)); `--print` checks each plate on its own.
+- `copies(part, n)` prints a part, or its whole group, n times: the copies are instances named
+  `tile_2` ... (one `instances:` line), each its own object, with the part's colour and print settings.
+- `.bambu.3mf` writes real slicer plates after `arrange()`: one Bambu Studio / OrcaSlicer `<plate>` per
+  bed, objects at the slicer's plate grid offsets (the rule `load()` already decoded, now shared in
+  `codesculpt_core::arrange`), and `Metadata/codesculpt_layout.config` with the bed so `load()` reads
+  other beds back right. PrusaSlicer has no plates in 3MF and loads every plate onto its one bed.
+  Instances in a `group()` now form one object, like parts.
+- Per-object slicer settings: `part | print(layer=0.12, infill=15, walls=3, top=, bottom=, ironing=,
+  support=, brim=, pattern=)` or `print(part_or_group, ...)` write Bambu/Orca object keys
+  (`layer_height`, `sparse_infill_density`, `wall_loops`, `ironing_type` ...) and PrusaSlicer object keys.
+  Checked with OrcaSlicer 2.4: 0.12 mm layers on one object beside 0.2 mm, ironing on one object, and
+  infill/walls raising that object's grams.
+- `codesculpt slice` slices multi-plate projects at the places they were laid out (`--arrange 0`),
+  reports time and grams per plate (`2 plates (1: 3h13m 117.83 g, 2: 1h28m 56.84 g)`, JSON `per_plate`),
+  takes `--plate N`, sets the prime tower spot on every plate (plates 2+ kept Orca's default and ran off
+  an A1 mini), and arranges a script again when `--printer` has another bed. PrusaSlicer stops on a
+  multi-plate project.
+
 - `spline()`, `bspline()` and `nurbs()` take `interp=true` for a curve through every point (centripetal
   Catmull-Rom, no loops on uneven spacing; `segs=` pieces in all, every point a sample). The docs now say
   the default curve approximates: it passes through the first and last point only.

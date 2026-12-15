@@ -208,3 +208,45 @@ fn slice_with_orca_when_installed() {
     assert!(slots.iter().all(|s| s["grams"].as_f64().is_some_and(|g| g > 0.5)), "{v}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Real OrcaSlicer: an `arrange()`d two-colour batch slices plate by plate where it was placed,
+/// a fine-layer object keeps its own layer height, and `--plate N` slices one plate (skipped when
+/// OrcaSlicer is not installed).
+#[test]
+fn slice_arranged_plates_with_orca_when_installed() {
+    let Some(_) = orca() else {
+        eprintln!("skipped: OrcaSlicer not installed");
+        return;
+    };
+    let d = tmp("plates");
+    let p = d.join("batch.sculpt");
+    std::fs::write(
+        &p,
+        "units(\"mm\")\nt = plaque(60, 60, t=2) | color(0.9, 0.2, 0.2)\nu = plaque(60, 60, t=2) | color(0.2, 0.2, 0.9)\n\
+         lid = box(40, 30, 3) | print(layer=0.12)\ncopies(t, 9)\ncopies(u, 9)\narrange()\n",
+    )
+    .expect("write script");
+    let o = slice(&[p.to_str().expect("utf8"), "--slicer", "orca", "--json"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("json");
+    let plates = v["per_plate"].as_array().expect("per_plate");
+    assert!(plates.len() >= 3, "18 tiles of 60 mm and a fine-layer lid: {v}");
+    let objects: u64 = plates.iter().map(|p| p["objects"].as_u64().expect("objects")).sum();
+    assert_eq!(objects, 19, "every object sliced once: {v}");
+    let grams: f64 = plates.iter().map(|p| p["grams"].as_f64().expect("grams")).sum();
+    assert!((grams - v["grams"].as_f64().expect("grams")).abs() < 0.05, "{v}");
+    assert!(v["summary"].as_str().expect("summary").contains(&format!("{} plates (1: ", plates.len())), "{v}");
+    // the last plate holds the 0.12 mm lid alone: 3 mm at 0.12 mm after a 0.2 mm first layer
+    let last = plates.len();
+    let o = slice(&[p.to_str().expect("utf8"), "--slicer", "orca", "--json", "--plate", &last.to_string()], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("json");
+    assert_eq!(v["per_plate"][0]["plate"], last as u64, "{v}");
+    assert_eq!(v["per_plate"][0]["objects"], 1, "{v}");
+    let layers = v["layers"].as_u64().expect("layers");
+    assert!((23..=25).contains(&layers), "0.12 mm layers, not the preset's 0.2 mm (15): {v}");
+    let o = slice(&[p.to_str().expect("utf8"), "--slicer", "orca", "--plate", "99"], &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("--plate 99: the project has"), "{}", text(&o));
+    let _ = std::fs::remove_dir_all(&d);
+}

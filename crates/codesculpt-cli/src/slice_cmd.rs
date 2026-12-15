@@ -6,6 +6,10 @@
 //! CLI writes generic G-code), absolute paths, a private `--datadir`, embedded placeholder
 //! thumbnails (without them Bambu's CLI opens an OpenGL window for ~70 s, or hangs headless) and a
 //! timeout that kills only the child it started.
+//!
+//! Multi-plate projects (`arrange()` layouts, or Bambu/Orca projects with several plates) slice
+//! every plate (or `--plate N`) at the positions they were laid out at (`--arrange 0`), and report
+//! time and grams per plate. A script arranged for another bed is re-arranged for the printer.
 
 use codesculpt_core::{Scene, Unit};
 use codesculpt_lang::{eval_script_typed, Dialect};
@@ -15,7 +19,7 @@ use std::process::{self, Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// Usage line shared with `codesculpt --help` and `codesculpt slice --help`.
-pub const USAGE: &str = "codesculpt slice FILE.(sculpt|3mf|stl) [--slicer auto|orca|prusa|bambu|cura] [--printer NAME] [--process NAME] [--filament NAME[,NAME...]] [--layer 0.2] [--out x.gcode|x.gcode.3mf] [--timeout 300] [--json] [--keep]";
+pub const USAGE: &str = "codesculpt slice FILE.(sculpt|3mf|stl) [--slicer auto|orca|prusa|bambu|cura] [--printer NAME] [--process NAME] [--filament NAME[,NAME...]] [--layer 0.2] [--plate N] [--out x.gcode|x.gcode.3mf] [--timeout 300] [--json] [--keep]";
 
 const DEFAULT_PRINTER: &str = "Bambu Lab A1 0.4 nozzle";
 
@@ -50,6 +54,8 @@ struct Opts {
     process: Option<String>,
     filament: Option<String>,
     layer: Option<f64>,
+    /// slice only this plate (1-based)
+    plate: Option<usize>,
     out: Option<PathBuf>,
     timeout: u64,
     json: bool,
@@ -69,7 +75,7 @@ fn fail(json_mode: bool, code: i32, msg: &str) -> ! {
 fn parse_args(args: &[String]) -> Opts {
     let json_mode = args.iter().any(|a| a == "--json");
     let usage = |m: String| -> ! { fail(json_mode, 2, &format!("{m}\nUSAGE: {USAGE}")) };
-    let mut o = Opts { file: PathBuf::new(), slicer: "auto".into(), printer: None, process: None, filament: None, layer: None, out: None, timeout: 300, json: json_mode, keep: false };
+    let mut o = Opts { file: PathBuf::new(), slicer: "auto".into(), printer: None, process: None, filament: None, layer: None, plate: None, out: None, timeout: 300, json: json_mode, keep: false };
     let mut file: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
@@ -86,6 +92,7 @@ fn parse_args(args: &[String]) -> Opts {
             "--process" => o.process = Some(val(i)),
             "--filament" => o.filament = Some(val(i)),
             "--layer" => o.layer = Some(val(i).parse::<f64>().ok().filter(|l| *l > 0.0 && *l < 2.0).unwrap_or_else(|| usage("--layer expects a layer height in mm, e.g. 0.2".into()))),
+            "--plate" => o.plate = Some(val(i).parse::<usize>().ok().filter(|n| *n > 0).unwrap_or_else(|| usage("--plate expects a plate number from 1".into()))),
             "--out" | "-o" => o.out = Some(PathBuf::from(val(i))),
             "--timeout" => o.timeout = val(i).parse::<u64>().ok().filter(|t| *t > 0).unwrap_or_else(|| usage("--timeout expects seconds, e.g. 300".into())),
             "--json" => {
@@ -906,6 +913,8 @@ impl GcodeStats {
 #[derive(Default, Debug)]
 struct SliceInfo {
     plates: u32,
+    /// (plate number, predicted seconds, grams, objects) of every plate sliced
+    per_plate: Vec<(u32, f64, f64, usize)>,
     prediction_s: f64,
     weight_g: f64,
     slots: Vec<Slot>,
@@ -920,6 +929,8 @@ fn parse_slice_info(xml: &str) -> SliceInfo {
         let meta = |k: &str| attr_after(plate, &format!("key=\"{k}\" value=\"")).and_then(|v| v.parse::<f64>().ok());
         si.prediction_s += meta("prediction").unwrap_or(0.0);
         si.weight_g += meta("weight").unwrap_or(0.0);
+        let index = meta("index").map_or(si.plates, |i| i as u32);
+        si.per_plate.push((index, meta("prediction").unwrap_or(0.0), meta("weight").unwrap_or(0.0), plate.matches("<object ").count()));
         si.outside |= attr_after(plate, "key=\"outside\" value=\"").is_some_and(|v| v == "true");
         for tag in plate.split("<filament ").skip(1) {
             let tag = format!(" {}", tag.split("/>").next().unwrap_or_default());
@@ -948,8 +959,18 @@ fn parse_slice_info(xml: &str) -> SliceInfo {
     si
 }
 
+/// One sliced plate: number, print time, grams, objects.
+#[derive(Default, Debug, Clone, PartialEq)]
+struct PlateRow {
+    plate: u32,
+    time_s: f64,
+    grams: f64,
+    objects: usize,
+}
+
 #[derive(Default, Debug)]
 struct Report {
+    per_plate: Vec<PlateRow>,
     time_s: Option<f64>,
     grams: f64,
     slots: Vec<Slot>,
@@ -987,6 +1008,7 @@ fn report_from_gcode(g: &GcodeStats) -> Report {
         process: g.process.clone().unwrap_or_default(),
         filaments: g.filament.as_deref().map(texts).unwrap_or_default(),
         warnings: Vec::new(),
+        per_plate: Vec::new(),
     }
 }
 
@@ -1001,8 +1023,12 @@ fn report_from_3mf(files: &[(String, Vec<u8>)]) -> Result<Report, String> {
     let (mut time, mut layers, mut flush) = (0.0, 0u32, None::<f64>);
     let mut gcodes: Vec<&(String, Vec<u8>)> = files.iter().filter(|(n, _)| n.starts_with("Metadata/plate_") && n.ends_with(".gcode")).collect();
     gcodes.sort_by_key(|(n, _)| n.trim_start_matches("Metadata/plate_").trim_end_matches(".gcode").parse::<u32>().unwrap_or(0));
-    for (_, d) in &gcodes {
+    for (name, d) in &gcodes {
         let g = analyse_gcode(&String::from_utf8_lossy(d));
+        let n = name.trim_start_matches("Metadata/plate_").trim_end_matches(".gcode").parse::<u32>().unwrap_or(0);
+        if let Some(&(_, pred, grams, objects)) = si.per_plate.iter().find(|p| p.0 == n) {
+            r.per_plate.push(PlateRow { plate: n, time_s: g.time_s.filter(|t| *t > 0.0).unwrap_or(pred), grams, objects });
+        }
         time += g.time_s.unwrap_or(0.0);
         layers += g.layers.unwrap_or(g.layer_marks);
         r.colour_changes += g.tool_changes + g.m600;
@@ -1060,8 +1086,17 @@ fn summary_line(r: &Report) -> String {
     if let Some(l) = r.layers {
         s.push_str(&format!(", {l} layers"));
     }
-    if r.plates > 1 {
-        s.push_str(&format!(", {} plates", r.plates));
+    match r.per_plate.as_slice() {
+        [] | [PlateRow { plate: 1, .. }] => {
+            if r.plates > 1 {
+                s.push_str(&format!(", {} plates", r.plates));
+            }
+        }
+        [one] => s.push_str(&format!(", plate {}", one.plate)),
+        rows => {
+            let each: Vec<String> = rows.iter().map(|p| format!("{}: {} {:.2} g", p.plate, fmt_time(p.time_s), p.grams)).collect();
+            s.push_str(&format!(", {} plates ({})", rows.len(), each.join(", ")));
+        }
     }
     s
 }
@@ -1130,17 +1165,18 @@ fn write_json(path: &Path, o: &Obj) -> Result<String, String> {
 }
 
 /// Model bytes as a Bambu-style 3MF: a `.sculpt` is evaluated (all parts, like `eval --scene`),
-/// an `.stl` is wrapped, a `.3mf` is used as is.
-fn model_3mf(file: &Path) -> Result<(Vec<u8>, bool), String> {
+/// an `.stl` is wrapped, a `.3mf` is used as is. A script's scene comes back too (it is
+/// re-arranged when the printer's bed differs from its `arrange()` bed).
+fn model_3mf(file: &Path) -> Result<(Vec<u8>, bool, Option<Scene>), String> {
     match ext_of(file).as_str() {
-        "3mf" => Ok((std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?, false)),
+        "3mf" => Ok((std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?, false, None)),
         "stl" => {
             let mut scene = Scene::new();
             scene.unit = Unit::Millimeter;
             let mesh = scene.load_asset_mesh_with_opts(&file.to_string_lossy(), None)?;
             let name = file.file_stem().and_then(|s| s.to_str()).unwrap_or("model").to_string();
             scene.set_part(name, mesh).map_err(|e| e.to_string())?;
-            Ok((scene.export_bambu_3mf_bytes(true, None).map_err(|e| e.to_string())?, true))
+            Ok((scene.export_bambu_3mf_bytes(true, None).map_err(|e| e.to_string())?, true, None))
         }
         _ => {
             let src = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -1154,7 +1190,7 @@ fn model_3mf(file: &Path) -> Result<(Vec<u8>, bool), String> {
             let res = eval_script_typed(&mut scene, Dialect::Pipe, &src).map(|_| ()).map_err(|e| format!("{}: {e}", file.display()));
             let bytes = res.and_then(|()| scene.export_bambu_3mf_bytes(true, None).map_err(|e| e.to_string()));
             std::env::set_current_dir(&here).map_err(|e| e.to_string())?;
-            Ok((bytes?, true))
+            Ok((bytes?, true, Some(scene)))
         }
     }
 }
@@ -1286,6 +1322,7 @@ pub fn run(args: &[String]) {
             "colour_changes": r.colour_changes,
             "flush_g": r.flush_g.map(|f| (f * 100.0).round() / 100.0),
             "layers": r.layers, "plates": r.plates,
+            "per_plate": r.per_plate.iter().map(|p| json!({"plate": p.plate, "time_s": p.time_s.round(), "time": fmt_time(p.time_s), "grams": (p.grams * 100.0).round() / 100.0, "objects": p.objects})).collect::<Vec<_>>(),
             "warnings": r.warnings, "notes": notes,
             "out": out.as_ref().map(|p| p.display().to_string()),
             "summary": summary_line(&r),
@@ -1310,7 +1347,11 @@ pub fn run(args: &[String]) {
 
 /// Prepare inputs, run the slicer, read what it wrote. Returns the report and the kept output.
 fn slice(o: &Opts, s: &Slicer, work: &Path, notes: &mut Vec<String>) -> Result<(Report, Option<PathBuf>), String> {
-    let (bytes, generated) = model_3mf(&o.file)?;
+    let (mut bytes, generated, mut scene) = model_3mf(&o.file)?;
+    let plates_in = codesculpt_core::import_3mf::count_3mf_plates(&bytes).unwrap_or(1);
+    if let Some(n) = o.plate.filter(|&n| n > plates_in) {
+        return Err(format!("--plate {n}: the project has {plates_in} plate{}", if plates_in == 1 { "" } else { "s" }));
+    }
     let out_abs = o.out.as_ref().map(|p| std::path::absolute(p).unwrap_or_else(|_| p.clone()));
     if let Some(p) = &out_abs {
         // the input is only ever read (sliced from a copy); never write over it or over a saved project
@@ -1323,6 +1364,9 @@ fn slice(o: &Opts, s: &Slicer, work: &Path, notes: &mut Vec<String>) -> Result<(
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     if s.kind == Kind::Prusa {
+        if plates_in > 1 {
+            return Err(format!("PrusaSlicer has no plates and this project has {plates_in}: slice it with --slicer orca (or bambu), or arrange() it onto one plate"));
+        }
         let input = work.join("model.3mf");
         std::fs::write(&input, &bytes).map_err(|e| e.to_string())?;
         let gcode = out_abs.clone().unwrap_or_else(|| work.join("model.gcode"));
@@ -1358,10 +1402,11 @@ fn slice(o: &Opts, s: &Slicer, work: &Path, notes: &mut Vec<String>) -> Result<(
     }
 
     // Bambu Studio / OrcaSlicer
-    let files = zip_read(&bytes)?;
-    let (slots, colours) = project_slots(&files);
+    let mut files = zip_read(&bytes)?;
+    let (mut slots, mut colours) = project_slots(&files);
     let input = work.join("model.3mf");
-    std::fs::write(&input, add_thumbnails(&files).map_or(bytes, |f| zip_write(&f))).map_err(|e| e.to_string())?;
+    // laid out by arrange() (script or saved project): slice at those places, plate by plate
+    let laid_out = scene.as_ref().map_or_else(|| entry(&files, codesculpt_core::arrange::LAYOUT_CONFIG).and_then(|b| codesculpt_core::arrange::Layout::from_config(&String::from_utf8_lossy(b))), |sc| sc.slicer.layout.clone());
     let embedded = entry(&files, "Metadata/project_settings.config").is_some();
     let use_embedded = embedded && !generated && o.printer.is_none() && o.process.is_none() && o.filament.is_none() && o.layer.is_none();
     let gcode3mf = match &out_abs {
@@ -1371,7 +1416,9 @@ fn slice(o: &Opts, s: &Slicer, work: &Path, notes: &mut Vec<String>) -> Result<(
     let datadir = work.join("slicer-data");
     std::fs::create_dir_all(&datadir).map_err(|e| e.to_string())?;
     let mut cmd = Command::new(&s.exe);
-    cmd.arg("--datadir").arg(&datadir).args(["--slice", "0"]);
+    cmd.arg("--datadir").arg(&datadir).args(["--slice", &o.plate.unwrap_or(0).to_string()]);
+    // a saved project laid out for another bed: what to do when the slicer cannot re-arrange it
+    let mut other_bed: Option<String> = None;
     if use_embedded {
         notes.push("sliced with the settings saved in the 3mf".into());
     } else {
@@ -1400,18 +1447,46 @@ fn slice(o: &Opts, s: &Slicer, work: &Path, notes: &mut Vec<String>) -> Result<(
         machine.insert("type".into(), "machine".into());
         process.insert("type".into(), "process".into());
         let wanted: Vec<String> = o.filament.as_deref().unwrap_or("PLA").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-        // CodeSculpt projects sit centred on a 256 mm bed; on other beds let the slicer arrange
-        // them and keep the prime tower (default 15,220) on the plate
-        if let Some((w, d)) = bed_size(&machine).filter(|(w, d)| generated && ((w - 256.0).abs() > 1.0 || (d - 256.0).abs() > 1.0)) {
+        // an arranged script follows the printer's bed: arrange() again for it
+        let bed = bed_size(&machine);
+        let mut layout = laid_out.clone();
+        if let (Some(sc), Some((w, d)), Some(l)) = (scene.as_mut(), bed, laid_out.as_ref()) {
+            if (l.bed.0 - w).abs() > 1.0 || (l.bed.1 - d).abs() > 1.0 {
+                let short = codesculpt_core::arrange::printer_bed(&mname).map(|b| b.0.to_string());
+                let rep = codesculpt_core::arrange::rearrange_for(sc, (w, d), short).map_err(|e| e.to_string())?;
+                notes.push(format!("arranged for {} by the script; {}", l.label(), rep.line.replacen("arrange: ", "re-arranged: ", 1)));
+                bytes = sc.export_bambu_3mf_bytes(true, None).map_err(|e| e.to_string())?;
+                files = zip_read(&bytes)?;
+                (slots, colours) = project_slots(&files);
+                layout = sc.slicer.layout.clone();
+            }
+        }
+        let fits_layout = layout.as_ref().is_some_and(|l| bed.is_none_or(|(w, d)| (l.bed.0 - w).abs() <= 1.0 && (l.bed.1 - d).abs() <= 1.0));
+        if let (Some(l), Some((w, d)), false) = (layout.as_ref(), bed, fits_layout) {
+            notes.push(format!("the project is laid out for {}, the printer bed is {w:.0}x{d:.0}: the slicer re-arranges it", l.label()));
+            other_bed = Some(format!(
+                "the project is laid out for {} plates; slice the .sculpt script (it is arranged again for this printer) or export it with arrange(printer=...) for this bed",
+                l.label()
+            ));
+        }
+        // Bambu / Orca keep one prime tower spot per plate: every plate gets the one set here
+        let plates_now = codesculpt_core::import_3mf::count_3mf_plates(&bytes).unwrap_or(1).max(1);
+        let per_plate = |v: String| json!(vec![v; plates_now]);
+        if fits_layout || (layout.is_none() && plates_in > 1) {
+            // keep every object where arrange() (or the project) put it, on its plate
+            cmd.args(["--arrange", "0"]);
+        } else if let Some((w, d)) = bed.filter(|(w, d)| (generated || layout.is_some()) && ((w - 256.0).abs() > 1.0 || (d - 256.0).abs() > 1.0)) {
+            // CodeSculpt projects sit centred on a 256 mm bed; on other beds let the slicer
+            // arrange them and keep the prime tower (default 15,220) on the plate
             cmd.args(["--arrange", "1"]);
             if slots > 1 && (d < 280.0 || w < 60.0) {
-                process.insert("wipe_tower_x".into(), json!(["15"]));
-                process.insert("wipe_tower_y".into(), json!([format!("{:.0}", (d - 60.0).max(0.0))]));
+                process.insert("wipe_tower_x".into(), per_plate("15".into()));
+                process.insert("wipe_tower_y".into(), per_plate(format!("{:.0}", (d - 60.0).max(0.0))));
             }
         }
         if let Some((x, y)) = bed_size(&machine).and_then(|bed| tower_spot(&process, bed, slots, model_height(&files))) {
-            process.insert("wipe_tower_x".into(), json!([format!("{x}")]));
-            process.insert("wipe_tower_y".into(), json!([format!("{y}")]));
+            process.insert("wipe_tower_x".into(), per_plate(format!("{x}")));
+            process.insert("wipe_tower_y".into(), per_plate(format!("{y}")));
             notes.push(format!("prime tower for {slots} filaments moved to x={x} y={y} to stay on the bed"));
         }
         // the CLI defaults to Cool Plate (35 C bed for PLA, refuses PETG); Bambu printers ship
@@ -1437,10 +1512,14 @@ fn slice(o: &Opts, s: &Slicer, work: &Path, notes: &mut Vec<String>) -> Result<(
         cmd.arg("--load-settings").arg(format!("{mf};{pf}"));
         cmd.arg("--load-filaments").arg(fpaths.join(";"));
     }
+    std::fs::write(&input, add_thumbnails(&files).map_or_else(|| bytes.clone(), |f| zip_write(&f))).map_err(|e| e.to_string())?;
     cmd.arg("--export-3mf").arg(&gcode3mf).arg(&input);
     let (rc, log) = run_child(cmd, work, o.timeout)?;
     if rc != Some(0) || !gcode3mf.is_file() {
-        return Err(error_line(&log, rc));
+        return Err(match other_bed {
+            Some(hint) => format!("{}; {hint}", error_line(&log, rc)),
+            None => error_line(&log, rc),
+        });
     }
     let outf = zip_read(&std::fs::read(&gcode3mf).map_err(|e| e.to_string())?)?;
     let mut r = report_from_3mf(&outf)?;
@@ -1451,9 +1530,15 @@ fn slice(o: &Opts, s: &Slicer, work: &Path, notes: &mut Vec<String>) -> Result<(
     }
     let kept = match &out_abs {
         Some(p) if ext_of(p) == "gcode" => {
-            let plates: Vec<&(String, Vec<u8>)> = outf.iter().filter(|(n, _)| n.starts_with("Metadata/plate_") && n.ends_with(".gcode")).collect();
-            for (i, (_, d)) in plates.iter().enumerate() {
-                let path = if i == 0 { p.clone() } else { p.with_file_name(format!("{}_plate{}.gcode", p.file_stem().and_then(|s| s.to_str()).unwrap_or("out").trim_end_matches(".gcode"), i + 1)) };
+            let mut plates: Vec<(u32, &Vec<u8>)> = outf
+                .iter()
+                .filter(|(n, _)| n.starts_with("Metadata/plate_") && n.ends_with(".gcode"))
+                .map(|(n, d)| (n.trim_start_matches("Metadata/plate_").trim_end_matches(".gcode").parse::<u32>().unwrap_or(0), d))
+                .collect();
+            plates.sort_by_key(|(n, _)| *n);
+            // the first plate sliced takes the name asked for, the others `_plateN`
+            for (i, (n, d)) in plates.iter().enumerate() {
+                let path = if i == 0 { p.clone() } else { p.with_file_name(format!("{}_plate{n}.gcode", p.file_stem().and_then(|s| s.to_str()).unwrap_or("out").trim_end_matches(".gcode"))) };
                 std::fs::write(&path, d).map_err(|e| format!("{}: {e}", path.display()))?;
             }
             Some(p.clone())
@@ -1541,6 +1626,39 @@ M83\nM620 S0A\nT0\nM621 S0A\nT1000\n; CHANGE_LAYER\nG1 X1 E2\nM620 S1A\nT1\n; FL
         assert_eq!(si.slots.len(), 2);
         assert_eq!((si.slots[1].id, si.slots[1].grams, si.slots[1].colour.as_str()), (2, 0.70, "#D4A338"));
         assert_eq!(si.warnings, vec!["filament_too_hot"]);
+    }
+
+    #[test]
+    fn plates_are_reported_one_by_one() {
+        let xml = r##"<config><plate>
+    <metadata key="index" value="1"/>
+    <metadata key="prediction" value="600"/>
+    <metadata key="weight" value="2.50"/>
+    <object identify_id="504" name="a" skipped="false" />
+    <object identify_id="505" name="b" skipped="false" />
+    <filament id="1" type="PLA" color="#FFFFFF" used_m="0.80" used_g="2.50"/>
+  </plate><plate>
+    <metadata key="index" value="3"/>
+    <metadata key="prediction" value="120"/>
+    <metadata key="weight" value="1.25"/>
+    <object identify_id="506" name="c" skipped="false" />
+    <filament id="1" type="PLA" color="#FFFFFF" used_m="0.40" used_g="1.25"/>
+  </plate></config>"##;
+        let si = parse_slice_info(xml);
+        assert_eq!(si.per_plate, vec![(1, 600.0, 2.5, 2), (3, 120.0, 1.25, 1)]);
+        // G-code without a time header: the slicer's prediction per plate
+        let files: Vec<(String, Vec<u8>)> = vec![
+            ("Metadata/slice_info.config".into(), xml.as_bytes().to_vec()),
+            ("Metadata/plate_3.gcode".into(), b"G1 X1\n".to_vec()),
+            ("Metadata/plate_1.gcode".into(), b"G1 X1\n".to_vec()),
+        ];
+        let r = report_from_3mf(&files).unwrap();
+        assert_eq!(r.per_plate, vec![PlateRow { plate: 1, time_s: 600.0, grams: 2.5, objects: 2 }, PlateRow { plate: 3, time_s: 120.0, grams: 1.25, objects: 1 }]);
+        let line = summary_line(&r);
+        assert!(line.ends_with(", 2 plates (1: 10m00s 2.50 g, 3: 2m00s 1.25 g)"), "{line}");
+        // `--plate 3`: one plate, named
+        let one = Report { per_plate: vec![PlateRow { plate: 3, time_s: 120.0, grams: 1.25, objects: 1 }], plates: 1, ..Report::default() };
+        assert!(summary_line(&one).ends_with(", plate 3"), "{}", summary_line(&one));
     }
 
     /// A deflated two-entry zip written by Python's zipfile.

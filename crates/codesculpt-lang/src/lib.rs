@@ -5,6 +5,7 @@
 //! - `compact` (`CodeSculpt-DSL`): Positional line-oriented notation
 //!   (`new f box 4 2 .4` / `sub f cyl .5 1 @ ...`).
 
+mod arrange_ops;
 mod bare_expr;
 pub mod compact;
 mod curve_profile;
@@ -212,7 +213,7 @@ add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=
 bevel(edges,w,segs=1) fillet(edges,r) chamfer(edges,w) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,lay_flat) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst)"#;
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,lay_flat,arrange,copies,print) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -235,6 +236,9 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "load" | "import" => Some("load(\"path.glb|obj|stl|3mf\", yup=, plate=)"),
         "group" => Some("group(\"parent/child\") or group(\"parent/child\", [\"a\", \"b\"])"),
         "inst" | "instance" => Some("inst(proto, at=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=, group=, name=)"),
+        "arrange" => Some("arrange(parts=all, printer=\"a1\" | bed=(w, d), gap=5, plate=1, rotate=true, tower=auto)"),
+        "copies" => Some("copies(part_or_group, n, gap=5)"),
+        "print" => Some("part = part | print(layer=0.12, infill=15, walls=3, top=, bottom=, ironing=true, support=, brim=, pattern=\"gyroid\") or print(part, ...)"),
         _ => None,
     }
 }
@@ -259,6 +263,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `fit(\"press\"|\"snug\"|\"slip\"|\"loose\"|\"magnet\"|\"hole\")` -> per-side clearance in mm (measured FDM prints)\n\
              - `outline(\"f.svg\", z0, z1, width=)` — SVG shapes/text; `heightmap(\"img.png\", width=, depth=1, base=1)` — picture relief\n\
              - Bambu: `--out name.bambu.3mf` -> one filament slot per part colour (order of first use), parts in the same `group(\"x\")` become one multi-part object; `color_change(z, slot)` adds a layer colour swap\n\
+             - plates: `copies(tile, 12)` prints a part (or group) 12 times; `arrange(printer=\"a1\"|\"a1_mini\"|\"p1s\"..., bed=(w, d), gap=5)` packs every object onto beds (same face down, may turn 90 deg; full -> plate 2, 3 ...; multi-colour keeps the back-left prime tower corner) -> `.bambu.3mf` with real Bambu/Orca plates (PrusaSlicer: one bed); `codesculpt slice` reports each plate, `--plate N` slices one\n\
+             - per-object slicer settings: `lid = lid | print(layer=0.12, infill=15, walls=3, top=, bottom=, ironing=true, support=, brim=, pattern=\"gyroid\")` (a prime-tower plate needs one layer height: arrange() splits them)\n\
              - viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`\n\
              - photoreal still: `--render shot.studio.png --spp 32 --view iso|front|top`"
         ),

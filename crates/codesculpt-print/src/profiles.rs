@@ -1223,4 +1223,12 @@ mod tests {
         assert_eq!(get_printer("voron_2_4_300").unwrap().id, "voron_24_300");
         assert_eq!(get_printer("voron_2_4_350").unwrap().id, "voron_24_350");
     }
+    #[test]
+    fn arrange_beds_match_the_profiles() {
+        // codesculpt-lang cannot depend on this crate: arrange() keeps its own bed table
+        for p in PRINTERS.iter().filter(|p| p.tech == Tech::Fdm) {
+            let (_, w, d) = codesculpt_core::arrange::printer_bed(p.id).unwrap_or_else(|| panic!("arrange() has no bed for {}", p.id));
+            assert_eq!([w, d], [p.build_volume_mm[0], p.build_volume_mm[1]], "{}", p.id);
+        }
+    }
 }
