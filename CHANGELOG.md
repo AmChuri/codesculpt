@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Booleans: a many-point outline joined to or cut from a large face is now exact (upstream issue #763:
+  `box(30, 30, 3) | add(knob)` with a 360-point five-lobed knob failed `--strict` as non-manifold, as did
+  240-480 points with lobes 0.3-1). An outline vertex a hair off the face's diagonal made a sub-weld
+  segment, and a face crossed by more than 192 outline edges was refused; both sent the whole face to the
+  plane splitter. Short segments now merge into one vertex in the exact split, which takes up to 2048
+  points per face. `bench/csg_fuzz.py` (4000 models): no new failures, 4 volume and 6 area oracle misses fixed.
+
 - Playground: 17 more examples, grouped in the picker (Everyday prints, Joints & fits, Text & art, Shapes &
   mechanical, Language features): low-poly tealight holder, phone stand, cable clip, honeycomb coaster,
   magnet-lid box, fit test strip, dovetail, door sign, PNG relief, evenodd SVG inlay, gears, bolt and nut,

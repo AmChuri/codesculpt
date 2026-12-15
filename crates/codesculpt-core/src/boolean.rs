@@ -1064,7 +1064,12 @@ const ARR_MERGE: f64 = 1e-6;
 /// Distance at which a point counts as lying on a line in the arrangement split.
 const ARR_ON_LINE: f64 = 1e-9;
 /// Most points one triangle's arrangement may hold before the plane splitter takes over.
-const ARR_MAX_POINTS: usize = 192;
+///
+/// A large face crossed by a finely sampled outline (a 360-point knob on a box top, a text
+/// outline on a plate) holds one point per crossed outline edge. The plane splitter cannot
+/// close such a face (upstream issue #763: 240+ points failed `--strict`), so the cap only
+/// bounds the quadratic weld search for pathological inputs.
+const ARR_MAX_POINTS: usize = 2048;
 
 /// Points that split the edges of `t` longer than `split_len` and touching `near` (the other
 /// operand's bounds) into equal pieces (seam edges of a localized rebuild excepted). They depend only on the edge, from its lexicographically
@@ -1111,7 +1116,12 @@ const ARR_MAX_EDGE_PIECES: usize = 32;
 
 /// Intersection segments of `t` with the candidate triangles `cands` of the other operand, into
 /// `segs`, and overlapping coplanar candidate indices into `coplanar_cands`. `false` when a
-/// crossing is outside what the exact split proves (grazing planes, sub-weld segments).
+/// crossing is outside what the exact split proves (grazing planes).
+///
+/// A segment shorter than the weld distance is still pushed: [`arrangement_cdt`] merges its two
+/// ends into one vertex, so the curve on either side of it stays connected. Such segments come
+/// from an outline vertex lying a hair off a face diagonal (`cos(45 * 0.017453293)`), and failing
+/// on them sent the whole face to the plane splitter (upstream issue #763).
 fn arrangement_segments(
     t: &Tri,
     cands: &[u32],
@@ -1159,14 +1169,8 @@ fn arrangement_segments(
         if hi_t - lo_t <= 1e-12 {
             continue;
         }
-        if hi_t - lo_t <= 0.5 * ARR_MERGE {
-            return false;
-        }
         let lo_p = if alo >= blo { plane_meet_point(&t.v, e, alr) } else { plane_meet_point(&tb.v, d, blr) };
         let hi_p = if ahi <= bhi { plane_meet_point(&t.v, e, ahr) } else { plane_meet_point(&tb.v, d, bhr) };
-        if (hi_p - lo_p).len() <= ARR_MERGE {
-            return false;
-        }
         segs.push((lo_p, hi_p));
     }
     true
