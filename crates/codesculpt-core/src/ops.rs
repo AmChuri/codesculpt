@@ -693,7 +693,56 @@ fn extract_z_prism_footprint(mesh: &PolyMesh) -> Option<ZPrismFootprint> {
 
 /// Left-hand 2D polygon offset by `dist` (inward for CCW outer polygons, outward-into-solid for CW holes).
 /// Trims locally inverted short edges (e.g. corner fillets with `radius <= dist`) cleanly.
+///
+/// Returns `None` rather than an outline closer than `dist` to `pts` anywhere: a shell is refused
+/// instead of coming out thinner than asked.
 fn offset_polygon_2d(pts: &[(f64, f64)], dist: f64) -> Option<Vec<(f64, f64)>> {
+    let out = offset_wavefront_2d(pts, dist, 0)?;
+    offset_keeps_distance_2d(&out, pts, dist.abs()).then_some(out)
+}
+
+/// Fronts that cross are followed through this many splits before the offset gives up.
+const OFFSET_MAX_SPLITS: usize = 8;
+
+/// Mitered offset of `pts` by `dist`, following the wavefront: collapsed edges are dropped in the
+/// order they collapse ([`offset_lines_2d`]). Offsets of two non-adjacent edges can also cross
+/// without either edge collapsing: a gear tooth whose neck is narrower than `2 * dist` under a
+/// wider tip (upstream issue #767). The front is then followed only up to where they first cross
+/// (found by bisection), split there into its main loop (the tips stay solid, which only
+/// thickens walls) and offset on from that loop by the rest of `dist`.
+fn offset_wavefront_2d(pts: &[(f64, f64)], dist: f64, depth: usize) -> Option<Vec<(f64, f64)>> {
+    let orig_area = poly_area_2d(pts);
+    let simp = offset_lines_2d(pts, dist)?;
+    if !poly_has_self_intersection_2d(&simp) {
+        let new_area = poly_area_2d(&simp);
+        if (orig_area > 0.0 && new_area <= 1e-12) || (orig_area < 0.0 && new_area >= -1e-12) {
+            return None;
+        }
+        return Some(simp);
+    }
+    if depth >= OFFSET_MAX_SPLITS {
+        return None;
+    }
+    let (mut lo, mut hi) = (0.0, dist);
+    for _ in 0..32 {
+        let mid = 0.5 * (lo + hi);
+        match offset_lines_2d(pts, mid) {
+            Some(p) if !poly_has_self_intersection_2d(&p) => lo = mid,
+            _ => hi = mid,
+        }
+    }
+    let at = offset_lines_2d(pts, hi)?;
+    let main = if poly_has_self_intersection_2d(&at) { largest_uncrossed_loop_2d(&at, orig_area)? } else { at };
+    let main = simplify_collinear_2d(&main, 1e-7);
+    if main.len() < 3 || poly_has_self_intersection_2d(&main) || poly_area_2d(&main) * orig_area <= 0.0 {
+        return None;
+    }
+    offset_wavefront_2d(&main, dist - hi, depth + 1)
+}
+
+/// The offset lines of `pts` at `dist`, intersected in turn, with edges that collapse before
+/// `dist` dropped earliest first; collinear points removed. May cross itself.
+fn offset_lines_2d(pts: &[(f64, f64)], dist: f64) -> Option<Vec<(f64, f64)>> {
     let n = pts.len();
     if n < 3 {
         return None;
@@ -713,8 +762,6 @@ fn offset_polygon_2d(pts: &[(f64, f64)], dist: f64) -> Option<Vec<(f64, f64)>> {
         let left_n = (-dir.1, dir.0);
         lines.push(((a.0 + left_n.0 * dist, a.1 + left_n.1 * dist), dir));
     }
-    let orig_area = poly_area_2d(pts);
-
     for _iter in 0..=n {
         let m = lines.len();
         if m < 3 {
@@ -786,37 +833,7 @@ fn offset_polygon_2d(pts: &[(f64, f64)], dist: f64) -> Option<Vec<(f64, f64)>> {
 
         let ordered: Vec<(f64, f64)> = (0..m).map(|i| q[(i + m - 1) % m]).collect();
         let simp = simplify_collinear_2d(&ordered, 1e-7);
-        if simp.len() < 3 {
-            return None;
-        }
-        if poly_has_self_intersection_2d(&simp) {
-            // Offsets of two non-adjacent edges can cross without either edge inverting: a gear
-            // tooth whose neck is narrower than `2 * dist` under a wider tip (upstream issue
-            // #767). The region at least `dist` inside is then the main loop plus small islands
-            // in the tips; keep the main loop and leave the tips solid, which only thickens
-            // walls. Thicker offsets collapse the whole tooth edge by edge and never get here,
-            // so without this a band of thicknesses failed while thinner and thicker ones worked.
-            let main = largest_uncrossed_loop_2d(&simp, orig_area)?;
-            let main = simplify_collinear_2d(&main, 1e-7);
-            if main.len() < 3
-                || poly_has_self_intersection_2d(&main)
-                || !offset_keeps_distance_2d(&main, pts, dist.abs())
-            {
-                return None;
-            }
-            return Some(main);
-        }
-        let new_area = poly_area_2d(&simp);
-        if (orig_area > 0.0 && new_area <= 1e-12) || (orig_area < 0.0 && new_area >= -1e-12) {
-            return None;
-        }
-        // Dropping collapsed edges follows the wavefront only until two fronts meet (a split
-        // event); past that the joined lines can cut into a wall. Refuse rather than return a
-        // shell thinner than asked.
-        if !offset_keeps_distance_2d(&simp, pts, dist.abs()) {
-            return None;
-        }
-        return Some(simp);
+        return (simp.len() >= 3).then_some(simp);
     }
     None
 }

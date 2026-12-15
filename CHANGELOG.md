@@ -37,11 +37,13 @@
 
 - `shell()` on a prism (gears, extruded outlines) no longer fails for a band of thicknesses that thinner and
   thicker walls handle (upstream issue #767: `gear(20, m=0.1, h=0.3) | shell(t)` refused t = 0.074-0.088
-  with "exceeds wall or notch width"). Where the inner offsets of a tooth's flanks cross at its neck, the
-  main loop is kept and the tooth tips stay solid. Collapsed offset edges are now dropped in the order they
-  collapse, and every inner outline is checked to stay a full wall thickness from the part's outline, so a
-  thick shell is refused instead of coming out thinner than asked (`gear(8, m=0.1) | shell(0.099)` had
-  thin spots). Once a gear's shell is refused, every thicker one is too.
+  with "exceeds wall or notch width"). The inner offset now follows the wavefront: collapsed edges are
+  dropped in the order they collapse, and where the offsets of a tooth's flanks cross at its neck the
+  outline is split at the moment they meet, the main loop kept (the tooth tips stay solid) and offset on
+  from there. Thick shells also keep their full wall: `gear(30, m=1, h=5) | shell(4)` left 3.54 mm at the
+  tooth roots, `gear(8, m=0.1) | shell(0.099)` had thin spots. Every inner outline is checked to stay a
+  wall thickness from the part's outline (refused otherwise), and once a gear's shell is refused, every
+  thicker one is too.
 
 - Booleans: a many-point outline joined to or cut from a large face is now exact (upstream issue #763:
   `box(30, 30, 3) | add(knob)` with a 360-point five-lobed knob failed `--strict` as non-manifold, as did

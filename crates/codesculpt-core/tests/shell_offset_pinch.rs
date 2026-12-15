@@ -7,9 +7,44 @@
 use codesculpt_core::invariants::MeshInvariants;
 use codesculpt_core::ops::shell_solid;
 use codesculpt_core::primitives::make_gear;
+use codesculpt_core::PolyMesh;
 
 fn closed(inv: &MeshInvariants) -> bool {
     inv.watertight && inv.consistent_winding && inv.non_manifold_edges == 0 && inv.boundary_edges == 0
+}
+
+/// Thinnest side wall of `shelled` (a shell of the Z-prism `solid`): the closest any cavity
+/// vertex comes, in XY, to the solid's vertical side faces.
+fn thinnest_side_wall(solid: &PolyMesh, shelled: &PolyMesh) -> f64 {
+    let bb = solid.aabb();
+    let mut sides: Vec<((f64, f64), (f64, f64))> = Vec::new();
+    for f in &solid.faces {
+        let mut xy: Vec<(f64, f64)> = Vec::new();
+        for &vi in &f.verts {
+            let p = solid.verts[vi];
+            if !xy.iter().any(|q| (q.0 - p.x).hypot(q.1 - p.y) < 1e-12) {
+                xy.push((p.x, p.y));
+            }
+        }
+        if xy.len() == 2 {
+            sides.push((xy[0], xy[1]));
+        }
+    }
+    let seg = |p: (f64, f64), (a, b): ((f64, f64), (f64, f64))| {
+        let ab = (b.0 - a.0, b.1 - a.1);
+        let u = (((p.0 - a.0) * ab.0 + (p.1 - a.1) * ab.1) / (ab.0 * ab.0 + ab.1 * ab.1)).clamp(0.0, 1.0);
+        (p.0 - a.0 - u * ab.0).hypot(p.1 - a.1 - u * ab.1)
+    };
+    let mut min = f64::INFINITY;
+    for f in shelled.faces.iter().filter(|f| f.has_tag("bool:cavity")) {
+        for &vi in &f.verts {
+            let p = shelled.verts[vi];
+            if p.z > bb.min.z + 1e-9 && p.z < bb.max.z - 1e-9 {
+                min = sides.iter().map(|&s| seg((p.x, p.y), s)).fold(min, f64::min);
+            }
+        }
+    }
+    min
 }
 
 #[test]
@@ -19,7 +54,7 @@ fn issue_767_gear_shell_band_succeeds() {
         (8, 0.1, 0.5, [0.087, 0.089, 0.091, 0.093, 0.095, 0.097, 0.099, 0.101]),
         (12, 0.1, 0.5, [0.093, 0.095, 0.097, 0.099, 0.101, 0.103, 0.105, 0.107]),
     ] {
-        let g = make_gear(z, m, h, 20.0, 0.0, 1).unwrap();
+        let g = make_gear(z, m, h, 20.0, 0.0, 1).expect("gear");
         let solid = MeshInvariants::compute(&g).volume;
         for open in [true, false] {
             let mut prev = 0.0;
@@ -30,7 +65,26 @@ fn issue_767_gear_shell_band_succeeds() {
                 assert!(closed(&inv), "gear({z}) | shell({t}, open_top={open}) is not closed");
                 assert!(inv.volume > prev && inv.volume < solid, "gear({z}) | shell({t}): vol {}", inv.volume);
                 prev = inv.volume;
+                let wall = thinnest_side_wall(&g, &s);
+                assert!(wall >= t * (1.0 - 1e-6), "gear({z}) | shell({t}): side wall {wall}");
             }
+        }
+    }
+}
+
+/// Thick shells of an ordinary gear: whole teeth stay solid and the cavity follows the root.
+/// The offset used to drop collapsed edges in index order and, past the point where tooth flanks
+/// meet, joined the wrong lines: walls came out thinner than asked (`shell(4)` on a 30-tooth
+/// module-1 gear left 3.54 mm at the tooth roots).
+#[test]
+fn thick_gear_shells_keep_the_full_wall() {
+    for (z, m, h) in [(30_usize, 1.0, 5.0), (12, 2.0, 6.0)] {
+        let g = make_gear(z, m, h, 20.0, 0.0, 1).expect("gear");
+        for t in [1.6, 2.0, 2.5, 3.0, 3.5, 4.0] {
+            let s = shell_solid(&g, t, true, 2).unwrap_or_else(|e| panic!("gear({z}, m={m}) | shell({t}): {e}"));
+            assert!(closed(&MeshInvariants::compute(&s)), "gear({z}) | shell({t}) is not closed");
+            let wall = thinnest_side_wall(&g, &s);
+            assert!(wall >= t * (1.0 - 1e-6), "gear({z}, m={m}) | shell({t}): side wall {wall}");
         }
     }
 }
@@ -40,7 +94,7 @@ fn issue_767_gear_shell_band_succeeds() {
 #[test]
 fn gear_shell_notch_check_is_monotonic() {
     for (z, m) in [(6_usize, 0.05), (8, 0.1), (12, 0.1), (20, 0.1), (33, 0.2), (60, 0.1)] {
-        let g = make_gear(z, m, 3.0 * m, 20.0, 0.0, 1).unwrap();
+        let g = make_gear(z, m, 3.0 * m, 20.0, 0.0, 1).expect("gear");
         for open in [true, false] {
             let mut refused_at: Option<f64> = None;
             let mut prev = 0.0;
