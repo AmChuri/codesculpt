@@ -286,6 +286,13 @@ so the thin wall is only a note, together with the advice to use a brim.
 
 At most six items are listed; the rest are counted as `+N more`.
 
+A script without `units()`, run without `--unit`, is in metres: `plaque(70, 26)` is a 70 m tag.
+The line then starts with the cause, before the issues it brings:
+`PRINT a1/pla: fix: no units() set, so 1.0 = 1 m; add units("mm") (or --unit mm) for print parts; ...`,
+and a part more than ten times the bed in a unit other than mm says
+`does not fit 256x256x256 (1.0 = 1 m here: add units("mm"))`. With `--json` the `print` object
+gains a `fix` string.
+
 Parts that overlap without sharing a `group()` get the note `'name' and 'tag' overlap (print fused)`.
 That is right for letters set into a plaque; put both parts in the same `group("...")` to say the
 overlap is intended and the note goes away.
@@ -312,6 +319,7 @@ MCP server do not have the print check.
 | `bridge N mm > M at z=...` | Shorten the span, add a pillar in the middle, or print the part on its side. |
 | `wall N < M mm` | Make the wall at least as thick as the limit (two nozzle widths). |
 | `floats N mm above the bed` | Move the part down (`\| align_z0()`), or onto the part it should sit on. For letters on a plaque, set them 0.01 mm into the plate. |
+| `fix: no units() set ...`, `(1.0 = 1 m here: add units("mm"))` | Put `units("mm")` on the first line of the script (or run with `--unit mm`). |
 | `does not fit ...`, `plate ... exceeds ... bed` | Scale down, split the part, or put parts on separate plates. |
 | `gap N mm between 'a' and 'b' < M (may fuse)` | Move the parts apart, or join them on purpose. |
 | `N colours > M AMS slots` | Give some parts the same colour, or put them on separate plates. |

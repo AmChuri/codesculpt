@@ -203,6 +203,13 @@
 - Playground: an example's own file (`logo.svg` of the SVG coaster) is attached and listed under
   Files only for a script that names it, not for every example; the self-test runs each example
   with just those files and checks that only the coaster gets `logo.svg`.
+- `--print` says first when a script never set its unit. Without `units()` or `--unit`, 1.0 is 1 m
+  (unchanged), so a 70 mm name tag reported "'name+tag' 69998x25999x4191 mm does not fit 256x256x256
+  (scale down or split)" with bridge, wall and watertight errors. The line now starts with
+  `fix: no units() set, so 1.0 = 1 m; add units("mm") (or --unit mm) for print parts;` (also `fix` in
+  the `--json` print object), and a part more than ten times the bed in a unit other than mm says
+  `(1.0 = 1 m here: add units("mm"))` instead of "scale down or split". Scripts that set a unit get
+  the same `PRINT` line as before.
 
 ### Fixed
 

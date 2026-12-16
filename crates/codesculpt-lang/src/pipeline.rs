@@ -2696,6 +2696,7 @@ impl<'a> Parser<'a> {
             "units" | "unit" => {
                 let name = pos.first().or_else(|| kw.get("unit")).or_else(|| kw.get("name")).ok_or(format!("{ctx}: missing unit name (m, cm, mm, um, in, ft)"))?.as_str(&ctx)?;
                 self.scene.unit = codesculpt_core::Unit::parse(name).map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.unit_set = true;
                 return Ok(Val::Bool(true));
             }
             "undo" => {

@@ -566,6 +566,7 @@ pub fn eval_compact(scene: &mut Scene, src: &str) -> Result<(), String> {
                     return Err(format!("line {line}: units requires NAME (m, cm, mm, um, in, ft)"));
                 }
                 scene.unit = codesculpt_core::Unit::parse(tokens[1]).map_err(|e| format!("line {line}: {e}"))?;
+                scene.unit_set = true;
             }
             // Allow omitting 'new' shorthand: `box ID sx sy sz`
             other if is_prim_kw(other) => {

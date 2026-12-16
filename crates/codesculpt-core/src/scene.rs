@@ -167,6 +167,7 @@ struct SceneSnapshot {
     part_order: Vec<String>,
     op_counter: u32,
     unit: Unit,
+    unit_set: bool,
     export_settings: ExportSettings,
     slicer: Box<crate::arrange::SlicerPlan>,
     /// Monotonic checkpoint save order (0 for undo/tx snapshots; >0 for saved checkpoints).
@@ -215,6 +216,9 @@ pub struct Scene {
     last_exported_rev: u64,
     /// Length unit of model coordinates (default metre); declared/converted by unit-aware exporters.
     pub unit: Unit,
+    /// The unit was chosen (`units()`, `--unit`, a session unit), not left at the metre default:
+    /// the print check tells a script without one that 1.0 = 1 m.
+    pub unit_set: bool,
     /// glTF export defaults (pivot, auto-smooth), set by `pivot(...)` / `smooth(...)` statements or CLI flags.
     pub export_settings: ExportSettings,
     pub strict_manifold: bool,
@@ -269,6 +273,7 @@ impl Scene {
             last_rendered_rev: u64::MAX,
             last_exported_rev: u64::MAX,
             unit: Unit::default(),
+            unit_set: false,
             export_settings: ExportSettings::default(),
             strict_manifold: false,
             terse: false,
@@ -292,6 +297,7 @@ impl Scene {
 
     /// Change the model unit as a standalone, undoable edit.
     pub fn set_unit(&mut self, unit: Unit) {
+        self.unit_set = true;
         if self.unit != unit {
             self.push_undo();
             self.unit = unit;
@@ -823,6 +829,7 @@ impl Scene {
         out.query_notes = self.query_notes.clone();
         out.eval_warnings = self.eval_warnings.clone();
         out.unit = self.unit;
+        out.unit_set = self.unit_set;
 
         for node in self.placed_nodes() {
             let mut mesh = node.world_mesh().into_owned();
@@ -1039,6 +1046,7 @@ impl Scene {
             part_order: self.part_order.clone(),
             op_counter: self.op_counter,
             unit: self.unit,
+            unit_set: self.unit_set,
             export_settings: self.export_settings,
             slicer: self.slicer.clone(),
             saved_seq: 0,
@@ -1055,6 +1063,7 @@ impl Scene {
         self.part_order = snap.part_order;
         self.op_counter = snap.op_counter;
         self.unit = snap.unit;
+        self.unit_set = snap.unit_set;
         self.export_settings = snap.export_settings;
         self.slicer = snap.slicer;
     }

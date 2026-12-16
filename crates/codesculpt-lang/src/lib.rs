@@ -163,6 +163,7 @@ fn eval_script_core(
     scene.with_transaction(|sc| {
         if let Some(unit) = unit {
             sc.unit = unit;
+            sc.unit_set = true;
         }
         sc.take_notes();
         sc.take_warnings();

@@ -247,7 +247,10 @@ fn handle_eval(body: &[u8]) -> HttpResponse {
     scene.strict_manifold = strict;
     if let Some(u) = req.get("unit").and_then(|v| v.as_str()) {
         match codesculpt_core::Unit::parse(u) {
-            Ok(unit) => scene.unit = unit,
+            Ok(unit) => {
+                scene.unit = unit;
+                scene.unit_set = true;
+            }
             Err(e) => return HttpResponse::json(400, "Bad Request", json!({ "ok": false, "error": e })),
         }
     }
