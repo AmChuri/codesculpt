@@ -1324,11 +1324,15 @@ pub fn audit_mesh(
                 dsu_union(&mut dsu, u, v);
             }
         }
-        let mut plateau_verts: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut plateau_of_root: HashMap<usize, Vec<usize>> = HashMap::new();
         for vi in 0..n_verts {
             let root = dsu_find(&mut dsu, vi);
-            plateau_verts.entry(root).or_default().push(vi);
+            plateau_of_root.entry(root).or_default().push(vi);
         }
+        // Visit plateaus by their lowest vertex index, not in hash-map order: the islands are then
+        // found (and listed) in the same order on every run.
+        let mut plateau_verts: Vec<Vec<usize>> = plateau_of_root.into_values().collect();
+        plateau_verts.sort_unstable_by_key(|p| p[0]);
 
         // Build vertex->neighbors adjacency from edge keys
         let mut vert_neighbors: Vec<Vec<usize>> = vec![Vec::new(); n_verts];
@@ -1348,7 +1352,7 @@ pub fn audit_mesh(
         }
 
         let mut slice_below_cache: HashMap<i64, Vec<SliceLoop>> = HashMap::new();
-        for p_verts in plateau_verts.values() {
+        for p_verts in &plateau_verts {
             let z_p = p_verts
                 .iter()
                 .map(|&vi| mesh.verts[vi].z)
@@ -1504,7 +1508,11 @@ pub fn audit_mesh(
             }
             let island_count = island_locations.len().max(1);
             stats.floating_island_count = island_count;
-            let loc = island_locations.first().copied();
+            // Report the lowest island (then the smallest x, y): where the first one prints.
+            let loc = island_locations
+                .iter()
+                .copied()
+                .min_by(|a, b| a[2].total_cmp(&b[2]).then(a[0].total_cmp(&b[0])).then(a[1].total_cmp(&b[1])));
             let affected: Vec<usize> = island_faces.into_iter().collect();
             checks.insert("floating_islands".into(), DfmCheckStatus::Fail);
             issues.push(DfmIssue {
@@ -1563,6 +1571,11 @@ pub fn audit_mesh(
                     vert_neighbors[v].push((u, len));
                 }
             }
+        }
+        // Edge keys come in hash-map order; the tip search stops after 64 vertices, so which ones
+        // it reaches must not depend on that order.
+        for nbrs in &mut vert_neighbors {
+            nbrs.sort_unstable_by_key(|&(v, _)| v);
         }
 
         // Vertices whose faces all lie within 30 deg of each other (smooth or textured surface).

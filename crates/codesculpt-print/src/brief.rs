@@ -596,6 +596,22 @@ mod tests {
     }
 
     #[test]
+    fn floating_islands_report_the_lowest_every_run() {
+        // Eight boxes floating in one part, bottoms at z = 3, 6, ... 24 in shuffled order. The
+        // line names the lowest, however the hash maps inside the check order them, so it and
+        // the --json fields are the same on every run.
+        let src = "units(\"mm\")\np = box(80, 80, 2) | align_z0()\n\
+                   p = p | union([box(4, 4, 2, at=(-35 + 9 * i, 20, 4 + 3 * ((5 * i + 3) % 8))) for i in range(8)])";
+        let first = brief(src, "a1");
+        assert!(first.line.contains(" floating islands from z=3 on 'p'"), "{}", first.line);
+        let json = serde_json::to_string(&first).unwrap();
+        for _ in 0..8 {
+            let again = brief(src, "a1");
+            assert_eq!(serde_json::to_string(&again).unwrap(), json);
+        }
+    }
+
+    #[test]
     fn lay_flat_fixes_a_standing_plate() {
         let standing = brief("units(\"mm\")\nb = box(40, 3, 20) | rot(0, 0, 0) | align_z0()\nc = cone(10, 0.5, 20) | rot(180, 0, 0) | align_z0() | move(50, 0, 0)", "a1");
         assert!(!standing.ok, "{}", standing.line);
