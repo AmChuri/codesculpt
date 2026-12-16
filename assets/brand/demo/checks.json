@@ -1,11 +1,67 @@
 {
-  "version": "codesculpt 0.6.0",
+  "version": "codesculpt 0.7.0",
   "date": "2026-12-16",
   "load_avg_1_5_15": [
-    24.6,
-    15.8,
-    18.7
+    2.99,
+    15.25,
+    28.95
   ],
+  "load_wait": {
+    "max_load": 4.0,
+    "quiet": true,
+    "waited_min": 10.0,
+    "poll_s": 120,
+    "polls": [
+      {
+        "min": 0.0,
+        "load_1_5_15": [
+          37.09,
+          53.91,
+          46.62
+        ]
+      },
+      {
+        "min": 2.0,
+        "load_1_5_15": [
+          8.28,
+          37.48,
+          41.05
+        ]
+      },
+      {
+        "min": 4.0,
+        "load_1_5_15": [
+          39.29,
+          37.76,
+          40.58
+        ]
+      },
+      {
+        "min": 6.0,
+        "load_1_5_15": [
+          13.87,
+          30.22,
+          37.35
+        ]
+      },
+      {
+        "min": 8.0,
+        "load_1_5_15": [
+          5.87,
+          21.66,
+          33.0
+        ]
+      },
+      {
+        "min": 10.0,
+        "load_1_5_15": [
+          2.99,
+          15.25,
+          28.95
+        ]
+      }
+    ]
+  },
   "runs": 5,
   "scenes": {
     "knob": {
@@ -13,7 +69,7 @@
       "ask": "make a knurled knob for a 6 mm D-shaft",
       "cmd": "codesculpt eval --terse --print knob.sculpt",
       "output": [
-        "OK [536.90ms] parts=1 unit=mm",
+        "OK [201.59ms] parts=1 unit=mm",
         "- knob ok size=[31.17,31.17,18] at=[-15.58,-15.58,0] vol=12514.247 g=1",
         "diff: +knob (vol=12514.247)",
         "PRINT a1/pla: ok"
@@ -21,12 +77,24 @@
       "lines": 8,
       "tokens": 138,
       "run_ms": [
-        416.99,
-        474.69,
-        536.9,
-        553.68,
-        567.15
+        200.28,
+        201.37,
+        201.59,
+        208.23,
+        214.09
       ],
+      "load_avg_1_5_15": {
+        "before": [
+          2.99,
+          15.25,
+          28.95
+        ],
+        "after": [
+          3.47,
+          14.56,
+          28.38
+        ]
+      },
       "token_method": "tiktoken o200k_base",
       "watertight": true,
       "print": "PRINT a1/pla: ok",
@@ -43,7 +111,7 @@
       "cmd": "codesculpt eval --scene --terse --print --out tag.bambu.3mf tag.sculpt",
       "output": [
         "NOTE: bambu slots: 1=#3D9EF2 (tag) 2=#F5EDDB (name)",
-        "OK [10.94ms] parts=2 unit=mm",
+        "OK [6.95ms] parts=2 unit=mm",
         "- name ok size=[33.52,11,1.2] at=[-11.74,-5.5,2.99] vol=172.193 g=3",
         "- tag ok size=[64,24,4] at=[-32,-12,0] vol=4765.175 g=1",
         "diff: +name (vol=172.193); +tag (vol=4765.175)",
@@ -52,12 +120,24 @@
       "lines": 7,
       "tokens": 122,
       "run_ms": [
-        10.01,
-        10.05,
-        10.94,
-        11.02,
-        13.93
+        6.69,
+        6.83,
+        6.95,
+        6.96,
+        9.0
       ],
+      "load_avg_1_5_15": {
+        "before": [
+          3.47,
+          14.56,
+          28.38
+        ],
+        "after": [
+          3.47,
+          14.56,
+          28.38
+        ]
+      },
       "token_method": "tiktoken o200k_base",
       "watertight": true,
       "print": "PRINT a1/pla: ok",
@@ -73,7 +153,7 @@
       "ask": "a box with a slip-fit lid, teal and gold",
       "cmd": "codesculpt eval --terse --print box.sculpt",
       "output": [
-        "OK [12.16ms] parts=2 unit=mm",
+        "OK [6.82ms] parts=2 unit=mm",
         "- box ok size=[60,44,30] at=[-30,-22,0] vol=15418.706",
         "- lid ok size=[60,44,6] at=[36,-22,0] vol=6465.405",
         "diff: +box (vol=15418.706); +lid (vol=6465.405)",
@@ -82,12 +162,24 @@
       "lines": 4,
       "tokens": 68,
       "run_ms": [
-        11.07,
-        11.93,
-        12.16,
-        12.36,
-        12.69
+        6.77,
+        6.78,
+        6.82,
+        6.86,
+        7.65
       ],
+      "load_avg_1_5_15": {
+        "before": [
+          3.47,
+          14.56,
+          28.38
+        ],
+        "after": [
+          3.47,
+          14.56,
+          28.38
+        ]
+      },
       "token_method": "tiktoken o200k_base",
       "watertight": true,
       "print": "PRINT a1/pla: ok",
@@ -99,6 +191,11 @@
       ]
     }
   },
+  "load_avg_after": [
+    3.47,
+    14.56,
+    28.38
+  ],
   "slice": {
     "scene": "tag",
     "cmd": "codesculpt slice tag.sculpt --slicer orca --out tag.gcode.3mf",

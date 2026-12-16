@@ -131,8 +131,8 @@ Social preview, Edit, upload `assets/social-card.png`.
 `assets/demo.gif` (960 x 540, 15 fps, 13.8 s, loops) sits under the README banner; its loop starts
 at the end of the first scene, so the first frame shows a script, its render and the check. The same
 story, a little slower, is an MP4 for X, Hacker News and Product Hunt (1280 x 720, H.264, no audio,
-about 21 s) that opens and ends on the logo card, with three Product Hunt stills (1270 x 760) and a
-240 x 240 thumbnail. All of it is built by
+about 21 s) that opens and ends on the logo card (the pitch, the install lines and both links), with
+three Product Hunt stills (1270 x 760) and a 240 x 240 thumbnail. All of it is built by
 [`make_demo.py`](make_demo.py), which shoots [`demo.html`](demo.html) in headless Chrome one frame
 at a time. Three scenes: a request line, the script typed out, its studio render turning, then the
 check output.
@@ -142,17 +142,22 @@ check output.
   `fit="slip"` lid).
 - The output lines are the real output of the command shown, run on that file in a scratch folder
   with the installed `codesculpt` (part lines are cut at ` at=`, marked `…`; the `diff:` line is left
-  out). Each command runs five times and the screen shows the whole output of the median run (the
-  `OK [.. ms]` time depends on what else the machine is doing). Token counts are exact `o200k_base`
-  counts of the file. Everything is saved in [`demo/checks.json`](demo/checks.json), with all five
-  times, the load average and the OrcaSlicer slice of the key tag.
+  out). The `OK [.. ms]` time depends on what else the machine is doing, so the timings run after the
+  renders and first wait for a quiet machine: a 1-minute load average under 4 (`--max-load`), polled
+  every 2 minutes for up to 2 hours (`--max-wait`), after which they measure anyway and say so. Each
+  command then runs five times and the screen shows the whole output of the median run. Token counts
+  are exact `o200k_base` counts of the file. Everything is saved in
+  [`demo/checks.json`](demo/checks.json), with all five times, the load averages (the wait, then
+  before and after each scene) and the OrcaSlicer slice of the key tag.
 - The turning model is a studio render per frame (`--out x.studio.png`) of the same script with
   one turntable line per part appended: `part = part | move(-cx, -cy, 0) | rot(0, 0, a)`. The
   studio camera frames each render on its own, so `make_demo.py` works out, from the part's
   vertices and the camera rule in `studio.rs`, the scale and shift that hold the camera still.
-  The renders use the light studio backdrop (the 0.6.0 release has no `--bg dark`).
+  The renders use the dark studio backdrop (`--bg dark`), and `demo.html` fills the card around
+  the photo with the same greys, so the model sits on the dark page with no light card.
 - The Product Hunt stills: the first scene at full size, the gallery (renders from
-  [`../gallery/`](../gallery/), line counts from `examples/gallery/gallery.json`), and the key tag
+  [`../gallery/`](../gallery/), line counts from `examples/gallery/gallery.json`; set
+  `CODESCULPT_GALLERY_ROOT` to read both from another checkout), and the key tag
   with its `.bambu.3mf` filament slots, the slice summary and its G-code toolpaths drawn from the
   sliced file.
 
@@ -160,8 +165,8 @@ Rebuild (renders take 10 to 20 minutes; needs node 22+, Google Chrome, OrcaSlice
 `imageio-ffmpeg` package, and `tiktoken`):
 
 ```bash
-python3 assets/brand/make_demo.py                 # checks, renders, data, frames, GIF + MP4, stills
-python3 assets/brand/make_demo.py --only frames   # one step: checks|renders|data|frames|encode|ph
+python3 assets/brand/make_demo.py                 # renders, checks, data, frames, GIF + MP4, stills
+python3 assets/brand/make_demo.py --only frames   # one step: renders|checks|data|frames|encode|ph
 ```
 
 Renders, frames, the MP4 and the stills go to `CODESCULPT_DEMO_DIR` (default

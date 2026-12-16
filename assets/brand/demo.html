@@ -65,11 +65,13 @@ pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
 .term .dim { color: var(--cs-ink-3); }
 .card { position: relative; background: var(--cs-bg-sunken); border: 1px solid var(--cs-line); border-radius: 14px; overflow: hidden; box-shadow: var(--cs-shadow); }
 .card .wait { position: absolute; inset: 0; display: grid; place-items: center; font: 500 12.5px/1 var(--cs-font-mono); color: var(--cs-ink-3); }
-.photo { position: absolute; inset: 0; background: linear-gradient(180deg, #DFDFDF, #E0E0E0 10%, #E2E2E2 22%, #E3E3E3 32%); overflow: hidden; }  /* the studio backdrop grey */
+/* the dark studio backdrop (--bg dark); stageAt() sets the photo's own backdrop profile behind it, placed where
+   the photo sits in each frame, so its faded edges melt in: the model sits on the dark page, no light card */
+.photo { position: absolute; inset: 0; background: #29292B; overflow: hidden; }
 .photo img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: 50% 50%;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 3%, #000 97%, transparent), linear-gradient(180deg, transparent, #000 3%, #000 97%, transparent);
   -webkit-mask-composite: source-in; mask-composite: intersect; }
-.chip { position: absolute; left: 10px; top: 10px; font: 500 11px/1 var(--cs-font-mono); color: #3A3D45; background: rgba(255,255,255,.72); border-radius: 6px; padding: 5px 7px; }
+.chip { position: absolute; left: 10px; top: 10px; font: 500 11px/1 var(--cs-font-mono); color: var(--cs-ink-2); background: rgba(14, 15, 18, .72); border-radius: 6px; padding: 5px 7px; }
 .badges { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
 .badge { display: inline-flex; align-items: center; gap: 6px; font: 600 12px/1 var(--cs-font-mono); padding: 7px 9px; border-radius: 7px; white-space: nowrap; background: rgba(14, 15, 18, .86); color: var(--cs-ink); }
 .badge.ok { color: var(--cs-ok); }
@@ -79,11 +81,11 @@ pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
 /* end card */
 .end { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 40px; }
 .end .wm { height: 58px; }
-.end .tag { font: 500 27px/1.2 var(--cs-font-display); letter-spacing: var(--cs-tracking-display); margin: 18px 0 0; }
+.end .tag { font: 500 27px/1.25 var(--cs-font-display); letter-spacing: var(--cs-tracking-display); margin: 18px 0 0; }
 .end .tag b { color: var(--cs-accent-ink); font-weight: 700; }
-.end .sub { font: 400 15.5px/1.4 var(--cs-font-body); color: var(--cs-ink-2); margin: 8px 0 0; }
+.end .tag span { color: var(--cs-ink-2); }
 .thumbs { display: flex; gap: 12px; margin-top: 22px; }
-.thumbs div { width: 104px; height: 104px; border-radius: 12px; overflow: hidden; background: #DFDFE0; border: 1px solid var(--cs-line); }
+.thumbs div { width: 104px; height: 104px; border-radius: 12px; overflow: hidden; background: #29292A; border: 1px solid var(--cs-line); }
 .thumbs img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .install { margin-top: 22px; font: 500 13.5px/1 var(--cs-font-mono); color: var(--cs-ink); background: var(--cs-bg-sunken); border: 1px solid var(--cs-line-strong); border-radius: 10px; padding: 12px 16px; white-space: nowrap; }
 .install .pr { color: var(--cs-syn-prompt); font-weight: 700; margin-right: 8px; }
@@ -115,7 +117,7 @@ pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
 .pgrid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; margin-top: 14px; }
 .pcol { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 #print .src { font-size: 13px; }
-.pcard { position: relative; height: 212px; border-radius: 12px; overflow: hidden; background: #DFDFE0; border: 1px solid var(--cs-line); }
+.pcard { position: relative; height: 212px; border-radius: 12px; overflow: hidden; background: #29292A; border: 1px solid var(--cs-line); }
 .pcard img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .gcode { position: relative; height: 176px; border-radius: 12px; overflow: hidden; background: #101216; border: 1px solid var(--cs-line); }
 .gcode canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -149,8 +151,7 @@ pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
   </section>
   <section class="end" id="end">
     <img class="wm" src="logo/wordmark-dark.svg" alt="CodeSculpt">
-    <p class="tag">Code-first 3D modelling for <b>makers</b> and <b>LLM agents</b></p>
-    <p class="sub">A few lines of script in; a watertight, print-checked part out.</p>
+    <p class="tag">Code-first 3D modelling for <b>LLM agents</b> and <b>makers</b>:<br><span>model, view, render and print</span></p>
     <div class="thumbs" id="thumbs"></div>
     <div class="install"><span class="pr">$</span><span id="install"></span></div>
     <div class="alt" id="alt"></div>
@@ -237,6 +238,11 @@ const frame2 = () => new Promise((r) => requestAnimationFrame(() => requestAnima
 
 let D = null, CUT = null;
 const PHOTO = 0.86;   // the studio frames parts tightly: draw the photo a little smaller than its card
+// the dark studio backdrop down the edges of a render (image height fraction -> colour), averaged over the
+// renders' left and right edges; drawn behind the photo at the photo's own scale and shift
+const BACKDROP = [[0, "#17181C"], [0.05, "#1B1B1F"], [0.11, "#212124"], [0.17, "#252628"], [0.23, "#29292B"],
+  [0.3, "#2A2A2C"], [0.38, "#2A2A2C"], [0.55, "#272729"], [0.7, "#262527"], [1, "#272728"]];
+const backdrop = (k, ty) => `linear-gradient(180deg, ${BACKDROP.map(([v, c]) => `${c} ${((0.5 + ty + k * (v - 0.5)) * 100).toFixed(2)}%`).join(", ")})`;
 const cache = new Map();
 function preload(url) {
   if (!cache.has(url)) { const im = new Image(); im.src = url; cache.set(url, decoded(im)); }
@@ -319,6 +325,7 @@ function stageAt(t) {
   // scale and shift from make_demo.py hold the studio camera still over the turn
   const sc = f === s.frames[fi] ? PHOTO : 0.94;
   img.style.transform = `translate(${(sc * f.du * 50).toFixed(3)}%, ${(-sc * f.dv * 50).toFixed(3)}%) scale(${(sc * f.s).toFixed(4)})`;
+  $("photo").style.background = backdrop(sc * f.s, -sc * f.dv * 0.5);
   const allIn = u >= c.line0 + (s.out.length - 1) * c.line_dt;
   $("badges").innerHTML = allIn ? s.badges.map((b) => `<span class="badge ${b.kind}">${b.sw ? b.sw.map((h) => `<span class="sw" style="background:${h}"></span>`).join("") : ""}${esc(b.text)}</span>`).join("") : "";
   return img;

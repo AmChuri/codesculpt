@@ -3,15 +3,17 @@
 
 Three scenes (demo/knob.sculpt, demo/tag.sculpt, demo/box.sculpt): a request line, the script typed
 out, the studio render turning, then the real `--terse` check output. An end card shows the logo,
-the install line and the links. Everything on screen comes from a run of the binary:
+the pitch, the install lines and the links. Everything on screen comes from a run of the binary:
 
-  1. checks   run the command shown in each scene on the script shown, in a scratch folder, and keep
-              its output; count the script's tokens (tiktoken o200k_base); slice the tag in
-              OrcaSlicer (for the print still); write demo/checks.json.
-  2. renders  path-traced studio frames of each script, turned with `| rot(0, 0, a)` lines appended
-              after the script (the turntable; nothing else is added). The studio camera frames every
-              render on its own, so the frame list also carries the scale and shift that hold the
-              camera still (computed from the part's vertices with the same rule as studio.rs).
+  1. renders  path-traced studio frames (`--bg dark`) of each script, turned with `| rot(0, 0, a)`
+              lines appended after the script (the turntable; nothing else is added). The studio
+              camera frames every render on its own, so the frame list also carries the scale and
+              shift that hold the camera still (computed from the part's vertices with the same rule
+              as studio.rs).
+  2. checks   wait for a quiet machine (1-minute load average under --max-load), then run the command
+              shown in each scene on the script shown, in a scratch folder, five times, and keep the
+              output of the median run; count the script's tokens (tiktoken o200k_base); slice the tag
+              in OrcaSlicer (for the print still); write demo/checks.json with the load averages.
   3. data     demo.data.js in the work folder: scripts, output lines, tokens, frame paths, timings.
   4. frames   headless Chrome (over CDP, driven by node) shoots demo.html frame by frame.
   5. encode   ffmpeg: ../demo.gif (palettegen/paletteuse) and codesculpt-demo.mp4 (H.264).
@@ -19,8 +21,10 @@ the install line and the links. Everything on screen comes from a run of the bin
 
 Usage:
   python3 assets/brand/make_demo.py                 # everything (renders take 10 to 20 minutes)
-  python3 assets/brand/make_demo.py --only frames   # one step: checks|renders|data|frames|encode|ph
+  python3 assets/brand/make_demo.py --only frames   # one step: renders|checks|data|frames|encode|ph
   python3 assets/brand/make_demo.py --keep-frames   # keep the frame PNGs after encoding
+  python3 assets/brand/make_demo.py --max-load 4 --max-wait 120   # timings wait for load < 4, 2 h at most
+  CODESCULPT_GALLERY_ROOT=/path/to/checkout ...      # gallery still from another tree's gallery.json + renders
 Needs: codesculpt (CODESCULPT_BIN, else PATH, else ~/.local/bin), OrcaSlicer, Google Chrome (CHROME),
 node 22+, ffmpeg (FFMPEG, PATH, or the imageio-ffmpeg package), tiktoken (here or TIKTOKEN_PYTHON).
 Work files (renders, frames, the MP4, the stills) go to CODESCULPT_DEMO_DIR, default
@@ -73,6 +77,9 @@ RENDER_SIZE = (480, 520)       # the render card is 368 x 412 CSS px; 4/3 of tha
 RENDER_SPP = 32
 STILL_SIZE = (500, 610)        # hook still card (368 x 447 CSS px at 1270 x 760)
 STILL_SPP = 96
+STUDIO_BG = "dark"             # `--bg dark`: the model sits on the dark page, no light card
+LOAD_POLL_S = 120              # checks: poll the load average this often while waiting for a quiet machine
+GALLERY_ROOT = Path(os.environ.get("CODESCULPT_GALLERY_ROOT") or ROOT)   # gallery.json + assets/gallery/
 
 # seconds from the start of each scene; the end card follows the last scene
 CUTS = {
@@ -205,14 +212,40 @@ def gcode_paths(gcode: str, keep_every: float = 0.25) -> dict:
             "features": sorted({p["f"] for p in paths})}
 
 
-def do_checks(exe: Path) -> dict:
+def load_avg() -> list[float]:
+    return [round(x, 2) for x in os.getloadavg()]
+
+
+def wait_quiet(max_load: float, max_wait_min: float) -> dict:
+    """Wait until the 1-minute load average is under max_load (poll every LOAD_POLL_S, max_wait_min at most).
+    The `OK [.. ms]` times on screen depend on what else the machine is doing."""
+    t0, polls = time.time(), []
+    while True:
+        la = load_avg()
+        polls.append({"min": round((time.time() - t0) / 60, 1), "load_1_5_15": la})
+        if la[0] < max_load:
+            quiet = True
+            break
+        if time.time() - t0 + LOAD_POLL_S > max_wait_min * 60:
+            quiet = False
+            print(f"[check] load {la[0]} still >= {max_load} after {max_wait_min:g} min: measuring anyway", flush=True)
+            break
+        print(f"[check] load {la[0]} >= {max_load}, waiting {LOAD_POLL_S} s", flush=True)
+        time.sleep(LOAD_POLL_S)
+    return {"max_load": max_load, "quiet": quiet, "waited_min": round((time.time() - t0) / 60, 1),
+            "poll_s": LOAD_POLL_S, "polls": polls}
+
+
+def do_checks(exe: Path, max_load: float = 4.0, max_wait_min: float = 120) -> dict:
+    wait = wait_quiet(max_load, max_wait_min)
     out = {"version": run([exe, "version"]).stdout.strip(), "date": time.strftime("%Y-%m-%d"),
-           "load_avg_1_5_15": [round(x, 1) for x in os.getloadavg()], "runs": RUNS, "scenes": {}}
+           "load_avg_1_5_15": load_avg(), "load_wait": wait, "runs": RUNS, "scenes": {}}
     (WORK / "stl").mkdir(parents=True, exist_ok=True)
     for sid, ask, cmd, _a0 in SCENES:
         src = DEMO / f"{sid}.sculpt"
         text = src.read_text()
         runs = []
+        load_before = load_avg()
         for _ in range(RUNS):
             with tempfile.TemporaryDirectory() as tmp:
                 shutil.copy(src, Path(tmp) / src.name)
@@ -239,6 +272,7 @@ def do_checks(exe: Path) -> dict:
             "lines": len(text.rstrip("\n").split("\n")),
             "tokens": count_tokens(text),
             "run_ms": [x[0] for x in runs],
+            "load_avg_1_5_15": {"before": load_before, "after": load_avg()},
             "token_method": "tiktoken o200k_base",
             "watertight": bool(parts) and all(" ok " in l for l in parts),
             "print": next((l for l in lines if l.startswith("PRINT ")), ""),
@@ -246,6 +280,7 @@ def do_checks(exe: Path) -> dict:
         }
         out["scenes"][sid] = rec
         print(f"[check] {sid:5s} {rec['tokens']} tokens  {lines[0] if lines else ''}  {rec['print']}", flush=True)
+    out["load_avg_after"] = load_avg()
     # slice the multi-colour scene for the print still (OrcaSlicer; Bambu Studio is never run)
     src = DEMO / f"{PRINT_SCENE}.sculpt"
     slice_cmd = ["slice", src.name, "--slicer", "orca", "--out", f"{PRINT_SCENE}.gcode.3mf"]
@@ -353,7 +388,7 @@ def render(exe: Path, script: str, out: Path, size: tuple[int, int], spp: int) -
         f = Path(tmp) / "frame.sculpt"
         f.write_text(script)
         t0 = time.time()
-        r = run([exe, "eval", "--strict", "--terse", "--scene", "--spp", spp, "--out", out, f],
+        r = run([exe, "eval", "--strict", "--terse", "--scene", "--spp", spp, "--bg", STUDIO_BG, "--out", out, f],
                 env=dict(os.environ, CODESCULPT_STUDIO_SIZE=f"{size[0]}x{size[1]}"))
         dt = time.time() - t0
     if r.returncode or not out.exists():
@@ -361,12 +396,29 @@ def render(exe: Path, script: str, out: Path, size: tuple[int, int], spp: int) -
     return dt
 
 
-def do_renders(exe: Path, checks: dict) -> dict:
+def scene_bbox(exe: Path, sid: str, cmd: list[str]) -> list[float]:
+    """One untimed run of the scene command: the XY bounds of its parts (the turntable centre), plus the
+    scene STL that holds the camera still. Same output as the timed runs in `checks`."""
+    src = DEMO / f"{sid}.sculpt"
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copy(src, Path(tmp) / src.name)
+        r = subprocess.run([str(exe), *cmd], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if r.returncode:
+        sys.exit(f"{sid}: `codesculpt {' '.join(cmd)}` failed:\n{r.stdout}")
+    (WORK / "stl").mkdir(parents=True, exist_ok=True)
+    r2 = run([exe, "eval", "--scene", "--out", WORK / "stl" / f"{sid}.stl", src])
+    if r2.returncode:
+        sys.exit(f"{sid}: stl export failed:\n{r2.stdout}{r2.stderr}")
+    return bbox_of([l for l in r.stdout.splitlines() if l.startswith("- ")])
+
+
+def do_renders(exe: Path) -> dict:
     log_path = WORK / "renders" / "log.json"
     log = json.loads(log_path.read_text()) if log_path.exists() else {}
-    for sid, _ask, _cmd, a0 in SCENES:
+    version = run([exe, "version"]).stdout.strip()
+    for sid, _ask, cmd, a0 in SCENES:
         text = (DEMO / f"{sid}.sculpt").read_text()
-        b = checks["scenes"][sid]["bbox_xy"]
+        b = scene_bbox(exe, sid, cmd)
         cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
         jobs = [(f"{i:03d}", a0 + TURN_STEP * i, RENDER_SIZE, RENDER_SPP) for i in range(TURN_FRAMES)]
         if sid == SCENES[0][0]:
@@ -375,12 +427,13 @@ def do_renders(exe: Path, checks: dict) -> dict:
             jobs.append(("print", a0 + 40, (760, 400), STILL_SPP))                # print still
         for name, angle, size, spp in jobs:
             script = turntable_script(sid, text, angle, cx, cy)
-            key = hashlib.sha256(f"{script}|{size}|{spp}|{checks['version']}".encode()).hexdigest()[:16]
+            key = hashlib.sha256(f"{script}|{size}|{spp}|{STUDIO_BG}|{version}".encode()).hexdigest()[:16]
             out = WORK / "renders" / sid / f"{name}.studio.png"
             if out.exists() and log.get(f"{sid}/{name}", {}).get("key") == key:
                 continue
             dt = render(exe, script, out, size, spp)
-            log[f"{sid}/{name}"] = {"key": key, "seconds": round(dt, 2), "angle": angle, "size": list(size), "spp": spp}
+            log[f"{sid}/{name}"] = {"key": key, "seconds": round(dt, 2), "angle": angle, "size": list(size), "spp": spp,
+                                    "bg": STUDIO_BG, "version": version}
             log_path.write_text(json.dumps(log, indent=1))
             print(f"[render] {sid}/{name}.studio.png  {angle:g} deg  {dt:.1f} s", flush=True)
     total = sum(v["seconds"] for v in log.values())
@@ -415,13 +468,13 @@ def do_data(checks: dict) -> None:
         scenes.append({"id": sid, "ask": ask, "file": f"{sid}.sculpt", "lines": text.split("\n"), "tokens": c["tokens"],
                        "cmd": c["cmd"], "cmd_lines": cmd_lines, "out": out, "badges": badges, "frames": frames,
                        "thumb": frames[len(frames) // 2]["src"]})
-    gallery = json.loads((ROOT / "examples/gallery/gallery.json").read_text())
+    gallery = json.loads((GALLERY_ROOT / "examples/gallery/gallery.json").read_text())
     models = gallery["models"]
     pick = ["pen-cup", "fidget-spinner", "desk-tidy", "plant-pot", "dice-tower", "wall-hook",
             "battery-organiser", "earbud-case", "spinning-top", "screw-tray", "trefoil-knot", "lowpoly-tree",
             "cottage", "mug", "desk-lamp", "chair", "lattice-sphere", "gearbox"]
     byid = {m["id"]: m for m in models}
-    tiles = [{"title": byid[i]["title"], "lines": byid[i]["lines"], "src": (ROOT / byid[i]["renders"]["dark"]).as_uri()}
+    tiles = [{"title": byid[i]["title"], "lines": byid[i]["lines"], "src": (GALLERY_ROOT / byid[i]["renders"]["dark"]).as_uri()}
              for i in pick if i in byid]
     tp = json.loads((WORK / "toolpaths.json").read_text())
     note = next(l for l in checks["scenes"][PRINT_SCENE]["output"] if l.startswith("NOTE: bambu slots:"))
@@ -447,7 +500,8 @@ def do_data(checks: dict) -> None:
     }
     (WORK / "demo.data.js").write_text("// Written by assets/brand/make_demo.py from real runs.\nwindow.DEMO = " +
                                        json.dumps(data, ensure_ascii=False) + ";\n")
-    print(f"[data] {WORK / 'demo.data.js'}", flush=True)
+    print(f"[data] {WORK / 'demo.data.js'}  (gallery: {GALLERY_ROOT / 'examples/gallery/gallery.json'}, "
+          f"{len(tiles)}/{len(pick)} tiles)", flush=True)
 
 
 # ---------------------------------------------------------------------------------------- frames
@@ -553,7 +607,8 @@ def do_encode(keep_frames: bool) -> None:
     g = CUTS["gif"]
     r = run([ff, "-y", "-v", "error", "-framerate", g["fps"], "-i", WORK / "frames/gif/%04d.png", "-vf",
              "split[a][b];[a]palettegen=max_colors=256:stats_mode=full[p];"
-             "[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle",
+             # bayer_scale=4: a finer pattern on the dark backdrop's gradients, 15% smaller than 3
+             "[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle",
              "-loop", "0", gif])
     if r.returncode:
         sys.exit(f"gif encode failed:\n{r.stderr}")
@@ -589,15 +644,18 @@ def do_ph() -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--only", choices=["checks", "renders", "data", "frames", "encode", "ph"])
+    ap.add_argument("--only", choices=["renders", "checks", "data", "frames", "encode", "ph"])
     ap.add_argument("--keep-frames", action="store_true")
+    ap.add_argument("--max-load", type=float, default=4.0, help="checks wait until the 1-minute load average is under this")
+    ap.add_argument("--max-wait", type=float, default=120, help="minutes to wait for that, then measure anyway")
     a = ap.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
-    steps = [a.only] if a.only else ["checks", "renders", "data", "frames", "encode", "ph"]
+    steps = [a.only] if a.only else ["renders", "checks", "data", "frames", "encode", "ph"]
     exe = codesculpt_bin() if {"checks", "renders"} & set(steps) else None
-    checks = do_checks(exe) if "checks" in steps else json.loads((DEMO / "checks.json").read_text())
+    # renders first: they are heavy, and the timings in `checks` want a quiet machine afterwards
     if "renders" in steps:
-        do_renders(exe, checks)
+        do_renders(exe)
+    checks = do_checks(exe, a.max_load, a.max_wait) if "checks" in steps else json.loads((DEMO / "checks.json").read_text())
     if "data" in steps:
         do_data(checks)
     if "frames" in steps:
