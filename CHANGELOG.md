@@ -212,6 +212,11 @@
   times `baseColorFactor`). On the gallery terrain the green of the land now runs from dark
   valleys to light ridges (5th to 95th percentile green 114 -> 165, was a flat 173 -> 187). Parts
   without vertex colours render byte for byte as before.
+- Exported files name the real version: the OBJ comment, the binary STL header, the STEP
+  `FILE_NAME` and the glTF `asset.generator` of plain `.glb` / `.html` exports said
+  `codesculpt-core 0.4`; they now say `codesculpt-core 0.6.0` (the package version). All writers
+  take it from one place, `codesculpt_core::VERSION` / `GENERATOR`, and a test fails on any
+  version typed by hand. The 3MF `Application` value stays `CodeSculpt`.
 
 ## 0.6.0
 
