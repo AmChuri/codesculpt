@@ -455,10 +455,30 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   console.log("PASS 2/5: Edge / Cloudflare Workers / Browser API (WebAssembly.Module, Response, trap recovery, zero node:*)");
 
   // 2. CLI bin/codesculpt.mjs
+  // One version everywhere: Cargo.toml's [workspace.package], package.json, and the engine
+  // inside wasm/codesculpt.wasm (its glTF generator is "codesculpt-core X.Y.Z"). The CLI and MCP
+  // print package.json's, so they are checked against Cargo.toml, not against package.json.
+  const cargoToml = readFileSync(join(ROOT, "Cargo.toml"), "utf-8");
+  const cargoVersion = /^\[workspace\.package\]\s[^[]*?^version\s*=\s*"([^"]+)"/m.exec(cargoToml)?.[1];
+  assert.ok(cargoVersion, "Cargo.toml must set version in [workspace.package]");
   const pkgVersion = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8")).version;
+  assert.equal(pkgVersion, cargoVersion, "package.json version must match Cargo.toml [workspace.package] version");
+  const versionGlb = Buffer.from(await exportMesh("p = box(1,1,1)", "glb"));
+  const versionAsset = JSON.parse(versionGlb.toString("utf8", 20, 20 + versionGlb.readUInt32LE(12))).asset;
+  assert.equal(
+    versionAsset.generator,
+    `codesculpt-core ${cargoVersion}`,
+    "wasm/codesculpt.wasm was built from another version than Cargo.toml: npm run build:wasm"
+  );
+  assert.equal(versionAsset.extras?.codesculpt_version, cargoVersion);
   const cli = join(ROOT, "bin", "codesculpt.mjs");
   const ver = execFileSync(process.execPath, [cli, "--version"], { encoding: "utf-8" }).trim();
-  assert.equal(ver, `codesculpt ${pkgVersion}`, ver);
+  assert.equal(ver, `codesculpt ${cargoVersion}`, ver);
+  const mcpInit = spawnSync(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs")], {
+    input: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) + "\n",
+    encoding: "utf-8",
+  });
+  assert.equal(JSON.parse(mcpInit.stdout).result.serverInfo.version, cargoVersion, mcpInit.stdout + mcpInit.stderr);
 
   const boxInput = { input: "p = box(1,1,1)\n", encoding: "utf-8" };
   const critique = execFileSync(process.execPath, [cli, "eval", "--critique", "--raw-box"], boxInput);
