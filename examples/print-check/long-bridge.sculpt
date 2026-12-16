@@ -1,0 +1,3 @@
+units("mm")
+# a gate whose top spans 40 mm with nothing under it
+gate = box(50, 10, 20, z0=0) | cut(box(40, 12, 16, z0=-1)) | color(0.24, 0.62, 0.95)

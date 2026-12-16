@@ -12,6 +12,9 @@ Python standard library only: no Rust, no npm, no network. It reads
   assets/gallery/          the gallery renders, light and dark WebP (site/make_gallery.py)
   docs/**.md, CHANGELOG.md the docs, turned into HTML by the small Markdown converter below
   wasm/codesculpt.wasm, lib/edge.mjs   the npm WebAssembly build, which runs the playground
+  site/compare.data.json   the Compare page's numbers and print checks (site/make_compare.py), renders in assets/compare/
+  site/compare.capabilities.json   the Compare page's feature table, with the evidence for every Sculta cell
+  llms.txt, SKILL.md, grammar/codesculpt_pipe.gbnf   the agent files, served next to the pages ("For agents")
 
 and writes a static site with no third-party requests. Internal doc links and anchors are checked;
 the output is scanned for local home-directory paths.
@@ -19,6 +22,10 @@ the output is scanned for local home-directory paths.
 Usage:
   python3 site/build.py [--out DIR]          # default site/_site
   python3 -m http.server -d site/_site -b 127.0.0.1 8000
+
+Rebuild the Compare page's data after a new benchmark run or binary (needs the codesculpt binary, cwebp and
+OrcaSlicer; writes site/compare.data.json and assets/compare/*.webp, both committed):
+  CODESCULPT_BIN=target/release/codesculpt python3 site/make_compare.py && python3 site/build.py
 """
 from __future__ import annotations
 
@@ -76,6 +83,7 @@ EXAMPLES = [
     ("Shapes & mechanical", "bolt", "Bolt & nut", PG + "bolt.sculpt"),
     ("Shapes & mechanical", "knob", "Knurled knob", PG + "knob.sculpt"),
     ("Shapes & mechanical", "vase", "Spline vase", PG + "vase.sculpt"),
+    ("Shapes & mechanical", "repair", "Repair a broken STL", PG + "repair.sculpt"),
     ("Language features", "batteries", "Sizes + assert: battery holder", PG + "batteries.sculpt"),
     ("Language features", "twistcup", "def + loft: twisted cup", PG + "twistcup.sculpt"),
     ("Language features", "bracket", "lay_flat(): shelf bracket", PG + "bracket.sculpt"),
@@ -96,6 +104,7 @@ EXAMPLE_ASSETS = {
     "logo.svg": "bench/maker_assets/logo.svg",
     "mandala.svg": PG + "mandala.svg",
     "flower.png": PG + "flower.png",
+    "broken.stl": "bench/maker_assets/broken.stl",
 }
 
 
@@ -595,7 +604,8 @@ def social(title: str, desc: str, path: str) -> str:
             f'<meta property="og:type" content="website">\n<meta property="og:title" content="{esc(title)}">\n'
             f'<meta property="og:description" content="{esc(desc)}">\n<meta property="og:url" content="{SITE_URL}{path}">\n'
             f'<meta property="og:image" content="{SITE_URL}static/social-card.png">\n'
-            f'<meta name="twitter:card" content="summary_large_image">\n<link rel="canonical" href="{SITE_URL}{path}">')
+            f'<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:title" content="{esc(title)}">\n'
+            f'<meta name="twitter:description" content="{esc(desc)}">\n<link rel="canonical" href="{SITE_URL}{path}">')
 
 
 def header(root: str, current: str) -> str:
@@ -611,6 +621,7 @@ def header(root: str, current: str) -> str:
         '<nav class="nav" aria-label="Main">'
         + nav(f"{root}gallery.html", "Gallery", "gallery")
         + nav(f"{root}playground.html", "Playground", "playground")
+        + nav(f"{root}compare.html", "Compare", "compare")
         + nav(f"{root}docs/index.html", "Docs", "docs")
         + nav(f"{root}index.html#install", "Install", "install", "hide-sm")
         + f'<a class="iconlink" href="{GH}" aria-label="CodeSculpt on GitHub" rel="noopener">{ICONS["github"]}</a>'
@@ -622,11 +633,12 @@ def footer(root: str, version: str) -> str:
     return f"""<footer class="foot"><div class="wrap">
 <div class="cols">
   <div><a class="brandlink" href="{root}index.html" aria-label="CodeSculpt home">{wordmark("wm-foot")}</a>
-    <p>Code-first 3D modelling for makers and LLM agents. Version {esc(version)}.</p>
+    <p>Code-first 3D modelling for LLM agents and makers: model, view, render and print. Version {esc(version)}.</p>
     <p>No cookies, no analytics, no third-party requests. The playground runs in your browser.</p></div>
   <div><h2>Use it</h2><ul>
     <li><a href="{root}gallery.html">Gallery</a></li>
     <li><a href="{root}playground.html">Playground</a></li>
+    <li><a href="{root}compare.html">Compare</a></li>
     <li><a href="{root}index.html#install">Install</a></li>
     <li><a href="{root}docs/maker-quickstart.html">Maker quickstart</a></li>
     <li><a href="{root}docs/agent-setup.html">Agent setup</a></li></ul></div>
@@ -765,7 +777,7 @@ def examples_json() -> str:
         if path.endswith(".svg"):
             assets[name] = raw.decode("utf-8")
         else:
-            mime = {".png": "image/png"}.get(Path(path).suffix, "application/octet-stream")
+            mime = {".png": "image/png", ".stl": "model/stl"}.get(Path(path).suffix, "application/octet-stream")
             assets[name] = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
     ex, seen = [], set()
     for group, eid, label, path in EXAMPLES:
@@ -861,6 +873,351 @@ def gallery_parts(out: Path) -> dict:
             "gallery_slicer": esc(doc["slicer"]), "n_print": count["print"], "n_model": count["model"]}
 
 
+# ============================================================================== compare page
+# site/compare.html: data from site/compare.data.json (site/make_compare.py, real runs) and
+# site/compare.capabilities.json (hand-written rows, each Sculta cell with its evidence).
+COMPARE_DATA = HERE / "compare.data.json"
+COMPARE_CAPS = HERE / "compare.capabilities.json"
+ARMS = ("codesculpt", "sculta", "blender")
+ARM_COLOR = {"codesculpt": "orange", "sculta": "teal", "blender": "magenta"}
+VERDICT = {"yes": ("yes", "also in Sculta"), "partial": ("partial", "partial"), "no": ("no", "not in Sculta")}
+COMPARE_ASSETS = {"logo.svg": "bench/maker_assets/logo.svg", "broken.stl": "bench/maker_assets/broken.stl"}
+
+# The "For agents" strip (landing page and playground): files an agent reads, and a setup prompt to paste.
+AGENT_PROMPT = (
+    "Set up CodeSculpt (code-first 3D modelling: model, view, render and print) for me:\n"
+    "1. Install it: `brew install AmChuri/codesculpt/codesculpt` (macOS, Linux) or `npm install -g codesculpt` (any OS, Node 18+).\n"
+    "2. Connect its MCP server to Claude Code: `mkdir -p ~/3d && claude mcp add -s user codesculpt -- "
+    "\"$(command -v codesculpt-mcp)\" --root \"$HOME/3d\" --terse`\n"
+    "3. Read https://raw.githubusercontent.com/AmChuri/codesculpt/main/SKILL.md before you write a script, "
+    "then check the install with `codesculpt version`.\n"
+    "Full runbook: https://raw.githubusercontent.com/AmChuri/codesculpt/main/docs/agent-setup.md")
+AGENT_FILES = [("llms.txt", "llms.txt"), ("SKILL.md", "SKILL.md"), ("grammar/codesculpt_pipe.gbnf", "grammar/codesculpt_pipe.gbnf")]
+
+
+def agents_strip(root: str, compact: bool = False) -> str:
+    links = [
+        (f"{root}llms.txt", "llms.txt", "index of the docs for language models"),
+        (f"{root}SKILL.md", "SKILL.md", "agent skill: the language, recipes, fixes"),
+        (f"{root}grammar/codesculpt_pipe.gbnf", "codesculpt_pipe.gbnf", "grammar for constrained decoding"),
+        (f"{root}docs/agent-setup.html", "agent-setup", "a runbook your agent follows"),
+        (f"{root}docs/agent-setup.html#4-wire-up-the-mcp-server-if-requested", "MCP setup", "eval, inspect, tx, export"),
+    ]
+    items = "".join(f'<li><a href="{esc(h)}"><code>{esc(n)}</code><span>{esc(d)}</span></a></li>' for h, n, d in links)
+    cls = "agents compact" if compact else "agents"
+    return (f'<aside class="{cls}" data-agents aria-label="For agents">'
+            f'<div class="agents-head"><p class="kicker">For agents</p>'
+            f'<p class="agents-lede">Give your coding agent the files it reads, or paste one prompt that installs CodeSculpt, '
+            f'connects the MCP server and loads the skill.</p></div>'
+            f'<ul class="agents-links">{items}</ul>'
+            f'<div class="agents-act"><button class="btn small primary" type="button" data-copy-prompt="{esc(AGENT_PROMPT)}">'
+            f'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>'
+            f'Copy setup prompt</button></div>'
+            f'<details class="agents-prompt"><summary>Show the prompt</summary><pre>{esc(AGENT_PROMPT)}</pre></details>'
+            f'<script src="{root}static/agents.js" defer></script></aside>')
+
+
+def gh_blob(path: str) -> str:
+    return f"{GH}/blob/main/{path}"
+
+
+def fmt_num(v, unit: str) -> str:
+    if v is None:
+        return "n/a"
+    if unit == "tokens":
+        return f"{v:,}"
+    if unit == "ms":
+        return f"{v:,.1f} ms" if v < 100 else f"{v:,.0f} ms"
+    if unit == "MB":
+        return f"{v:,.1f} MB"
+    return f"{v:g}"
+
+
+def metric_html(m: dict, versions: dict) -> str:
+    import math
+    vals = m["values"]
+    arms = [a for a in ARMS if a in vals]
+    frac = m.get("frac")
+    present = [vals[a] for a in arms if vals[a] is not None]
+    mx = (m.get("total") if frac else max(present)) or 1
+    lmx = math.log10(max(mx, 10))
+    src, js = gh_blob(m["src"]), gh_blob(m["json"])
+    rows = []
+    for a in arms:
+        v, note = vals[a], m.get("notes", {}).get(a, "")
+        who = versions[a]
+        if v is None:
+            fill = '<span class="track na"></span>'
+            num = f'<a class="num" href="{src}" rel="noopener">n/a</a>'
+        else:
+            lin = 100 * v / mx
+            lg = 100 * math.log10(max(v, 1)) / lmx if not frac else lin
+            zero = " zero" if v == 0 else ""
+            fill = (f'<span class="track"><span class="fill{zero}" style="--lin:{max(lin, 0.4) if v else 0:.2f}%;'
+                    f'--log:{max(lg, 0.4) if v else 0:.2f}%"></span></span>')
+            label = f'{v}/{m["total"]}' if frac else fmt_num(v, m["unit"])
+            num = f'<a class="num" href="{src}" rel="noopener">{esc(label)}</a>'
+        rows.append(f'<div class="mbar c-{ARM_COLOR[a]}"><span class="who">{esc(who)}</span>{fill}{num}'
+                    + (f'<a class="mnote" href="{src}" rel="noopener">{esc(note)}</a>' if note else "") + '</div>')
+    base = "; ".join(f"{v}" for v in m.get("baseline", {}).values())
+    host = f'<dt>Machine</dt><dd>{esc(m["host"])}</dd>' if m.get("host") else ""
+    return (f'<article class="panel metric{" haslog" if m.get("log") else ""}" id="m-{esc(m["id"])}">'
+            f'<header><h3>{esc(m["label"])}</h3><span class="better">{esc(m["better"])} is better</span></header>'
+            f'<div class="mbars">{"".join(rows)}</div>'
+            f'<details class="mdetail"><summary>baseline · spread · runs · source</summary><dl>'
+            f'<dt>Baseline</dt><dd>{esc(base)}</dd><dt>Spread</dt><dd>{esc(m["spread"])}</dd>'
+            f'<dt>Runs</dt><dd>{esc(m["runs"])}</dd>{host}'
+            f'<dt>Source</dt><dd><a href="{src}" rel="noopener">{esc(m["src"])}</a> · <a href="{js}" rel="noopener">.json</a></dd>'
+            f'</dl></details></article>')
+
+
+SCULTA_BLOB = "https://github.com/wrong-nebula/sculta/blob/"
+
+
+def evidence_html(e: str, ref: str) -> str:
+    m = re.match(r"^([\w./-]+\.\w+):(\d+)(?:-(\d+))?(.*)$", e)
+    if not m:
+        return f"<li><code>{esc(e)}</code></li>"
+    path, a, b, rest = m.groups()
+    anchor = f"#L{a}" + (f"-L{b}" if b else "")
+    return (f'<li><a href="{SCULTA_BLOB}{ref}/{esc(path)}{anchor}" rel="noopener"><code>{esc(path)}:{a}{"-" + b if b else ""}</code></a>'
+            f'{esc(rest)}</li>')
+
+
+def example_html(ex: str, root: str = "") -> str:
+    if re.fullmatch(r"[\w-]+\.html(#[\w=-]+)?", ex):
+        return f'<a class="cap-link" href="{esc(ex)}"><code>{esc(ex)}</code></a>'
+    first = ex.split()[0]
+    lines = ex.split("\n")
+    hl = "\n".join(hl_shell_line(l) if first in ("codesculpt", "claude", "npx") else hl_pipe_line(l) for l in lines)
+    return f'<pre class="cap-ex"><code>{hl}</code></pre>'
+
+
+def caps_html(caps: dict, doc_ids: dict, pages: set) -> str:
+    ref = caps["sculta_ref"].split()[1]
+    rows = []
+    for r in caps["rows"]:
+        if not r.get("evidence"):
+            sys.exit(f"compare.capabilities.json: row {r['id']} has no Sculta evidence")
+        if r["sculta"] not in VERDICT:
+            sys.exit(f"compare.capabilities.json: row {r['id']}: verdict must be yes, partial or no")
+        d = r["docs"]
+        if d.startswith("docs/"):
+            slug, _, anchor = d[5:].partition("#")
+            slug = slug.removesuffix(".html")
+            if slug not in doc_ids or (anchor and anchor not in doc_ids[slug]):
+                sys.exit(f"compare.capabilities.json: row {r['id']}: no such docs page or heading {d}")
+        elif d.split("#")[0] not in pages:
+            sys.exit(f"compare.capabilities.json: row {r['id']}: unknown page {d}")
+        cls, word = VERDICT[r["sculta"]]
+        ev = "".join(evidence_html(e, ref) for e in r["evidence"])
+        rows.append(
+            f'<tr id="cap-{esc(r["id"])}"><th scope="row">{esc(r["feature"])}</th>'
+            f'<td class="cs" data-label="CodeSculpt"><p>{esc(r["codesculpt"])}</p>{example_html(r["example"])}'
+            f'<a class="cap-docs" href="{esc(d)}">Docs →</a></td>'
+            f'<td class="sc" data-label="Sculta 0.4.x"><span class="verdict {cls}">{word}</span><p>{esc(r["sculta_note"])}</p>'
+            f'<details class="ev"><summary>Evidence</summary><ul>{ev}</ul></details></td></tr>')
+    return ('<div class="cap-wrap"><table class="cap"><caption class="sr">CodeSculpt and Sculta features</caption>'
+            '<thead><tr><th scope="col">Feature</th><th scope="col">CodeSculpt</th><th scope="col">Sculta 0.4.x</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div>')
+
+
+def plate_card(p: dict) -> str:
+    ok = p["verdict"] == "pass"
+    badge = '<span class="badge ok">PASS</span>' if ok else '<span class="badge flag">FLAGGED</span>'
+    code = "\n".join(hl_pipe_line(l) for l in p["code"].rstrip("\n").split("\n"))
+    out = "\n".join(hl_output_line(l) for l in p["output"].split("\n"))
+    light, dark = p["renders"]["light"], p["renders"]["dark"]
+    li, di = "static/compare/" + Path(light).name, "static/compare/" + Path(dark).name
+    return (f'<article class="panel plate" id="plate-{esc(p["id"])}">'
+            f'<div class="ph"><img data-light="{li}" data-dark="{di}" src="{li}" width="480" height="360" '
+            f'alt="{esc(p["title"])}, studio render by codesculpt" loading="lazy" decoding="async"></div>'
+            f'<div class="pinfo"><div class="pt"><h3>{esc(p["title"])}</h3>{badge}</div>'
+            f'<p class="what">{esc(p["what"])}</p>'
+            + (f'<p class="meas"><a href="compare.data.json">{esc(p["measured"])}</a></p>' if p.get("measured") else "")
+            + f'<a class="pl-a" href="compare.data.json"><pre class="pline">{hl_output_line(p["print"])}</pre></a>'
+            f'<details class="pscript"><summary>Script and output</summary>'
+            f'<pre class="pcode"><code>{code}</code></pre>'
+            f'<pre class="pcmd">{hl_shell_line("$ " + p["cmd"])}\n{out}</pre>'
+            f'<a href="{gh_blob(p["script"])}" rel="noopener">{esc(p["script"])} ↗</a></details></div></article>')
+
+
+def profiles_card(pr: dict) -> str:
+    badge = {"pass": '<span class="badge ok">PASS</span>', "flag": '<span class="badge flag">FLAGGED</span>'}
+    rows = "".join(
+        f'<tr><th scope="row"><code>{esc(c["profile"])}</code></th><td>{badge[c["verdict"]]}</td>'
+        f'<td class="pl"><a href="compare.data.json"><code>{esc(c["print"])}</code></a></td></tr>' for c in pr["checks"])
+    code = "\n".join(hl_pipe_line(l) for l in pr["code"].rstrip("\n").split("\n"))
+    li = "static/compare/" + Path(pr["renders"]["light"]).name
+    di = "static/compare/" + Path(pr["renders"]["dark"]).name
+    return (f'<article class="panel plate wide" id="plate-{esc(pr["id"])}">'
+            f'<div class="ph"><img data-light="{li}" data-dark="{di}" src="{li}" width="480" height="360" '
+            f'alt="Flared dish, studio render by codesculpt" loading="lazy" decoding="async"></div>'
+            f'<div class="pinfo"><div class="pt"><h3>{esc(pr["title"])}</h3></div><p class="what">{esc(pr["what"])}</p>'
+            f'<div class="table-wrap"><table class="ptable"><thead><tr><th scope="col">--print</th><th scope="col">Result</th>'
+            f'<th scope="col">PRINT line</th></tr></thead><tbody>{rows}</tbody></table></div>'
+            f'<details class="pscript"><summary>Script</summary><pre class="pcode"><code>{code}</code></pre>'
+            f'<a href="{gh_blob(pr["script"])}" rel="noopener">{esc(pr["script"])} ↗</a></details></div></article>')
+
+
+def slice_card(sl: dict, script: str, plate: dict | None) -> str:
+    slots = "".join(
+        f'<li><span class="sw" style="background:{esc(s["colour"])}"></span>slot {s["slot"]} · {esc(s["type"])} '
+        f'<code>{esc(s["colour"])}</code><a href="compare.data.json"><b>{s["grams"]:.2f} g</b></a></li>' for s in sl["slots"])
+    img = ""
+    if plate:
+        li = "static/compare/" + Path(plate["renders"]["light"]).name
+        di = "static/compare/" + Path(plate["renders"]["dark"]).name
+        img = (f'<div class="ph"><img data-light="{li}" data-dark="{di}" src="{li}" width="480" height="360" '
+               f'alt="Two-colour name tag, studio render by codesculpt" loading="lazy" decoding="async"></div>')
+    big = [("print time", sl["time"]), ("filament", f'{sl["grams"]:.2f} g'), ("colour changes", str(sl["colour_changes"])),
+           ("layers", str(sl["layers"]))]
+    tiles = "".join(f'<li><a href="compare.data.json"><b>{esc(v)}</b></a><span>{esc(k)}</span></li>' for k, v in big)
+    return (f'<article class="panel plate wide slice" id="plate-slice">{img}<div class="pinfo">'
+            f'<div class="pt"><h3>Sliced: the two-colour tag</h3><span class="badge ok">SLICED</span></div>'
+            f'<p class="what">{esc(sl["printer"])} · {esc(sl["process"])} · OrcaSlicer, run headless by '
+            f'<code>codesculpt slice</code> in <a href="compare.data.json">{sl["wall_s"]:g} s</a>. '
+            f'Flush and prime tower: <a href="compare.data.json">{sl["flush_g"]:g} g</a>.</p>'
+            f'<ul class="stiles">{tiles}</ul><ul class="slots">{slots}</ul>'
+            f'<pre class="pcmd">{hl_shell_line("$ " + sl["cmd"].replace(" --json", ""))}\n{esc(sl["summary"])}</pre>'
+            f'<a class="plink" href="{gh_blob(script)}" rel="noopener">{esc(script)} ↗</a></div></article>')
+
+
+def kb(n: int) -> str:
+    return f"{n / 1024:.0f} KB" if n < 1e6 else f"{n / 1e6:.1f} MB"
+
+
+def pipeline_html(pl: dict) -> str:
+    st = pl
+    stages = [
+        ("Script", "A few lines of CodeSculpt. Units, parts, colours.",
+         "", [hl_pipe_line(l) for l in st["script"]["lines"]], f'{st["script"]["n_lines"]} lines, {st["script"]["bytes"]} bytes'),
+        ("Eval and the watertight gate", "--strict stops on any open or non-manifold part: WT=ok NM=0 B=0 or an error.",
+         st["eval"]["cmd"], [hl_output_line(l) for l in st["eval"]["out"]], ""),
+        ("Print check", "Overhangs, bridges, thin walls, bed fit, floating parts, filament slots.",
+         st["check"]["cmd"], [hl_output_line(l) for l in st["check"]["out"]], ""),
+        ("Export", "Slicer project, 3MF, GLB, STEP, an offline viewer and a studio photo from one run.",
+         st["export"]["cmd"], [hl_output_line(l) for l in st["export"]["out"]],
+         " · ".join(f'{f["name"]} {kb(f["bytes"])}' for f in st["export"]["files"])),
+        ("Slice", "OrcaSlicer, headless, in a private data folder: time and grams per filament.",
+         st["slice"]["cmd"], [esc(st["slice"]["out"][0])] if st["slice"]["out"] else [], ""),
+        ("Print", "The G-code project goes to the printer (here: a Bambu Lab A1 profile).",
+         "", [esc(l) for l in st["slice"]["out"][1:]], f'tag.gcode.3mf {kb(st["slice"]["gcode_bytes"])}'),
+    ]
+    out = []
+    for i, (title, what, cmd, lines, foot) in enumerate(stages, 1):
+        c = f'{hl_shell_line("$ " + cmd)}\n' if cmd else ""
+        out.append(f'<li class="stage"><div class="sn" aria-hidden="true">{i}</div><div class="sb"><h3>{esc(title)}</h3>'
+                   f'<p>{esc(what)}</p><pre class="sout">{c}{chr(10).join(lines)}</pre>'
+                   + f'<p class="sfoot"><a href="compare.data.json">{esc(foot) if foot else "output recorded in compare.data.json"}</a></p>'
+                   + '</div></li>')
+    return f'<ol class="stages">{"".join(out)}</ol>'
+
+
+def limits_html(lim: dict) -> str:
+    out = []
+    for it in lim["items"]:
+        ev = []
+        for e in it["evidence"]:
+            path, _, line = e.partition(":")
+            a = line.split("-")[0]
+            ev.append(f'<a href="{gh_blob(path)}{"#L" + a if a else ""}" rel="noopener"><code>{esc(e)}</code></a>')
+        run = ""
+        if it.get("run") == "islands":
+            r = lim["islands"]
+            counts = ", ".join(f"z={z} in {n}" for z, n in r["z_counts"].items())
+            run = (f'<pre class="sout">{hl_shell_line("$ " + r["cmd"])}  <span class="t-com"># {r["runs"]} runs</span>\n'
+                   + "\n".join(hl_output_line(l) for l in r["distinct_lines"]) + '</pre>'
+                   f'<p class="sfoot"><a href="compare.data.json">{r["runs"]} runs: {esc(counts)}</a> · '
+                   f'<a href="{gh_blob(r["script"])}" rel="noopener">{esc(r["script"])} ↗</a></p>')
+        elif it.get("run") == "loft":
+            r = lim["loft"]
+            run = (f'<pre class="sout">{hl_shell_line("$ " + r["cmd"])}\n{hl_output_line(r["print"])}</pre>'
+                   f'<p class="sfoot"><a href="{gh_blob(r["script"])}" rel="noopener">{esc(r["script"])} ↗</a></p>')
+        out.append(f'<li class="panel limit" id="limit-{esc(it["id"])}"><h3>{esc(it["title"])}</h3><p>{esc(it["text"])}</p>{run}'
+                   + (f'<p class="lev">See {" · ".join(ev)}</p>' if ev else "") + '</li>')
+    return f'<ul class="limits">{"".join(out)}</ul>'
+
+
+def compare_parts(out: Path, doc_ids: dict) -> dict:
+    if not COMPARE_DATA.exists():
+        sys.exit("site/compare.data.json is missing: run python3 site/make_compare.py")
+    d = json.loads(COMPARE_DATA.read_text(encoding="utf-8"))
+    caps = json.loads(COMPARE_CAPS.read_text(encoding="utf-8"))
+    (out / "static/compare").mkdir(parents=True, exist_ok=True)
+    for p in d["plates"] + [d["profiles"]]:
+        for bg in ("light", "dark"):
+            src = ROOT / p["renders"][bg]
+            if not src.exists():
+                sys.exit(f"compare: missing render {p['renders'][bg]} (python3 site/make_compare.py)")
+            shutil.copy2(src, out / "static/compare" / src.name)
+    shutil.copy2(COMPARE_DATA, out / "compare.data.json")
+    v = d["maker"]["versions"]
+    versions = {"codesculpt": "CodeSculpt " + v["codesculpt"].split()[-1], "sculta": "Sculta " + v["sculta"].split()[-1],
+                "blender": "Blender " + v["blender"].split()[1] + " bpy"}
+    metrics = "\n".join(metric_html(m, versions) for m in d["headline"])
+    plates = "\n".join(plate_card(p) for p in d["plates"])
+    tag = next((p for p in d["plates"] if p["script"].endswith("name-tag-2colour.sculpt")), None)
+    mk, cn = d["maker"], d["canonical"]
+    host = "an Apple-silicon Mac" if mk["host"].startswith("Darwin") and "arm64" in mk["host"] else mk["host"]
+    src = d["sources"]
+    measured = (
+        f'<dl class="howto">'
+        f'<dt>Machine</dt><dd>{esc(host)} ({esc(mk["host"])}), on battery with other apps running: load average '
+        f'{mk["load_avg"][0]} at the start of the maker run, {cn["load_avg"][0]} for the canonical run.</dd>'
+        f'<dt>Date</dt><dd>{esc(mk["date"])} (benchmarks); this page\'s checks {esc(d["generated"])} with {esc(d["binary"])}.</dd>'
+        f'<dt>Versions</dt><dd>{esc(v["codesculpt"])}; {esc(v["sculta"])} at the fork commit {esc(mk["sculta_commit"] or "")}; {esc(v["blender"])}.</dd>'
+        f'<dt>Time</dt><dd>Wall clock of the whole process (start, script, export), median of {mk["repeat"]} runs per task; '
+        f'the 100-hole plate is the in-process time the CLI prints, median of 5.</dd>'
+        f'<dt>Tokens</dt><dd>Exact <code>{esc(mk["token_method"])}</code> counts of each reference script as written, '
+        f'helper modules included.</dd>'
+        f'<dt>Checks</dt><dd>Maker tasks: dimensions within 0.1 mm, watertight, measured fit, colours, IoU against an '
+        f'arm-neutral reference mesh; slicing with OrcaSlicer (Bambu Lab A1, 0.20 mm, PLA). Canonical tasks: '
+        f'<code>bench/verify.py</code> against <code>bench/ref_meshes/</code>.</dd></dl>'
+        f'<div class="code"><pre><code>{hl_shell_line("python3 -I bench/three_way.py              # maker: " + src["maker"])}\n'
+        f'{hl_shell_line("python3 -I bench/canonical_three_way.py    # canonical: " + src["canonical"])}\n'
+        f'{hl_shell_line("python3 bench/csg_bench.py --baseline <sculta> --reps 5 --json out.json")}\n'
+        f'{hl_shell_line("python3 site/make_compare.py               # this page: print checks, renders, slice")}</code></pre></div>'
+        f'<p class="caption">Runners: <a href="{gh_blob(src["maker_runner"])}" rel="noopener">bench/three_way.py</a>, '
+        f'<a href="{gh_blob(src["canonical_runner"])}" rel="noopener">bench/canonical_three_way.py</a>, '
+        f'<a href="{gh_blob(src["csg_runner"])}" rel="noopener">bench/csg_bench.py</a>, '
+        f'<a href="{gh_blob("site/make_compare.py")}" rel="noopener">site/make_compare.py</a>; '
+        f'how to run them: <a href="{gh_blob("bench/README.md")}" rel="noopener">bench/README.md</a>.</p>')
+
+    # the task picker's data: scripts, numbers and the two files the maker scripts read
+    assets = {}
+    for name, path in COMPARE_ASSETS.items():
+        raw = (ROOT / path).read_bytes()
+        mime = "model/stl" if name.endswith(".stl") else "application/octet-stream"
+        assets[name] = raw.decode("utf-8") if name.endswith(".svg") else \
+            f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+    js = json.dumps({"tasks": d["tasks"], "helpers": d["helpers"], "versions": versions, "assets": assets,
+                     "src": {"maker": gh_blob(src["maker_md"]), "canonical": gh_blob(src["canonical_md"]),
+                             "maker_py": gh_blob(src["maker_py"]), "canonical_py": gh_blob(src["canonical_py"])}},
+                    ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    chips = []
+    for t in d["tasks"]:
+        hid = "" if t["suite"] == "maker" else " hidden"
+        chips.append(f'<button type="button" class="tchip" data-task="{esc(t["id"])}" data-suite="{t["suite"]}" '
+                     f'aria-pressed="false"{hid}>{esc(t["title"])}</button>')
+    n_maker = sum(1 for t in d["tasks"] if t["suite"] == "maker")
+    return {
+        "compare_json": js, "cmp_chips": "".join(chips), "cmp_n_maker": str(n_maker),
+        "cmp_n_canonical": str(len(d["tasks"]) - n_maker),
+        "cmp_metrics": metrics, "cmp_measured": measured,
+        "cmp_caps": caps_html(caps, doc_ids, {"playground.html", "gallery.html", "index.html", "compare.html"}),
+        "cmp_sculta_ref": esc(caps["sculta_ref"]),
+        "cmp_plates": plates, "cmp_profiles": profiles_card(d["profiles"]),
+        "cmp_slice": slice_card(d["slice"], d["script"], tag),
+        "cmp_pipeline": pipeline_html(d["pipeline"]), "cmp_limits": limits_html(d["limits"]),
+        "cmp_maker_md": gh_blob(src["maker_md"]), "cmp_canonical_md": gh_blob(src["canonical_md"]),
+        "cmp_csg_md": gh_blob(src["csg_md"]), "cmp_maker_py": gh_blob(src["maker_py"]),
+        "cmp_generated": esc(d["generated"]), "cmp_binary": esc(d["binary"]), "cmp_bench_date": esc(mk["date"]),
+        "cmp_data_src": gh_blob("site/compare.data.json"), "cmp_caps_src": gh_blob("site/compare.capabilities.json"),
+        "cmp_parts_src": f"{GH}/tree/main/{d['parts_dir']}",
+    }
+
+
 # ============================================================================== pages
 def fill(template: str, values: dict, name: str) -> str:
     def repl(m):
@@ -921,6 +1278,9 @@ def build(out: Path) -> dict:
     shutil.copy2(ROOT / "wasm/codesculpt.wasm", out / "wasm/codesculpt.wasm")
     (out / "lib").mkdir()
     shutil.copy2(ROOT / "lib/edge.mjs", out / "lib/edge.mjs")
+    for src, dest in AGENT_FILES:  # the "For agents" links
+        (out / dest).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / src, out / dest)
 
     common = {"version": esc(version), "gh": GH, "year": "2026"}
     data = banner_data()
@@ -934,14 +1294,22 @@ def build(out: Path) -> dict:
         (out / dest).write_text(fill(t, vals, tpl), encoding="utf-8")
 
     gp = gallery_parts(out)
-    page("index.html", "index.html", "", "home", "CodeSculpt: code-first 3D modelling for makers and LLM agents",
-         "Short scripts in; watertight, print-ready parts out, with a Bambu Studio project, a 3D viewer and a studio photo. "
-         "One small Rust binary, CLI, MCP server and WebAssembly.",
+    pages, broken = render_docs()
+    doc_ids = {p["slug"]: {h[1] for h in p["headings"]} for p in pages}
+    cp = compare_parts(out, doc_ids)
+    page("compare.html", "compare.html", "", "compare", "CodeSculpt compared with Sculta and Blender",
+         "The same print tasks in CodeSculpt, Sculta and Blender bpy: scripts, tokens, time, slicing and colour, "
+         "print checks of real test parts, and what CodeSculpt adds to Sculta. Every number links to its source.",
+         cp, "compare.css")
+    page("index.html", "index.html", "", "home", "CodeSculpt: code-first 3D modelling for LLM agents and makers",
+         "Code-first 3D modelling for LLM agents and makers: model, view, render and print. Short scripts in; watertight "
+         "models out, with an offline 3D viewer, studio renders, GLB, STEP and STL files, and print-checked multi-colour "
+         "projects. One small Rust binary, CLI, MCP server and WebAssembly.",
          dict(landing_parts(data, version), gallery_count=gp["gallery_count"], gallery_n_print=gp["n_print"],
-              gallery_n_model=gp["n_model"]))
+              gallery_n_model=gp["n_model"], agents_strip=agents_strip("")))
     page("playground.html", "playground.html", "", "playground", "CodeSculpt playground",
          "Write a CodeSculpt script and see the 3D model live in your browser. Download STL, 3MF, Bambu Studio projects, GLB and OBJ.",
-         {"examples_json": ex_json}, "playground.css")
+         {"examples_json": ex_json, "agents_strip": agents_strip("", compact=True)}, "playground.css")
     page("gallery.html", "gallery.html", "", "gallery", "CodeSculpt gallery: model, view, render and print",
          f"{gp['gallery_count']} short CodeSculpt scripts: {gp['n_print']} everyday things to 3D print (print-checked and sliced) "
          f"and {gp['n_model']} 3D models for games, product design, architecture, art and machines. "
@@ -950,7 +1318,6 @@ def build(out: Path) -> dict:
          "Runs every playground example through the WebAssembly engine and checks the exports.",
          {"examples_json": ex_json, "gallery_json": gp["gallery_json"]}, "playground.css")
 
-    pages, broken = render_docs()
     for p in pages:
         page("docs.html", f"docs/{p['slug']}.html", "../", "docs", f"{p['title']} · CodeSculpt docs", p["desc"] or p["title"],
              {"doc_nav": docs_nav(pages, p["slug"]), "doc_body": p["body"], "doc_toc": toc(p),
@@ -983,7 +1350,7 @@ LOCAL_PATH = re.compile(r"(?<![A-Za-z0-9_.-])(/Users/(?!(?:user|username|yournam
 def scan_local_paths(out: Path) -> list[str]:
     bad = []
     for f in out.rglob("*"):
-        if f.is_file() and f.suffix in (".html", ".js", ".mjs", ".css", ".json", ".svg", ".txt"):
+        if f.is_file() and f.suffix in (".html", ".js", ".mjs", ".css", ".json", ".svg", ".txt", ".md", ".gbnf"):
             m = LOCAL_PATH.search(f.read_text(encoding="utf-8", errors="ignore"))
             if m:
                 bad.append(f"{f.relative_to(out)}: {m.group(0)}")

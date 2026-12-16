@@ -34,6 +34,9 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
 const ascii = (b, n) => String.fromCharCode(...b.subarray(0, n));
 
 const engine = new Engine();
+// the Compare page loads in a frame while the other checks run (its checks are at the end)
+const frame = document.getElementById("st-compare");
+if (frame) frame.src = "compare.html";
 const RUN_BUDGET_MS = 2000; // an example should feel instant in the playground
 let lastGlb = null;
 
@@ -167,6 +170,166 @@ if (!viewer.ok) {
     return `${info.parts} parts, ${info.tris} tris, ${drawn}/4096 centre pixels`;
   });
 }
+
+// ---------------------------------------------------------------- Compare page and the "For agents" links
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms, what) {
+  const t0 = performance.now();
+  for (;;) {
+    let v = null;
+    try { v = fn(); } catch { /* frame not ready yet */ }
+    if (v) return v;
+    if (performance.now() - t0 > ms) throw new Error(`timed out after ${ms / 1000} s waiting for ${what}`);
+    await sleep(100);
+  }
+}
+const FD = () => frame.contentDocument;
+const FR = () => FD().documentElement.dataset;
+function centrePixels(viewer) {
+  viewer.draw();
+  const gl = viewer.gl, c = viewer.canvas, px = new Uint8Array(4 * 64 * 64);
+  gl.readPixels((c.width >> 1) - 32, (c.height >> 1) - 32, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  let n = 0;
+  for (let i = 3; i < px.length; i += 4) if (px[i] > 0) n++;
+  return n;
+}
+let CD = null;
+
+await check("compare data loads (compare.data.json)", async () => {
+  const r = await fetch("compare.data.json");
+  assert(r.ok, `HTTP ${r.status}`);
+  const d = await r.json();
+  const maker = d.tasks.filter((t) => t.suite === "maker"), canon = d.tasks.filter((t) => t.suite === "canonical");
+  assert(maker.length === 7, `${maker.length} maker tasks, expected 7`);
+  assert(canon.length === 12, `${canon.length} canonical tasks, expected 12`);
+  for (const t of d.tasks) for (const a of ["codesculpt", "sculta", "blender"]) {
+    const x = t.arms[a];
+    assert(x && x.code && x.tokens > 0 && x.lines > 0 && x.ms > 0, `${t.id}/${a}: missing script or numbers`);
+  }
+  assert(d.headline.length >= 8 && d.headline.every((m) => m.src && m.json && Object.keys(m.values).length >= 2), "headline metrics");
+  assert(d.plates.length >= 9 && d.plates.every((p) => /^PRINT \S+: /.test(p.print)), "print-check plates");
+  assert(d.profiles.checks.length >= 4, "profile checks");
+  assert(d.slice.ok && d.slice.grams > 0 && d.slice.slots.length === 2, "sliced plate");
+  for (const p of [...d.plates, d.profiles]) for (const bg of ["light", "dark"]) {
+    const f = "static/compare/" + p.renders[bg].split("/").pop();
+    const ri = await fetch(f);
+    assert(ri.ok && (await ri.arrayBuffer()).byteLength > 200, `${f} missing`);
+  }
+  return `${d.tasks.length} tasks, ${d.headline.length} metrics, ${d.plates.length} plates + ${d.profiles.checks.length} profiles, sliced ${d.slice.time} ${d.slice.grams} g`;
+});
+
+await check("compare page loads and draws its first task", async () => {
+  await until(() => FR().compare === "ready", 20000, "compare.js");
+  CD = JSON.parse(FD().getElementById("compare-data").textContent);
+  const first = CD.tasks[0].id;
+  const v = await until(() => FR().viewTask, 30000, "the first model");
+  assert(v === first, `view shows ${v}, expected ${first}`);
+  const { viewer } = frame.contentWindow.csCompare;
+  assert(viewer.ok, "no WebGL2 in the frame");
+  const n = centrePixels(viewer);
+  assert(n > 200, `only ${n} pixels drawn in the centre`);
+  const cards = FD().querySelectorAll("#arms .arm");
+  assert(cards.length === 3, `${cards.length} tool cards`);
+  return `${first}: ${n}/4096 centre pixels, ${cards.length} tool cards`;
+});
+
+await check("compare task picker switches tasks and suites", async () => {
+  const pick = async (id) => {
+    const b = FD().querySelector(`.tchip[data-task="${id}"]`);
+    assert(b, `no chip for ${id}`);
+    if (b.hidden) FD().querySelector(`[data-suite="${b.dataset.suite}"]:not(.tchip)`).click();
+    b.click();
+    assert(FR().taskShown === id, `picker shows ${FR().taskShown}`);
+    assert(b.getAttribute("aria-pressed") === "true", "chip not pressed");
+    const t = CD.tasks.find((x) => x.id === id);
+    const code = FD().querySelector('#arms .arm[data-arm="codesculpt"] .acode > pre').textContent;
+    assert(code.trim() === t.arms.codesculpt.code.trim(), `${id}: CodeSculpt card shows another script`);
+    assert(FD().getElementById("task-title").textContent === t.title, "title");
+    await until(() => FR().viewTask === id, 30000, `the ${id} model`);
+    return t;
+  };
+  await pick("svg_coaster");
+  const n1 = centrePixels(frame.contentWindow.csCompare.viewer);
+  FD().querySelector('[data-suite="canonical"]:not(.tchip)').click();
+  const canon = CD.tasks.find((t) => t.suite === "canonical").id;
+  await until(() => FR().viewTask === canon, 30000, "the first canonical model");
+  const visible = [...FD().querySelectorAll(".tchip")].filter((b) => !b.hidden).length;
+  assert(visible === 12, `${visible} canonical chips visible`);
+  await pick("chess_pawn");
+  const n2 = centrePixels(frame.contentWindow.csCompare.viewer);
+  assert(n1 > 200 && n2 > 200, `drawn pixels ${n1}, ${n2}`);
+  return `svg_coaster ${n1} px, canonical suite ${visible} chips, chess_pawn ${n2} px`;
+});
+
+await check("compare view: wireframe, .glb download, playground link", async () => {
+  const W = frame.contentWindow.csCompare;
+  await (async () => {
+    const b = FD().querySelector('#arms').ownerDocument.querySelector('.tchip[data-task="repair_stl"]');
+    FD().querySelector('[data-suite="maker"]:not(.tchip)').click();
+    b.click();
+    await until(() => FR().viewTask === "repair_stl", 30000, "the repair_stl model (needs broken.stl)");
+  })();
+  FD().querySelector('#cview [data-shade="wire"]').click();
+  assert(W.viewer.wire, "wireframe did not switch on");
+  const nw = centrePixels(W.viewer);
+  FD().querySelector('#cview [data-shade="smooth"]').click();
+  assert(!W.viewer.wire, "smooth did not switch back");
+  assert(nw > 100, `wireframe drew ${nw} pixels`);
+  const glb = await W.engine.export("glb");
+  assert(glb && ascii(glb, 4) === "glTF", "the .glb is not glTF");
+  const href = FD().getElementById("copen").getAttribute("href");
+  assert(href.startsWith("playground.html#"), href);
+  const back = await decodeHash(href.slice(href.indexOf("#")));
+  const want = CD.tasks.find((t) => t.id === "repair_stl").arms.codesculpt.code.replaceAll("{ASSETS}/", "");
+  assert(back.code === want, "the playground link carries another script");
+  const ex = DATA.examples.find((e) => back.code.includes("broken.stl") && e.assets.includes("broken.stl"));
+  assert(ex, "the playground has no broken.stl for this script");
+  return `wireframe ${nw} px, glb ${(glb.length / 1024).toFixed(0)} KB, link ${href.length} chars`;
+});
+
+await check("every CodeSculpt script of the comparison runs in WebAssembly", async () => {
+  const files = assetMap(CD.assets);
+  const bad = [];
+  for (const t of CD.tasks) {
+    const code = t.arms.codesculpt.code.replaceAll("{ASSETS}/", "");
+    const r = await engine.run(code, new Map([...files].filter(([n]) => code.includes(n))));
+    const parts = Object.values(r.parts || {});
+    if (!r.ok || !parts.length || !parts.every((p) => p.watertight)) bad.push(`${t.id}: ${(r.text || "").split("\n")[0]}`);
+  }
+  assert(!bad.length, bad.join("; "));
+  return `${CD.tasks.length} scripts, all watertight`;
+});
+
+await check("For-agents links resolve (landing page, playground)", async () => {
+  let n = 0;
+  for (const page of ["index.html", "playground.html"]) {
+    const base = new URL(page, location.href);
+    const doc = new DOMParser().parseFromString(await (await fetch(base)).text(), "text/html");
+    const strip = doc.querySelector("[data-agents]");
+    assert(strip, `${page}: no For agents strip`);
+    const links = [...strip.querySelectorAll("a[href]")];
+    assert(links.length >= 5, `${page}: ${links.length} links`);
+    for (const a of links) {
+      const u = new URL(a.getAttribute("href"), base);
+      const r = await fetch(u);
+      assert(r.ok, `${page}: ${u.pathname} HTTP ${r.status}`);
+      const text = await r.text();
+      assert(text.length > 200, `${u.pathname} is empty`);
+      if (u.hash) {
+        const id = decodeURIComponent(u.hash.slice(1));
+        assert(new DOMParser().parseFromString(text, "text/html").getElementById(id), `${u.pathname}${u.hash}: no such heading`);
+      }
+      n++;
+    }
+    const prompt = strip.querySelector("[data-copy-prompt]")?.getAttribute("data-copy-prompt") || "";
+    assert(/claude mcp add/.test(prompt) && /SKILL\.md/.test(prompt) && /install/i.test(prompt), `${page}: setup prompt incomplete`);
+  }
+  for (const page of ["index.html", "gallery.html", "playground.html", "docs/index.html", "compare.html"]) {
+    const doc = new DOMParser().parseFromString(await (await fetch(page)).text(), "text/html");
+    assert(doc.querySelector('nav.nav a[href$="compare.html"]'), `${page}: no Compare link in the nav`);
+  }
+  return `${n} links, setup prompt ok, Compare in the nav of 5 pages`;
+});
 
 const failed = results.filter((r) => r.status === "fail").length;
 const passed = results.filter((r) => r.status === "pass").length;

@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+{{social}}
+{{head}}
+<link rel="modulepreload" href="static/compare.js">
+<link rel="modulepreload" href="static/viewer.js">
+<script type="application/json" id="compare-data">{{compare_json}}</script>
+<script src="static/site.js" defer></script>
+<script type="module" src="static/compare.js"></script>
+</head>
+<body class="cmp-page">
+{{header}}
+<main id="main">
+
+<section class="cmp-hero">
+  <div class="wrap">
+    <p class="kicker">Compare</p>
+    <h1>From a script to a print, measured</h1>
+    <p class="lede">CodeSculpt is a fork of <a href="https://github.com/wrong-nebula/sculta" rel="noopener">Sculta</a> by
+      wrong-nebula. Sculta built the manifold kernel, the Pipe language, the MCP server, the WebAssembly build, the analytic
+      STEP writer and the printability checks this page leans on. CodeSculpt keeps all of that and builds on it to model,
+      view, render and print: recipes and measured fits, <code>trace()</code> and <code>from-blender</code>, an offline viewer
+      and a gallery, studio renders, a print check in every run, multi-colour slicer projects, headless slicing and plates.</p>
+    <p class="lede small">Below: the same tasks in CodeSculpt, Sculta and Blender, the benchmark numbers with their spread,
+      what each tool has, real test parts through the print check, and what does not work yet. Every number links to the
+      file it comes from.</p>
+    <nav class="jump" aria-label="On this page">
+      <a href="#task">Same task, three tools</a><a href="#numbers">Numbers</a><a href="#adds">What CodeSculpt adds</a>
+      <a href="#plates">Will it print?</a><a href="#pipeline">Script to print</a><a href="#limits">Limits</a>
+    </nav>
+  </div>
+</section>
+
+<section class="sec" id="task" aria-labelledby="task-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="kicker">1 · Side by side</p>
+      <h2 id="task-h">Same task, three tools</h2>
+      <p>Pick a task. You see each tool's reference script as the benchmark ran it, its exact token count, how long it took,
+        whether it passed the checks and whether it sliced. The CodeSculpt script also runs here, in your browser.
+        Scripts: <a href="{{cmp_maker_py}}" rel="noopener">bench/maker_tasks.py</a>; numbers:
+        <a href="{{cmp_maker_md}}" rel="noopener">maker results</a> and <a href="{{cmp_canonical_md}}" rel="noopener">canonical results</a>.</p>
+    </div>
+
+    <div class="picker">
+      <div class="seg" role="group" aria-label="Task suite">
+        <button type="button" data-suite="maker" aria-pressed="true">Maker tasks <small>{{cmp_n_maker}}</small></button>
+        <button type="button" data-suite="canonical" aria-pressed="false">Canonical <small>{{cmp_n_canonical}}</small></button>
+      </div>
+      <div class="tchips" role="group" aria-label="Task" id="task-chips">{{cmp_chips}}</div>
+      <p class="suite-note" id="suite-note"></p>
+    </div>
+
+    <div class="task-top">
+      <div class="task-head">
+        <h3 id="task-title">Loading the tasks…</h3>
+        <p id="task-sub" class="task-sub"></p>
+        <div class="glance" id="glance"></div>
+        <details class="prompt"><summary>The prompt every tool got</summary><pre id="task-prompt"></pre></details>
+      </div>
+      <figure class="panel cview" id="cview">
+        <canvas id="cgl" tabindex="0" aria-label="3D view of the CodeSculpt result. Drag to orbit, wheel or pinch to zoom, arrow keys turn it."></canvas>
+        <div class="cbar" role="toolbar" aria-label="3D view">
+          <span class="seg" role="group" aria-label="Shading">
+            <button type="button" data-shade="smooth" aria-pressed="true">Smooth</button><button type="button" data-shade="wire" aria-pressed="false">Wireframe</button>
+          </span>
+          <button type="button" id="cfit">Fit</button>
+        </div>
+        <figcaption class="cstat" id="cstat" aria-live="polite">Loading the engine…</figcaption>
+        <div class="cacts">
+          <a class="btn small" id="copen" href="playground.html">Open in playground</a>
+          <button class="btn small" type="button" id="cglb">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download .glb</button>
+        </div>
+      </figure>
+    </div>
+
+    <div class="arms" id="arms" aria-live="polite"></div>
+    <noscript><p class="caption">The task picker needs JavaScript. The scripts are in
+      <a href="{{cmp_maker_py}}">bench/maker_tasks.py</a> and the numbers in <a href="{{cmp_maker_md}}">the results</a>.</p></noscript>
+  </div>
+</section>
+
+<section class="sec" id="numbers" aria-labelledby="numbers-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="kicker">2 · Measured {{cmp_bench_date}}</p>
+      <h2 id="numbers-h">Headline numbers, to scale</h2>
+      <p>Bars are drawn to scale. Some gaps are a hundred times wide, so the log scale shows the small bars too.
+        Open any panel's details for its baseline, spread, runs and source. Where Sculta is ahead (cold start, install size,
+        the textured pot), the numbers say so.</p>
+    </div>
+    <div class="scale seg" role="group" aria-label="Bar scale">
+      <button type="button" data-scale="lin" aria-pressed="true">Linear</button><button type="button" data-scale="log" aria-pressed="false">Log</button>
+    </div>
+    <div class="metrics" id="metrics">
+{{cmp_metrics}}
+    </div>
+    <details class="panel howm">
+      <summary>How these were measured</summary>
+      {{cmp_measured}}
+    </details>
+  </div>
+</section>
+
+<section class="sec" id="adds" aria-labelledby="adds-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="kicker">3 · Features</p>
+      <h2 id="adds-h">What CodeSculpt adds</h2>
+      <p>CodeSculpt stands on Sculta's kernel and language, and it says so. The table shows what CodeSculpt adds
+        and where Sculta already has the feature. Each Sculta cell was checked in Sculta's repository
+        ({{cmp_sculta_ref}}); open "Evidence" for the file and line. The rows and their evidence are in
+        <a href="{{cmp_caps_src}}" rel="noopener">site/compare.capabilities.json</a>.</p>
+    </div>
+{{cmp_caps}}
+  </div>
+</section>
+
+<section class="sec" id="plates" aria-labelledby="plates-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="kicker">4 · Print check</p>
+      <h2 id="plates-h">Will it print?</h2>
+      <p>Test parts made to break a rule, plus a few that should pass, each run through
+        <code>codesculpt eval --strict --terse --print</code>. The PRINT line under each render is the real output
+        ({{cmp_binary}}, {{cmp_generated}}); the scripts are in <a href="{{cmp_parts_src}}" rel="noopener">examples/print-check</a>.</p>
+    </div>
+    <div class="plates">
+{{cmp_plates}}
+    </div>
+    <div class="plates-wide">
+{{cmp_profiles}}
+{{cmp_slice}}
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="pipeline" aria-labelledby="pipeline-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="kicker">5 · The whole path</p>
+      <h2 id="pipeline-h">From script to print</h2>
+      <p>The two-colour tag from above, one command per step. Each box shows the command and what it printed.</p>
+    </div>
+{{cmp_pipeline}}
+  </div>
+</section>
+
+<section class="sec" id="limits" aria-labelledby="limits-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="kicker">6 · Honest limits</p>
+      <h2 id="limits-h">What does not work yet</h2>
+      <p>Known limits, with where each is written down or a run that shows it.</p>
+    </div>
+{{cmp_limits}}
+    <p class="caption">This page's data: <a href="compare.data.json">compare.data.json</a>
+      (<a href="{{cmp_data_src}}" rel="noopener">in the repository</a>), built by
+      <code>python3 site/make_compare.py</code> on {{cmp_generated}} with {{cmp_binary}} from the benchmark results of
+      {{cmp_bench_date}}.</p>
+  </div>
+</section>
+
+</main>
+{{footer}}
+<div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

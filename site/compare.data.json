@@ -1,0 +1,2003 @@
+{
+ "generated": "2026-12-16",
+ "binary": "codesculpt 0.6.0",
+ "made_by": "python3 site/make_compare.py",
+ "parts_dir": "examples/print-check",
+ "sources": {
+  "maker": "bench/results/three_way_2026-12-15.json",
+  "maker_md": "bench/results/three_way_2026-12-15.md",
+  "canonical": "bench/results/canonical_three_way_2026-12-15.json",
+  "canonical_md": "bench/results/canonical_three_way_2026-12-15.md",
+  "csg": "bench/results/csg_vs_sculta_2026-12-15.json",
+  "csg_md": "bench/results/csg_vs_sculta_2026-12-15.md",
+  "maker_py": "bench/maker_tasks.py",
+  "canonical_py": "bench/tasks.py",
+  "maker_runner": "bench/three_way.py",
+  "canonical_runner": "bench/canonical_three_way.py",
+  "csg_runner": "bench/csg_bench.py"
+ },
+ "maker": {
+  "date": "2026-12-15",
+  "host": "Darwin 25.5.0 arm64",
+  "power": "battery",
+  "load_avg": [
+   3.89,
+   3.24,
+   3.03
+  ],
+  "repeat": 3,
+  "token_method": "tiktoken o200k_base",
+  "slicer": "orca (codesculpt slice --slicer orca)",
+  "versions": {
+   "codesculpt": "codesculpt 0.6.0",
+   "sculta": "sculta 0.4.6",
+   "blender": "Blender 5.2.0 LTS"
+  },
+  "sculta_commit": "ef4024e"
+ },
+ "canonical": {
+  "date": "2026-12-15",
+  "host": "Darwin 25.5.0 arm64",
+  "power": "battery",
+  "load_avg": [
+   5.08,
+   4.88,
+   3.8
+  ],
+  "repeat": 3,
+  "suite": "canonical 12 (bench/tasks.py)"
+ },
+ "helpers": {
+  "maker": {
+   "code": "import bpy, bmesh, math\nbpy.ops.wm.read_factory_settings(use_empty=True)\n\ndef prism(name, pts, z0, z1, holes=()):\n    \"\"\"Extrude a 2D outline (optionally with hole outlines) from z0 to z1.\"\"\"\n    bm = bmesh.new()\n    for ring in [pts, *holes]:\n        vs = [bm.verts.new((x, y, z0)) for x, y in ring]\n        for i in range(len(vs)):\n            bm.edges.new((vs[i], vs[(i + 1) % len(vs)]))\n    bmesh.ops.triangle_fill(bm, use_beauty=True, use_dissolve=True, edges=bm.edges[:])\n    ext = bmesh.ops.extrude_face_region(bm, geom=bm.faces[:])\n    top = [g for g in ext[\"geom\"] if isinstance(g, bmesh.types.BMVert)]\n    bmesh.ops.translate(bm, verts=top, vec=(0, 0, z1 - z0))\n    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])\n    me = bpy.data.meshes.new(name)\n    bm.to_mesh(me)\n    bm.free()\n    ob = bpy.data.objects.new(name, me)\n    bpy.context.collection.objects.link(ob)\n    return ob\n\ndef rrect(w, d, r, n=8):\n    if r <= 0:\n        return [(-w/2, -d/2), (w/2, -d/2), (w/2, d/2), (-w/2, d/2)]\n    pts = []\n    for cx, cy, a0 in ((w/2-r, -d/2+r, -90), (w/2-r, d/2-r, 0), (-w/2+r, d/2-r, 90), (-w/2+r, -d/2+r, 180)):\n        for k in range(n + 1):\n            a = math.radians(a0 + 90 * k / n)\n            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))\n    return pts\n\ndef circle(r, n=96, cx=0.0, cy=0.0):\n    return [(cx + r * math.cos(2 * math.pi * i / n), cy + r * math.sin(2 * math.pi * i / n)) for i in range(n)]\n\ndef boolean(target, other, op='DIFFERENCE'):\n    m = target.modifiers.new(\"bool\", 'BOOLEAN')\n    m.operation = op\n    m.solver = 'MANIFOLD'\n    m.object = other\n    bpy.context.view_layer.objects.active = target\n    bpy.ops.object.modifier_apply(modifier=m.name)\n    bpy.data.objects.remove(other, do_unlink=True)\n    return target\n\ndef text_mesh(name, body, cap_h, depth, z0):\n    cu = bpy.data.curves.new(name, 'FONT')\n    cu.body = body\n    cu.extrude = depth / 2\n    ob = bpy.data.objects.new(name, cu)\n    bpy.context.collection.objects.link(ob)\n    for o in bpy.context.selected_objects:\n        o.select_set(False)\n    ob.select_set(True)\n    bpy.context.view_layer.objects.active = ob\n    bpy.ops.object.convert(target='MESH')\n    ob = bpy.context.active_object\n    bm = bmesh.new()\n    bm.from_mesh(ob.data)\n    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1e-4)\n    ys = [v.co.y for v in bm.verts]\n    s = cap_h / (max(ys) - min(ys))\n    bmesh.ops.scale(bm, vec=(s, s, 1), verts=bm.verts[:])\n    xs = [v.co.x for v in bm.verts]; ys = [v.co.y for v in bm.verts]; zs = [v.co.z for v in bm.verts]\n    off = (-(min(xs) + max(xs)) / 2, -(min(ys) + max(ys)) / 2, z0 - min(zs))\n    bmesh.ops.translate(bm, verts=bm.verts[:], vec=off)\n    bm.to_mesh(ob.data)\n    bm.free()\n    return ob\n\ndef colour(ob, rgb):\n    mat = bpy.data.materials.new(ob.name + \"_mat\")\n    mat.diffuse_color = (*rgb, 1.0)\n    if mat.node_tree is None:\n        mat.use_nodes = True\n    mat.node_tree.nodes[\"Principled BSDF\"].inputs[\"Base Color\"].default_value = (*rgb, 1.0)\n    ob.data.materials.clear()  # booleans can leave empty slots behind\n    ob.data.materials.append(mat)\n",
+   "lines": 78
+  },
+  "canonical": {
+   "code": "import bpy, bmesh, math\nfrom mathutils import Vector, Matrix\n\nbpy.ops.wm.read_factory_settings(use_empty=True)\n\ndef make_obj(name, bm):\n    mesh = bpy.data.meshes.new(name)\n    bm.normal_update()\n    bm.to_mesh(mesh)\n    bm.free()\n    obj = bpy.data.objects.new(name, mesh)\n    bpy.context.collection.objects.link(obj)\n    return obj\n\ndef bool_op(target, cutter, op='DIFFERENCE'):\n    mod = target.modifiers.new(name=\"Bool\", type='BOOLEAN')\n    mod.operation = op\n    mod.solver = 'MANIFOLD'\n    mod.object = cutter\n    bpy.context.view_layer.objects.active = target\n    bpy.ops.object.modifier_apply(modifier=mod.name)\n    bpy.data.objects.remove(cutter, do_unlink=True)\n    return target\n\ndef box(name, sx, sy, sz, loc=(0,0,0)):\n    bm = bmesh.new()\n    bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation(loc) @ Matrix.Diagonal((sx, sy, sz, 1.0)))\n    return make_obj(name, bm)\n\ndef cyl(name, r, h, segs=32, loc=(0,0,0), rot=(0,0,0)):\n    bm = bmesh.new()\n    m = Matrix.Translation(loc) @ Matrix.Rotation(rot[0], 4, 'X') @ Matrix.Rotation(rot[1], 4, 'Y') @ Matrix.Rotation(rot[2], 4, 'Z')\n    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=segs, radius1=r, radius2=r, depth=h, matrix=m)\n    return make_obj(name, bm)\n\ndef cone(name, r1, r2, h, segs=32, loc=(0,0,0)):\n    bm = bmesh.new()\n    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=segs, radius1=r1, radius2=r2, depth=h, matrix=Matrix.Translation(loc))\n    return make_obj(name, bm)\n\ndef sphere(name, r, u=32, v=16, loc=(0,0,0)):\n    bm = bmesh.new()\n    bmesh.ops.create_uvsphere(bm, u_segments=u, v_segments=v, radius=r, matrix=Matrix.Translation(loc))\n    return make_obj(name, bm)\n",
+   "lines": 44
+  }
+ },
+ "tasks": [
+  {
+   "id": "name_tag",
+   "suite": "maker",
+   "title": "Name tag with magnet pocket",
+   "prompt": "Design a printable name tag. Units are millimetres, Z is up and the print bed is z = 0. Name the final parts exactly as given and output nothing else (no helper or cutter parts).\n- Part `tag`: a 70 x 26 mm plate with 3 mm rounded corners, 3.0 mm thick (z 0..3), centred on the origin in X and Y, coloured black (RGB 0.1, 0.1, 0.1).\n- Part `name`: the text \"AMAY\" in a bold sans font, capital height 10 mm (+-1), raised 1.2 mm on top of the plate (z 3.0..4.2), centred on the plate, coloured white (RGB 1, 1, 1).\n- Under the plate, a round pocket for a 15 x 1 mm disc magnet: diameter 15.10 mm (0.05 mm press clearance per side), 1.2 mm deep, open at the bottom face (z 0..1.2), centred.\nGive each part its colour as a material / colour so the slicer assigns two filaments. Both parts must be watertight solids.",
+   "assets": [],
+   "filaments": 2,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 9.3,
+     "runs_ms": [
+      19.0,
+      9.3,
+      9.2
+     ],
+     "rss_mb": 6.2,
+     "tokens": 110,
+     "helper_tokens": 0,
+     "checks": "11/11",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "15m29s",
+      "grams": 4.75
+     },
+     "colour": {
+      "ok": true,
+      "project": "project.bambu.3mf",
+      "changes": 6,
+      "part_slot": {
+       "tag": 1,
+       "name": 2
+      }
+     },
+     "code": "units(\"mm\")\ntag = plaque(70, 26, t=3, r=3) | cut(cyl(7.5 + fit(\"magnet\"), 1.21, z0=-0.01, segs=96)) | color(0.1, 0.1, 0.1)\nname = text3d(\"AMAY\", height=10, depth=1.2) | move(0, 0, 3) | color(1, 1, 1)\n",
+     "lines": 3,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 14.6,
+     "runs_ms": [
+      20.3,
+      14.3,
+      14.6
+     ],
+     "rss_mb": 6.0,
+     "tokens": 117,
+     "helper_tokens": 0,
+     "checks": "11/11",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "15m21s",
+      "grams": 4.71
+     },
+     "colour": {
+      "ok": false,
+      "project": "project.3mf",
+      "changes": 0,
+      "part_slot": {
+       "tag": 1,
+       "name": 1
+      }
+     },
+     "code": "units(\"mm\")\ntag = box(70, 26, 3, z0=0) | bevel(vertical, 3, segs=8) | cut(cyl(7.55, 1.21, segs=96, z0=-0.01)) | color(0.1, 0.1, 0.1)\nname = text3d(\"AMAY\", height=10, depth=1.2) | move(0, 0, 3) | color(1, 1, 1)\n",
+     "lines": 3,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 934.5,
+     "runs_ms": [
+      1121.7,
+      934.5,
+      824.9
+     ],
+     "rss_mb": 261.3,
+     "tokens": 1143,
+     "helper_tokens": 1031,
+     "checks": "11/11",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "15m18s",
+      "grams": 4.71
+     },
+     "colour": {
+      "ok": null,
+      "note": "stock Blender has no 3MF exporter (colours are checked in the GLB only)"
+     },
+     "code": "tag = prism(\"tag\", rrect(70, 26, 3), 0, 3)\npocket = prism(\"pocket\", circle(7.55), -0.01, 1.2)\nboolean(tag, pocket)\ncolour(tag, (0.1, 0.1, 0.1))\nname = text_mesh(\"name\", \"AMAY\", 10, 1.2, 3.0)\ncolour(name, (1.0, 1.0, 1.0))\n",
+     "lines": 6,
+     "helper": true,
+     "helper_lines": 78
+    }
+   }
+  },
+  {
+   "id": "lidded_box",
+   "suite": "maker",
+   "title": "Lidded box with slip-fit lid",
+   "prompt": "Design a printable box with a slip-fit lid. Units are millimetres, Z is up and the print bed is z = 0. Name the final parts exactly as given and output nothing else (no helper or cutter parts).\n- Part `body`: outer 50 x 40 mm, 25 mm tall, 4 mm outer corner radius, 2.0 mm walls and a 2.0 mm floor, open at the top, centred on the origin in X/Y, standing on z = 0.\n- Part `lid`: a 50 x 40 x 2.0 mm top plate (same 4 mm corner radius) with a plug ring that slides into the box opening with a slip fit of 0.25 mm clearance per side to the box's inner walls (plug outer 45.5 x 35.5 mm), plug ring wall 2.0 mm, 4.0 mm tall.\n- Lay the lid out for printing beside the box: plate down on z = 0, plug ring pointing up, centred at (56, 0) (a 6 mm gap).\nBoth parts must be watertight solids.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 9.5,
+     "runs_ms": [
+      10.0,
+      9.5,
+      9.5
+     ],
+     "rss_mb": 5.9,
+     "tokens": 36,
+     "helper_tokens": 0,
+     "checks": "10/10",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "37m55s",
+      "grams": 19.0
+     },
+     "code": "units(\"mm\")\nbody, lid = lidbox(50, 40, 25, wall=2, r=4, lid=6, fit=\"slip\")\n",
+     "lines": 2,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 12.0,
+     "runs_ms": [
+      20.3,
+      12.0,
+      11.5
+     ],
+     "rss_mb": 5.8,
+     "tokens": 171,
+     "helper_tokens": 0,
+     "checks": "10/10",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "38m22s",
+      "grams": 19.0
+     },
+     "code": "units(\"mm\")\nbody = box(50, 40, 25, z0=0) | bevel(vertical, 4, segs=8) | cut(box(46, 36, 25, z0=2) | bevel(vertical, 2, segs=8))\n_ring = box(45.5, 35.5, 4.01, z0=1.99) | bevel(vertical, 1.75, segs=8) | cut(box(41.5, 31.5, 4.4, z0=1.8))\nlid = box(50, 40, 2, z0=0) | bevel(vertical, 4, segs=8) | add(_ring) | move(56, 0, 0)\n",
+     "lines": 4,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 1157.6,
+     "runs_ms": [
+      1419.5,
+      855.7,
+      1157.6
+     ],
+     "rss_mb": 259.8,
+     "tokens": 1167,
+     "helper_tokens": 1031,
+     "checks": "10/10",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "37m51s",
+      "grams": 19.0
+     },
+     "code": "body = prism(\"body\", rrect(50, 40, 4), 0, 25)\nboolean(body, prism(\"cavity\", rrect(46, 36, 2), 2, 26))\nlid = prism(\"lid\", rrect(50, 40, 4), 0, 2)\nring = prism(\"ring\", rrect(45.5, 35.5, 1.75), 1.99, 6, holes=[rrect(41.5, 31.5, 0)])\nboolean(lid, ring, 'UNION')\nlid.location.x = 56\n",
+     "lines": 6,
+     "helper": true,
+     "helper_lines": 78
+    }
+   }
+  },
+  {
+   "id": "textured_pot",
+   "suite": "maker",
+   "title": "Textured planter pot",
+   "prompt": "Design a printable textured planter pot, single part `planter`. Units are millimetres, Z is up and the print bed is z = 0. Name the final parts exactly as given and output nothing else (no helper or cutter parts).\n- 60.0 mm tall, standing on z = 0, centred on the Z axis; maximum outer diameter 70 mm measured at the texture peaks (+-0.5 mm); any profile (straight, tapered or bellied).\n- Hollow, walls at least 1.6 mm thick everywhere and a closed floor at least 1.6 mm thick; open at the top.\n- The outer side surface carries a raised texture (basket weave, knurl or vertical ribs) with a relief depth of 0.5-1.2 mm.\nThe part must be a watertight solid.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 95.5,
+     "runs_ms": [
+      78.7,
+      101.3,
+      95.5
+     ],
+     "rss_mb": 47.6,
+     "tokens": 48,
+     "helper_tokens": 0,
+     "checks": "9/9",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "1h33m",
+      "grams": 33.57
+     },
+     "code": "units(\"mm\")\nplanter = pot(60, 68.8, belly=0.5, wall=2.4) | displace(\"weave\", depth=0.8, repeat=(18, 8))\n",
+     "lines": 2,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 16.9,
+     "runs_ms": [
+      27.5,
+      16.9,
+      16.6
+     ],
+     "rss_mb": 6.3,
+     "tokens": 133,
+     "helper_tokens": 0,
+     "checks": "9/9",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "1h39m",
+      "grams": 38.93
+     },
+     "code": "units(\"mm\")\n# 36 rounded vertical ribs, 0.8 mm deep: radius 35 at the peaks, 34.2 in the valleys\nplanter = extrude2d([((34.6 + 0.4*cos(2*pi*i*36/144))*cos(2*pi*i/144), (34.6 + 0.4*cos(2*pi*i*36/144))*sin(2*pi*i/144)) for i in range(144)], 0, 60)\n  | cut(cyl(31.8, 60, segs=144, z0=2.4))\n",
+     "lines": 4,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 925.9,
+     "runs_ms": [
+      2859.0,
+      925.9,
+      863.6
+     ],
+     "rss_mb": 247.9,
+     "tokens": 1193,
+     "helper_tokens": 1031,
+     "checks": "9/9",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "1h39m",
+      "grams": 38.92
+     },
+     "code": "# 36 rounded vertical ribs, 0.8 mm deep: radius 35 at the peaks, 34.2 in the valleys\nn = 144\nribbed = [((34.6 + 0.4 * math.cos(2 * math.pi * i * 36 / n)) * math.cos(2 * math.pi * i / n),\n           (34.6 + 0.4 * math.cos(2 * math.pi * i * 36 / n)) * math.sin(2 * math.pi * i / n)) for i in range(n)]\nplanter = prism(\"planter\", ribbed, 0, 60)\nboolean(planter, prism(\"inner\", circle(31.8, n), 2.4, 61))\n",
+     "lines": 6,
+     "helper": true,
+     "helper_lines": 78
+    }
+   }
+  },
+  {
+   "id": "svg_coaster",
+   "suite": "maker",
+   "title": "Coaster from an SVG logo",
+   "prompt": "Make a two-colour coaster from the logo file `logo.svg`. Units are millimetres, Z is up and the print bed is z = 0. Name the final parts exactly as given and output nothing else (no helper or cutter parts).\nThe SVG units are mm; the drawing is 60 x 60 with its centre at (30, 30), and SVG y points down, so flip y so the logo reads correctly from above. Its content:\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60mm\" height=\"60mm\" viewBox=\"0 0 60 60\">\n  <path fill-rule=\"evenodd\" d=\"M 1 30 A 29 29 0 1 0 59 30 A 29 29 0 1 0 1 30 Z M 3.5 30 A 26.5 26.5 0 1 0 56.5 30 A 26.5 26.5 0 1 0 3.5 30 Z\"/>\n  <polygon points=\"30.000,10.000 34.702,23.528 49.021,23.820 37.608,32.472 41.756,46.180 30.000,38.000 18.244,46.180 22.392,32.472 10.979,23.820 25.298,23.528\"/>\n</svg>\n```\n- Part `coaster`: a round disc 90 mm in diameter, 4.0 mm thick (z 0..4), centred on the origin, coloured white (RGB 1, 1, 1).\n- Part `logo`: the filled shapes of the SVG (a ring with its hole, and a star) extruded 1.0 mm on top of the disc (z 4.0..5.0), with the drawing's centre at the origin, coloured blue (RGB 0.1, 0.3, 0.8).\nGive each part its colour as a material / colour so the slicer assigns two filaments. Both parts must be watertight solids.",
+   "assets": [
+    "logo.svg"
+   ],
+   "filaments": 2,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 9.7,
+     "runs_ms": [
+      17.7,
+      9.7,
+      9.5
+     ],
+     "rss_mb": 5.5,
+     "tokens": 71,
+     "helper_tokens": 0,
+     "checks": "10/10",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "31m18s",
+      "grams": 17.4
+     },
+     "colour": {
+      "ok": true,
+      "project": "project.bambu.3mf",
+      "changes": 6,
+      "part_slot": {
+       "coaster": 1,
+       "logo": 2
+      }
+     },
+     "code": "units(\"mm\")\ncoaster = cyl(45, 4, segs=128, z0=0) | color(1, 1, 1)\nlogo = outline(\"{ASSETS}/logo.svg\", 4, 5, center=true) | color(0.1, 0.3, 0.8)\n",
+     "lines": 3,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 12.1,
+     "runs_ms": [
+      17.9,
+      12.1,
+      12.1
+     ],
+     "rss_mb": 5.8,
+     "tokens": 176,
+     "helper_tokens": 0,
+     "checks": "10/10",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "31m17s",
+      "grams": 17.4
+     },
+     "colour": {
+      "ok": false,
+      "project": "project.3mf",
+      "changes": 0,
+      "part_slot": {
+       "coaster": 1,
+       "logo": 1
+      }
+     },
+     "code": "units(\"mm\")\ndef circ(r, n=96) = [(r*cos(2*pi*i/n), r*sin(2*pi*i/n)) for i in range(n)]\ncoaster = cyl(45, 4, segs=128, z0=0) | color(1, 1, 1)\n_ring = extrude2d(circ(29), 4, 5, holes=[circ(26.5)])\n_star = extrude2d([((14 + 6*cos(pi*i))*cos(pi/2 + pi*i/5), (14 + 6*cos(pi*i))*sin(pi/2 + pi*i/5)) for i in range(10)], 4, 5)\nlogo = _ring | add(_star) | color(0.1, 0.3, 0.8)\n",
+     "lines": 6,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 1014.9,
+     "runs_ms": [
+      1872.3,
+      990.9,
+      1014.9
+     ],
+     "rss_mb": 248.7,
+     "tokens": 1201,
+     "helper_tokens": 1031,
+     "checks": "10/10",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "31m15s",
+      "grams": 17.4
+     },
+     "colour": {
+      "ok": null,
+      "note": "stock Blender has no 3MF exporter (colours are checked in the GLB only)"
+     },
+     "code": "coaster = prism(\"coaster\", circle(45, 128), 0, 4)\nlogo = prism(\"logo\", circle(29), 4, 5, holes=[circle(26.5)])\nstar = [((20 if i % 2 == 0 else 8) * math.cos(math.radians(90 + 36 * i)),\n         (20 if i % 2 == 0 else 8) * math.sin(math.radians(90 + 36 * i))) for i in range(10)]\nboolean(logo, prism(\"star\", star, 4, 5), 'UNION')\ncolour(coaster, (1.0, 1.0, 1.0))\ncolour(logo, (0.1, 0.3, 0.8))\n",
+     "lines": 7,
+     "helper": true,
+     "helper_lines": 78
+    }
+   }
+  },
+  {
+   "id": "peg_joint",
+   "suite": "maker",
+   "title": "Peg-and-hole joint",
+   "prompt": "Design a printable peg-and-hole test joint. Units are millimetres, Z is up and the print bed is z = 0. Name the final parts exactly as given and output nothing else (no helper or cutter parts).\n- Part `block`: a 30 x 20 x 10 mm box standing on z = 0, centred on the origin in X/Y, with a vertical blind hole drilled down from the top face at the centre, 8.0 mm deep (hole bottom at z = 2.0), sized for the pin with 0.15 mm clearance per side (hole diameter 8.30 mm). An entrance chamfer up to 0.5 mm is allowed.\n- Part `pin`: a cylinder 8.00 mm in diameter and 16.0 mm long, standing upright on z = 0 centred at (30, 0); a top chamfer up to 0.5 mm is allowed.\nBoth parts must be watertight solids.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 6.6,
+     "runs_ms": [
+      12.3,
+      6.6,
+      6.6
+     ],
+     "rss_mb": 5.4,
+     "tokens": 105,
+     "helper_tokens": 0,
+     "checks": "9/9",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "19m35s",
+      "grams": 3.75
+     },
+     "code": "units(\"mm\")\npin, _pin_hole = peg(8, 16, fit=\"hole\")\n_short, _hole = peg(8, 7.6, fit=\"hole\")  # hole cutter is h + 0.4 deep: 8.0 mm\nblock = box(30, 20, 10, z0=0) | cut(_hole | move(0, 0, 10))\npin = pin | move(30, 0, 0)\n",
+     "lines": 5,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 9.9,
+     "runs_ms": [
+      17.6,
+      9.9,
+      9.4
+     ],
+     "rss_mb": 5.8,
+     "tokens": 86,
+     "helper_tokens": 0,
+     "checks": "9/9",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "19m38s",
+      "grams": 3.75
+     },
+     "code": "units(\"mm\")\nblock = box(30, 20, 10, z0=0) | cut(cyl(4.15, 8.2, segs=96, z0=2))\npin = cyl(4, 16, segs=96, z0=0) | bevel(top_rim, 0.4) | move(30, 0, 0)\n",
+     "lines": 3,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 862.2,
+     "runs_ms": [
+      1061.0,
+      862.2,
+      827.4
+     ],
+     "rss_mb": 259.7,
+     "tokens": 1102,
+     "helper_tokens": 1031,
+     "checks": "9/9",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "19m35s",
+      "grams": 3.75
+     },
+     "code": "block = prism(\"block\", rrect(30, 20, 0), 0, 10)\nboolean(block, prism(\"hole\", circle(4.15), 2, 10.5))\npin = prism(\"pin\", circle(4.0, 96, 30, 0), 0, 16)\n",
+     "lines": 3,
+     "helper": true,
+     "helper_lines": 78
+    }
+   }
+  },
+  {
+   "id": "two_colour_plaque",
+   "suite": "maker",
+   "title": "Two-colour plaque (AMS / MMU)",
+   "prompt": "Design a two-colour plaque for an AMS / MMU printer. Units are millimetres, Z is up and the print bed is z = 0. Name the final parts exactly as given and output nothing else (no helper or cutter parts).\n- Part `plate`: 100 x 60 mm, 3.0 mm thick (z 0..3), 4 mm rounded corners, centred on the origin, coloured white (RGB 1, 1, 1).\n- Part `deco`, coloured red (RGB 0.8, 0.1, 0.1): a raised border 3 mm wide following the plate's outer edge, plus the text \"DIWALI\" (capital height 12 mm +-1, centred on the plate), both 1.0 mm high on top of the plate (z 3.0..4.0), as one part.\nGive each part its colour as a material / colour so the slicer assigns two filaments. Both parts must be watertight solids.",
+   "assets": [],
+   "filaments": 2,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 9.6,
+     "runs_ms": [
+      17.8,
+      9.6,
+      9.5
+     ],
+     "rss_mb": 6.2,
+     "tokens": 117,
+     "helper_tokens": 0,
+     "checks": "9/9",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "27m41s",
+      "grams": 15.55
+     },
+     "colour": {
+      "ok": true,
+      "project": "project.bambu.3mf",
+      "changes": 6,
+      "part_slot": {
+       "plate": 1,
+       "deco": 2
+      }
+     },
+     "code": "units(\"mm\")\nplate = plaque(100, 60, t=3, r=4) | color(1, 1, 1)\ndeco = extrude2d(rrect(100, 60, 4), 3, 4, holes=[rrect(94, 54, 1)])\n  | add(text3d(\"DIWALI\", height=12, depth=1) | move(0, 0, 3))\n  | color(0.8, 0.1, 0.1)\n",
+     "lines": 5,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 11.8,
+     "runs_ms": [
+      16.9,
+      11.8,
+      11.6
+     ],
+     "rss_mb": 6.3,
+     "tokens": 156,
+     "helper_tokens": 0,
+     "checks": "9/9",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "27m36s",
+      "grams": 15.53
+     },
+     "colour": {
+      "ok": false,
+      "project": "project.3mf",
+      "changes": 0,
+      "part_slot": {
+       "plate": 1,
+       "deco": 1
+      }
+     },
+     "code": "units(\"mm\")\nplate = box(100, 60, 3, z0=0) | bevel(vertical, 4, segs=8) | color(1, 1, 1)\ndeco = box(100, 60, 1, z0=3) | bevel(vertical, 4, segs=8)\n  | cut(box(94, 54, 1.4, z0=2.8) | bevel(vertical, 1, segs=4))\n  | add(text3d(\"DIWALI\", height=12, depth=1) | move(0, 0, 3))\n  | color(0.8, 0.1, 0.1)\n",
+     "lines": 6,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 965.7,
+     "runs_ms": [
+      1814.4,
+      965.7,
+      847.4
+     ],
+     "rss_mb": 261.8,
+     "tokens": 1161,
+     "helper_tokens": 1031,
+     "checks": "9/9",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "27m25s",
+      "grams": 15.5
+     },
+     "colour": {
+      "ok": null,
+      "note": "stock Blender has no 3MF exporter (colours are checked in the GLB only)"
+     },
+     "code": "plate = prism(\"plate\", rrect(100, 60, 4), 0, 3)\ncolour(plate, (1.0, 1.0, 1.0))\ndeco = prism(\"deco\", rrect(100, 60, 4), 3, 4, holes=[rrect(94, 54, 1)])\nboolean(deco, text_mesh(\"text\", \"DIWALI\", 12, 1.0, 3.0), 'UNION')\ncolour(deco, (0.8, 0.1, 0.1))\n",
+     "lines": 5,
+     "helper": true,
+     "helper_lines": 78
+    }
+   }
+  },
+  {
+   "id": "repair_stl",
+   "suite": "maker",
+   "title": "Repair a broken STL",
+   "prompt": "`broken.stl` is a damaged export of a printable part (units mm): a 40 x 30 x 20 mm block (z 0..20, centred on the origin in X/Y) with a vertical 10 mm diameter through-hole at its centre. The file has a missing triangle, flipped triangles and duplicate triangles, so slicers reject it. Units are millimetres, Z is up and the print bed is z = 0. Name the final parts exactly as given and output nothing else (no helper or cutter parts).\nLoad the file and output the repaired mesh as part `fixed`: a watertight solid with outward-facing normals that keeps the original geometry within 0.1 mm.",
+   "assets": [
+    "broken.stl"
+   ],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 7.0,
+     "runs_ms": [
+      7.7,
+      7.0,
+      6.8
+     ],
+     "rss_mb": 4.3,
+     "tokens": 18,
+     "helper_tokens": 0,
+     "checks": "5/5",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "27m26s",
+      "grams": 9.22
+     },
+     "code": "units(\"mm\")\nfixed = load(\"{ASSETS}/broken.stl\") | repair()\n",
+     "lines": 2,
+     "helper": false
+    },
+    "sculta": {
+     "passed": false,
+     "ms": 449.9,
+     "runs_ms": [
+      461.1,
+      445.9,
+      449.9
+     ],
+     "rss_mb": 95.9,
+     "tokens": 26,
+     "helper_tokens": 0,
+     "checks": "4/5",
+     "failed": [
+      "fixed.hole_diameter=0.0 (expected 10.0)"
+     ],
+     "slice": {
+      "ok": true,
+      "time": "29m17s",
+      "grams": 9.88
+     },
+     "code": "units(\"mm\")\nfixed = load(\"{ASSETS}/broken.stl\") | remesh(voxel_size=0.25)\n",
+     "lines": 2,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 1053.4,
+     "runs_ms": [
+      1973.7,
+      1053.4,
+      996.0
+     ],
+     "rss_mb": 242.9,
+     "tokens": 191,
+     "helper_tokens": 0,
+     "checks": "5/5",
+     "failed": [],
+     "slice": {
+      "ok": true,
+      "time": "27m26s",
+      "grams": 9.22
+     },
+     "code": "import bpy, bmesh\nbpy.ops.wm.read_factory_settings(use_empty=True)\nbpy.ops.wm.stl_import(filepath=r\"{ASSETS}/broken.stl\")\nob = bpy.context.selected_objects[0]\nob.name = \"fixed\"\nbm = bmesh.new()\nbm.from_mesh(ob.data)\nbmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1e-4)\nseen, dup = set(), []\nfor f in bm.faces:\n    key = frozenset(v.index for v in f.verts)\n    (dup.append(f) if key in seen else seen.add(key))\nbmesh.ops.delete(bm, geom=dup, context='FACES_ONLY')\nbmesh.ops.holes_fill(bm, edges=bm.edges[:], sides=0)\nbmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])\nbm.to_mesh(ob.data)\nbm.free()\n",
+     "lines": 17,
+     "helper": false
+    }
+   }
+  },
+  {
+   "id": "flange_plate",
+   "suite": "canonical",
+   "title": "Mounting Flange Plate",
+   "category": "boolean",
+   "prompt": "Model a solid rectangular mounting flange plate centered at the origin (0, 0, 0) in Z-up coordinates: dimensions X=4.0, Y=2.0, Z=0.4 (spanning X in [-2, 2], Y in [-1, 1], Z in [-0.2, 0.2]). Cut a centered circular through-hole along Z of radius 0.5 at (0, 0), and 4 circular bolt through-holes along Z of radius 0.25 at (1.4, 0.5), (-1.4, 0.5), (1.4, -0.5), and (-1.4, -0.5). Result must be a single watertight manifold mesh.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 10.3,
+     "runs_ms": [
+      17.0,
+      9.6,
+      10.3
+     ],
+     "rss_mb": 6.0,
+     "tokens": 84,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = box(4, 2, 0.4) | cut(cyl(0.5, 1)) | cut(cyl(0.25, 1), at=[(1.4,0.5,0), (-1.4,0.5,0), (1.4,-0.5,0), (-1.4,-0.5,0)])\n",
+     "lines": 1,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 15.1,
+     "runs_ms": [
+      20.6,
+      15.1,
+      14.9
+     ],
+     "rss_mb": 6.3,
+     "tokens": 84,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = box(4, 2, 0.4) | cut(cyl(0.5, 1)) | cut(cyl(0.25, 1), at=[(1.4,0.5,0), (-1.4,0.5,0), (1.4,-0.5,0), (-1.4,-0.5,0)])\n",
+     "lines": 1,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 877.1,
+     "runs_ms": [
+      967.3,
+      877.1,
+      854.2
+     ],
+     "rss_mb": 259.9,
+     "tokens": 657,
+     "helper_tokens": 528,
+     "failed": [],
+     "iou": 1.0,
+     "code": "base = box(\"flange\", 4.0, 2.0, 0.4, (0, 0, 0))\nbool_op(base, cyl(\"bore\", 0.5, 1.0, 32, (0, 0, 0)), 'DIFFERENCE')\nfor x in (-1.4, 1.4):\n    for y in (-0.5, 0.5):\n        bool_op(base, cyl(\"bolt\", 0.25, 1.0, 24, (x, y, 0)), 'DIFFERENCE')\n",
+     "lines": 5,
+     "helper": true,
+     "helper_lines": 44
+    }
+   }
+  },
+  {
+   "id": "l_bracket",
+   "suite": "canonical",
+   "title": "Drilled L-Bracket",
+   "category": "boolean",
+   "prompt": "Model a solid L-shaped bracket occupying X in [-1.0, 1.0], Y in [-0.5, 0.5], Z in [-1.0, 1.0] (Z-up): it consists of a horizontal bottom plate spanning X in [-1.0, 1.0], Y in [-0.5, 0.5], Z in [-1.0, -0.6] (thickness 0.4) unioned cleanly with a vertical back wall spanning X in [-1.0, -0.6], Y in [-0.5, 0.5], Z in [-1.0, 1.0] (thickness 0.4). Cut two circular through-holes of radius 0.25: one vertically (along Z) through the horizontal plate at (0.4, 0.0), and one horizontally (along X) through the vertical wall at (y=0.0, z=0.4). Single watertight manifold mesh.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 7.3,
+     "runs_ms": [
+      17.5,
+      7.3,
+      7.1
+     ],
+     "rss_mb": 5.1,
+     "tokens": 99,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = box(2, 1, 0.4, at=(0,0,-0.8)) | add(box(0.4, 1, 2, at=(-0.8,0,0))) | cut(cyl(0.25, 1, at=(0.4,0,-0.8))) | cut(cyl(0.25, 1, axis=x, at=(-0.8,0,0.4)))\n",
+     "lines": 1,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 9.9,
+     "runs_ms": [
+      10.1,
+      9.6,
+      9.9
+     ],
+     "rss_mb": 5.1,
+     "tokens": 99,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = box(2, 1, 0.4, at=(0,0,-0.8)) | add(box(0.4, 1, 2, at=(-0.8,0,0))) | cut(cyl(0.25, 1, at=(0.4,0,-0.8))) | cut(cyl(0.25, 1, axis=x, at=(-0.8,0,0.4)))\n",
+     "lines": 1,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 886.8,
+     "runs_ms": [
+      862.4,
+      886.8,
+      891.1
+     ],
+     "rss_mb": 260.5,
+     "tokens": 711,
+     "helper_tokens": 528,
+     "failed": [],
+     "iou": 1.0,
+     "code": "horiz = box(\"horiz\", 2.0, 1.0, 0.4, (0.0, 0.0, -0.8))\nvert = box(\"vert\", 0.4, 1.0, 2.0, (-0.8, 0.0, 0.0))\nbase = bool_op(horiz, vert, 'UNION')\nbool_op(base, cyl(\"h1\", 0.25, 1.0, 24, (0.4, 0.0, -0.8)), 'DIFFERENCE')\nbool_op(base, cyl(\"h2\", 0.25, 1.0, 24, (-0.8, 0.0, 0.4), rot=(0, math.pi/2, 0)), 'DIFFERENCE')\n",
+     "lines": 5,
+     "helper": true,
+     "helper_lines": 44
+    }
+   }
+  },
+  {
+   "id": "pipe_tee",
+   "suite": "canonical",
+   "title": "Hollow Pipe T-Junction",
+   "category": "boolean",
+   "prompt": "Model a hollow T-junction pipe in Z-up coordinates: a horizontal main pipe along X spanning X in [-2.0, 2.0] centered on Y=0, Z=0 with outer radius 0.6 and inner bore radius 0.4; joined cleanly with a vertical branch pipe along +Z spanning Z in [0.0, 2.0] centered on X=0, Y=0 with outer radius 0.5 and inner bore radius 0.32. All three pipe ends are open and connect internally through the hollow interior. Single watertight manifold mesh.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 9.9,
+     "runs_ms": [
+      9.9,
+      9.3,
+      10.2
+     ],
+     "rss_mb": 5.5,
+     "tokens": 87,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = cyl(0.6, 4, segs=28, axis=x) | add(cyl(0.5, 2, segs=28, z0=0)) | cut(cyl(0.4, 4.4, segs=28, axis=x)) | cut(cyl(0.32, 2.4, segs=28, z0=0))\n",
+     "lines": 1,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 12.3,
+     "runs_ms": [
+      12.8,
+      12.3,
+      12.3
+     ],
+     "rss_mb": 5.5,
+     "tokens": 87,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = cyl(0.6, 4, segs=28, axis=x) | add(cyl(0.5, 2, segs=28, z0=0)) | cut(cyl(0.4, 4.4, segs=28, axis=x)) | cut(cyl(0.32, 2.4, segs=28, z0=0))\n",
+     "lines": 1,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 883.7,
+     "runs_ms": [
+      855.2,
+      883.7,
+      997.9
+     ],
+     "rss_mb": 259.7,
+     "tokens": 711,
+     "helper_tokens": 528,
+     "failed": [],
+     "iou": 1.0,
+     "code": "outer_h = cyl(\"oh\", 0.6, 4.0, 32, (0, 0, 0), rot=(0, math.pi/2, 0))\nouter_v = cyl(\"ov\", 0.5, 2.0, 32, (0, 0, 1.0))\nbody = bool_op(outer_h, outer_v, 'UNION')\ninner_h = cyl(\"ih\", 0.4, 4.4, 32, (0, 0, 0), rot=(0, math.pi/2, 0))\ninner_v = cyl(\"iv\", 0.32, 2.4, 32, (0, 0, 1.2))\nbool_op(body, inner_h, 'DIFFERENCE')\nbool_op(body, inner_v, 'DIFFERENCE')\n",
+     "lines": 7,
+     "helper": true,
+     "helper_lines": 44
+    }
+   }
+  },
+  {
+   "id": "slotted_block",
+   "suite": "canonical",
+   "title": "Slotted Guide Block",
+   "category": "boolean",
+   "prompt": "Model a solid rectangular guide block centered at the origin (Z-up) with dimensions X=3.0, Y=2.0, Z=1.2 (X in [-1.5, 1.5], Y in [-1.0, 1.0], Z in [-0.6, 0.6]). Cut a straight channel slot running along the full X length on the top face, centered on Y=0, width 1.0 (Y in [-0.5, 0.5]) and depth 0.5 from the top (Z in [0.1, 0.6]). Also cut a circular through-hole along the Y axis of radius 0.25 centered at X=0.0, Z=-0.2. Single watertight manifold mesh.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 7.3,
+     "runs_ms": [
+      7.4,
+      7.0,
+      7.3
+     ],
+     "rss_mb": 4.8,
+     "tokens": 67,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = box(3, 2, 1.2) | cut(box(3.4, 1, 0.7, at=(0,0,0.45))) | cut(cyl(0.25, 2.6, axis=y, at=(0,0,-0.2)))\n",
+     "lines": 1,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 7.3,
+     "runs_ms": [
+      7.5,
+      7.1,
+      7.3
+     ],
+     "rss_mb": 4.6,
+     "tokens": 67,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = box(3, 2, 1.2) | cut(box(3.4, 1, 0.7, at=(0,0,0.45))) | cut(cyl(0.25, 2.6, axis=y, at=(0,0,-0.2)))\n",
+     "lines": 1,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 878.4,
+     "runs_ms": [
+      864.6,
+      878.4,
+      892.9
+     ],
+     "rss_mb": 259.4,
+     "tokens": 655,
+     "helper_tokens": 528,
+     "failed": [],
+     "iou": 1.0,
+     "code": "base = box(\"block\", 3.0, 2.0, 1.2, (0, 0, 0))\nslot = box(\"slot\", 3.4, 1.0, 0.7, (0, 0, 0.45))\nbool_op(base, slot, 'DIFFERENCE')\nhole = cyl(\"hole\", 0.25, 2.6, 24, (0, 0, -0.2), rot=(math.pi/2, 0, 0))\nbool_op(base, hole, 'DIFFERENCE')\n",
+     "lines": 5,
+     "helper": true,
+     "helper_lines": 44
+    }
+   }
+  },
+  {
+   "id": "stepped_shaft",
+   "suite": "canonical",
+   "title": "Stepped Precision Axle",
+   "category": "assembly",
+   "prompt": "Model a concentric stepped cylindrical shaft aligned with the Z axis, resting on Z=0 (total height 3.6, centered at X=0, Y=0): 5 stacked cylindrical sections unioned into one manifold solid: 1) bottom flange: radius 0.9, Z in [0.0, 0.4]; 2) lower shaft: radius 0.5, Z in [0.4, 1.6]; 3) middle collar: radius 0.75, Z in [1.6, 2.2]; 4) upper shaft: radius 0.4, Z in [2.2, 3.2]; 5) top cap: radius 0.25, Z in [3.2, 3.6]. Single watertight manifold mesh.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 16.1,
+     "runs_ms": [
+      54.7,
+      16.1,
+      9.0
+     ],
+     "rss_mb": 4.3,
+     "tokens": 87,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = revolve([(0.9,0),(0.9,0.4),(0.5,0.4),(0.5,1.6),(0.75,1.6),(0.75,2.2),(0.4,2.2),(0.4,3.2),(0.25,3.2),(0.25,3.6)], segs=32)\n",
+     "lines": 1,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 7.6,
+     "runs_ms": [
+      12.2,
+      7.4,
+      7.6
+     ],
+     "rss_mb": 4.0,
+     "tokens": 87,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = revolve([(0.9,0),(0.9,0.4),(0.5,0.4),(0.5,1.6),(0.75,1.6),(0.75,2.2),(0.4,2.2),(0.4,3.2),(0.25,3.2),(0.25,3.6)], segs=32)\n",
+     "lines": 1,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 921.7,
+     "runs_ms": [
+      883.7,
+      935.5,
+      921.7
+     ],
+     "rss_mb": 254.8,
+     "tokens": 872,
+     "helper_tokens": 528,
+     "failed": [],
+     "iou": 1.0,
+     "code": "s1 = cyl(\"s1\", 0.9, 0.4, 32, (0, 0, 0.2))\ns2 = cyl(\"s2\", 0.5, 1.24, 32, (0, 0, 1.0))\ns3 = cyl(\"s3\", 0.75, 0.64, 32, (0, 0, 1.9))\ns4 = cyl(\"s4\", 0.4, 1.04, 32, (0, 0, 2.7))\ns5 = cyl(\"s5\", 0.25, 0.44, 32, (0, 0, 3.4))\n# Use exact spans with tiny overlap only inside larger cylinder so outer heights stay exact\nbpy.data.objects.remove(s2, do_unlink=True); bpy.data.objects.remove(s3, do_unlink=True)\nbpy.data.objects.remove(s4, do_unlink=True); bpy.data.objects.remove(s5, do_unlink=True)\nbase = s1\nfor r, z0, z1 in [(0.5, 0.4, 1.6), (0.75, 1.6, 2.2), (0.4, 2.2, 3.2), (0.25, 3.2, 3.6)]:\n    bool_op(base, cyl(\"sec\", r, z1 - z0, 32, (0, 0, 0.5 * (z0 + z1))), 'UNION')\n",
+     "lines": 11,
+     "helper": true,
+     "helper_lines": 44
+    }
+   }
+  },
+  {
+   "id": "table_frame",
+   "suite": "canonical",
+   "title": "Four-Legged Table",
+   "category": "assembly",
+   "prompt": "Model a minimalist four-legged table standing on Z=0, centered in X and Y (Z-up): a rectangular tabletop of size X=2.4, Y=1.4, Z=0.12 occupying Z in [0.88, 1.00] (X in [-1.2, 1.2], Y in [-0.7, 0.7]); and 4 square legs of cross-section 0.12 x 0.12 spanning Z in [0.0, 0.88], inset 0.10 from the outer edges (so leg centers are at X = ±1.04, Y = ±0.54). Union all parts cleanly into a single watertight manifold mesh.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 7.1,
+     "runs_ms": [
+      22.9,
+      7.1,
+      6.9
+     ],
+     "rss_mb": 4.1,
+     "tokens": 92,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = box(2.4, 1.4, 0.12, z0=0.88) | add(box(0.12, 0.12, 0.88, z0=0), at=[(-1.04,-0.54,0),(1.04,-0.54,0),(-1.04,0.54,0),(1.04,0.54,0)])\n",
+     "lines": 1,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 7.4,
+     "runs_ms": [
+      12.5,
+      7.4,
+      7.2
+     ],
+     "rss_mb": 3.9,
+     "tokens": 92,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = box(2.4, 1.4, 0.12, z0=0.88) | add(box(0.12, 0.12, 0.88, z0=0), at=[(-1.04,-0.54,0),(1.04,-0.54,0),(-1.04,0.54,0),(1.04,0.54,0)])\n",
+     "lines": 1,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 873.3,
+     "runs_ms": [
+      941.1,
+      873.3,
+      828.8
+     ],
+     "rss_mb": 259.1,
+     "tokens": 625,
+     "helper_tokens": 528,
+     "failed": [],
+     "iou": 1.0,
+     "code": "top = box(\"top\", 2.4, 1.4, 0.12, (0, 0, 0.94))\nfor sx in (-1.04, 1.04):\n    for sy in (-0.54, 0.54):\n        bool_op(top, box(\"leg\", 0.12, 0.12, 0.88, (sx, sy, 0.44)), 'UNION')\n",
+     "lines": 4,
+     "helper": true,
+     "helper_lines": 44
+    }
+   }
+  },
+  {
+   "id": "beveled_enclosure",
+   "suite": "canonical",
+   "title": "Beveled Electronics Enclosure",
+   "category": "assembly",
+   "prompt": "Model an open-top rectangular electronics enclosure resting on Z=0, centered in X and Y (Z-up): outer dimensions X=2.4, Y=1.6, Z=1.0 (X in [-1.2, 1.2], Y in [-0.8, 0.8], Z in [0.0, 1.0]). Bevel the 4 vertical outer corner edges with width 0.15 and 3 segments. Hollow out the interior from the top leaving a wall and floor thickness of 0.15 (inner cavity spanning Z in [0.15, 1.0]). Single watertight manifold mesh.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 7.0,
+     "runs_ms": [
+      22.0,
+      7.0,
+      6.8
+     ],
+     "rss_mb": 4.6,
+     "tokens": 42,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = box(2.4, 1.6, 1.0, z0=0) | bevel(vertical, 0.15, 3) | shell(0.15)\n",
+     "lines": 1,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 7.2,
+     "runs_ms": [
+      12.4,
+      6.5,
+      7.2
+     ],
+     "rss_mb": 4.1,
+     "tokens": 42,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = box(2.4, 1.6, 1.0, z0=0) | bevel(vertical, 0.15, 3) | shell(0.15)\n",
+     "lines": 1,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 820.1,
+     "runs_ms": [
+      820.1,
+      815.3,
+      827.7
+     ],
+     "rss_mb": 259.3,
+     "tokens": 837,
+     "helper_tokens": 528,
+     "failed": [],
+     "iou": 1.0,
+     "code": "bm = bmesh.new()\nbmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation((0, 0, 0.5)) @ Matrix.Diagonal((2.4, 1.6, 1.0, 1.0)))\nvedges = [e for e in bm.edges if abs(e.verts[0].co.z - e.verts[1].co.z) > 0.5]\nbmesh.ops.bevel(bm, geom=vedges, offset=0.15, offset_type='OFFSET', segments=3, profile=0.5, affect='EDGES')\nouter = make_obj(\"outer\", bm)\nbm2 = bmesh.new()\nbmesh.ops.create_cube(bm2, size=1.0, matrix=Matrix.Translation((0, 0, 0.65)) @ Matrix.Diagonal((2.1, 1.3, 1.0, 1.0)))\nvedges2 = [e for e in bm2.edges if abs(e.verts[0].co.z - e.verts[1].co.z) > 0.5]\nbmesh.ops.bevel(bm2, geom=vedges2, offset=0.08, offset_type='OFFSET', segments=3, profile=0.5, affect='EDGES')\ninner = make_obj(\"inner\", bm2)\nbool_op(outer, inner, 'DIFFERENCE')\n",
+     "lines": 11,
+     "helper": true,
+     "helper_lines": 44
+    }
+   }
+  },
+  {
+   "id": "hex_nut",
+   "suite": "canonical",
+   "title": "Chamfered Hex Nut",
+   "category": "assembly",
+   "prompt": "Model a hexagonal nut centered at the origin (0, 0, 0) in Z-up coordinates: a regular 6-sided prism with circumradius R=1.0 (vertices at angles k*60° around Z so X spans [-1.0, 1.0], Y spans [-0.866, 0.866]) and height 0.8 (Z in [-0.4, 0.4]), with its 6 top outer rim edges and 6 bottom outer rim edges beveled/chamfered by width 0.1 (1 segment). Cut a centered circular through-bore along Z of radius 0.5. Single watertight manifold mesh.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 6.8,
+     "runs_ms": [
+      6.8,
+      6.8,
+      7.0
+     ],
+     "rss_mb": 4.8,
+     "tokens": 47,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = cyl(1.0, 0.8, segs=6) | bevel(outer_rim, 0.1, 1) | cut(cyl(0.5, 1.2))\n",
+     "lines": 1,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 6.9,
+     "runs_ms": [
+      7.0,
+      6.9,
+      6.9
+     ],
+     "rss_mb": 4.6,
+     "tokens": 47,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = cyl(1.0, 0.8, segs=6) | bevel(outer_rim, 0.1, 1) | cut(cyl(0.5, 1.2))\n",
+     "lines": 1,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 846.4,
+     "runs_ms": [
+      846.4,
+      824.1,
+      949.9
+     ],
+     "rss_mb": 259.4,
+     "tokens": 715,
+     "helper_tokens": 528,
+     "failed": [],
+     "iou": 1.0,
+     "code": "bm = bmesh.new()\nbmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=6, radius1=1.0, radius2=1.0, depth=0.8, matrix=Matrix.Rotation(math.pi/6, 4, 'Z'))\nrim_edges = [e for e in bm.edges if abs(e.verts[0].co.z - e.verts[1].co.z) < 1e-4]\nbmesh.ops.bevel(bm, geom=rim_edges, offset=0.1, offset_type='OFFSET', segments=1, profile=0.5, affect='EDGES')\nnut = make_obj(\"nut\", bm)\nbool_op(nut, cyl(\"bore\", 0.5, 1.2, 32, (0, 0, 0)), 'DIFFERENCE')\n",
+     "lines": 6,
+     "helper": true,
+     "helper_lines": 44
+    }
+   }
+  },
+  {
+   "id": "subdiv_mug",
+   "suite": "canonical",
+   "title": "Coffee Mug with Handle",
+   "category": "subdiv",
+   "prompt": "Model a coffee mug standing on Z=0, centered at X=0, Y=0 (Z-up): a hollow cylindrical cup body with outer radius 0.6, inner radius 0.48, height 1.4 (Z in [0.0, 1.4]), and solid floor thickness 0.14 (cavity Z in [0.14, 1.4]). Attach a C-shaped handle on the +X side spanning Z in [0.35, 1.05] and extending outward to X=1.05 (handle tube radius ~0.08). Smooth cleanly so the result is a single watertight manifold mesh.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 10.0,
+     "runs_ms": [
+      19.6,
+      9.8,
+      10.0
+     ],
+     "rss_mb": 5.6,
+     "tokens": 83,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = cyl(0.6, 1.4, z0=0) | add(arc_tube(center=(0.55,0,0.70), rx=0.42, rz=0.35, start=-90, end=90, r=0.08)) | cut(cyl(0.48, 1.4, z0=0.14))\n",
+     "lines": 1,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 12.7,
+     "runs_ms": [
+      17.9,
+      12.7,
+      9.7
+     ],
+     "rss_mb": 5.4,
+     "tokens": 83,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = cyl(0.6, 1.4, z0=0) | add(arc_tube(center=(0.55,0,0.70), rx=0.42, rz=0.35, start=-90, end=90, r=0.08)) | cut(cyl(0.48, 1.4, z0=0.14))\n",
+     "lines": 1,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 863.1,
+     "runs_ms": [
+      819.5,
+      868.0,
+      863.1
+     ],
+     "rss_mb": 259.9,
+     "tokens": 1052,
+     "helper_tokens": 528,
+     "failed": [],
+     "iou": 1.0,
+     "code": "outer = cyl(\"cup\", 0.6, 1.4, 32, (0, 0, 0.7))\n# Build smooth C-handle on +X from z=0.35 to z=1.05 extending to x=1.05\nbm = bmesh.new()\nn_arc = 16\nn_ring = 12\nr_tube = 0.08\n# Elliptical half-loop centered at (0.55, 0, 0.70), rx=0.42 (reaches 0.55+0.42+0.08=1.05), rz=0.35\nrings = []\nfor i in range(n_arc + 1):\n    t = -math.pi/2 + math.pi * (i / n_arc)\n    cx = 0.55 + 0.42 * math.cos(t)\n    cz = 0.70 + 0.35 * math.sin(t)\n    tx = -0.42 * math.sin(t)\n    tz = 0.35 * math.cos(t)\n    tangent = Vector((tx, 0.0, tz)).normalized()\n    normal = Vector((tz, 0.0, -tx)).normalized()\n    binormal = Vector((0.0, 1.0, 0.0))\n    ring = []\n    for j in range(n_ring):\n        a = 2 * math.pi * j / n_ring\n        pt = Vector((cx, 0.0, cz)) + normal * (r_tube * math.cos(a)) + binormal * (r_tube * math.sin(a))\n        ring.append(bm.verts.new(pt))\n    rings.append(ring)\nfor i in range(n_arc):\n    for j in range(n_ring):\n        jn = (j + 1) % n_ring\n        bm.faces.new((rings[i][j], rings[i+1][j], rings[i+1][jn], rings[i][jn]))\nbm.faces.new(list(reversed(rings[0])))\nbm.faces.new(rings[-1])\nbmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])\nhandle = make_obj(\"handle\", bm)\nbody = bool_op(outer, handle, 'UNION')\ninner = cyl(\"cavity\", 0.48, 1.4, 32, (0, 0, 0.14 + 0.7))\nbool_op(body, inner, 'DIFFERENCE')\n",
+     "lines": 34,
+     "helper": true,
+     "helper_lines": 44
+    }
+   }
+  },
+  {
+   "id": "pedestal_bowl",
+   "suite": "canonical",
+   "title": "Smooth Pedestal Bowl",
+   "category": "subdiv",
+   "prompt": "Model a rotationally symmetric smooth pedestal bowl standing on Z=0, centered at X=0, Y=0 (Z-up), total height 1.3: circular foot (radius 0.55, Z in [0.0, 0.15]), slender cylindrical stem (radius 0.22, Z in [0.15, 0.60]), and a flared hollow bowl spanning Z in [0.60, 1.30] tapering from outer radius 0.35 at Z=0.60 to outer radius 1.0 at Z=1.30, with wall thickness ~0.10 (inner cavity bottom at Z=0.70). Single watertight manifold mesh.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 7.3,
+     "runs_ms": [
+      17.8,
+      7.3,
+      7.0
+     ],
+     "rss_mb": 4.2,
+     "tokens": 71,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = revolve([(0.55,0),(0.55,0.15),(0.22,0.15),(0.22,0.60),(0.35,0.60),(1.0,1.30),(0.90,1.30),(0.30,0.70)], segs=48)\n",
+     "lines": 1,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 7.0,
+     "runs_ms": [
+      14.8,
+      7.0,
+      6.9
+     ],
+     "rss_mb": 4.0,
+     "tokens": 71,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = revolve([(0.55,0),(0.55,0.15),(0.22,0.15),(0.22,0.60),(0.35,0.60),(1.0,1.30),(0.90,1.30),(0.30,0.70)], segs=48)\n",
+     "lines": 1,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 850.9,
+     "runs_ms": [
+      850.9,
+      821.5,
+      988.9
+     ],
+     "rss_mb": 257.9,
+     "tokens": 940,
+     "helper_tokens": 528,
+     "failed": [],
+     "iou": 1.0,
+     "code": "# Build revolved profile cleanly\nprofile = [\n    (0.0, 0.0),\n    (0.55, 0.0),\n    (0.55, 0.15),\n    (0.22, 0.15),\n    (0.22, 0.60),\n    (0.35, 0.60),\n    (1.00, 1.30),\n    (0.90, 1.30),\n    (0.30, 0.70),\n    (0.0, 0.70),\n]\nbm = bmesh.new()\nsegs = 48\nrings = []\nv_bot = bm.verts.new((0, 0, 0.0))\nv_in_bot = bm.verts.new((0, 0, 0.70))\npts = profile[1:-1]\nfor r, z in pts:\n    ring = [bm.verts.new((r * math.cos(2*math.pi*j/segs), r * math.sin(2*math.pi*j/segs), z)) for j in range(segs)]\n    rings.append(ring)\nfor j in range(segs):\n    jn = (j + 1) % segs\n    bm.faces.new((v_bot, rings[0][jn], rings[0][j]))\nfor i in range(len(rings) - 1):\n    for j in range(segs):\n        jn = (j + 1) % segs\n        bm.faces.new((rings[i][j], rings[i][jn], rings[i+1][jn], rings[i+1][j]))\nfor j in range(segs):\n    jn = (j + 1) % segs\n    bm.faces.new((v_in_bot, rings[-1][j], rings[-1][jn]))\nbmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])\nobj = make_obj(\"bowl\", bm)\n",
+     "lines": 34,
+     "helper": true,
+     "helper_lines": 44
+    }
+   }
+  },
+  {
+   "id": "arched_bridge",
+   "suite": "canonical",
+   "title": "Arched Bridge Block",
+   "category": "subdiv",
+   "prompt": "Model a symmetric arched bridge block resting on Z=0, centered in X and Y (Z-up): outer block dimensions X=4.0, Y=1.2, Z=1.6 (X in [-2.0, 2.0], Y in [-0.6, 0.6], Z in [0.0, 1.6]). Cut a semicircular arch tunnel through the full Y depth, centered at X=0.0, Z=0.0 with radius 1.1. Bevel the 4 top outer perimeter edges at Z=1.6 with width 0.1 and 2 segments. Single watertight manifold mesh.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 7.2,
+     "runs_ms": [
+      17.4,
+      7.2,
+      6.9
+     ],
+     "rss_mb": 4.6,
+     "tokens": 50,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = box(4, 1.2, 1.6, z0=0) | bevel(top_rim, 0.1, 2) | cut(cyl(1.1, 2, axis=y))\n",
+     "lines": 1,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 7.9,
+     "runs_ms": [
+      11.8,
+      7.4,
+      7.9
+     ],
+     "rss_mb": 4.2,
+     "tokens": 50,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 1.0,
+     "code": "p = box(4, 1.2, 1.6, z0=0) | bevel(top_rim, 0.1, 2) | cut(cyl(1.1, 2, axis=y))\n",
+     "lines": 1,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 856.7,
+     "runs_ms": [
+      856.7,
+      813.9,
+      1089.1
+     ],
+     "rss_mb": 259.1,
+     "tokens": 729,
+     "helper_tokens": 528,
+     "failed": [],
+     "iou": 1.0,
+     "code": "bm = bmesh.new()\nbmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation((0, 0, 0.8)) @ Matrix.Diagonal((4.0, 1.2, 1.6, 1.0)))\ntop_edges = [e for e in bm.edges if e.verts[0].co.z > 1.5 and e.verts[1].co.z > 1.5]\nbmesh.ops.bevel(bm, geom=top_edges, offset=0.1, offset_type='OFFSET', segments=2, profile=0.5, affect='EDGES')\nblk = make_obj(\"bridge\", bm)\narch = cyl(\"arch\", 1.1, 2.0, 48, (0, 0, 0), rot=(math.pi/2, 0, 0))\nbool_op(blk, arch, 'DIFFERENCE')\n",
+     "lines": 7,
+     "helper": true,
+     "helper_lines": 44
+    }
+   }
+  },
+  {
+   "id": "chess_pawn",
+   "suite": "canonical",
+   "title": "Stylized Chess Pawn",
+   "category": "subdiv",
+   "prompt": "Model a rotationally symmetric stylized chess pawn standing on Z=0, centered at X=0, Y=0 (Z-up), total height 2.40: 1) circular base: radius 0.65, Z in [0.0, 0.20]; 2) tapered skirt: frustum from radius 0.55 at Z=0.20 to radius 0.28 at Z=0.70; 3) slender waist: frustum/cylinder from radius 0.28 at Z=0.70 to radius 0.20 at Z=1.40; 4) collar ring: cylinder radius 0.36, Z in [1.40, 1.55]; 5) neck: cylinder radius 0.20, Z in [1.55, 1.70]; 6) spherical head: radius 0.38 centered at (0, 0, 2.02) (so top reaches Z=2.40). Single watertight manifold mesh.",
+   "assets": [],
+   "filaments": 1,
+   "arms": {
+    "codesculpt": {
+     "passed": true,
+     "ms": 6.8,
+     "runs_ms": [
+      6.9,
+      6.7,
+      6.8
+     ],
+     "rss_mb": 4.2,
+     "tokens": 158,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 0.9969,
+     "code": "zj = 2.02 - sqrt(0.38*0.38 - 0.20*0.20)\np = revolve([(0.65,0),(0.65,0.20),(0.55,0.20),(0.28,0.70),(0.20,1.40),(0.36,1.40),(0.36,1.55),(0.20,1.55),(0.20,zj),(0.30,1.79),(0.36,1.90),(0.38,2.02),(0.35,2.17),(0.27,2.29),(0.14,2.37),(0,2.40)], segs=32)\n",
+     "lines": 2,
+     "helper": false
+    },
+    "sculta": {
+     "passed": true,
+     "ms": 7.3,
+     "runs_ms": [
+      7.8,
+      7.3,
+      6.8
+     ],
+     "rss_mb": 4.2,
+     "tokens": 158,
+     "helper_tokens": 0,
+     "failed": [],
+     "iou": 0.9969,
+     "code": "zj = 2.02 - sqrt(0.38*0.38 - 0.20*0.20)\np = revolve([(0.65,0),(0.65,0.20),(0.55,0.20),(0.28,0.70),(0.20,1.40),(0.36,1.40),(0.36,1.55),(0.20,1.55),(0.20,zj),(0.30,1.79),(0.36,1.90),(0.38,2.02),(0.35,2.17),(0.27,2.29),(0.14,2.37),(0,2.40)], segs=32)\n",
+     "lines": 2,
+     "helper": false
+    },
+    "blender": {
+     "passed": true,
+     "ms": 813.7,
+     "runs_ms": [
+      802.8,
+      813.7,
+      824.5
+     ],
+     "rss_mb": 258.2,
+     "tokens": 1099,
+     "helper_tokens": 528,
+     "failed": [],
+     "iou": 1.0,
+     "code": "# Single continuous revolved profile including the spherical head arc (r=0.38 centered at z=2.02)\n# Intersection of neck r=0.20 with sphere (r^2 + (z-2.02)^2 = 0.38^2) is at z = 2.02 - sqrt(0.38^2 - 0.20^2) = 1.6969\nz_join = 2.02 - math.sqrt(0.38**2 - 0.20**2)\nprofile = [\n    (0.65, 0.00),\n    (0.65, 0.20),\n    (0.55, 0.20),\n    (0.28, 0.70),\n    (0.20, 1.40),\n    (0.36, 1.40),\n    (0.36, 1.55),\n    (0.20, 1.55),\n    (0.20, z_join),\n]\na0 = math.asin((z_join - 2.02) / 0.38)\nfor k in range(1, 14):\n    a = a0 + (math.pi / 2 - a0) * (k / 14.0)\n    profile.append((0.38 * math.cos(a), 2.02 + 0.38 * math.sin(a)))\nbm = bmesh.new()\nsegs = 32\nv_bot = bm.verts.new((0, 0, 0.0))\nv_top = bm.verts.new((0, 0, 2.40))\nrings = []\nfor r, z in profile:\n    rings.append([bm.verts.new((r * math.cos(2*math.pi*j/segs), r * math.sin(2*math.pi*j/segs), z)) for j in range(segs)])\nfor j in range(segs):\n    jn = (j + 1) % segs\n    bm.faces.new((v_bot, rings[0][jn], rings[0][j]))\nfor i in range(len(rings) - 1):\n    for j in range(segs):\n        jn = (j + 1) % segs\n        bm.faces.new((rings[i][j], rings[i][jn], rings[i+1][jn], rings[i+1][j]))\nfor j in range(segs):\n    jn = (j + 1) % segs\n    bm.faces.new((v_top, rings[-1][j], rings[-1][jn]))\nbmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])\nbase = make_obj(\"chess_pawn\", bm)\n",
+     "lines": 37,
+     "helper": true,
+     "helper_lines": 44
+    }
+   }
+  }
+ ],
+ "headline": [
+  {
+   "id": "tokens",
+   "label": "Script tokens, 7 maker tasks",
+   "unit": "tokens",
+   "better": "lower",
+   "values": {
+    "codesculpt": 505,
+    "sculta": 865,
+    "blender": 7158
+   },
+   "notes": {
+    "blender": "6,186 of them in the pasted bpy helper module"
+   },
+   "baseline": {
+    "sculta": "sculta 0.4.6 (commit ef4024e)",
+    "blender": "Blender 5.2.0 LTS"
+   },
+   "spread": "none: an exact count of each reference script as written",
+   "runs": "one count per script (tiktoken o200k_base)",
+   "src": "bench/results/three_way_2026-12-15.md",
+   "json": "bench/results/three_way_2026-12-15.json"
+  },
+  {
+   "id": "time",
+   "label": "Median time per maker task",
+   "unit": "ms",
+   "better": "lower",
+   "log": true,
+   "values": {
+    "codesculpt": 9.5,
+    "sculta": 12.1,
+    "blender": 965.7
+   },
+   "notes": {
+    "codesculpt": "per-task medians 6.6–95.5 ms · cold start 42.7 ms",
+    "sculta": "per-task medians 9.9–449.9 ms · cold start 6.4 ms",
+    "blender": "per-task medians 862.2–1157.6 ms · cold start 1535.2 ms"
+   },
+   "baseline": {
+    "sculta": "sculta 0.4.6 (commit ef4024e)",
+    "blender": "Blender 5.2.0 LTS"
+   },
+   "spread": "codesculpt: single runs 6.6–101.3 ms; sculta: single runs 9.4–461.1 ms; blender: single runs 824.9–2859 ms",
+   "runs": "3 per task and arm (21 per arm), wall clock including process start; cold start codesculpt 42.7 ms, sculta 6.4 ms, blender 1535.2 ms",
+   "host": "Darwin 25.5.0 arm64, battery, load average 3.89 at the start",
+   "src": "bench/results/three_way_2026-12-15.md",
+   "json": "bench/results/three_way_2026-12-15.json"
+  },
+  {
+   "id": "install",
+   "label": "Install size",
+   "unit": "MB",
+   "better": "lower",
+   "log": true,
+   "values": {
+    "codesculpt": 4.6,
+    "sculta": 3.4,
+    "blender": 950.4
+   },
+   "baseline": {
+    "sculta": "sculta 0.4.6 (commit ef4024e)",
+    "blender": "Blender 5.2.0 LTS"
+   },
+   "spread": "none: one measurement of the files installed",
+   "runs": "1",
+   "notes": {},
+   "src": "bench/results/three_way_2026-12-15.md",
+   "json": "bench/results/three_way_2026-12-15.json"
+  },
+  {
+   "id": "pass",
+   "label": "Maker tasks passed",
+   "unit": "of 7",
+   "better": "higher",
+   "frac": true,
+   "values": {
+    "codesculpt": 7,
+    "sculta": 6,
+    "blender": 7
+   },
+   "total": 7,
+   "notes": {
+    "sculta": "repair_stl: fixed.hole_diameter=0.0"
+   },
+   "baseline": {
+    "sculta": "sculta 0.4.6 (commit ef4024e)",
+    "blender": "Blender 5.2.0 LTS"
+   },
+   "spread": "pass or fail per task (dimensions within 0.1 mm, watertight, fit, colours, IoU)",
+   "runs": "the last of the timing runs is checked",
+   "src": "bench/results/three_way_2026-12-15.md",
+   "json": "bench/results/three_way_2026-12-15.json"
+  },
+  {
+   "id": "sliced",
+   "label": "Sliced in OrcaSlicer",
+   "unit": "of 7",
+   "better": "higher",
+   "frac": true,
+   "values": {
+    "codesculpt": 7,
+    "sculta": 7,
+    "blender": 7
+   },
+   "total": 7,
+   "notes": {},
+   "baseline": {
+    "sculta": "sculta 0.4.6 (commit ef4024e)",
+    "blender": "Blender 5.2.0 LTS"
+   },
+   "spread": "ok or not per task (Bambu Lab A1, 0.20 mm, PLA)",
+   "runs": "1 slice per task and arm",
+   "src": "bench/results/three_way_2026-12-15.md",
+   "json": "bench/results/three_way_2026-12-15.json"
+  },
+  {
+   "id": "colour",
+   "label": "Multi-colour tasks with every part on its own filament slot",
+   "unit": "of 3",
+   "better": "higher",
+   "frac": true,
+   "values": {
+    "codesculpt": 3,
+    "sculta": 0,
+    "blender": null
+   },
+   "total": 3,
+   "notes": {
+    "sculta": "its .3mf puts every part on slot 1 (no colour changes)",
+    "blender": "n/a: stock Blender has no 3MF exporter"
+   },
+   "baseline": {
+    "sculta": "sculta 0.4.6 (commit ef4024e)",
+    "blender": "Blender 5.2.0 LTS"
+   },
+   "spread": "pass or fail per task: the arm's own project file is sliced and its slots checked",
+   "runs": "1 slice per task and arm",
+   "src": "bench/results/three_way_2026-12-15.md",
+   "json": "bench/results/three_way_2026-12-15.json"
+  },
+  {
+   "id": "canonical",
+   "label": "Canonical 12 tasks: median time per task",
+   "unit": "ms",
+   "better": "lower",
+   "log": true,
+   "values": {
+    "codesculpt": 7.3,
+    "sculta": 7.5,
+    "blender": 868.2
+   },
+   "notes": {
+    "codesculpt": "12/12 pass, 967 tokens",
+    "sculta": "12/12 pass, 967 tokens",
+    "blender": "12/12 pass, 9,603 tokens"
+   },
+   "baseline": {
+    "sculta": "sculta 0.4.6",
+    "blender": "Blender 5.2.0 LTS"
+   },
+   "spread": "codesculpt: per-task medians 6.8–16.1 ms; sculta: per-task medians 6.9–15.1 ms; blender: per-task medians 813.7–921.7 ms",
+   "runs": "3 per task and arm, wall clock including process start; CodeSculpt and Sculta run the same upstream Pipe scripts",
+   "host": "Darwin 25.5.0 arm64, battery, load average 5.08 at the start",
+   "src": "bench/results/canonical_three_way_2026-12-15.md",
+   "json": "bench/results/canonical_three_way_2026-12-15.json"
+  },
+  {
+   "id": "booleans",
+   "label": "100-hole plate (booleans), in-process eval",
+   "unit": "ms",
+   "better": "lower",
+   "values": {
+    "codesculpt": 81.7,
+    "sculta": 1062.0
+   },
+   "notes": {
+    "codesculpt": "13.0× faster, same genus (100) and volume"
+   },
+   "baseline": {
+    "sculta": "Sculta 0.4.6 at the fork commit ef4024e"
+   },
+   "spread": "not recorded: the JSON keeps the median only",
+   "runs": "median of 5 (the .md gives the command, --reps 5); all 8 workloads: 2579.7 ms -> 308.0 ms",
+   "src": "bench/results/csg_vs_sculta_2026-12-15.md",
+   "json": "bench/results/csg_vs_sculta_2026-12-15.json"
+  }
+ ],
+ "plates": [
+  {
+   "id": "thin-wall",
+   "title": "0.3 mm thin wall",
+   "what": "A cup shelled to 0.3 mm: under two perimeters of a 0.4 mm nozzle.",
+   "script": "examples/print-check/thin-wall.sculpt",
+   "code": "units(\"mm\")\n# a cup with 0.3 mm walls: less than two perimeters of a 0.4 mm nozzle\ncup = cyl(15, 30, z0=0, segs=64) | shell(0.3, open_top=true) | color(1, 0.42, 0.07)\n",
+   "cmd": "codesculpt eval --strict --terse --print thin-wall.sculpt",
+   "exit": 0,
+   "output": "OK [11.60ms] parts=1 unit=mm\n- cup ok size=[30,30,30] at=[-15,-15,0] vol=1041.732\ndiff: +cup (vol=1041.732)\nPRINT a1/pla: 1 issue: wall 0.3 < 0.84 mm on 'cup'",
+   "print": "PRINT a1/pla: 1 issue: wall 0.3 < 0.84 mm on 'cup'",
+   "verdict": "flag",
+   "measured": "wall 0.3 mm, needs 0.84 mm",
+   "renders": {
+    "light": "assets/compare/thin-wall-light.webp",
+    "dark": "assets/compare/thin-wall-dark.webp"
+   }
+  },
+  {
+   "id": "floating-island",
+   "title": "Floating island",
+   "what": "A block that starts 8 mm above the plate it belongs to.",
+   "script": "examples/print-check/floating-island.sculpt",
+   "code": "units(\"mm\")\n# one part: a base plate and a block that starts 8 mm above it, with nothing in between\nstand = box(30, 30, 4, z0=0) | union(box(10, 10, 4, at=(0, 0, 14))) | color(0.07, 0.66, 0.64)\n",
+   "cmd": "codesculpt eval --strict --terse --print floating-island.sculpt",
+   "exit": 0,
+   "output": "OK [0.24ms] parts=1 unit=mm\n- stand ok size=[30,30,16] at=[-15,-15,0] vol=4000.000\ndiff: +stand (vol=4000.000)\nPRINT a1/pla: 2 issues: unsupported ceiling 100 mm² from z=12 on 'stand' (support, chamfer or lay_flat); 2 floating islands from z=12 on 'stand'",
+   "print": "PRINT a1/pla: 2 issues: unsupported ceiling 100 mm² from z=12 on 'stand' (support, chamfer or lay_flat); 2 floating islands from z=12 on 'stand'",
+   "verdict": "flag",
+   "measured": "2 islands reported from z = 12 mm",
+   "renders": {
+    "light": "assets/compare/floating-island-light.webp",
+    "dark": "assets/compare/floating-island-dark.webp"
+   }
+  },
+  {
+   "id": "steep-overhang",
+   "title": "Steep overhang",
+   "what": "A mushroom cap that flares out at 69° from vertical.",
+   "script": "examples/print-check/steep-overhang.sculpt",
+   "code": "units(\"mm\")\n# a mushroom: the cap flares out at 69 degrees from vertical\nmushroom = cyl(6, 12, z0=0, segs=64) | add(cone(6, 22, 6, z0=12, segs=64)) | color(0.95, 0.71, 0.19)\n",
+   "cmd": "codesculpt eval --strict --terse --print steep-overhang.sculpt",
+   "exit": 0,
+   "output": "OK [4.24ms] parts=1 unit=mm\n- mushroom ok size=[44,44,18] at=[-22,-22,0] vol=5445.048\ndiff: +mushroom (vol=5445.048)\nPRINT a1/pla: 1 issue: overhang 69° 1501 mm² on 'mushroom' (chamfer to 45° or lay_flat)",
+   "print": "PRINT a1/pla: 1 issue: overhang 69° 1501 mm² on 'mushroom' (chamfer to 45° or lay_flat)",
+   "verdict": "flag",
+   "measured": "overhang 69° over 1501 mm²",
+   "renders": {
+    "light": "assets/compare/steep-overhang-light.webp",
+    "dark": "assets/compare/steep-overhang-dark.webp"
+   }
+  },
+  {
+   "id": "long-bridge",
+   "title": "Long bridge",
+   "what": "A gate whose top spans 40 mm with nothing under it.",
+   "script": "examples/print-check/long-bridge.sculpt",
+   "code": "units(\"mm\")\n# a gate whose top spans 40 mm with nothing under it\ngate = box(50, 10, 20, z0=0) | cut(box(40, 12, 16, z0=-1)) | color(0.24, 0.62, 0.95)\n",
+   "cmd": "codesculpt eval --strict --terse --print long-bridge.sculpt",
+   "exit": 0,
+   "output": "OK [1.02ms] parts=1 unit=mm\n- gate ok size=[50,10,20] at=[-25,-5,0] vol=4000.000\ndiff: +gate (vol=4000.000)\nPRINT a1/pla: 1 issue: bridge 40 mm > 20 at z=15 on 'gate'",
+   "print": "PRINT a1/pla: 1 issue: bridge 40 mm > 20 at z=15 on 'gate'",
+   "verdict": "flag",
+   "measured": "bridge 40 mm, limit 20 mm",
+   "renders": {
+    "light": "assets/compare/long-bridge-light.webp",
+    "dark": "assets/compare/long-bridge-dark.webp"
+   }
+  },
+  {
+   "id": "oversized",
+   "title": "Too big for the A1 bed",
+   "what": "A 300 mm shelf on a 256 mm bed.",
+   "script": "examples/print-check/oversized.sculpt",
+   "code": "units(\"mm\")\n# a 300 mm shelf: longer than the 256 mm bed of a Bambu Lab A1\nshelf = box(300, 40, 5, z0=0) | color(0.9, 0.1, 0.49)\n",
+   "cmd": "codesculpt eval --strict --terse --print oversized.sculpt",
+   "exit": 0,
+   "output": "OK [0.29ms] parts=1 unit=mm\n- shelf ok size=[300,40,5] at=[-150,-20,0] vol=60000.000\ndiff: +shelf (vol=60000.000)\nPRINT a1/pla: 1 issue: 'shelf' 300x40x5 mm does not fit 256x256x256 (scale down or split)",
+   "print": "PRINT a1/pla: 1 issue: 'shelf' 300x40x5 mm does not fit 256x256x256 (scale down or split)",
+   "verdict": "flag",
+   "measured": "300x40x5 mm on a 256x256x256 mm bed",
+   "renders": {
+    "light": "assets/compare/oversized-light.webp",
+    "dark": "assets/compare/oversized-dark.webp"
+   }
+  },
+  {
+   "id": "no-units",
+   "title": "Script without units()",
+   "what": "No units() line, so 1.0 means 1 metre: the line starts with the fix.",
+   "script": "examples/print-check/no-units.sculpt",
+   "code": "# no units() line: 1.0 means 1 metre, so this tag is 70 m wide\ntag = plaque(70, 26, t=3) | color(0.95, 0.71, 0.19)\n",
+   "cmd": "codesculpt eval --strict --terse --print no-units.sculpt",
+   "exit": 0,
+   "output": "OK [0.40ms] parts=1\n- tag ok size=[70,26,3] at=[-35,-13,0] vol=5436.279\ndiff: +tag (vol=5436.279)\nPRINT a1/pla: fix: no units() set, so 1.0 = 1 m; add units(\"mm\") (or --unit mm) for print parts; 1 issue: 'tag' 70000x26000x3000 mm does not fit 256x256x256 (1.0 = 1 m here: add units(\"mm\"))",
+   "print": "PRINT a1/pla: fix: no units() set, so 1.0 = 1 m; add units(\"mm\") (or --unit mm) for print parts; 1 issue: 'tag' 70000x26000x3000 mm does not fit 256x256x256 (1.0 = 1 m here: add units(\"mm\"))",
+   "verdict": "flag",
+   "measured": "read as 70000x26000x3000 mm: the fix comes first",
+   "renders": {
+    "light": "assets/compare/no-units-light.webp",
+    "dark": "assets/compare/no-units-dark.webp"
+   }
+  },
+  {
+   "id": "engraved-digits",
+   "title": "Engraved digits \"60 90\"",
+   "what": "The cusps inside an engraved 6 and 9 are knife edges, not thin walls.",
+   "script": "examples/print-check/engraved-digits.sculpt",
+   "code": "units(\"mm\")\n# \"60 90\" engraved 1 mm deep: the cusps inside the 6 and the 9 are knife edges, not thin walls\ndial = plaque(60, 24, t=4) | cut(text3d(\"60 90\", height=12, depth=1.2) | move(0, 0, 3)) | color(0.07, 0.66, 0.64)\n",
+   "cmd": "codesculpt eval --strict --terse --print engraved-digits.sculpt",
+   "exit": 0,
+   "output": "OK [14.65ms] parts=1 unit=mm\n- dial ok size=[60,24,4] at=[-30,-12,0] vol=5510.919\ndiff: +dial (vol=5510.919)\nPRINT a1/pla: ok",
+   "print": "PRINT a1/pla: ok",
+   "verdict": "pass",
+   "measured": "no thin-wall issue",
+   "renders": {
+    "light": "assets/compare/engraved-digits-light.webp",
+    "dark": "assets/compare/engraved-digits-dark.webp"
+   }
+  },
+  {
+   "id": "peg-fit",
+   "title": "Peg and hole, fit(\"snug\")",
+   "what": "The hole is sized with the measured snug clearance; an assert checks the gap.",
+   "script": "examples/print-check/peg-fit.sculpt",
+   "code": "units(\"mm\")\n# a peg and its hole, sized with the measured snug clearance (0.15 mm per side; the faceted hole measures 0.1497)\npin, _hole = peg(8, 16, fit=\"snug\")\nblock = box(24, 24, 12, z0=0) | cut(_hole | move(0, 0, 12)) | color(0.24, 0.62, 0.95)\npin = pin | move(26, 0, 0) | color(1, 0.42, 0.07)\nassert clearance(pin | move(-26, 0, 4), block) >= 0.14\n",
+   "cmd": "codesculpt eval --strict --terse --print peg-fit.sculpt",
+   "exit": 0,
+   "output": "OK [4.01ms] parts=2 unit=mm\n- block ok size=[24,24,12] at=[-12,-12,0] vol=6262.487 g=1\n- pin ok size=[8,8,16] at=[22,-4,0] vol=800.015\ndiff: +block (vol=6262.487); +pin (vol=800.015)\nquery: clearance(a, block): CLEAR min_dist=0.1497 closest_a=[-3.464,-2.000,11.390] closest_b=[-3.598,-2.066,11.390]\nPRINT a1/pla: ok",
+   "print": "PRINT a1/pla: ok",
+   "verdict": "pass",
+   "measured": "clearance 0.1497 mm per side",
+   "renders": {
+    "light": "assets/compare/peg-fit-light.webp",
+    "dark": "assets/compare/peg-fit-dark.webp"
+   }
+  },
+  {
+   "id": "name-tag",
+   "title": "Two-colour name tag",
+   "what": "Black tag, white letters, one group: two filament slots.",
+   "script": "examples/print-check/name-tag-2colour.sculpt",
+   "code": "units(\"mm\")\n# black tag, white raised letters: two filament slots in the .bambu.3mf\ntag = plaque(70, 26, t=3, border=2) | color(0.1, 0.1, 0.1) | group(\"tag\")\nname = text3d(\"MAKER\", height=10, depth=1.2) | move(0, 0, 3) | color(1, 1, 1) | group(\"tag\")\n",
+   "cmd": "codesculpt eval --strict --terse --scene --print --out tag.bambu.3mf name-tag-2colour.sculpt",
+   "exit": 0,
+   "output": "NOTE: bambu slots: 1=#1A1A1A (tag) 2=#FFFFFF (name)\nOK [7.41ms] parts=2 unit=mm\n- name ok size=[47.59,10,1.2] at=[-23.59,-5,3] vol=244.492 g=2\n- tag ok size=[70,26,4] at=[-35,-13,0] vol=5797.251\ndiff: +name (vol=244.492); +tag (vol=5797.251)\nPRINT a1/pla: ok",
+   "print": "PRINT a1/pla: ok",
+   "verdict": "pass",
+   "measured": "slots 1=#1A1A1A (tag) 2=#FFFFFF (name)",
+   "renders": {
+    "light": "assets/compare/name-tag-light.webp",
+    "dark": "assets/compare/name-tag-dark.webp"
+   }
+  }
+ ],
+ "profiles": {
+  "id": "flared-dish",
+  "title": "One part, six printers",
+  "what": "A 172 mm dish with walls at 62° from vertical, checked for six printer and material profiles.",
+  "script": "examples/print-check/flared-dish.sculpt",
+  "code": "units(\"mm\")\n# a dish 172 mm across whose walls lean 62 degrees from vertical\ndish = cone(20, 86, 35, z0=0, segs=96) | shell(2.4, open_top=true) | color(0.95, 0.71, 0.19)\n",
+  "checks": [
+   {
+    "profile": "a1/pla",
+    "cmd": "codesculpt eval --strict --terse --print a1/pla flared-dish.sculpt",
+    "print": "PRINT a1/pla: 1 issue: overhang 62° 24863 mm² on 'dish' (chamfer to 45° or lay_flat)",
+    "verdict": "flag"
+   },
+   {
+    "profile": "a1_mini/pla",
+    "cmd": "codesculpt eval --strict --terse --print a1_mini/pla flared-dish.sculpt",
+    "print": "PRINT a1_mini/pla: 1 issue: overhang 62° 24863 mm² on 'dish' (chamfer to 45° or lay_flat)",
+    "verdict": "flag"
+   },
+   {
+    "profile": "p1s/petg",
+    "cmd": "codesculpt eval --strict --terse --print p1s/petg flared-dish.sculpt",
+    "print": "PRINT p1s/petg: 1 issue: overhang 62° 24863 mm² on 'dish' (chamfer to 45° or lay_flat)",
+    "verdict": "flag"
+   },
+   {
+    "profile": "mk4s/pla",
+    "cmd": "codesculpt eval --strict --terse --print mk4s/pla flared-dish.sculpt",
+    "print": "PRINT mk4s/pla: ok",
+    "verdict": "pass"
+   },
+   {
+    "profile": "form_4",
+    "cmd": "codesculpt eval --strict --terse --print form_4 flared-dish.sculpt",
+    "print": "PRINT form_4/resin_std: 2 issues: 'dish' 172x172x35 mm does not fit 200x125x210 (scale down or split); overhang 62° 24863 mm² on 'dish' (chamfer to 45° or lay_flat)",
+    "verdict": "flag"
+   },
+   {
+    "profile": "fuse_1p",
+    "cmd": "codesculpt eval --strict --terse --print fuse_1p flared-dish.sculpt",
+    "print": "PRINT fuse_1p/sls_pa12: 1 issue: 'dish' 172x172x35 mm does not fit 165x165x300 (scale down or split)",
+    "verdict": "flag"
+   }
+  ],
+  "renders": {
+   "light": "assets/compare/flared-dish-light.webp",
+   "dark": "assets/compare/flared-dish-dark.webp"
+  }
+ },
+ "pipeline": {
+  "script": {
+   "cmd": "",
+   "lines": [
+    "units(\"mm\")",
+    "# black tag, white raised letters: two filament slots in the .bambu.3mf",
+    "tag = plaque(70, 26, t=3, border=2) | color(0.1, 0.1, 0.1) | group(\"tag\")",
+    "name = text3d(\"MAKER\", height=10, depth=1.2) | move(0, 0, 3) | color(1, 1, 1) | group(\"tag\")"
+   ],
+   "n_lines": 4,
+   "bytes": 251
+  },
+  "eval": {
+   "cmd": "codesculpt eval --strict tag.sculpt",
+   "exit": 0,
+   "out": [
+    "OK [9.10ms] parts=2 unit=mm",
+    "- name: V=490 F=723 WT=ok NM=0 B=0 g=2 vol=244.492 bbox=[-23.59,-5.00,3.00]..[23.99,5.00,4.20] size=[47.59,10.00,1.20]",
+    "- tag: V=216 F=428 WT=ok NM=0 B=0 g=0 vol=5797.251 bbox=[-35.00,-13.00,0.00]..[35.00,13.00,4.00] size=[70.00,26.00,4.00]",
+    "diff: +name (vol=244.492); +tag (vol=5797.251)"
+   ]
+  },
+  "check": {
+   "cmd": "codesculpt eval --strict --terse --print tag.sculpt",
+   "exit": 0,
+   "out": [
+    "PRINT a1/pla: ok"
+   ]
+  },
+  "export": {
+   "cmd": "codesculpt eval --strict --terse --scene --out tag.bambu.3mf --out tag.3mf --out tag.glb --out tag.step --out tag.html --out tag.studio.png tag.sculpt",
+   "exit": 0,
+   "out": [
+    "NOTE: bambu slots: 1=#1A1A1A (tag) 2=#FFFFFF (name)",
+    "OK [9.90ms] parts=2 unit=mm"
+   ],
+   "files": [
+    {
+     "name": "tag.bambu.3mf",
+     "bytes": 100698
+    },
+    {
+     "name": "tag.3mf",
+     "bytes": 94996
+    },
+    {
+     "name": "tag.glb",
+     "bytes": 43852
+    },
+    {
+     "name": "tag.step",
+     "bytes": 413705
+    },
+    {
+     "name": "tag.html",
+     "bytes": 130376
+    },
+    {
+     "name": "tag.studio.png",
+     "bytes": 412924
+    }
+   ]
+  },
+  "slice": {
+   "cmd": "codesculpt slice tag.sculpt --slicer orca --out tag.gcode.3mf",
+   "exit": 0,
+   "out": [
+    "print 25m10s, 6.73 g: slot1 6.13 g PLA #1A1A1A, slot2 0.60 g PLA #FFFFFF, 5 colour changes (flush 0.49 g), 21 layers",
+    "orca: Bambu Lab A1 0.4 nozzle | 0.20mm Standard @BBL A1 | Bambu PLA Basic @BBL A1 -> tag.gcode.3mf"
+   ],
+   "gcode_bytes": 111897,
+   "wall_s": 1.4
+  }
+ },
+ "slice": {
+  "ok": true,
+  "slicer": "orca",
+  "printer": "Bambu Lab A1 0.4 nozzle",
+  "process": "0.20mm Standard @BBL A1",
+  "filaments": [
+   "Bambu PLA Basic @BBL A1",
+   "Bambu PLA Basic @BBL A1"
+  ],
+  "time": "25m10s",
+  "time_s": 1510.0,
+  "grams": 6.73,
+  "layers": 21,
+  "colour_changes": 5,
+  "flush_g": 0.49,
+  "plates": 1,
+  "summary": "print 25m10s, 6.73 g: slot1 6.13 g PLA #1A1A1A, slot2 0.60 g PLA #FFFFFF, 5 colour changes (flush 0.49 g), 21 layers",
+  "warnings": [],
+  "slots": [
+   {
+    "colour": "#1A1A1A",
+    "grams": 6.13,
+    "metres": 2.02,
+    "slot": 1,
+    "type": "PLA"
+   },
+   {
+    "colour": "#FFFFFF",
+    "grams": 0.6,
+    "metres": 0.2,
+    "slot": 2,
+    "type": "PLA"
+   }
+  ],
+  "wall_s": 2.5,
+  "cmd": "codesculpt slice tag.sculpt --slicer orca --json"
+ },
+ "script": "examples/print-check/name-tag-2colour.sculpt",
+ "limits": {
+  "items": [
+   {
+    "id": "kernel",
+    "title": "A mesh kernel, not constraint-based CAD",
+    "text": "Parts are watertight triangle meshes in double precision. There are no sketch constraints and no feature history to edit, and curved surfaces are facets (segs= sets how many).",
+    "evidence": [
+     "docs/explanation/why-codesculpt.md:24"
+    ]
+   },
+   {
+    "id": "step",
+    "title": "STEP is exact only where the shape is",
+    "text": "Planes, cylinders, cones, spheres and tori from tagged primitives and booleans become analytic STEP surfaces. Imported, deformed and other untagged meshes fall back to planar facets.",
+    "evidence": [
+     "docs/reference/language-and-formats.md:175"
+    ]
+   },
+   {
+    "id": "platforms",
+    "title": "Native builds for macOS and Linux only",
+    "text": "On Windows, use the npm (WebAssembly) build or the Linux build in WSL. The WebAssembly build, which also runs this site's playground, has no slice, --print, view, from-blender or load(\"x.blend\").",
+    "evidence": [
+     "README.md:157-159"
+    ]
+   },
+   {
+    "id": "blender",
+    "title": "Reading .blend files needs Blender",
+    "text": "load(\"x.blend\") and codesculpt from-blender run a local Blender (4.x or 5.x) headless; without one they stop with an error that says what was tried.",
+    "evidence": [
+     "docs/reference/cli.md:108",
+     "docs/reference/cli.md:167"
+    ]
+   },
+   {
+    "id": "islands",
+    "title": "The floating-island height can change between runs",
+    "text": "With two floating blocks, the PRINT line names one of their heights, and which one changes from run to run (the islands are collected in a hash map). It also counts each island twice: one floating block is reported as 2 islands. A fix is in progress.",
+    "evidence": [
+     "crates/codesculpt-print/src/dfm.rs:1327"
+    ],
+    "run": "islands"
+   },
+   {
+    "id": "loft",
+    "title": "A coarse twisted loft can shell thinner than asked",
+    "text": "shell(1.2) on a loft of three sections, each turned about 95° from the last, measures thinner than 1.2 mm in the print check. More sections keep the wall.",
+    "evidence": [],
+    "run": "loft"
+   }
+  ],
+  "islands": {
+   "script": "examples/print-check/limit-two-islands.sculpt",
+   "cmd": "codesculpt eval --strict --terse --print limit-two-islands.sculpt",
+   "runs": 10,
+   "z_counts": {
+    "12": 5,
+    "20": 5
+   },
+   "distinct_lines": [
+    "PRINT a1/pla: 2 issues: 2 unsupported ceiling 128 mm² from z=12 on 'stand' (support, chamfer or lay_flat); 4 floating islands from z=12 on 'stand'",
+    "PRINT a1/pla: 2 issues: 2 unsupported ceiling 128 mm² from z=12 on 'stand' (support, chamfer or lay_flat); 4 floating islands from z=20 on 'stand'"
+   ]
+  },
+  "loft": {
+   "script": "examples/print-check/limit-twisted-loft.sculpt",
+   "cmd": "codesculpt eval --strict --terse --print limit-twisted-loft.sculpt",
+   "print": "PRINT a1/pla: 1 issue: wall 0.39 < 0.84 mm on 'vase'"
+  }
+ }
+}

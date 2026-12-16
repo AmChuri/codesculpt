@@ -1,0 +1,6 @@
+units("mm")
+# a peg and its hole, sized with the measured snug clearance (0.15 mm per side; the faceted hole measures 0.1497)
+pin, _hole = peg(8, 16, fit="snug")
+block = box(24, 24, 12, z0=0) | cut(_hole | move(0, 0, 12)) | color(0.24, 0.62, 0.95)
+pin = pin | move(26, 0, 0) | color(1, 0.42, 0.07)
+assert clearance(pin | move(-26, 0, 4), block) >= 0.14

@@ -1,0 +1,3 @@
+units("mm")
+# a 300 mm shelf: longer than the 256 mm bed of a Bambu Lab A1
+shelf = box(300, 40, 5, z0=0) | color(0.9, 0.1, 0.49)

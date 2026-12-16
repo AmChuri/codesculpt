@@ -1,0 +1,3 @@
+units("mm")
+# a mushroom: the cap flares out at 69 degrees from vertical
+mushroom = cyl(6, 12, z0=0, segs=64) | add(cone(6, 22, 6, z0=12, segs=64)) | color(0.95, 0.71, 0.19)

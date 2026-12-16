@@ -16,9 +16,11 @@
   <div class="wrap hero-grid">
     <div class="hero-copy">
       <h1 class="hero-wm"><span class="sr">CodeSculpt</span>{{wordmark_big}}</h1>
-      <p class="tagline">Code-first 3D modelling for <em>makers</em> and <em>LLM&nbsp;agents</em></p>
-      <p class="lede">Describe a part in a few lines, get a watertight, print-ready model, a Bambu Studio project,
-        a 3D viewer and a studio photo from one command. One small Rust binary: no Blender, no GPU.</p>
+      <p class="tagline">Code-first 3D modelling for <em>LLM&nbsp;agents</em> and <em>makers</em></p>
+      <p class="tagline-2">Model, view, render and print.</p>
+      <p class="lede">Describe a model in a few lines of code and get a watertight mesh. The same command can write a 3D
+        viewer page, a studio render, GLB, STEP or STL files, and a print-checked multi-colour project for your slicer.
+        One small Rust binary: no Blender, no GPU.</p>
       <div class="cta">
         <a class="btn primary" href="playground.html">Try it in the browser</a>
         <a class="btn" href="#install">Install</a>
@@ -38,6 +40,54 @@
     </figure>
   </div>
 </section>
+
+<section class="sec four-sec" id="what" aria-labelledby="what-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="kicker">Model · view · render · print</p>
+      <h2 id="what-h">One script, four jobs</h2>
+      <p>A CodeSculpt script is the model. From it you get a mesh to use anywhere, a page to look at it, a picture of it,
+        or a part on your printer's bed.</p>
+    </div>
+    <div class="fours">
+      <article class="panel four c-teal">
+        <h3><span class="dot"></span>Model</h3>
+        <p>Primitives, booleans, lofts, sweeps, revolves, text, SVG outlines, picture reliefs and traced drawings in a short
+          pipe language. Every part is checked to be watertight. Exports GLB, OBJ, STL, 3MF and STEP.</p>
+        <div class="code"><pre><code><span class="t-fn">codesculpt</span> eval <span class="t-flag">--strict</span> <span class="t-flag">--scene</span> <span class="t-op">\</span>
+  <span class="t-flag">--out</span> part.glb <span class="t-flag">--out</span> part.step part.sculpt</code></pre></div>
+        <p class="links"><a href="docs/language-and-formats.html">Language and formats</a><a href="gallery.html#k=model">{{gallery_n_model}} gallery models to view</a></p>
+      </article>
+      <article class="panel four c-sky">
+        <h3><span class="dot"></span>View</h3>
+        <p>One offline HTML page with the 3D model in it, to open anywhere or send to someone, or several models in one
+          page. The playground on this site shows a script's model as you type.</p>
+        <div class="code"><pre><code><span class="t-fn">codesculpt</span> view part.sculpt scan.stl <span class="t-flag">-o</span> models.html</code></pre></div>
+        <p class="links"><a href="playground.html">Playground</a><a href="docs/print-and-share.html#share-an-offline-3d-viewer">Offline viewer</a></p>
+      </article>
+      <article class="panel four c-magenta">
+        <h3><span class="dot"></span>Render</h3>
+        <p>A path-traced studio photo on a light or dark backdrop, with colours and materials (metal, glass, glow), from
+          the same command. Every picture in the gallery is made this way.</p>
+        <div class="code"><pre><code><span class="t-fn">codesculpt</span> eval <span class="t-flag">--scene</span> <span class="t-flag">--bg</span> dark <span class="t-op">\</span>
+  <span class="t-flag">--out</span> shot.studio.png part.sculpt</code></pre></div>
+        <p class="links"><a href="docs/print-and-share.html#render-a-studio-photo">Studio renders</a><a href="gallery.html">Gallery</a></p>
+      </article>
+      <article class="panel four c-orange">
+        <h3><span class="dot"></span>Print</h3>
+        <p>A print check on every run, recipes with measured fits, one multi-colour project for Bambu Studio, OrcaSlicer
+          and PrusaSlicer, headless slicing for time and grams, and parts packed onto plates.</p>
+        <div class="code"><pre><code><span class="t-fn">codesculpt</span> eval <span class="t-flag">--print</span> <span class="t-flag">--out</span> tag.bambu.3mf tag.sculpt
+<span class="t-fn">codesculpt</span> slice tag.sculpt <span class="t-flag">--slicer</span> orca</code></pre></div>
+        <p class="links"><a href="docs/print-and-share.html">Print and share</a><a href="gallery.html#k=print">{{gallery_n_print}} gallery models to print</a></p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<div class="agents-band"><div class="wrap">
+{{agents_strip}}
+</div></div>
 
 <section class="sec" id="numbers" aria-labelledby="numbers-h">
   <div class="wrap">
@@ -70,7 +120,7 @@
 {{cards}}
     </div>
     <p class="more"><a class="btn" href="gallery.html">See all {{gallery_count}} models in the gallery →</a>
-      <span>{{gallery_n_print}} things to print, {{gallery_n_model}} models for games, products, architecture and art</span></p>
+      <span>{{gallery_n_model}} models to view and {{gallery_n_print}} to print: games, products, architecture, art and everyday things</span></p>
   </div>
 </section>
 
@@ -130,7 +180,6 @@
 <span class="t-fn">echo</span> 'export PATH="$HOME/.local/bin:$PATH"' <span class="t-op">&gt;&gt;</span> ~/.zshrc</code></pre></div>
         <p>Browser download on macOS? Clear the quarantine flag once:
           <code>xattr -d com.apple.quarantine ~/.local/bin/codesculpt*</code>.</p>
-      </div>
       </div>
       <div class="tabpanel" role="tabpanel" id="pane-mcp" aria-labelledby="tab-mcp">
         <p>Four tools (<code>eval</code>, <code>inspect</code>, <code>tx</code>, <code>export</code>) for any MCP client.

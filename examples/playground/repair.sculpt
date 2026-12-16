@@ -1,0 +1,4 @@
+units("mm")
+# broken.stl: a 40 x 30 x 20 mm block with a 10 mm through-hole, saved with a missing
+# triangle, flipped triangles and duplicates. repair() closes and orients it; the hole stays.
+fixed = load("broken.stl") | repair() | color(0.24, 0.62, 0.95)

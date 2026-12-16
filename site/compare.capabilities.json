@@ -1,0 +1,189 @@
+{
+  "about": "Rows of the 'What CodeSculpt adds' table on site/compare.html. Hand-written; every Sculta cell was checked against the upstream Sculta repository (github.com/wrong-nebula/sculta) at origin/main 00e8244 (2026-12-10), the newest upstream commit we have; the benchmarks ran Sculta 0.4.6 at the fork commit ef4024e. Evidence paths are in that repository. Verdicts: yes = also in Sculta, partial, no = not in Sculta. site/build.py checks that every row has evidence and that every docs link points at a real heading.",
+  "sculta_ref": "origin/main 00e8244 (2026-12-10)",
+  "sculta_repo": "https://github.com/wrong-nebula/sculta",
+  "rows": [
+    {
+      "id": "bambu3mf",
+      "feature": "Multi-colour .bambu.3mf project",
+      "codesculpt": "One file for Bambu Studio, OrcaSlicer and PrusaSlicer: a filament slot per colour, group() for inlays, color_change() at a layer.",
+      "example": "codesculpt eval --scene --out tag.bambu.3mf tag.sculpt",
+      "docs": "docs/print-and-share.html#export-a-multi-colour-project-bambu3mf",
+      "sculta": "partial",
+      "sculta_note": "The core .3mf export writes geometry and object names, no colours (in the maker benchmark every Sculta project put all parts on slot 1). The opt-in sculta-print crate, built from source, writes Bambu/Orca extruder metadata.",
+      "evidence": [
+        "crates/sculta-core/src/export.rs:1420 (write_3mf_bytes_with_unit: mesh and unit only)",
+        "crates/sculta-print/src/export_3mf.rs:975 (extruder_1based per part)",
+        "Cargo.toml:13-18 (default-members leave sculta-print out)"
+      ]
+    },
+    {
+      "id": "slice",
+      "feature": "Headless slicing",
+      "codesculpt": "codesculpt slice runs OrcaSlicer, PrusaSlicer or Bambu Studio headless and reports print time and grams per filament.",
+      "example": "codesculpt slice tag.sculpt --slicer orca",
+      "docs": "docs/print-and-share.html#slice-and-read-the-print-time-codesculpt-slice",
+      "sculta": "no",
+      "sculta_note": "Planned as a 'Slicer CLI Bridge'. sculta-print estimates mass and print time from the volume instead of slicing.",
+      "evidence": [
+        "contribute/sculta-print.md:144 (Tier 3 — Slicer CLI Bridge, planned)",
+        "crates/sculta-print/src/dfm.rs:97-100 (part_mass_g, print_time_min estimates)",
+        "git grep -i 'orca|prusaslicer|curaengine' crates: only metadata comments in export_3mf.rs"
+      ]
+    },
+    {
+      "id": "fits",
+      "feature": "Measured fits",
+      "codesculpt": "fit(\"press\" | \"snug\" | \"slip\" | \"loose\" | \"magnet\" | \"hole\") gives a per-side clearance measured on FDM prints; peg(), dovetail() and lidbox() use it.",
+      "example": "cut(cyl(4 + fit(\"snug\"), 10))",
+      "docs": "docs/maker.html#fits",
+      "sculta": "partial",
+      "sculta_note": "An ISO 286 hole-and-shaft fit calculator in the opt-in sculta-cad crate and a minimum clearance per printer profile; no FDM clearance in the language.",
+      "evidence": [
+        "crates/sculta-cad/src/fits.rs:1 (ISO 286 fit calculator)",
+        "crates/sculta-print/src/profiles.rs:82 (min_clearance_mm)",
+        "git grep -i '\"snug\"|\"slip\"|fn fit' crates: no fit() helper"
+      ]
+    },
+    {
+      "id": "recipes",
+      "feature": "Maker recipes",
+      "codesculpt": "Whole printable parts in one call: pot, tray, lidbox, plaque, star, peg, dovetail, snap_hook, magnet, outline (SVG), displace (textures), repair.",
+      "example": "base, lid = lidbox(60, 40, 30, fit=\"slip\")",
+      "docs": "docs/maker.html#everyday-objects",
+      "sculta": "no",
+      "sculta_note": "text3d() is Sculta's; the recipes, SVG outline() and mesh repair() are not there (remesh() can close holes, which failed the repair task: the through-hole was filled).",
+      "evidence": [
+        "crates/sculta-core/src/primitives.rs:1345 (make_text_3d: text3d is upstream)",
+        "git grep -E '\"(pot|lidbox|plaque|peg|magnet|outline|displace|repair)\"' crates/sculta-lang: no hits",
+        "docs/how-to/units-and-mesh-processing.md:52 (remesh heals holes)"
+      ]
+    },
+    {
+      "id": "printcheck",
+      "feature": "Print check in eval (--print)",
+      "codesculpt": "One PRINT line per run: overhangs, ceilings, bridges, thin walls, bed contact and fit, floating parts, gaps, filament slots, for 20 printer profiles and 9 materials.",
+      "example": "codesculpt eval --strict --terse --print p1s/petg part.sculpt",
+      "docs": "docs/print-and-share.html#check-that-a-model-will-print---print",
+      "sculta": "partial",
+      "sculta_note": "The nine DFM checks behind --print are Sculta's work (sculta-print check). They live in an opt-in crate that the release binaries and npm package leave out, and they are not part of eval.",
+      "evidence": [
+        "crates/sculta-print/src/dfm.rs:1 (DFM audit covering 9 printability checks)",
+        "Cargo.toml:13-18 (default-members: core, lang, cli, mcp)"
+      ]
+    },
+    {
+      "id": "arrange",
+      "feature": "Plates: arrange() and copies()",
+      "codesculpt": "Packs every object onto beds, spills over to plate 2, 3 and so on, and writes real Bambu/Orca plates; slice reports each plate.",
+      "example": "copies(\"tile\", 12)\narrange(printer=\"a1\")",
+      "docs": "docs/maker.html#arrangeparts-printera1-bed-gap5-plate1-rotatetrue-tower",
+      "sculta": "no",
+      "sculta_note": "Planned as multi-plate 2D nesting; the 3MF export writes one plate.",
+      "evidence": [
+        "contribute/sculta-print.md:138 (Multi-Part & Multi-Plate 2D Nesting, planned)",
+        "git grep 'arrange(|nest.rs' crates: no hits"
+      ]
+    },
+    {
+      "id": "trace",
+      "feature": "trace(): drawing to outline",
+      "codesculpt": "Extrudes the dark shapes of a PNG drawing, logo or silhouette; stroke= turns line art into a stencil.",
+      "example": "logo = trace(\"drawing.png\", 0, 2, width=60)",
+      "docs": "docs/maker.html#tracepath-z00-z11-width--height--scale-thresholdauto-invertfalse-smooth0-simplify-min_area-stroke-holestrue-centertrue",
+      "sculta": "no",
+      "sculta_note": "Mesh import only (.glb, .obj, .stl); no raster tracing.",
+      "evidence": [
+        "crates/sculta-core/src/import.rs:1024 (import by extension: glb, obj, stl)",
+        "git grep -i 'fn trace|\"trace\"|potrace|marching_squares' crates: no tracing"
+      ]
+    },
+    {
+      "id": "fromblender",
+      "feature": "from-blender and load(\"x.blend\")",
+      "codesculpt": "Turns a .blend into a readable .sculpt script (plain primitives become code, the rest a .glb), checked part by part against Blender's own mesh.",
+      "example": "codesculpt from-blender model.blend -o model.sculpt",
+      "docs": "docs/cli.html#from-blender",
+      "sculta": "no",
+      "sculta_note": "Sculta writes .blend through a local Blender, export only; it does not read .blend files.",
+      "evidence": [
+        "docs/reference/language-and-formats.md:135 ('Sculta does not read existing .blend files')"
+      ]
+    },
+    {
+      "id": "studio",
+      "feature": "Studio render (.studio.png)",
+      "codesculpt": "A path-traced photo on a light or dark studio backdrop, with materials, from the same command that exports the part.",
+      "example": "codesculpt eval --scene --out part.studio.png --bg dark part.sculpt",
+      "docs": "docs/print-and-share.html#render-a-studio-photo",
+      "sculta": "partial",
+      "sculta_note": "A fast software preview PNG (shaded, no path tracing); its docs hand final path-traced rendering to other tools.",
+      "evidence": [
+        "crates/sculta-core/src/render.rs:1 (software 3D preview renderer)",
+        "docs/reference/language-and-formats.md:160 (final path-traced rendering: hand off to Blender or companion tools)"
+      ]
+    },
+    {
+      "id": "html",
+      "feature": "Offline HTML viewer",
+      "codesculpt": "--out part.html writes one self-contained 3D viewer page; codesculpt view puts several models in one page.",
+      "example": "codesculpt view a.sculpt b.stl -o models.html",
+      "docs": "docs/print-and-share.html#share-an-offline-3d-viewer",
+      "sculta": "no",
+      "sculta_note": "No .html export or view command.",
+      "evidence": [
+        "git grep '\"html\"|\\.html' crates/sculta-cli crates/sculta-core/src/export.rs: no hits"
+      ]
+    },
+    {
+      "id": "mcp",
+      "feature": "MCP server",
+      "codesculpt": "The same four tools (eval, inspect, tx, export), plus print checks, file roots and --terse output.",
+      "example": "claude mcp add codesculpt -- npx -y -p codesculpt codesculpt-mcp",
+      "docs": "docs/agent-setup.html#4-wire-up-the-mcp-server-if-requested",
+      "sculta": "yes",
+      "sculta_note": "Sculta built the MCP server and its four-tool design.",
+      "evidence": [
+        "crates/sculta-mcp/src/main.rs:1 (stdio MCP server, 4 tools)"
+      ]
+    },
+    {
+      "id": "wasm",
+      "feature": "WebAssembly build and browser playground",
+      "codesculpt": "The playground on this site runs the engine in your browser, with downloads and share links; npm ships the same build.",
+      "example": "npx -y codesculpt eval --strict --out part.stl part.sculpt",
+      "docs": "playground.html",
+      "sculta": "yes",
+      "sculta_note": "Sculta built the WebAssembly bridge and the npm package (sculta-3d), and its website runs a live panel.",
+      "evidence": [
+        "crates/sculta-wasm/src/lib.rs:1 (WebAssembly bridge for browsers and Node)",
+        "README.md:35-38 (npx -y sculta-3d)"
+      ]
+    },
+    {
+      "id": "step",
+      "feature": "STEP export",
+      "codesculpt": "Analytic B-Rep STEP AP214 for tagged primitives and booleans, planar facets for the rest.",
+      "example": "codesculpt eval --scene --out bracket.step bracket.sculpt",
+      "docs": "docs/language-and-formats.html#export-and-import-formats",
+      "sculta": "yes",
+      "sculta_note": "The analytic STEP writer is Sculta's.",
+      "evidence": [
+        "crates/sculta-core/src/step_brep.rs:1 (analytic B-Rep STEP AP214)",
+        "README.md:28 (analytic STEP with planar-facet fallback)"
+      ]
+    },
+    {
+      "id": "gallery",
+      "feature": "Gallery of scripts",
+      "codesculpt": "Every model with its script, studio renders, print check and slice result, each one a click from the playground.",
+      "example": "playground.html#ex=spice-rack",
+      "docs": "gallery.html",
+      "sculta": "partial",
+      "sculta_note": "A static showcase page of six rendered models with their scripts.",
+      "evidence": [
+        "docs/showcase.html:44 (showcase cards)"
+      ]
+    }
+  ]
+}

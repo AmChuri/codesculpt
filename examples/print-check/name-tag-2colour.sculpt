@@ -1,0 +1,4 @@
+units("mm")
+# black tag, white raised letters: two filament slots in the .bambu.3mf
+tag = plaque(70, 26, t=3, border=2) | color(0.1, 0.1, 0.1) | group("tag")
+name = text3d("MAKER", height=10, depth=1.2) | move(0, 0, 3) | color(1, 1, 1) | group("tag")
