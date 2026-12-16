@@ -64,6 +64,34 @@ fn a_statement_cannot_start_with_an_operator_on_the_first_line() {
 }
 
 #[test]
+fn a_bare_negative_number_is_deleted_or_assigned_not_joined() {
+    // `x = 3` then `-1`: joining the lines (`x = 3 -`) would change x, so the fix is to delete
+    // the line or give the value a name.
+    for (src, line, own) in [
+        ("x = 3\n-1\nb = box(x, 1, 1)", 2, "-1"),
+        ("x = 3 # three\n\n  -2.5 # stray\nb = box(x, 1, 1)", 3, "-2.5"),
+        ("b = box(1, 1, 1)\n-.5e1", 2, "-.5e1"),
+    ] {
+        let err = eval(src).expect_err(src);
+        assert!(err.starts_with(&format!("line {line}: a line cannot start with '-': '{own}' on a line of its own")), "{err}");
+        assert!(err.contains(&format!("fix: delete line {line}, or assign it (e.g. 'name = {own}')")), "{err}");
+        assert!(!err.contains("end line"), "{err}");
+    }
+    let err = eval("-5\nb = box(1, 1, 1)").expect_err("first line");
+    assert!(err.contains("fix: delete line 1, or assign it (e.g. 'name = -5')"), "{err}");
+    // A spaced minus, or a minus before a name or a call, still reads as the rest of the line above.
+    for (src, joined) in [
+        ("x = 3\n- 1\nb = box(x, 1, 1)", "(x = 3 -)"),
+        ("x = 3\n-x\nb = box(x, 1, 1)", "(x = 3 -)"),
+        ("y = 2\n-len([1])\nb = box(y, 1, 1)", "(y = 2 -)"),
+        ("x = 3\n-1 + x\nb = box(x, 1, 1)", "(x = 3 -)"),
+    ] {
+        let err = eval(src).expect_err(src);
+        assert!(err.contains(&format!("fix: end line 1 with '-' {joined}")), "{src:?}: {err}");
+    }
+}
+
+#[test]
 fn a_leading_minus_on_a_mesh_line_names_the_continuation() {
     let err = eval("a = box(1, 1, 1)\n  - box(1, 1, 1, at=(2, 0, 0))").expect_err("leading '-'");
     assert!(err.starts_with("line 2: a line cannot start with '-'"), "{err}");

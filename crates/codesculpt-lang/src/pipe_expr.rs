@@ -142,6 +142,15 @@ pub(crate) fn leading_operator_error(chars: &[char], i: usize, line: usize, op: 
         }
         end = start;
     }
+    // `-1` alone on a line (minus glued to a number) is a value, not the rest of the line above:
+    // joining it (`x = 3 -`) would change that line's value, so say to delete or assign it.
+    let own = strip_line_comment(here).trim_end();
+    if op == "-" && own[1..].starts_with(|c: char| c.is_ascii_digit() || c == '.') && own[1..].parse::<f64>().is_ok() {
+        let what = if prev.is_some() { "a line" } else { "a statement" };
+        return format!(
+            "line {line}: {what} cannot start with '-': '{own}' on a line of its own is a value that would be thrown away; fix: delete line {line}, or assign it (e.g. 'name = {own}')"
+        );
+    }
     let shown = if here.chars().count() > 40 {
         format!("{}...", here.chars().take(37).collect::<String>())
     } else {
