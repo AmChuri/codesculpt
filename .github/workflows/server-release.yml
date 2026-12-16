@@ -43,6 +43,7 @@ jobs:
           tar -czf "codesculpt-linux-${{ matrix.arch }}-musl.tar.gz" -C "$out" codesculpt codesculpt-mcp
           sha256sum "codesculpt-linux-${{ matrix.arch }}-musl.tar.gz" > "codesculpt-linux-${{ matrix.arch }}-musl.tar.gz.sha256"
           tar -czf "codesculpt-server-linux-${{ matrix.arch }}-musl.tar.gz" -C "$out" codesculpt-server
+          sha256sum "codesculpt-server-linux-${{ matrix.arch }}-musl.tar.gz" > "codesculpt-server-linux-${{ matrix.arch }}-musl.tar.gz.sha256"
 
           # Single-file offline sandbox kit (ChatGPT VM, AWS Lambda Python, air-gapped containers)
           mkdir -p dist/sandbox
@@ -51,6 +52,8 @@ jobs:
           cp SKILL.md dist/sandbox/SKILL.md
           chmod +x dist/sandbox/codesculpt
           (cd dist/sandbox && zip -9 "../../codesculpt-sandbox-linux-${{ matrix.arch }}.zip" codesculpt codesculpt.py SKILL.md)
+          sha256sum "codesculpt-sandbox-linux-${{ matrix.arch }}.zip" > "codesculpt-sandbox-linux-${{ matrix.arch }}.zip.sha256"
+          cat codesculpt-*linux-${{ matrix.arch }}*.sha256
 
       - name: Smoke test x86_64 static binary & offline sandbox kit
         if: matrix.arch == 'x86_64'
@@ -79,8 +82,11 @@ jobs:
           name: codesculpt-static-linux-${{ matrix.arch }}
           path: |
             codesculpt-linux-${{ matrix.arch }}-musl.tar.gz
+            codesculpt-linux-${{ matrix.arch }}-musl.tar.gz.sha256
             codesculpt-server-linux-${{ matrix.arch }}-musl.tar.gz
-            codesculpt-sandbox-linux-*.zip
+            codesculpt-server-linux-${{ matrix.arch }}-musl.tar.gz.sha256
+            codesculpt-sandbox-linux-${{ matrix.arch }}.zip
+            codesculpt-sandbox-linux-${{ matrix.arch }}.zip.sha256
 
       - name: Attach static binaries to GitHub Release
         if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/server-v')
@@ -88,5 +94,8 @@ jobs:
         with:
           files: |
             codesculpt-linux-${{ matrix.arch }}-musl.tar.gz
+            codesculpt-linux-${{ matrix.arch }}-musl.tar.gz.sha256
             codesculpt-server-linux-${{ matrix.arch }}-musl.tar.gz
-            codesculpt-sandbox-linux-*.zip
+            codesculpt-server-linux-${{ matrix.arch }}-musl.tar.gz.sha256
+            codesculpt-sandbox-linux-${{ matrix.arch }}.zip
+            codesculpt-sandbox-linux-${{ matrix.arch }}.zip.sha256
