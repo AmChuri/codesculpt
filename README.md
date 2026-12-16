@@ -128,7 +128,7 @@ curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/install.sh 
 It picks the right build for your machine (macOS Apple silicon or Intel, Linux x86_64 or aarch64),
 checks it against the SHA-256 published with the [release](https://github.com/AmChuri/codesculpt/releases/latest),
 puts both programs in `~/.local/bin` and tells you if that folder is not on your `PATH` yet.
-Options: `CODESCULPT_VERSION=v0.6.0` for a specific release, `CODESCULPT_INSTALL_DIR=/somewhere/bin` for
+Options: `CODESCULPT_VERSION=v0.7.0` for a specific release, `CODESCULPT_INSTALL_DIR=/somewhere/bin` for
 another folder. Run the same command again to update.
 
 ### 2. Download a release by hand

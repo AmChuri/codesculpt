@@ -56,7 +56,7 @@ No global install is required. Verify that `npx` can resolve and run `codesculpt
 npx -y codesculpt --version
 ```
 
-**Check:** Prints `codesculpt <version>` (for example `codesculpt 0.6.0`).
+**Check:** Prints `codesculpt <version>` (for example `codesculpt 0.7.0`).
 
 If the person wants a persistent local CLI without `npx` startup overhead, ask before running `npm install -g codesculpt`.
 

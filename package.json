@@ -1,6 +1,6 @@
 {
   "name": "codesculpt",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Code-first 3D modelling for LLM agents and makers: model, view, render and print from short scripts. Watertight meshes, GLB/STEP/3MF, a one-file HTML viewer, studio renders and multi-colour Bambu/Orca projects. CLI, WASM library and MCP server.",
   "license": "GPL-3.0-or-later",
   "author": "Amay",

@@ -28,7 +28,7 @@ curl -s http://127.0.0.1:8080/health
 Expected response:
 
 ```json
-{"status":"ok","version":"0.6.0","workers":4}
+{"status":"ok","version":"0.7.0","workers":4}
 ```
 
 ## Option B: Deploy the `FROM scratch` Docker image (AWS, Cloudflare, Cloud Run, Fly.io)
@@ -36,8 +36,8 @@ Expected response:
 The repository [`Dockerfile`](../../Dockerfile) builds static `musl` binaries (`codesculpt-server` and `codesculpt` using `--profile static-release`) and copies them into `FROM scratch` (about 10 MB final image: 4.5 MB `codesculpt-server` plus 5.5 MB `codesculpt`, x86_64) with `CODESCULPT_BIND=0.0.0.0:8080` and port `8080` exposed:
 
 ```bash
-docker build -t codesculpt-server:0.6.0 .
-docker run --rm -p 8080:8080 -e CODESCULPT_WORKERS=4 codesculpt-server:0.6.0
+docker build -t codesculpt-server:0.7.0 .
+docker run --rm -p 8080:8080 -e CODESCULPT_WORKERS=4 codesculpt-server:0.7.0
 ```
 
 Because the container requires zero GPU and ~15 MB RAM, it deploys directly to **AWS ECS/Fargate/App Runner**, **Cloudflare Containers**, **Google Cloud Run**, **Azure Container Apps**, **Fly.io**, **Railway**, and **Render**.

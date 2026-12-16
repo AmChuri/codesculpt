@@ -1,6 +1,6 @@
 # CLI reference (codesculpt and codesculpt-mcp)
 
-CodeSculpt ships two command-line executables backed by the same `codesculpt-lang` and `codesculpt-core` crates (`v0.6.0`):
+CodeSculpt ships two command-line executables backed by the same `codesculpt-lang` and `codesculpt-core` crates (`v0.7.0`):
 
 - `codesculpt`: native Rust binary compiled from `crates/codesculpt-cli/src/main.rs`.
 - `codesculpt` from the npm package: Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/codesculpt.mjs`.
@@ -21,7 +21,7 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `from-blender` | Yes | No | Convert a Blender `.blend` scene into a readable `.sculpt` script using a local Blender (see [`from-blender`](#from-blender)). |
 | `slice` | Yes | No | Slice a `.sculpt`, `.3mf` or `.stl` with an installed OrcaSlicer, Bambu Studio or PrusaSlicer, headless, and print the time, grams per filament slot, colour changes and layers (see [`slice`](#slice)). |
 | `mcp` | Separate binary (`codesculpt-mcp`) | Yes (`codesculpt mcp` / `codesculpt-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
-| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`codesculpt 0.6.0`). |
+| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`codesculpt 0.7.0`). |
 | `help` / `--help` / `-h` | Yes | Yes | Print usage summary. |
 
 ## `eval` options
