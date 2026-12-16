@@ -1,6 +1,6 @@
 {
  "generated": "2026-12-16",
- "binary": "codesculpt 0.6.0",
+ "binary": "codesculpt 0.7.0",
  "made_by": "python3 site/make_compare.py",
  "parts_dir": "examples/print-check",
  "sources": {
@@ -1622,7 +1622,7 @@
    "code": "units(\"mm\")\n# a cup with 0.3 mm walls: less than two perimeters of a 0.4 mm nozzle\ncup = cyl(15, 30, z0=0, segs=64) | shell(0.3, open_top=true) | color(1, 0.42, 0.07)\n",
    "cmd": "codesculpt eval --strict --terse --print thin-wall.sculpt",
    "exit": 0,
-   "output": "OK [11.60ms] parts=1 unit=mm\n- cup ok size=[30,30,30] at=[-15,-15,0] vol=1041.732\ndiff: +cup (vol=1041.732)\nPRINT a1/pla: 1 issue: wall 0.3 < 0.84 mm on 'cup'",
+   "output": "OK [17.30ms] parts=1 unit=mm\n- cup ok size=[30,30,30] at=[-15,-15,0] vol=1041.732\ndiff: +cup (vol=1041.732)\nPRINT a1/pla: 1 issue: wall 0.3 < 0.84 mm on 'cup'",
    "print": "PRINT a1/pla: 1 issue: wall 0.3 < 0.84 mm on 'cup'",
    "verdict": "flag",
    "measured": "wall 0.3 mm, needs 0.84 mm",
@@ -1639,10 +1639,10 @@
    "code": "units(\"mm\")\n# one part: a base plate and a block that starts 8 mm above it, with nothing in between\nstand = box(30, 30, 4, z0=0) | union(box(10, 10, 4, at=(0, 0, 14))) | color(0.07, 0.66, 0.64)\n",
    "cmd": "codesculpt eval --strict --terse --print floating-island.sculpt",
    "exit": 0,
-   "output": "OK [0.24ms] parts=1 unit=mm\n- stand ok size=[30,30,16] at=[-15,-15,0] vol=4000.000\ndiff: +stand (vol=4000.000)\nPRINT a1/pla: 2 issues: unsupported ceiling 100 mm² from z=12 on 'stand' (support, chamfer or lay_flat); 2 floating islands from z=12 on 'stand'",
-   "print": "PRINT a1/pla: 2 issues: unsupported ceiling 100 mm² from z=12 on 'stand' (support, chamfer or lay_flat); 2 floating islands from z=12 on 'stand'",
+   "output": "OK [0.25ms] parts=1 unit=mm\n- stand ok size=[30,30,16] at=[-15,-15,0] vol=4000.000\ndiff: +stand (vol=4000.000)\nPRINT a1/pla: 2 issues: unsupported ceiling 100 mm² from z=12 on 'stand' (support, chamfer or lay_flat); 1 floating island from z=12 on 'stand'",
+   "print": "PRINT a1/pla: 2 issues: unsupported ceiling 100 mm² from z=12 on 'stand' (support, chamfer or lay_flat); 1 floating island from z=12 on 'stand'",
    "verdict": "flag",
-   "measured": "2 islands reported from z = 12 mm",
+   "measured": "1 island reported from z = 12 mm",
    "renders": {
     "light": "assets/compare/floating-island-light.webp",
     "dark": "assets/compare/floating-island-dark.webp"
@@ -1656,7 +1656,7 @@
    "code": "units(\"mm\")\n# a mushroom: the cap flares out at 69 degrees from vertical\nmushroom = cyl(6, 12, z0=0, segs=64) | add(cone(6, 22, 6, z0=12, segs=64)) | color(0.95, 0.71, 0.19)\n",
    "cmd": "codesculpt eval --strict --terse --print steep-overhang.sculpt",
    "exit": 0,
-   "output": "OK [4.24ms] parts=1 unit=mm\n- mushroom ok size=[44,44,18] at=[-22,-22,0] vol=5445.048\ndiff: +mushroom (vol=5445.048)\nPRINT a1/pla: 1 issue: overhang 69° 1501 mm² on 'mushroom' (chamfer to 45° or lay_flat)",
+   "output": "OK [3.75ms] parts=1 unit=mm\n- mushroom ok size=[44,44,18] at=[-22,-22,0] vol=5445.048\ndiff: +mushroom (vol=5445.048)\nPRINT a1/pla: 1 issue: overhang 69° 1501 mm² on 'mushroom' (chamfer to 45° or lay_flat)",
    "print": "PRINT a1/pla: 1 issue: overhang 69° 1501 mm² on 'mushroom' (chamfer to 45° or lay_flat)",
    "verdict": "flag",
    "measured": "overhang 69° over 1501 mm²",
@@ -1673,7 +1673,7 @@
    "code": "units(\"mm\")\n# a gate whose top spans 40 mm with nothing under it\ngate = box(50, 10, 20, z0=0) | cut(box(40, 12, 16, z0=-1)) | color(0.24, 0.62, 0.95)\n",
    "cmd": "codesculpt eval --strict --terse --print long-bridge.sculpt",
    "exit": 0,
-   "output": "OK [1.02ms] parts=1 unit=mm\n- gate ok size=[50,10,20] at=[-25,-5,0] vol=4000.000\ndiff: +gate (vol=4000.000)\nPRINT a1/pla: 1 issue: bridge 40 mm > 20 at z=15 on 'gate'",
+   "output": "OK [1.14ms] parts=1 unit=mm\n- gate ok size=[50,10,20] at=[-25,-5,0] vol=4000.000\ndiff: +gate (vol=4000.000)\nPRINT a1/pla: 1 issue: bridge 40 mm > 20 at z=15 on 'gate'",
    "print": "PRINT a1/pla: 1 issue: bridge 40 mm > 20 at z=15 on 'gate'",
    "verdict": "flag",
    "measured": "bridge 40 mm, limit 20 mm",
@@ -1690,7 +1690,7 @@
    "code": "units(\"mm\")\n# a 300 mm shelf: longer than the 256 mm bed of a Bambu Lab A1\nshelf = box(300, 40, 5, z0=0) | color(0.9, 0.1, 0.49)\n",
    "cmd": "codesculpt eval --strict --terse --print oversized.sculpt",
    "exit": 0,
-   "output": "OK [0.29ms] parts=1 unit=mm\n- shelf ok size=[300,40,5] at=[-150,-20,0] vol=60000.000\ndiff: +shelf (vol=60000.000)\nPRINT a1/pla: 1 issue: 'shelf' 300x40x5 mm does not fit 256x256x256 (scale down or split)",
+   "output": "OK [0.16ms] parts=1 unit=mm\n- shelf ok size=[300,40,5] at=[-150,-20,0] vol=60000.000\ndiff: +shelf (vol=60000.000)\nPRINT a1/pla: 1 issue: 'shelf' 300x40x5 mm does not fit 256x256x256 (scale down or split)",
    "print": "PRINT a1/pla: 1 issue: 'shelf' 300x40x5 mm does not fit 256x256x256 (scale down or split)",
    "verdict": "flag",
    "measured": "300x40x5 mm on a 256x256x256 mm bed",
@@ -1707,7 +1707,7 @@
    "code": "# no units() line: 1.0 means 1 metre, so this tag is 70 m wide\ntag = plaque(70, 26, t=3) | color(0.95, 0.71, 0.19)\n",
    "cmd": "codesculpt eval --strict --terse --print no-units.sculpt",
    "exit": 0,
-   "output": "OK [0.40ms] parts=1\n- tag ok size=[70,26,3] at=[-35,-13,0] vol=5436.279\ndiff: +tag (vol=5436.279)\nPRINT a1/pla: fix: no units() set, so 1.0 = 1 m; add units(\"mm\") (or --unit mm) for print parts; 1 issue: 'tag' 70000x26000x3000 mm does not fit 256x256x256 (1.0 = 1 m here: add units(\"mm\"))",
+   "output": "OK [0.72ms] parts=1\n- tag ok size=[70,26,3] at=[-35,-13,0] vol=5436.279\ndiff: +tag (vol=5436.279)\nPRINT a1/pla: fix: no units() set, so 1.0 = 1 m; add units(\"mm\") (or --unit mm) for print parts; 1 issue: 'tag' 70000x26000x3000 mm does not fit 256x256x256 (1.0 = 1 m here: add units(\"mm\"))",
    "print": "PRINT a1/pla: fix: no units() set, so 1.0 = 1 m; add units(\"mm\") (or --unit mm) for print parts; 1 issue: 'tag' 70000x26000x3000 mm does not fit 256x256x256 (1.0 = 1 m here: add units(\"mm\"))",
    "verdict": "flag",
    "measured": "read as 70000x26000x3000 mm: the fix comes first",
@@ -1724,7 +1724,7 @@
    "code": "units(\"mm\")\n# \"60 90\" engraved 1 mm deep: the cusps inside the 6 and the 9 are knife edges, not thin walls\ndial = plaque(60, 24, t=4) | cut(text3d(\"60 90\", height=12, depth=1.2) | move(0, 0, 3)) | color(0.07, 0.66, 0.64)\n",
    "cmd": "codesculpt eval --strict --terse --print engraved-digits.sculpt",
    "exit": 0,
-   "output": "OK [14.65ms] parts=1 unit=mm\n- dial ok size=[60,24,4] at=[-30,-12,0] vol=5510.919\ndiff: +dial (vol=5510.919)\nPRINT a1/pla: ok",
+   "output": "OK [15.40ms] parts=1 unit=mm\n- dial ok size=[60,24,4] at=[-30,-12,0] vol=5510.919\ndiff: +dial (vol=5510.919)\nPRINT a1/pla: ok",
    "print": "PRINT a1/pla: ok",
    "verdict": "pass",
    "measured": "no thin-wall issue",
@@ -1741,7 +1741,7 @@
    "code": "units(\"mm\")\n# a peg and its hole, sized with the measured snug clearance (0.15 mm per side; the faceted hole measures 0.1497)\npin, _hole = peg(8, 16, fit=\"snug\")\nblock = box(24, 24, 12, z0=0) | cut(_hole | move(0, 0, 12)) | color(0.24, 0.62, 0.95)\npin = pin | move(26, 0, 0) | color(1, 0.42, 0.07)\nassert clearance(pin | move(-26, 0, 4), block) >= 0.14\n",
    "cmd": "codesculpt eval --strict --terse --print peg-fit.sculpt",
    "exit": 0,
-   "output": "OK [4.01ms] parts=2 unit=mm\n- block ok size=[24,24,12] at=[-12,-12,0] vol=6262.487 g=1\n- pin ok size=[8,8,16] at=[22,-4,0] vol=800.015\ndiff: +block (vol=6262.487); +pin (vol=800.015)\nquery: clearance(a, block): CLEAR min_dist=0.1497 closest_a=[-3.464,-2.000,11.390] closest_b=[-3.598,-2.066,11.390]\nPRINT a1/pla: ok",
+   "output": "OK [3.85ms] parts=2 unit=mm\n- block ok size=[24,24,12] at=[-12,-12,0] vol=6262.487 g=1\n- pin ok size=[8,8,16] at=[22,-4,0] vol=800.015\ndiff: +block (vol=6262.487); +pin (vol=800.015)\nquery: clearance(a, block): CLEAR min_dist=0.1497 closest_a=[-3.464,-2.000,11.390] closest_b=[-3.598,-2.066,11.390]\nPRINT a1/pla: ok",
    "print": "PRINT a1/pla: ok",
    "verdict": "pass",
    "measured": "clearance 0.1497 mm per side",
@@ -1758,7 +1758,7 @@
    "code": "units(\"mm\")\n# black tag, white raised letters: two filament slots in the .bambu.3mf\ntag = plaque(70, 26, t=3, border=2) | color(0.1, 0.1, 0.1) | group(\"tag\")\nname = text3d(\"MAKER\", height=10, depth=1.2) | move(0, 0, 3) | color(1, 1, 1) | group(\"tag\")\n",
    "cmd": "codesculpt eval --strict --terse --scene --print --out tag.bambu.3mf name-tag-2colour.sculpt",
    "exit": 0,
-   "output": "NOTE: bambu slots: 1=#1A1A1A (tag) 2=#FFFFFF (name)\nOK [7.41ms] parts=2 unit=mm\n- name ok size=[47.59,10,1.2] at=[-23.59,-5,3] vol=244.492 g=2\n- tag ok size=[70,26,4] at=[-35,-13,0] vol=5797.251\ndiff: +name (vol=244.492); +tag (vol=5797.251)\nPRINT a1/pla: ok",
+   "output": "NOTE: bambu slots: 1=#1A1A1A (tag) 2=#FFFFFF (name)\nOK [10.63ms] parts=2 unit=mm\n- name ok size=[47.59,10,1.2] at=[-23.59,-5,3] vol=244.492 g=2\n- tag ok size=[70,26,4] at=[-35,-13,0] vol=5797.251\ndiff: +name (vol=244.492); +tag (vol=5797.251)\nPRINT a1/pla: ok",
    "print": "PRINT a1/pla: ok",
    "verdict": "pass",
    "measured": "slots 1=#1A1A1A (tag) 2=#FFFFFF (name)",
@@ -1833,7 +1833,7 @@
    "cmd": "codesculpt eval --strict tag.sculpt",
    "exit": 0,
    "out": [
-    "OK [9.10ms] parts=2 unit=mm",
+    "OK [5.68ms] parts=2 unit=mm",
     "- name: V=490 F=723 WT=ok NM=0 B=0 g=2 vol=244.492 bbox=[-23.59,-5.00,3.00]..[23.99,5.00,4.20] size=[47.59,10.00,1.20]",
     "- tag: V=216 F=428 WT=ok NM=0 B=0 g=0 vol=5797.251 bbox=[-35.00,-13.00,0.00]..[35.00,13.00,4.00] size=[70.00,26.00,4.00]",
     "diff: +name (vol=244.492); +tag (vol=5797.251)"
@@ -1851,7 +1851,7 @@
    "exit": 0,
    "out": [
     "NOTE: bambu slots: 1=#1A1A1A (tag) 2=#FFFFFF (name)",
-    "OK [9.90ms] parts=2 unit=mm"
+    "OK [5.47ms] parts=2 unit=mm"
    ],
    "files": [
     {
@@ -1888,7 +1888,7 @@
     "orca: Bambu Lab A1 0.4 nozzle | 0.20mm Standard @BBL A1 | Bambu PLA Basic @BBL A1 -> tag.gcode.3mf"
    ],
    "gcode_bytes": 111897,
-   "wall_s": 1.4
+   "wall_s": 1.8
   }
  },
  "slice": {
@@ -1925,7 +1925,7 @@
     "type": "PLA"
    }
   ],
-  "wall_s": 2.5,
+  "wall_s": 3.5,
   "cmd": "codesculpt slice tag.sculpt --slicer orca --json"
  },
  "script": "examples/print-check/name-tag-2colour.sculpt",
@@ -1944,7 +1944,7 @@
     "title": "STEP is exact only where the shape is",
     "text": "Planes, cylinders, cones, spheres and tori from tagged primitives and booleans become analytic STEP surfaces. Imported, deformed and other untagged meshes fall back to planar facets.",
     "evidence": [
-     "docs/reference/language-and-formats.md:175"
+     "docs/reference/language-and-formats.md:173"
     ]
    },
    {
@@ -1952,7 +1952,7 @@
     "title": "Native builds for macOS and Linux only",
     "text": "On Windows, use the npm (WebAssembly) build or the Linux build in WSL. The WebAssembly build, which also runs this site's playground, has no slice, --print, view, from-blender or load(\"x.blend\").",
     "evidence": [
-     "README.md:157-159"
+     "README.md:163-168"
     ]
    },
    {
@@ -1960,40 +1960,18 @@
     "title": "Reading .blend files needs Blender",
     "text": "load(\"x.blend\") and codesculpt from-blender run a local Blender (4.x or 5.x) headless; without one they stop with an error that says what was tried.",
     "evidence": [
-     "docs/reference/cli.md:108",
-     "docs/reference/cli.md:167"
+     "docs/reference/cli.md:108-109",
+     "docs/reference/cli.md:168"
     ]
-   },
-   {
-    "id": "islands",
-    "title": "The floating-island height can change between runs",
-    "text": "With two floating blocks, the PRINT line names one of their heights, and which one changes from run to run (the islands are collected in a hash map). It also counts each island twice: one floating block is reported as 2 islands. A fix is in progress.",
-    "evidence": [
-     "crates/codesculpt-print/src/dfm.rs:1327"
-    ],
-    "run": "islands"
    },
    {
     "id": "loft",
     "title": "A coarse twisted loft can shell thinner than asked",
-    "text": "shell(1.2) on a loft of three sections, each turned about 95° from the last, measures thinner than 1.2 mm in the print check. More sections keep the wall.",
+    "text": "shell(1.2) on a loft of three sections, each turned about 95° from the last, measures 0.39 mm in the print check. More sections keep the wall: with five (about 48° apart) the same part passes.",
     "evidence": [],
     "run": "loft"
    }
   ],
-  "islands": {
-   "script": "examples/print-check/limit-two-islands.sculpt",
-   "cmd": "codesculpt eval --strict --terse --print limit-two-islands.sculpt",
-   "runs": 10,
-   "z_counts": {
-    "12": 5,
-    "20": 5
-   },
-   "distinct_lines": [
-    "PRINT a1/pla: 2 issues: 2 unsupported ceiling 128 mm² from z=12 on 'stand' (support, chamfer or lay_flat); 4 floating islands from z=12 on 'stand'",
-    "PRINT a1/pla: 2 issues: 2 unsupported ceiling 128 mm² from z=12 on 'stand' (support, chamfer or lay_flat); 4 floating islands from z=20 on 'stand'"
-   ]
-  },
   "loft": {
    "script": "examples/print-check/limit-twisted-loft.sculpt",
    "cmd": "codesculpt eval --strict --terse --print limit-twisted-loft.sculpt",

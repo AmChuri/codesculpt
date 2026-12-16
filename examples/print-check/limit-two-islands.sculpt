@@ -1,3 +1,0 @@
-units("mm")
-# two floating blocks at different heights (z=12 and z=20): the reported height can change between runs
-stand = box(40, 30, 4, z0=0) | union(box(8, 8, 4, at=(-10, 0, 14))) | union(box(8, 8, 4, at=(10, 0, 22))) | color(0.07, 0.66, 0.64)

@@ -64,9 +64,7 @@ PROFILE_PLATE = ("flared-dish", "One part, six printers", "flared-dish.sculpt",
                  "A 172 mm dish with walls at 62° from vertical, checked for six printer and material profiles.")
 PROFILES = ["a1/pla", "a1_mini/pla", "p1s/petg", "mk4s/pla", "form_4", "fuse_1p"]
 SLICE_PART = "name-tag-2colour.sculpt"
-LIMIT_ISLANDS = "limit-two-islands.sculpt"
 LIMIT_LOFT = "limit-twisted-loft.sculpt"
-ISLAND_RUNS = 10
 
 
 def rel(p: Path) -> str:
@@ -351,7 +349,7 @@ def measured(pid: str, out: str, line: str) -> str:
     """The measured value a plate is about, read from the real output."""
     pats = {
         "thin-wall": (r"wall ([\d.]+) < ([\d.]+) mm", "wall {0} mm, needs {1} mm"),
-        "floating-island": (r"(\d+) floating islands? from z=([\d.]+)", "{0} islands reported from z = {1} mm"),
+        "floating-island": (r"(\d+) floating (islands?) from z=([\d.]+)", "{0} {1} reported from z = {2} mm"),
         "steep-overhang": (r"overhang (\d+)° (\d+) mm²", "overhang {0}° over {1} mm²"),
         "long-bridge": (r"bridge ([\d.]+) mm > ([\d.]+)", "bridge {0} mm, limit {1} mm"),
         "oversized": (r"(\d+x\d+x\d+) mm does not fit (\d+x\d+x\d+)", "{0} mm on a {1} mm bed"),
@@ -498,34 +496,23 @@ LIMITS = [
     {"id": "step", "title": "STEP is exact only where the shape is",
      "text": "Planes, cylinders, cones, spheres and tori from tagged primitives and booleans become analytic STEP "
              "surfaces. Imported, deformed and other untagged meshes fall back to planar facets.",
-     "evidence": ["docs/reference/language-and-formats.md:175"]},
+     "evidence": ["docs/reference/language-and-formats.md:173"]},
     {"id": "platforms", "title": "Native builds for macOS and Linux only",
      "text": "On Windows, use the npm (WebAssembly) build or the Linux build in WSL. The WebAssembly build, which also "
              "runs this site's playground, has no slice, --print, view, from-blender or load(\"x.blend\").",
-     "evidence": ["README.md:157-159"]},
+     "evidence": ["README.md:163-168"]},
     {"id": "blender", "title": "Reading .blend files needs Blender",
      "text": "load(\"x.blend\") and codesculpt from-blender run a local Blender (4.x or 5.x) headless; without one they stop "
              "with an error that says what was tried.",
-     "evidence": ["docs/reference/cli.md:108", "docs/reference/cli.md:167"]},
-    {"id": "islands", "title": "The floating-island height can change between runs",
-     "text": "With two floating blocks, the PRINT line names one of their heights, and which one changes from run to "
-             "run (the islands are collected in a hash map). It also counts each island twice: one floating block "
-             "is reported as 2 islands. A fix is in progress.",
-     "evidence": ["crates/codesculpt-print/src/dfm.rs:1327"], "run": "islands"},
+     "evidence": ["docs/reference/cli.md:108-109", "docs/reference/cli.md:168"]},
     {"id": "loft", "title": "A coarse twisted loft can shell thinner than asked",
-     "text": "shell(1.2) on a loft of three sections, each turned about 95° from the last, measures thinner than "
-             "1.2 mm in the print check. More sections keep the wall.",
+     "text": "shell(1.2) on a loft of three sections, each turned about 95° from the last, measures 0.39 mm in the "
+             "print check. More sections keep the wall: with five (about 48° apart) the same part passes.",
      "evidence": [], "run": "loft"},
 ]
 
 
 def limits(run: Runner) -> dict:
-    lines = []
-    for _ in range(ISLAND_RUNS):
-        _c, so, _se, _ = run.run(["eval", "--strict", "--terse", "--print", LIMIT_ISLANDS], ROOT / PARTS)
-        lines.append(print_line(so))
-    zs = [m.group(1) for l in lines for m in [re.search(r"floating islands? from z=([\d.]+)", l)] if m]
-    counts = {z: zs.count(z) for z in sorted(set(zs), key=float)}
     _c, so, _se, _ = run.run(["eval", "--strict", "--terse", "--print", LIMIT_LOFT], ROOT / PARTS)
     for lim in LIMITS:
         for e in lim["evidence"]:
@@ -534,8 +521,6 @@ def limits(run: Runner) -> dict:
                 sys.exit(f"limit {lim['id']}: missing evidence file {f}")
     return {
         "items": LIMITS,
-        "islands": {"script": f"{PARTS}/{LIMIT_ISLANDS}", "cmd": f"codesculpt eval --strict --terse --print {LIMIT_ISLANDS}",
-                    "runs": ISLAND_RUNS, "z_counts": counts, "distinct_lines": sorted(set(lines))},
         "loft": {"script": f"{PARTS}/{LIMIT_LOFT}", "cmd": f"codesculpt eval --strict --terse --print {LIMIT_LOFT}",
                  "print": print_line(so)},
     }

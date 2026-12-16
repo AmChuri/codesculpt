@@ -1123,14 +1123,7 @@ def limits_html(lim: dict) -> str:
             a = line.split("-")[0]
             ev.append(f'<a href="{gh_blob(path)}{"#L" + a if a else ""}" rel="noopener"><code>{esc(e)}</code></a>')
         run = ""
-        if it.get("run") == "islands":
-            r = lim["islands"]
-            counts = ", ".join(f"z={z} in {n}" for z, n in r["z_counts"].items())
-            run = (f'<pre class="sout">{hl_shell_line("$ " + r["cmd"])}  <span class="t-com"># {r["runs"]} runs</span>\n'
-                   + "\n".join(hl_output_line(l) for l in r["distinct_lines"]) + '</pre>'
-                   f'<p class="sfoot"><a href="compare.data.json">{r["runs"]} runs: {esc(counts)}</a> · '
-                   f'<a href="{gh_blob(r["script"])}" rel="noopener">{esc(r["script"])} ↗</a></p>')
-        elif it.get("run") == "loft":
+        if it.get("run") == "loft":
             r = lim["loft"]
             run = (f'<pre class="sout">{hl_shell_line("$ " + r["cmd"])}\n{hl_output_line(r["print"])}</pre>'
                    f'<p class="sfoot"><a href="{gh_blob(r["script"])}" rel="noopener">{esc(r["script"])} ↗</a></p>')
