@@ -36,6 +36,20 @@ _ys = ([1, 2]
        + [3, 4])
 ```
 
+## Run limits
+
+A script runs under limits that stop a runaway loop in the playground or on a server:
+
+| Limit | Per run | Restructure |
+| --- | --- | --- |
+| `def` calls inside one another | 16 | Build repeated values with a list comprehension, not recursion. |
+| `def` calls | 1,000,000 | Call a `def` once per row (`def row(y) = [(x, y, h) for x in range(n)]`) or write the expression inline. |
+| Items in one `range()` or list a comprehension walks | 512 | Use a coarser grid or `array()`/`radial()`/`inst()`. |
+| Comprehension steps, all comprehensions together | 1,000,000 | Use a coarser grid or `array()`/`radial()`/`inst()`. |
+| Evaluation work (tokens stepped through, plus 16 per `def` call) | 50,000,000 (about 5 s) | Fewer or coarser points, shorter `def` bodies. |
+
+A 200 x 200 terrain grid built through two `def`s takes 80,000 calls and about 3,000,000 units of work.
+
 ## Expression maths
 
 Every expression in `CodeSculpt-Pipe` can use these, inside `at=[...]` comprehensions as well as in scalar assignments.

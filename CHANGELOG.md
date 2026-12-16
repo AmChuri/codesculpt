@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `def` macros are no longer capped at 2048 calls per run (a 61 x 61 terrain grid built with a
+  height `def` makes 7442 and failed), and the 8192 steps all comprehensions of a run shared are
+  now 1,000,000. Both are 1,000,000 per run, under a deterministic work budget (50 M tokens the
+  interpreter steps through, plus 16 per call, about 5 s) that bounds the time instead; a 200 x 200
+  def-built grid evaluates in about half a second. The recursion depth stays 16. Each error now names
+  its limit and how to restructure (`total macro calls exceed limit (1000000 def calls per run); call
+  a def once per row instead of once per point ...`). The limits are listed in
+  `docs/reference/language-and-formats.md`.
+
 - `sweep(profile, path, closed=true)` on a path that does not lie in a plane no longer pinches at
   the seam. Parallel transport round a closed knot comes back turned about the tangent (153 deg on
   the gallery trefoil), and all of that turn fell in the closing segment. The turn is now spread
