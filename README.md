@@ -9,7 +9,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.png">
-    <img src="assets/banner-light.png" width="100%" alt="CodeSculpt: code-first 3D modelling for makers and LLM agents. A 6-line name tag script with its real eval output, benchmark numbers, and six parts rendered by codesculpt (textured pot, lidded box, name tag, SVG coaster, peg-and-hole joint, 3-colour plaque), each watertight, print-checked and sliced in OrcaSlicer.">
+    <img src="assets/banner-light.png" width="100%" alt="CodeSculpt: code-first 3D modelling for LLM agents and makers: model, view, render and print. A 6-line name tag script with its real eval output, benchmark numbers, and six parts rendered by codesculpt (textured pot, lidded box, name tag, SVG coaster, peg-and-hole joint, 3-colour plaque), each watertight, print-checked and sliced in OrcaSlicer.">
   </picture>
 </p>
 <p align="center"><sub>Everything on the banner is real output of <code>codesculpt</code> 0.6.0, measured 2026-12-15 on an Apple-silicon Mac (<a href="bench/results/three_way_2026-12-15.md">on battery</a>, other apps running).
