@@ -188,6 +188,7 @@ The printability check [`eval --print`](../how-to/print-and-share.md) (and the o
 | `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.png`, `.svg` | Yes | Yes | Identical exporters and software rasterizer. |
 | `.bambu.3mf`, `.html`, `.studio.png` outputs | Yes | Yes | Same exporters. The WASM studio render runs on one core, so it is slower. |
 | Several `--out` files, `--terse`, `--spp` | Yes | Yes | |
+| Local files a script names: `load`/`import`/`load_scene`/`load_solid`, `trace`, `outline`, `heightmap`, `displace("x.png")`, `text3d(font=)` | Yes | Yes (Node CLI/MCP) | Relative paths start from the script's folder (stdin: the current folder); the MCP server reads inside `--root` only. WASM reads a path only when it is a quoted string in the call, not one held in a variable. `--no-fs` reads none. |
 | `view` subcommand | Yes | No | Native CLI only. |
 | `eval --print` print check, `slice` subcommand | Yes | No | Native CLI only (MCP: native `codesculpt-mcp` `eval(print=...)`). |
 | `.blend` stock-Blender bridge export | Yes | Yes (Node CLI/MCP) | Uses local Blender (`BLENDER_BIN` or `blender` on `PATH`). |

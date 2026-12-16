@@ -154,9 +154,12 @@ npx -y codesculpt eval --strict --out part.stl part.sculpt   # no install
 npm install -g codesculpt                                    # codesculpt and codesculpt-mcp on PATH
 ```
 
-The same engine compiled to WebAssembly. It covers modelling and every export, but not the parts
-that need your machine: `codesculpt slice`, `eval --print`, `view`, `from-blender` and `load("x.blend")`
-are native only. On Windows use npm, or the Linux build inside WSL.
+The same engine compiled to WebAssembly. It covers modelling and every export, and reads the files a
+script names (`load("x.stl")`, `trace("logo.png")`, `outline`, `heightmap`, `displace("x.png")`,
+`text3d(font=)`) when the path is a quoted string in the call: relative paths start from the
+script's folder in the CLI and inside `--root` in the MCP server. The parts that need your machine
+are native only: `codesculpt slice`, `eval --print`, `view`, `from-blender` and `load("x.blend")`.
+On Windows use npm, or the Linux build inside WSL.
 
 ### 4. Homebrew (macOS, Linux)
 

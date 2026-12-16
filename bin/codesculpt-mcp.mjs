@@ -7,12 +7,13 @@
  */
 
 import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
-import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, stat, writeFile } from "node:fs/promises";
 import { delimiter, dirname, extname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { performance } from "node:perf_hooks";
 import { createInterface } from "node:readline";
 import { loadCodeSculpt } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
+import { explainAssetError, findLocalAssets, readAssetFile, readFailure } from "./local-assets.mjs";
 
 const VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
@@ -388,21 +389,24 @@ function consumedHelperExportNote(session, isScene) {
   return `note: scene includes ${helpers.length} consumed helper(s) [${helpers.join(", ")}]; prefix with '_' or del() to omit`;
 }
 
+/**
+ * Hand the files the code names (load, import, load_scene, load_solid, trace, outline,
+ * heightmap, displace image, text3d font=) to the WASM engine, which never reads the disk
+ * itself. Relative paths start from the working folder (the first --root when launched outside
+ * every root); with --root, a path outside the roots refuses the whole call. Returns the files
+ * that could not be read, so the error can say why.
+ */
 async function preloadLocalAssets(session, code) {
-  const re = /\b(?:load|import)\s*\(\s*(?:(?:path|file)\s*=\s*)?["']([^"']+)["']/g;
-  const seen = new Set();
-  for (const m of code.matchAll(re)) {
-    const key = m[1].trim();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    assertInsideRoots(key, "load() path");
+  const unread = new Map();
+  for (const [key, call] of findLocalAssets(code)) {
+    assertInsideRoots(key, `${call}() path`);
     try {
-      const bytes = await readFile(key);
-      session.insertAsset(key, bytes);
-    } catch {
-      // Let CodeSculpt's own load() report missing/invalid files cleanly
+      session.insertAsset(key, await readAssetFile(key));
+    } catch (err) {
+      unread.set(key, readFailure(err, isAbsolute(key) ? "" : `'${process.cwd()}'`));
     }
   }
+  return unread;
 }
 
 const renderViews = new Set(["quad", "all", "front", "f", "back", "b", "right", "r", "left", "l", "top", "t", "iso", "hero"]);
@@ -447,8 +451,13 @@ async function handleToolCall(engine, session, name, args) {
       for (const p of outPaths) assertInsideRoots(p, "output path");
       const { part, isScene, size, view } = exportOptions(args, outPaths);
       const strict = optArg(args, "strict", "boolean") ?? true;
-      await preloadLocalAssets(session, args.code);
-      const obs = session.eval(args.code, { strict });
+      const unread = await preloadLocalAssets(session, args.code);
+      let obs;
+      try {
+        obs = session.eval(args.code, { strict });
+      } catch (err) {
+        throw new Error(explainAssetError(err instanceof Error ? err.message : String(err), unread));
+      }
       const lines = [obs.text];
       const critique = session.lint().critique;
       if (typeof critique === "string" && critique.length > 0) {

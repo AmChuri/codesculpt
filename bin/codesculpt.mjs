@@ -4,11 +4,12 @@
  * Supports: eval, render, draw, spec, mcp, version, --help
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { extname } from "node:path";
+import { dirname, extname, isAbsolute, resolve } from "node:path";
 import { loadCodeSculpt } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
+import { explainAssetError, findLocalAssets, readAssetFile, readFailure } from "./local-assets.mjs";
 
 const VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
@@ -76,6 +77,52 @@ function requireVal(args, i, flag, hint) {
     usageErr(`${flag} requires ${hint}`);
   }
   return value;
+}
+
+/** The same folder on disk (symlinks resolved), or the same path when either is missing. */
+function sameDir(a, b) {
+  try {
+    return realpathSync.native(a) === realpathSync.native(b);
+  } catch {
+    return resolve(a) === resolve(b);
+  }
+}
+
+/**
+ * Hand the files the script names (load, trace, outline, heightmap, displace, text3d font=)
+ * to the WASM engine, which never reads the disk itself. Relative paths in a script file start
+ * from the script's folder, then (for older scripts) the current directory, as in the native
+ * CLI; stdin scripts use the current directory. Returns the files it could not read.
+ */
+async function preloadScriptAssets(session, src, inFile) {
+  const unread = new Map();
+  const scriptDir = inFile && inFile !== "-" ? dirname(inFile) : ".";
+  const dirs = sameDir(scriptDir, ".") ? ["."] : [scriptDir, "."];
+  let fromCwd = false;
+  for (const key of findLocalAssets(src).keys()) {
+    const tryDirs = isAbsolute(key) ? ["."] : dirs;
+    let firstErr = null;
+    for (const [i, dir] of tryDirs.entries()) {
+      try {
+        session.insertAsset(key, await readAssetFile(resolve(dir, key)));
+        fromCwd ||= i > 0;
+        firstErr = null;
+        break;
+      } catch (err) {
+        firstErr ??= err;
+      }
+    }
+    if (firstErr) {
+      const where = isAbsolute(key) ? "" : dirs.map((d) => `'${resolve(d)}'`).join(" or ");
+      unread.set(key, readFailure(firstErr, where));
+    }
+  }
+  if (fromCwd) {
+    process.stderr.write(
+      `NOTE: asset paths were resolved from the current directory; relative paths in a script now resolve from the script's folder ('${scriptDir}')\n`
+    );
+  }
+  return unread;
 }
 
 async function readStdin() {
@@ -157,6 +204,7 @@ async function main() {
   let renderSize = 512;
   let renderView = "quad";
   let inFile = null;
+  let noFs = false;
   let optionsEnded = false;
 
   for (let i = 1; i < args.length; i++) {
@@ -203,7 +251,8 @@ async function main() {
     } else if (a === "--terse") {
       terse = true;
     } else if (a === "--no-fs") {
-      // WASM never reads the filesystem; accepted for parity with the native CLI.
+      // As native: files the script names are not read (they must come as request assets).
+      noFs = true;
     } else if (a === "--spp") {
       const raw = requireVal(args, i++, a, "samples per pixel (positive integer)");
       spp = Number.parseInt(raw, 10);
@@ -252,6 +301,7 @@ async function main() {
   if (drawPath) requireExt(cmd === "draw" ? "--out" : "--draw", drawPath, "svg");
 
   let session;
+  let unreadAssets = null;
   try {
     const src = !inFile || inFile === "-" ? await readStdin() : await readFile(inFile, "utf-8");
     session = engine.createSession();
@@ -268,6 +318,7 @@ async function main() {
     if (pivot !== null) exportDefaults.push(`pivot("${pivot}")`);
     if (smoothDeg !== null) exportDefaults.push(smoothDeg > 0 ? `smooth(${Math.min(smoothDeg, 180)})` : "flat()");
     if (exportDefaults.length > 0) session.eval(exportDefaults.join("\n") + "\n", { dialect: "pipe", strict });
+    if (!noFs) unreadAssets = await preloadScriptAssets(session, src, inFile);
     const obs = session.eval(src, { dialect, strict });
 
     const partCount = Object.keys(obs.parts ?? {}).length;
@@ -348,7 +399,8 @@ async function main() {
     }
   } catch (err) {
     if (err instanceof UsageError) throw err;
-    const msg = err instanceof Error ? err.message : String(err);
+    const raw = err instanceof Error ? err.message : String(err);
+    const msg = unreadAssets ? explainAssetError(raw, unreadAssets) : raw;
     if (asJson) {
       process.stdout.write(JSON.stringify({ ok: false, error: msg }) + "\n");
     } else {
