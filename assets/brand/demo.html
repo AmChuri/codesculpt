@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=960">
+<title>CodeSculpt Demo</title>
+<!-- Frames of the README demo GIF, the launch MP4 and the Product Hunt stills. make_demo.py writes
+     demo.data.js (real script text, real command output, token counts, studio-render frame paths)
+     and shoots this page in headless Chrome, one frame at a time.
+     URL options: ?data=URL-of-demo.data.js  &cut=gif|mp4  &t=SECONDS  &layout=stage|gallery|print|thumb
+     &still=1 (the first scene shows its high-sample still instead of a turntable frame)
+     The stage is laid out at 960 CSS px wide and zoomed to the window width, so 960x540 (GIF),
+     1280x720 (MP4) and 1270x760 (Product Hunt) show the same layout. -->
+<link rel="stylesheet" href="tokens.css">
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--cs-bg); overflow: hidden; }
+body { color: var(--cs-ink); font-family: var(--cs-font-body); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+.view { display: none; position: absolute; left: 0; top: 0; width: 960px; overflow: hidden; background: var(--cs-bg); }
+:root[data-layout="stage"] #stage, :root[data-layout="gallery"] #gallery, :root[data-layout="print"] #print, :root[data-layout="thumb"] #thumb { display: block; }
+.view::before { content: ""; position: absolute; inset: 0; background: var(--cs-layer-lines); pointer-events: none; }
+.view::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(520px 340px at 0% -10%, color-mix(in srgb, var(--cs-orange) 16%, transparent), transparent 70%),
+    radial-gradient(520px 380px at 104% 112%, color-mix(in srgb, var(--cs-teal) 14%, transparent), transparent 70%);
+}
+.view > * { position: relative; z-index: 1; }
+
+/* ------------------------------------------------------------------ stage (GIF, MP4, hook still) */
+#stage { padding: 18px 26px 20px; }
+.hd { display: flex; align-items: center; height: 24px; }
+.hd img { height: 21px; display: block; }
+.hd .ver { margin-left: 12px; font: 500 11.5px/1 var(--cs-font-mono); color: var(--cs-ink-3); }
+.steps { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.steps span { width: 18px; height: 5px; border-radius: 3px; background: var(--cs-line-strong); }
+.steps span.on { background: var(--cs-accent); }
+.scene { position: absolute; left: 26px; right: 26px; top: 54px; bottom: 20px; display: grid; grid-template-rows: 42px 1fr; row-gap: 12px; }
+.ask { display: flex; align-items: center; gap: 12px; padding: 0 16px 0 8px; background: var(--cs-bg-raised); border: 1px solid var(--cs-line); border-radius: 12px; box-shadow: var(--cs-shadow); min-width: 0; }
+.ask .who { font: 700 11px/1 var(--cs-font-mono); letter-spacing: var(--cs-tracking-caps); text-transform: uppercase; color: var(--cs-accent-ink); background: color-mix(in srgb, var(--cs-orange) 15%, transparent); padding: 7px 9px; border-radius: 7px; white-space: nowrap; }
+.ask .txt { font: 500 17px/1.2 var(--cs-font-body); color: var(--cs-ink); white-space: nowrap; }
+.caret { display: inline-block; width: 2px; height: 1.15em; background: var(--cs-accent); vertical-align: -0.2em; margin-left: 1px; }
+.main { display: grid; grid-template-columns: 1fr 368px; column-gap: 18px; min-height: 0; }
+.left { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
+.panel { background: var(--cs-bg-raised); border: 1px solid var(--cs-line); border-radius: 12px; box-shadow: var(--cs-shadow); overflow: hidden; }
+.tabbar { display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 30px; border-bottom: 1px solid var(--cs-line); }
+.tabbar .lights { display: flex; gap: 6px; margin-right: 2px; }
+.tabbar .lights span { width: 9px; height: 9px; border-radius: 50%; background: var(--cs-line-strong); }
+.tabbar .file { font: 600 12.5px/1 var(--cs-font-mono); color: var(--cs-ink); }
+.tabbar .meta { margin-left: auto; font: 500 12px/1 var(--cs-font-mono); color: var(--cs-ink-3); }
+pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
+.src { padding: 9px 12px 10px; font-size: 15px; line-height: 1.5; counter-reset: ln; }
+.src .ln { display: block; height: 1.5em; }
+.src .ln::before { counter-increment: ln; content: counter(ln); display: inline-block; width: 1.3em; margin-right: .75em; text-align: right; color: var(--cs-ink-3); opacity: .5; }
+.src .ln.blank::before { content: ""; counter-increment: none; }
+.t-fn { color: var(--cs-syn-fn); } .t-str { color: var(--cs-syn-str); } .t-num { color: var(--cs-syn-num); }
+.t-op { color: var(--cs-syn-pipe); font-weight: 700; } .t-com { color: var(--cs-syn-com); font-style: italic; }
+.t-name { color: var(--cs-syn-name); font-weight: 500; } .t-p { color: var(--cs-ink-3); }
+.term { flex: 1; min-height: 0; padding: 10px 14px; background: var(--cs-bg-sunken); border: 1px solid var(--cs-line); border-radius: 12px; font-size: 13px; line-height: 1.5; color: var(--cs-ink-2); overflow: hidden; }
+.term .pr { color: var(--cs-syn-prompt); font-weight: 700; }
+.term .cmd { color: var(--cs-ink); }
+.term .ok { color: var(--cs-ok); font-weight: 700; }
+.term .note { color: var(--cs-ink-3); }
+.term .sw { display: inline-block; width: .8em; height: .8em; border-radius: 2px; vertical-align: -0.05em; margin: 0 .2em 0 0; border: 1px solid rgba(255,255,255,.25); }
+.term .dim { color: var(--cs-ink-3); }
+.card { position: relative; background: var(--cs-bg-sunken); border: 1px solid var(--cs-line); border-radius: 14px; overflow: hidden; box-shadow: var(--cs-shadow); }
+.card .wait { position: absolute; inset: 0; display: grid; place-items: center; font: 500 12.5px/1 var(--cs-font-mono); color: var(--cs-ink-3); }
+.photo { position: absolute; inset: 0; background: linear-gradient(180deg, #DFDFDF, #E0E0E0 10%, #E2E2E2 22%, #E3E3E3 32%); overflow: hidden; }  /* the studio backdrop grey */
+.photo img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: 50% 50%;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 3%, #000 97%, transparent), linear-gradient(180deg, transparent, #000 3%, #000 97%, transparent);
+  -webkit-mask-composite: source-in; mask-composite: intersect; }
+.chip { position: absolute; left: 10px; top: 10px; font: 500 11px/1 var(--cs-font-mono); color: #3A3D45; background: rgba(255,255,255,.72); border-radius: 6px; padding: 5px 7px; }
+.badges { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.badge { display: inline-flex; align-items: center; gap: 6px; font: 600 12px/1 var(--cs-font-mono); padding: 7px 9px; border-radius: 7px; white-space: nowrap; background: rgba(14, 15, 18, .86); color: var(--cs-ink); }
+.badge.ok { color: var(--cs-ok); }
+.badge.ok::before { content: ""; width: 9px; height: 5px; border-left: 2.5px solid currentColor; border-bottom: 2.5px solid currentColor; transform: translateY(-2px) rotate(-45deg); }
+.badge .sw { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+
+/* end card */
+.end { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 40px; }
+.end .wm { height: 58px; }
+.end .tag { font: 500 27px/1.2 var(--cs-font-display); letter-spacing: var(--cs-tracking-display); margin: 18px 0 0; }
+.end .tag b { color: var(--cs-accent-ink); font-weight: 700; }
+.end .sub { font: 400 15.5px/1.4 var(--cs-font-body); color: var(--cs-ink-2); margin: 8px 0 0; }
+.thumbs { display: flex; gap: 12px; margin-top: 22px; }
+.thumbs div { width: 104px; height: 104px; border-radius: 12px; overflow: hidden; background: #DFDFE0; border: 1px solid var(--cs-line); }
+.thumbs img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.install { margin-top: 22px; font: 500 13.5px/1 var(--cs-font-mono); color: var(--cs-ink); background: var(--cs-bg-sunken); border: 1px solid var(--cs-line-strong); border-radius: 10px; padding: 12px 16px; white-space: nowrap; }
+.install .pr { color: var(--cs-syn-prompt); font-weight: 700; margin-right: 8px; }
+.alt { margin-top: 10px; font: 500 12.5px/1 var(--cs-font-mono); color: var(--cs-ink-3); }
+.alt code { font: inherit; color: var(--cs-ink-2); }
+.urls { margin-top: 20px; display: flex; gap: 14px; align-items: center; font: 600 16px/1 var(--cs-font-mono); }
+.urls a { color: var(--cs-accent-ink); text-decoration: none; }
+.urls i { width: 4px; height: 4px; border-radius: 50%; background: var(--cs-ink-3); }
+
+/* ------------------------------------------------------------------ gallery still */
+#gallery { padding: 20px 30px; }
+.gh { display: flex; align-items: flex-end; gap: 16px; }
+.gh h1 { margin: 0; font: 700 27px/1.1 var(--cs-font-display); letter-spacing: var(--cs-tracking-display); }
+.gh h1 b { color: var(--cs-accent-ink); }
+.gh p { margin: 6px 0 0; font: 400 13.5px/1.35 var(--cs-font-body); color: var(--cs-ink-2); }
+.gh img { height: 22px; margin-left: auto; margin-bottom: 4px; }
+.ggrid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 9px; margin-top: 14px; }
+.gtile { background: var(--cs-bg-raised); border: 1px solid var(--cs-line); border-radius: 10px; overflow: hidden; }
+.gtile .im { position: relative; aspect-ratio: 4 / 3; background: var(--cs-render-bg); }
+.gtile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gtile .lb { padding: 6px 9px 7px; }
+.gtile .lb b { display: block; font: 600 11.5px/1.25 var(--cs-font-body); letter-spacing: -0.005em; white-space: nowrap; overflow: hidden; }
+.gtile .im span { position: absolute; right: 5px; bottom: 5px; font: 500 10px/1 var(--cs-font-mono); color: var(--cs-ink-2); background: rgba(14, 15, 18, .62); border-radius: 4px; padding: 3px 5px; }
+.gf { margin-top: 12px; display: flex; gap: 14px; font: 500 12px/1 var(--cs-font-mono); color: var(--cs-ink-3); }
+.gf a { color: var(--cs-accent-ink); text-decoration: none; margin-left: auto; }
+
+/* ------------------------------------------------------------------ print still */
+#print { padding: 22px 28px; }
+.pgrid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; margin-top: 14px; }
+.pcol { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+#print .src { font-size: 13px; }
+.pcard { position: relative; height: 212px; border-radius: 12px; overflow: hidden; background: #DFDFE0; border: 1px solid var(--cs-line); }
+.pcard img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gcode { position: relative; height: 176px; border-radius: 12px; overflow: hidden; background: #101216; border: 1px solid var(--cs-line); }
+.gcode canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.gcode .chip { top: auto; bottom: 10px; color: var(--cs-ink-2); background: rgba(14, 15, 18, .8); }
+.pterm { flex: 1; padding: 10px 14px; font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.slots { display: flex; gap: 10px; }
+.slot { flex: 1; display: flex; align-items: center; gap: 9px; padding: 9px 10px; background: var(--cs-bg-raised); border: 1px solid var(--cs-line); border-radius: 10px; }
+.slot .sw { width: 24px; height: 24px; border-radius: 6px; border: 1px solid rgba(255,255,255,.2); flex: none; }
+.slot b { display: block; font: 600 13px/1.2 var(--cs-font-body); }
+.slot span { display: block; font: 500 11px/1.3 var(--cs-font-mono); color: var(--cs-ink-3); margin-top: 2px; white-space: nowrap; }
+
+/* ------------------------------------------------------------------ thumbnail */
+#thumb { width: 240px; height: 240px; }
+#thumb .mk { position: absolute; left: 50%; top: 50%; width: 150px; height: 150px; transform: translate(-50%, -50%); }
+</style>
+</head>
+<body>
+<main id="stage" class="view" aria-label="CodeSculpt demo">
+  <header class="hd"><img src="logo/wordmark-dark.svg" alt="CodeSculpt"><span class="ver" id="ver"></span><div class="steps" id="steps"></div></header>
+  <section class="scene" id="scene">
+    <div class="ask"><span class="who">agent</span><span class="txt" id="ask"></span></div>
+    <div class="main">
+      <div class="left">
+        <div class="panel"><div class="tabbar"><span class="lights"><span></span><span></span><span></span></span><span class="file" id="file"></span><span class="meta" id="meta"></span></div><pre class="src" id="src"></pre></div>
+        <pre class="term" id="term"></pre>
+      </div>
+      <div class="card" id="card"><div class="wait" id="wait">waiting for a script</div>
+        <div class="photo" id="photo"><img id="img" alt=""><span class="chip">studio render · codesculpt</span><div class="badges" id="badges"></div></div>
+      </div>
+    </div>
+  </section>
+  <section class="end" id="end">
+    <img class="wm" src="logo/wordmark-dark.svg" alt="CodeSculpt">
+    <p class="tag">Code-first 3D modelling for <b>makers</b> and <b>LLM agents</b></p>
+    <p class="sub">A few lines of script in; a watertight, print-checked part out.</p>
+    <div class="thumbs" id="thumbs"></div>
+    <div class="install"><span class="pr">$</span><span id="install"></span></div>
+    <div class="alt" id="alt"></div>
+    <div class="urls"><a id="site"></a><i></i><a id="repo"></a></div>
+  </section>
+</main>
+
+<main id="gallery" class="view" aria-label="CodeSculpt gallery">
+  <header class="gh"><div><h1 id="gtitle"></h1><p id="gsub"></p></div><img src="logo/wordmark-dark.svg" alt="CodeSculpt"></header>
+  <section class="ggrid" id="ggrid"></section>
+  <footer class="gf" id="gfoot"></footer>
+</main>
+
+<main id="print" class="view" aria-label="CodeSculpt multi-colour output">
+  <header class="gh"><div><h1 id="ptitle"></h1><p id="psub"></p></div><img src="logo/wordmark-dark.svg" alt="CodeSculpt"></header>
+  <section class="pgrid">
+    <div class="pcol">
+      <div class="panel"><div class="tabbar"><span class="lights"><span></span><span></span><span></span></span><span class="file" id="pfile"></span><span class="meta" id="pmeta"></span></div><pre class="src" id="psrc"></pre></div>
+      <pre class="term pterm" id="pterm"></pre>
+    </div>
+    <div class="pcol">
+      <div class="pcard"><img id="pimg" alt=""><span class="chip">studio render · codesculpt</span></div>
+      <div class="gcode"><canvas id="gc"></canvas><span class="chip" id="gchip"></span></div>
+      <div class="slots" id="slots"></div>
+    </div>
+  </section>
+</main>
+
+<main id="thumb" class="view" aria-label="CodeSculpt"><img class="mk" src="logo/mark.svg" alt="CodeSculpt"></main>
+
+<script>
+"use strict";
+const Q = new URLSearchParams(location.search);
+const LAYOUT = Q.get("layout") || "stage";
+document.documentElement.dataset.layout = LAYOUT;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+
+// zoom the 960-wide layout to the window; the stage is as tall as the window allows
+function fit() {
+  const v = document.querySelector(`#${LAYOUT}`);
+  if (LAYOUT === "thumb") return;
+  const z = innerWidth / 960;
+  v.style.zoom = z;
+  v.style.height = `${innerHeight / z}px`;
+}
+fit();
+
+// CodeSculpt-Pipe syntax colouring (same rules as banner.html)
+function highlight(line) {
+  const re = /(#.*$)|("(?:[^"\\]|\\.)*"?)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)(?=\s*\()|([A-Za-z_]\w*)|(\||=)|([(),\[\]])/g;
+  let out = "", last = 0, m;
+  while ((m = re.exec(line))) {
+    out += esc(line.slice(last, m.index));
+    const cls = m[1] ? "t-com" : m[2] ? "t-str" : m[3] ? "t-num" : m[4] ? "t-fn" : m[5] ? "t-name" : m[6] ? "t-op" : "t-p";
+    out += `<span class="${cls}">${esc(m[0])}</span>`;
+    last = re.lastIndex;
+  }
+  return out + esc(line.slice(last));
+}
+
+// one terminal line of real output -> html (part lines end at " at=", marked with …)
+function outHtml(l) {
+  if (l.startsWith("OK ")) return `<span class="ok">OK</span>${esc(l.slice(2))}`;
+  if (l.startsWith("PRINT ")) return esc(l.replace(/: ok$/, ": ")) + `<span class="ok">ok</span>`;
+  if (l.startsWith("NOTE: bambu slots:")) {
+    return `<span class="note">NOTE: bambu slots:</span>` + esc(l.slice(18)).replace(/#([0-9A-F]{6})/g, (_, h) => `<span class="sw" style="background:#${h}"></span>#${h}`);
+  }
+  if (l.startsWith("- ")) {
+    const i = l.indexOf(" at=");
+    return i > 0 ? esc(l.slice(0, i)) + ` <span class="dim">…</span>` : esc(l);
+  }
+  return esc(l);
+}
+
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("cannot load " + src)); document.head.appendChild(s); });
+}
+const decoded = (img) => (!img.getAttribute("src") ? Promise.resolve() : img.complete ? img.decode().catch(() => 0)
+  : new Promise((r) => { img.onload = () => img.decode().then(r, r); img.onerror = r; setTimeout(r, 10000); }));
+const frame2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+let D = null, CUT = null;
+const PHOTO = 0.86;   // the studio frames parts tightly: draw the photo a little smaller than its card
+const cache = new Map();
+function preload(url) {
+  if (!cache.has(url)) { const im = new Image(); im.src = url; cache.set(url, decoded(im)); }
+  return cache.get(url);
+}
+
+// ------------------------------------------------------------------ stage timeline
+function timeline() {
+  const c = CUT, n = D.scenes.length;
+  return { total: n * c.scene + c.end, n };
+}
+// cut options: start (the loop begins this far in, so a GIF's first frame is a finished scene),
+// intro (seconds of end card before the first scene, for a video poster frame), end_hold (no fade at the end)
+function stageAt(t) {
+  const c = CUT, { total, n } = timeline();
+  const steps = (k) => { $("steps").innerHTML = Array.from({ length: n + 1 }, (_, i) => `<span class="${i === k ? "on" : ""}"></span>`).join(""); };
+  if (c.intro && t < c.intro) { // title card: the end card, already in place, fading out into scene 1
+    steps(-1);
+    $("scene").style.opacity = 0;
+    $("end").style.display = "flex";
+    $("end").style.opacity = 1 - ease((t - (c.intro - c.fade_out)) / c.fade_out);
+    return null;
+  }
+  const last = c.end_hold && t - (c.intro || 0) >= total - 1e-3;
+  t = last ? total - 1e-3 : t - (c.intro || 0) + (c.start || 0);
+  t = ((t % total) + total) % total;
+  const k = Math.floor(t / c.scene);
+  steps(Math.min(k, n));
+  if (k >= n) { // end card
+    const u = t - n * c.scene;
+    $("scene").style.opacity = 0;
+    $("end").style.opacity = ease(u / c.fade_in) * (c.end_hold ? 1 : 1 - ease((u - (c.end - c.fade_out)) / c.fade_out));
+    $("end").style.display = "flex";
+    return null;
+  }
+  $("end").style.display = "none";
+  const s = D.scenes[k], u = t - k * c.scene;
+  $("scene").style.opacity = ease(u / c.fade_in) * (1 - ease((u - (c.scene - c.fade_out)) / c.fade_out));
+  const caretOn = Math.floor(t / 0.45) % 2 === 0;
+
+  // request
+  const ra = clamp((u - c.req[0]) / (c.req[1] - c.req[0]), 0, 1);
+  const rn = Math.round(ra * s.ask.length);
+  $("ask").innerHTML = esc(s.ask.slice(0, rn)) + (u < c.code[0] && (ra < 1 || caretOn) ? `<span class="caret"></span>` : "");
+
+  // script, typed
+  $("file").textContent = s.file;
+  $("meta").textContent = `${s.lines.length} lines · ${s.tokens} tokens`;
+  const text = s.lines.join("\n");
+  const ca = clamp((u - c.code[0]) / (c.code[1] - c.code[0]), 0, 1);
+  const cn = Math.round(ca * text.length);
+  const typing = u >= c.code[0] && u < c.cmd[0];
+  const shown = text.slice(0, cn).split("\n");
+  $("src").innerHTML = s.lines.map((_, i) => {
+    if (i >= shown.length) return `<span class="ln blank"> </span>`;
+    const caret = typing && i === shown.length - 1 && (ca < 1 || caretOn) ? `<span class="caret"></span>` : "";
+    return `<span class="ln">${highlight(shown[i])}${caret}</span>`;
+  }).join("");
+
+  // command, then output lines
+  const term = [];
+  if (u >= c.cmd[0]) {
+    const cmd = s.cmd_lines.join("\n");
+    const ma = clamp((u - c.cmd[0]) / (c.cmd[1] - c.cmd[0]), 0, 1);
+    const typed = cmd.slice(0, Math.round(ma * cmd.length)).split("\n");
+    typed.forEach((l, i) => term.push((i === 0 ? `<span class="pr">$</span> ` : "") + `<span class="cmd">${esc(i === 0 ? l.replace(/^\$ /, "") : l)}</span>`));
+    s.out.forEach((l, i) => { if (u >= c.line0 + i * c.line_dt) term.push(outHtml(l)); });
+  }
+  $("term").innerHTML = term.join("\n");
+
+  // the model: studio render frames, turntable (one frame per 1/15 s)
+  const m = u - c.model;
+  $("photo").style.opacity = ease(m / 0.22);
+  $("wait").style.opacity = u >= c.cmd[0] ? 0 : 1;
+  const fi = clamp(Math.floor(Math.max(0, m) * D.turn_fps), 0, s.frames.length - 1);
+  // ?still=1 (hook still): the first scene shows its own high-sample render, no turntable
+  const f = Q.get("still") && k === 0 ? { src: D.still, s: 1, du: 0, dv: 0 } : s.frames[fi];
+  const img = $("img");
+  if (img.dataset.src !== f.src) { img.src = f.src; img.dataset.src = f.src; }
+  // scale and shift from make_demo.py hold the studio camera still over the turn
+  const sc = f === s.frames[fi] ? PHOTO : 0.94;
+  img.style.transform = `translate(${(sc * f.du * 50).toFixed(3)}%, ${(-sc * f.dv * 50).toFixed(3)}%) scale(${(sc * f.s).toFixed(4)})`;
+  const allIn = u >= c.line0 + (s.out.length - 1) * c.line_dt;
+  $("badges").innerHTML = allIn ? s.badges.map((b) => `<span class="badge ${b.kind}">${b.sw ? b.sw.map((h) => `<span class="sw" style="background:${h}"></span>`).join("") : ""}${esc(b.text)}</span>`).join("") : "";
+  return img;
+}
+
+function initStage() {
+  $("ver").textContent = D.version.replace(/^codesculpt /, "v");
+  $("install").textContent = D.install;
+  $("alt").innerHTML = D.install_alt.map((a) => `or <code>${esc(a)}</code>`).join("&nbsp;&nbsp;·&nbsp;&nbsp;");
+  $("site").textContent = D.site.replace(/^https:\/\//, "");
+  $("repo").textContent = D.repo.replace(/^https:\/\//, "");
+  $("thumbs").innerHTML = D.scenes.map((s) => `<div><img src="${s.thumb}" alt=""></div>`).join("");
+}
+
+// ------------------------------------------------------------------ gallery still
+function initGallery() {
+  const G = D.gallery;
+  $("gtitle").innerHTML = `<b>${G.count}</b> example models, each a short script`;
+  $("gsub").textContent = `All watertight under --strict: ${G.print} to print (each sliced in OrcaSlicer), ${G.model} to view and render. Median script: ${G.median_lines} lines.`;
+  $("ggrid").innerHTML = G.tiles.map((m) => `<div class="gtile"><div class="im"><img src="${m.src}" alt=""><span>${m.lines} lines</span></div><div class="lb"><b>${esc(m.title)}</b></div></div>`).join("");
+  $("gfoot").innerHTML = `<span>Renders: codesculpt --out x.studio.png · scripts: examples/gallery/</span><a>${esc(G.url.replace(/^https:\/\//, ""))}</a>`;
+}
+
+// ------------------------------------------------------------------ print still
+function initPrint() {
+  const P = D.print, s = D.scenes.find((x) => x.id === P.scene);
+  $("ptitle").innerHTML = `One script, <b>${P.slots.length} filaments</b>, print-ready`;
+  $("psub").textContent = `The .bambu.3mf puts each colour on its own filament slot; OrcaSlicer slices it headless.`;
+  $("pimg").src = P.still;
+  $("pfile").textContent = s.file;
+  $("pmeta").textContent = `${s.lines.length} lines · ${s.tokens} tokens`;
+  $("psrc").innerHTML = s.lines.map((l) => `<span class="ln">${highlight(l)}</span>`).join("");
+  const t = [];
+  t.push(`<span class="pr">$</span> <span class="cmd">${esc(s.cmd)}</span>`);
+  s.out.forEach((l) => t.push(outHtml(l)));
+  t.push(`<span class="pr">$</span> <span class="cmd">${esc(P.slice_cmd)}</span>`);
+  P.slice_out.forEach((l) => t.push(esc(l)));
+  $("pterm").innerHTML = t.join("\n");
+  $("slots").innerHTML = P.slots.map((x) => `<div class="slot"><span class="sw" style="background:${x.hex}"></span><div><b>Slot ${x.slot} · ${esc(x.part)}</b><span>${x.hex} · ${x.grams} g PLA</span></div></div>`).join("");
+  $("gchip").textContent = P.gcode_label;
+  drawGcode();
+}
+function drawGcode() {
+  const P = D.print, cv = $("gc"), r = cv.getBoundingClientRect(), z = parseFloat(document.querySelector("#print").style.zoom) || 1;
+  const W = Math.round(r.width * z), H = Math.round(r.height * z);
+  cv.width = W; cv.height = H;
+  const g = cv.getContext("2d"), b = P.toolpaths.bounds, pad = 0.12;
+  const sc = Math.min(W * (1 - 2 * pad) / (b[2] - b[0]), H * (1 - 2 * pad - 0.12) / (b[3] - b[1]));
+  const ox = (W - sc * (b[2] - b[0])) / 2, oy = (H - sc * (b[3] - b[1])) / 2 + 0.06 * H;
+  g.lineCap = "round"; g.lineJoin = "round";
+  for (const p of P.toolpaths.paths.filter((q) => q.f !== "Prime tower")) { // bottom layer first, so the top layers show
+    g.strokeStyle = P.toolpaths.colors[p.t] || "#888";
+    g.lineWidth = Math.max(1, 0.45 * sc);
+    g.globalAlpha = 0.55 + 0.45 * (p.z / P.toolpaths.zmax);
+    g.beginPath();
+    for (let i = 0; i < p.xy.length; i += 2) {
+      const x = ox + (p.xy[i] - b[0]) * sc, y = H - (oy + (p.xy[i + 1] - b[1]) * sc);
+      i ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.stroke();
+  }
+}
+
+// ------------------------------------------------------------------ entry points for make_demo.py
+window.demoSet = async (t) => {
+  const img = stageAt(t);
+  if (img) await decoded(img);
+  await frame2();
+  return true;
+};
+window.demoReady = (async () => {
+  await document.fonts.ready;
+  if (LAYOUT === "thumb") { await frame2(); return true; }
+  await loadScript(Q.get("data") || "demo.data.js");
+  D = window.DEMO;
+  CUT = D.cuts[Q.get("cut") || "gif"];
+  if (LAYOUT === "stage") {
+    initStage();
+    await Promise.all(D.scenes.flatMap((s) => [...s.frames.map((f) => preload(f.src)), preload(s.thumb)]));
+    await window.demoSet(parseFloat(Q.get("t") || "0"));
+  } else if (LAYOUT === "gallery") {
+    initGallery();
+    await Promise.all([...document.images].map(decoded));
+  } else if (LAYOUT === "print") {
+    initPrint();
+    await Promise.all([...document.images].map(decoded));
+  }
+  await document.fonts.ready;
+  await frame2();
+  // debug: report any box whose text overflows (the photo is cropped on purpose)
+  const bad = [...document.querySelectorAll(`#${LAYOUT} *`)].filter((e) => e.offsetParent && e.id !== "photo" && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1) && getComputedStyle(e).overflow !== "visible").map((e) => e.id || e.className || e.tagName);
+  document.documentElement.dataset.overflow = JSON.stringify(bad);
+  return true;
+})();
+window.demoReady.catch((e) => { document.body.dataset.error = String(e); console.error(e); });
+</script>
+</body>
+</html>

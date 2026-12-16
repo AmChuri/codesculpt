@@ -1,0 +1,8 @@
+units("mm")
+C = fit("snug")  # measured FDM clearance
+_dshaft = cyl(3 + C, 40, segs=48)
+  | cut(box(4, 8, 40, at=(3.5 + C, 0, 0)))
+knob = cyl(15, 18, z0=0, segs=96)
+  | fillet(top_rim, 2)
+  | displace("knurl", depth=0.6, repeat=(36, 6))
+  | cut(_dshaft) | color(1.0, 0.42, 0.08)

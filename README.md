@@ -21,6 +21,9 @@ A 100-hole plate cuts <a href="bench/results/csg_vs_sculta_2026-12-15.md">13× f
 The six parts are <a href="assets/brand/renders/">scripts</a> rendered with <code>--out x.studio.png</code> (<code>--bg dark</code> on the dark banner); badges come from <code>eval --print</code> and <code>codesculpt slice --slicer orca</code> (<a href="assets/brand/renders/checks.json">checks.json</a>).
 Rebuild: <code>python3 assets/brand/build.py</code> (with <code>tiktoken</code>).</sub></p>
 
+<p align="center"><img src="assets/demo.gif" width="800" alt="Demo, about 14 seconds, looping: an agent asks for a knurled knob for a 6 mm D-shaft, a two-colour key tag that says ADA, and a box with a slip-fit lid. For each, a short CodeSculpt-Pipe script is typed, the path-traced studio render of that script turns, and the real codesculpt --terse output appears: OK with the run time, one line per part, and PRINT a1/pla: ok; the key tag also lists its two Bambu filament slots. It ends on the CodeSculpt logo, the one-line install and the links."></p>
+<p align="center"><sub>Real scripts, real <code>codesculpt</code> 0.6.0 output and studio renders (<a href="assets/brand/make_demo.py">make_demo.py</a>). Try it in your browser: <a href="https://amchuri.github.io/codesculpt/playground.html">live playground</a>.</sub></p>
+
 **Code-first 3D modelling for makers and LLM agents.** Describe a part in a few lines of
 `CodeSculpt-Pipe`, get a watertight, print-ready model, a Bambu Studio project, a one-file 3D
 viewer and a studio photo, from one command. One small Rust binary, no Blender, no GPU.
