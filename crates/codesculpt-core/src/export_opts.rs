@@ -131,12 +131,12 @@ pub fn patch_glb_json(glb: &[u8], edit: impl FnOnce(&mut serde_json::Value)) -> 
 pub fn add_glb_provenance(glb: &[u8], unit: Unit, node_extras: &[(&str, serde_json::Value)]) -> Result<Vec<u8>, String> {
     patch_glb_json(glb, |root| {
         let asset = &mut root["asset"];
-        asset["generator"] = serde_json::json!(concat!("codesculpt-core ", env!("CARGO_PKG_VERSION")));
+        asset["generator"] = serde_json::json!(crate::GENERATOR);
         if !asset["extras"].is_object() {
             asset["extras"] = serde_json::json!({});
         }
         asset["extras"]["codesculpt_unit"] = serde_json::json!(unit.symbol());
-        asset["extras"]["codesculpt_version"] = serde_json::json!(env!("CARGO_PKG_VERSION"));
+        asset["extras"]["codesculpt_version"] = serde_json::json!(crate::VERSION);
         if node_extras.is_empty() {
             return;
         }

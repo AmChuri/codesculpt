@@ -654,8 +654,9 @@ pub(crate) fn write_named_glb_bytes(
 
     let yup_flag = if yup { "true" } else { "false" };
     let name_json = serde_json::json!(name);
+    let generator = crate::GENERATOR;
     let mut json_bytes = format!(
-        r#"{{"asset":{{"version":"2.0","generator":"codesculpt-core 0.4","extras":{{"codesculpt_yup":{}}}}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"name":{name_json}}}],"meshes":[{{"name":{name_json},"primitives":[{}]}}]{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
+        r#"{{"asset":{{"version":"2.0","generator":"{generator}","extras":{{"codesculpt_yup":{}}}}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"name":{name_json}}}],"meshes":[{{"name":{name_json},"primitives":[{}]}}]{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
         yup_flag,
         prims_json,
         mats_json,
@@ -1153,7 +1154,7 @@ pub fn write_scene_glb_bytes_with_options(
     while bin.len() % 4 != 0 { bin.push(0); }
 
     let mut root = serde_json::json!({
-        "asset": {"version": "2.0", "generator": "codesculpt-core 0.4", "extras": {"codesculpt_yup": opts.yup}},
+        "asset": {"version": "2.0", "generator": crate::GENERATOR, "extras": {"codesculpt_yup": opts.yup}},
         "scene": 0,
         "scenes": [{"nodes": root_node_indices}],
         "nodes": gltf_nodes,
@@ -1220,7 +1221,7 @@ fn write_named_glb(
 
 pub fn write_obj_bytes(mesh: &PolyMesh) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(mesh.verts.len() * 32 + mesh.faces.len() * 20);
-    writeln!(out, "# Exported by codesculpt-core 0.4").map_err(|e| e.to_string())?;
+    writeln!(out, "# Exported by {}", crate::GENERATOR).map_err(|e| e.to_string())?;
     for v in &mesh.verts {
         writeln!(out, "v {} {} {}", v.x, v.y, v.z).map_err(|e| e.to_string())?;
     }
@@ -1245,7 +1246,7 @@ pub fn write_scene_obj_bytes(parts: &[(&str, &PolyMesh)]) -> Result<Vec<u8>, Str
         return Err("scene had no non-empty meshes to export".into());
     }
     let mut out = Vec::with_capacity(total_v * 32 + total_f * 20 + parts.len() * 24);
-    writeln!(out, "# Exported by codesculpt-core 0.4 (multi-object scene)").map_err(|e| e.to_string())?;
+    writeln!(out, "# Exported by {} (multi-object scene)", crate::GENERATOR).map_err(|e| e.to_string())?;
     let mut v_offset = 0usize;
     for &(name, mesh) in parts {
         if mesh.verts.is_empty() || mesh.faces.is_empty() {
@@ -1296,8 +1297,9 @@ pub fn write_stl_binary_bytes(mesh: &PolyMesh) -> Result<Vec<u8>, String> {
     }
     let mut out = Vec::with_capacity(84 + tris.len() * 50);
     let mut header = [0u8; 80];
-    let msg = b"codesculpt-core 0.4 binary STL";
-    header[..msg.len()].copy_from_slice(msg);
+    let msg = format!("{} binary STL", crate::GENERATOR);
+    let n = msg.len().min(header.len());
+    header[..n].copy_from_slice(&msg.as_bytes()[..n]);
     out.extend_from_slice(&header);
     out.extend_from_slice(&(tris.len() as u32).to_le_bytes());
     for (n, a, b, c) in tris {
@@ -1957,12 +1959,13 @@ pub fn write_scene_step_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit)
     let est_f: usize = non_empty.iter().map(|(_, m)| m.faces.len()).sum();
     let is_assembly = non_empty.len() > 1;
     let rep_name = if is_assembly { "codesculpt_scene" } else { "codesculpt_part" };
+    let generator = crate::GENERATOR;
     let mut s = String::with_capacity(est_v * 120 + est_f * 480 + 2048);
     s.push_str(&format!(
         "ISO-10303-21;\n\
          HEADER;\n\
          FILE_DESCRIPTION(('CodeSculpt Pure-Rust Manifold Solid B-Rep'),'2;1');\n\
-         FILE_NAME('{rep_name}.step','2026-12-03T00:00:00',('codesculpt'),('codesculpt-core 0.4'),'codesculpt-core','codesculpt','');\n\
+         FILE_NAME('{rep_name}.step','2026-12-03T00:00:00',('codesculpt'),('{generator}'),'codesculpt-core','codesculpt','');\n\
          FILE_SCHEMA(('AUTOMOTIVE_DESIGN {{ 1 0 10303 214 1 1 1 1 }}'));\n\
          ENDSEC;\n\
          DATA;\n\
