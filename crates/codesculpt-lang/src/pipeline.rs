@@ -54,6 +54,29 @@ enum Tok {
 }
 
 impl Tok {
+    /// A line that ends in this token is not finished, so the newline after it does not end
+    /// the statement (`xs = [1, 2] +` / `   [3, 4]`).
+    fn continues_line(&self) -> bool {
+        match self {
+            Tok::Pipe
+            | Tok::Plus
+            | Tok::Minus
+            | Tok::Star
+            | Tok::Slash
+            | Tok::SlashSlash
+            | Tok::Percent
+            | Tok::Lt
+            | Tok::Gt
+            | Tok::Le
+            | Tok::Ge
+            | Tok::EqEq
+            | Tok::Ne
+            | Tok::Eq => true,
+            Tok::Ident(w) => matches!(w.as_str(), "and" | "or" | "not" | "if" | "else"),
+            _ => false,
+        }
+    }
+
     fn describe(&self) -> String {
         match self {
             Tok::Ident(s) => format!("identifier '{s}'"),
@@ -135,9 +158,19 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
                 if i < chars.len() && chars[i] == '|' {
                     continue;
                 }
+                // A line that ends in an operator (`xs = [1, 2] +`) is not finished: carry on.
+                if out.last().is_some_and(|(t, _): &(Tok, usize)| t.continues_line()) {
+                    at_line_start = false;
+                    continue;
+                }
                 out.push((Tok::Newline, line));
             }
             continue;
+        }
+        if at_line_start && depth == 0 {
+            if let Some(op) = pipe_expr::leading_operator(&chars, i) {
+                return Err(pipe_expr::leading_operator_error(&chars, i, line, op));
+            }
         }
         at_line_start = false;
         match c {
@@ -375,9 +408,16 @@ fn mesh_list(items: Vec<Val>, ctx: &str) -> Result<Vec<PolyMesh>, String> {
 // Keep repeated string joins bounded across loops and macro calls in one evaluation.
 const MAX_JOIN_BYTES: usize = 16 * 1024 * 1024;
 const MAX_COMP_ITERS: usize = 512;
-const MAX_TOTAL_COMP_STEPS: usize = 8192;
+// Guards against runaway scripts (a playground or server runs untrusted code). The counts are
+// generous: a 200 x 200 grid built through two `def`s is 40,200 comprehension steps and 80,000
+// calls (3 M tokens of work, about half a second). What bounds the time is `MAX_EVAL_WORK`: the
+// tokens the interpreter steps through, plus `MACRO_CALL_WORK` per def call for its set-up, which
+// is deterministic, unlike a clock. 50 M is about 5 s (some 10 M tokens a second).
+const MAX_TOTAL_COMP_STEPS: usize = 1_000_000;
 const MAX_MACRO_DEPTH: usize = 16;
-const MAX_MACRO_CALLS: usize = 2048;
+const MAX_MACRO_CALLS: usize = 1_000_000;
+const MAX_EVAL_WORK: usize = 50_000_000;
+const MACRO_CALL_WORK: usize = 16;
 
 /// Count-like arguments must be whole non-negative integers; `param` names them in the error.
 fn whole_count_named(v: f64, param: &str, ctx: &str) -> Result<usize, String> {
@@ -949,6 +989,8 @@ struct Parser<'a> {
     join_bytes_left: usize,
     macro_depth: usize,
     macro_calls: usize,
+    /// Tokens stepped through so far (see `MAX_EVAL_WORK`).
+    work: usize,
     scene: &'a mut Scene,
     vars: HashMap<String, Val>,
     macros: HashMap<String, MacroDef>,
@@ -1022,6 +1064,7 @@ impl<'a> Parser<'a> {
         self.toks[self.pos].1
     }
     fn bump(&mut self) -> Tok {
+        self.work += 1;
         let t = self.toks[self.pos].0.clone();
         if self.pos + 1 < self.toks.len() {
             self.pos += 1;
@@ -2215,9 +2258,10 @@ impl<'a> Parser<'a> {
             self.comp_steps += 1;
             if self.comp_steps > MAX_TOTAL_COMP_STEPS {
                 return Err(format!(
-                    "{ctx}: total list comprehension iterations exceed limit ({MAX_TOTAL_COMP_STEPS})"
+                    "{ctx}: total list comprehension iterations exceed limit ({MAX_TOTAL_COMP_STEPS} per run, all comprehensions together); use a coarser grid, or array()/radial()/inst() for repeated parts"
                 ));
             }
+            self.check_work(ctx)?;
             if names.len() == 1 {
                 self.vars.insert(names[0].clone(), item);
             } else {
@@ -2252,12 +2296,18 @@ impl<'a> Parser<'a> {
     ) -> Result<Val, String> {
         let ctx = format!("line {line}: {name}()");
         if self.macro_depth >= MAX_MACRO_DEPTH {
-            return Err(format!("{ctx}: macro call depth exceeds limit ({MAX_MACRO_DEPTH})"));
+            return Err(format!(
+                "{ctx}: macro call depth exceeds limit ({MAX_MACRO_DEPTH} def calls inside one another); a def that calls itself must stop within {MAX_MACRO_DEPTH} levels, so build repeated values with a list comprehension ([f(i) for i in range(n)]) instead of recursion"
+            ));
         }
         self.macro_calls += 1;
+        self.work += MACRO_CALL_WORK;
         if self.macro_calls > MAX_MACRO_CALLS {
-            return Err(format!("{ctx}: total macro calls exceed limit ({MAX_MACRO_CALLS})"));
+            return Err(format!(
+                "{ctx}: total macro calls exceed limit ({MAX_MACRO_CALLS} def calls per run); call a def once per row instead of once per point (def row(y) = [(x, y, ...) for x in range(n)]) or write the expression inline in the comprehension"
+            ));
         }
+        self.check_work(&ctx)?;
         if pos.len() > mdef.params.len() {
             return Err(format!(
                 "{ctx}: takes at most {} positional argument(s), got {}",
@@ -2329,6 +2379,17 @@ impl<'a> Parser<'a> {
         self.pos = saved_pos;
         self.macro_depth = self.macro_depth.saturating_sub(1);
         result
+    }
+
+    /// The run's evaluation work so far is within `MAX_EVAL_WORK` (checked where work repeats:
+    /// each comprehension step and def call).
+    fn check_work(&self, ctx: &str) -> Result<(), String> {
+        if self.work > MAX_EVAL_WORK {
+            return Err(format!(
+                "{ctx}: evaluation work exceeds limit ({MAX_EVAL_WORK} steps per run, spent in list comprehensions and def calls); use fewer or coarser points, shorter def bodies, or array()/radial()/inst() for repeated parts"
+            ));
+        }
+        Ok(())
     }
 
     fn parse_call_args(&mut self) -> Result<(Vec<Val>, HashMap<String, Val>), String> {
@@ -2696,6 +2757,7 @@ impl<'a> Parser<'a> {
             "units" | "unit" => {
                 let name = pos.first().or_else(|| kw.get("unit")).or_else(|| kw.get("name")).ok_or(format!("{ctx}: missing unit name (m, cm, mm, um, in, ft)"))?.as_str(&ctx)?;
                 self.scene.unit = codesculpt_core::Unit::parse(name).map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.unit_set = true;
                 return Ok(Val::Bool(true));
             }
             "undo" => {
@@ -4412,6 +4474,7 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         join_bytes_left: MAX_JOIN_BYTES,
         macro_depth: 0,
         macro_calls: 0,
+        work: 0,
         scene,
         vars,
         macros: HashMap::new(),

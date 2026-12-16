@@ -39,7 +39,7 @@ codesculpt --version
 ```
 
 ```text
-codesculpt 0.6.0
+codesculpt 0.7.0
 ```
 
 ## Step 2: Start the name tag with a plaque

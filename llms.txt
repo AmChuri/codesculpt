@@ -1,12 +1,17 @@
 # CodeSculpt
 
-> A ~1.7 MB native / ~0.8 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — Unix CLI, WASM library, and minimal-schema MCP server. Single static binary, zero GPU required, strict watertight solid verification, ~16.9 ms cold-start eval + export.
+> Code-first 3D modelling for LLM agents and makers: model, view, render and print. A headless pure-Rust engine with a Unix CLI (one native binary, 4-5.5 MB per platform), a WASM/npm library (2.4 MB `.wasm`) and a 4-tool MCP server. No GPU, strict watertight solid checks; a typical maker task takes about 10 ms including process start (`bench/results/three_way_2026-12-15.md`).
+
+## Gallery
+
+- [examples/gallery](examples/gallery/): 58 worked examples, each a `.sculpt` script of 6 to 15 lines: 28 models to view (game assets, product design, architecture and interior, procedural art, mechanical assemblies, scenes) and 30 everyday things to print (desk, kitchen, home, workshop, gadgets, toys). [gallery.json](examples/gallery/gallery.json) holds each model's size, print check and OrcaSlicer time and grams.
+- Rendered gallery with 3D view, playground links and downloads: https://amchuri.github.io/codesculpt/gallery.html
 
 ## Maker Docs (3D printing)
 
 - [docs/tutorials/maker-quickstart.md](docs/tutorials/maker-quickstart.md): Tutorial: from an idea to a print-ready multi-colour project, 3D viewer and studio photo in one command, then a print check and a headless slice
-- [docs/reference/maker.md](docs/reference/maker.md): Reference: maker recipes (`pot`, `tray`, `lidbox`, `plaque`, `star`, `rrect`, `teardrop`), joints (`peg`, `dovetail`, `snap_hook`, `magnet`), `fit()` clearances, `text3d`, `outline`, `heightmap`, `displace`, `repair`, `polyhedron`, `lay_flat`, and the errors that catch silent mistakes
-- [docs/how-to/print-and-share.md](docs/how-to/print-and-share.md): How to export `.bambu.3mf` (one multi-colour file for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura; filament per colour in script order, `group()`, `color_change()`), check printability with `eval --print`, slice headless with `codesculpt slice`, a one-file `.html` viewer, a `codesculpt view` gallery and a path-traced `.studio.png`
+- [docs/reference/maker.md](docs/reference/maker.md): Reference: maker recipes (`pot`, `tray`, `lidbox`, `plaque`, `star`, `rrect`, `teardrop`), joints (`peg`, `dovetail`, `snap_hook`, `magnet`), `fit()` clearances, `text3d`, `outline`, `heightmap`, `trace`, `displace`, `repair`, `polyhedron`, `lay_flat`, slicer-project import, print plates (`arrange`, `copies`, `| print()`), and the errors that catch silent mistakes
+- [docs/how-to/print-and-share.md](docs/how-to/print-and-share.md): How to export `.bambu.3mf` (one multi-colour file for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura; filament per colour in script order, `group()`, `color_change()`, batches on several plates with `arrange()` and `copies()`, per-object `| print()` settings), check printability with `eval --print`, slice headless with `codesculpt slice`, a one-file `.html` viewer, a `codesculpt view` gallery and a path-traced `.studio.png`
 
 ## Maker Features (summary)
 
@@ -14,10 +19,11 @@
 - Joints in fitted pairs: `pin, hole = peg(d, h)`, `tail, socket = dovetail(w, h, len)`, `snap_hook(w, t, len, bead)`, `magnet(d, h)`. `fit("press"|"snug"|"slip"|"loose"|"magnet"|"hole")` returns a per-side clearance in mm measured on FDM prints.
 - Text and art: `text3d("Name", height=8, depth=1)` (built-in rounded outline font, any `.ttf` with `font=`, `font="pixel"` block font), `outline("logo.svg", z0, z1, width=)`, `heightmap("photo.png", width=, depth=)`, `trace("drawing.png", z0, z1, width=, stroke=)` (picture to outline).
 - Surface and repair: `| displace("knurl"|"weave"|"ribs"|"dots"|"brick"|"tex.png", depth=)`, `| fillet(edges, r)`, `| chamfer(edges, w)`, `load("scan.stl") | repair()`, `polyhedron(points, faces)`.
-- Output: several `--out` files in one eval: `.bambu.3mf` (filament slot per colour, `group("x")` inlays, `color_change(z, slot)`), `.html` offline 3D viewer, `.studio.png` path-traced still, plus `.stl`/`.3mf`/`.glb`/`.step`. `--terse` (CLI, `codesculpt-mcp --terse`, or `CODESCULPT_TERSE=1`) gives one line per healthy part.
+- Output: several `--out` files in one eval: `.bambu.3mf` (filament slot per colour, `group("x")` inlays, `color_change(z, slot)`), `.html` offline 3D viewer, `.studio.png` path-traced still (`--bg dark` or `CODESCULPT_STUDIO_BG=dark` for a dark studio, native CLI), plus `.stl`/`.3mf`/`.glb`/`.step`. `--terse` (CLI, `codesculpt-mcp --terse`, or `CODESCULPT_TERSE=1`) gives one line per healthy part.
 - Multi-colour: `.bambu.3mf` opens in Bambu Studio, OrcaSlicer and PrusaSlicer with filaments assigned (Cura: one named object per colour). Slot 1 is the colour of the first part the script creates; the CLI prints `NOTE: bambu slots: 1=#EDE6D1 (tag) 2=#D4A338 (name)` and a note for parts wider than 256 mm.
 - Will it print: `codesculpt eval --print [PRINTER[/MATERIAL]]` (default `a1/pla`, e.g. `--print p1s/petg`; MCP `eval(print="a1")` or `print=true`) appends `PRINT a1/pla: ok` or `PRINT a1/pla: N issues: ...` (overhangs, unsupported ceilings, bridges, thin walls, bed contact, bed fit, floating parts, gaps that may fuse, more colours than filament slots; each with its fix). The exit code stays 0, so read the line. `| lay_flat()` rests a part on its best flat face at z=0 (a part with no flat face on its least-overhang side, with a note).
-- Slice it: `codesculpt slice x.sculpt|x.3mf|x.stl [--slicer auto|orca|bambu|prusa] [--printer P1S] [--filament PETG] [--layer 0.16] [--out x.gcode.3mf] [--json]` runs OrcaSlicer, Bambu Studio or PrusaSlicer headless in a private data folder and prints `print 25m17s, 6.78 g: slot1 6.17 g PLA #EDE6D1, slot2 0.61 g PLA #D4A338, 5 colour changes (flush 0.63 g), 21 layers`. Exit 3 = no slicer found; `CODESCULPT_SLICER` sets the path.
+- Batches on plates: `copies(tile, 12)` prints a part (or its group) 12 times as instances; `arrange(printer="a1")` (or `bed=(w, d)`, `gap=5`, `plate=`, `rotate=`, `tower=`) packs every object onto beds, same face down, plate 2, 3 ... when one is full, keeping the back-left corner free for a prime tower in multi-colour scenes. `.bambu.3mf` then holds one Bambu Studio / OrcaSlicer plate per bed (PrusaSlicer loads them onto one bed). `part | print(layer=0.12, infill=15, walls=3, top=, bottom=, ironing=true, support=, brim=, pattern="gyroid")` or `print(part_or_group, ...)` sets that object's slicer settings. `codesculpt slice` reports time and grams per plate; `--plate N` slices one.
+- Slice it: `codesculpt slice x.sculpt|x.3mf|x.stl [--slicer auto|orca|bambu|prusa] [--printer P1S] [--filament PETG] [--layer 0.16] [--plate N] [--out x.gcode.3mf] [--json]` runs OrcaSlicer, Bambu Studio or PrusaSlicer headless in a private data folder and prints `print 25m17s, 6.78 g: slot1 6.17 g PLA #EDE6D1, slot2 0.61 g PLA #D4A338, 5 colour changes (flush 0.63 g), 21 layers`. Exit 3 = no slicer found; `CODESCULPT_SLICER` sets the path.
 - Silent mistakes are errors: a discarded statement such as `plate | cut(...)` after parts exist ends with `fix: plate = plate | cut(...)`; `extrude(faces, 0)`, `torus(R, r)` with `r >= R`, and a `shell()` wall thicker than the part also fail.
 
 ## Repository Map
@@ -25,13 +31,13 @@
 - [Cross-engine goal planner](https://github.com/AmChuri/codesculpt/blob/main/examples/goal-planner/README.md): Request named products from one engine or combine compatible producers in any dependency order.
 - [SKILL.md](SKILL.md): Ready-to-use Agent Skill (`name: codesculpt`) with token-efficient workflow, full syntax cheat sheet, verified recipes, and troubleshooting
 - [docs/agent-setup.md](docs/agent-setup.md): Step-by-step agent-driven setup runbook (interactive install, MCP wiring, skill install, and verified smoke test)
-- [README.md](README.md): Overview, quickstart, npm/CLI/MCP usage, and full 12-model / 9-lab benchmarks
+- [README.md](README.md): Overview, install, quickstart, npm/CLI/MCP usage, and the maker benchmark against Sculta and Blender ([bench/results/three_way_2026-12-15.md](bench/results/three_way_2026-12-15.md))
 - [AGENTS.md](AGENTS.md): Step-by-step integration guide for AI agents (MCP, CLI, constrained decoding, feedback loop)
 - [grammar/codesculpt_pipe.gbnf](grammar/codesculpt_pipe.gbnf): Formal GBNF grammar for zero-syntax-error constrained decoding (llama.cpp, vLLM, XGrammar)
 - [crates/codesculpt-core](crates/codesculpt-core): Pure-Rust double-precision polyhedral mesh kernel, BVH booleans, bevel, shell, subsurf, gear, loft, thread, sweep, text3d, spatial queries, pure-Rust PNG/SVG renderer, GLB/analytic B-Rep STEP/3MF/STL/OBJ exporters
 - [crates/codesculpt-lang](crates/codesculpt-lang): `CodeSculpt-Pipe` declarative modeling language evaluator
 - [crates/codesculpt-cli](crates/codesculpt-cli): `codesculpt` CLI (`eval`, `render`, `draw`, `view`, `lint`, `inspect`, `spec`)
-- [crates/codesculpt-mcp](crates/codesculpt-mcp): `codesculpt-mcp` stdio JSON-RPC 2.0 MCP server (4 tools, 721 o200k tokens)
+- [crates/codesculpt-mcp](crates/codesculpt-mcp): `codesculpt-mcp` stdio JSON-RPC 2.0 MCP server (4 tools, ~1,280 o200k tokens)
 - [crates/codesculpt-server](crates/codesculpt-server): Zero-dependency multi-threaded HTTP/1.1 headless microservice (`/health`, `/spec`, `/v1/eval`, `/v1/process`) + `Dockerfile`
 - [crates/codesculpt-wasm](crates/codesculpt-wasm): Zero-dependency WebAssembly core (`wasm/codesculpt.wasm`, powers `codesculpt` on npm)
 - [lib/edge.mjs](lib/edge.mjs): Pure Web-standard WASM API with zero `node:*` imports and automatic trap-recovery eviction (browsers, Vercel/Netlify Edge, Deno Deploy, Supabase Edge Functions, Fastly Compute)
@@ -39,15 +45,15 @@
 - [sandbox/codesculpt.py](sandbox/codesculpt.py): Zero-dependency Python wrapper for air-gapped sandboxes (ChatGPT VM / Code Interpreter, AWS Lambda Python layers, Colab, Modal); auto-handles `noexec` mounts
 - [docs/README.md](docs/README.md): Diataxis onboarding hub ([tutorial](docs/tutorials/first-part.md), [how-to guides](docs/how-to/embed-wasm-js.md), [CLI/API/format references](docs/reference/apis.md), [why CodeSculpt & architecture](docs/explanation/architecture.md))
 - [docs/VERIFICATION_REPORT.md](docs/VERIFICATION_REPORT.md): Independent geometric, slicer, Blender import, fuzz, and MCP verification
-- [docs/EXTENDED_BENCHMARK_REPORT.md](docs/EXTENDED_BENCHMARK_REPORT.md): Full 12-model / 9-lab cross-lab & reasoning-effort scaling study
+- [docs/EXTENDED_BENCHMARK_REPORT.md](docs/EXTENDED_BENCHMARK_REPORT.md): Upstream Sculta's 12-model / 9-lab study, measured before the fork
 
 ## Quick Commands
 
 ```bash
-# Build release binaries (~1.7–1.8 MB stripped native)
+# Build release binaries (4-5.5 MB stripped native, per platform)
 cargo build --release
 
-# Print the concise language spec (~485 o200k tokens) or formal GBNF grammar
+# Print the concise language spec (~830 o200k tokens) or formal GBNF grammar
 ./target/release/codesculpt spec
 ./target/release/codesculpt spec --gbnf
 
@@ -65,7 +71,7 @@ cargo build --release
 ## CodeSculpt-Pipe Language Reference (Z-up; numbers are in your model unit, default meters)
 
 - Units: `units("mm")` (`m|cm|mm|um|in|ft`, default `m`) declares the unit your numbers are in. `.3mf` (`unit=`) and `.step` (`SI_UNIT`/`CONVERSION_BASED_UNIT`) carry it; `.glb` is scaled to metres (glTF is metres); `.stl`/`.obj` have no unit field and keep model units. CLI: `codesculpt eval --unit mm`.
-- Assignment, macros & comprehensions: `name = expr | op | op` (multi-line `|` supported; scalars persist across MCP `eval` calls; `_tmp = ...` stays local and is excluded from `scene.parts` / `scene: true` exports; `del("name")` deletes a named part; `def f(p1, p2=default) = expr`; `[expr for i in range(n)]` with 1/2/3-arg `range`; math `+ - * / % sqrt sin cos tan asin acos atan atan2 abs pi floor ceil round min max clamp pow rand(i, seed=0)` (`%` floored as in Python; `rand` a seeded hash in `[0, 1)` of whole numbers: loop index and literal seed); last assigned part exports).
+- Assignment, macros & comprehensions: `name = expr | op | op` (multi-line: a line that ends in an operator carries on; outside brackets only a leading `|` continues a line; line breaks inside `( )` and `[ ]` are free; a line starting with another operator is an error; scalars persist across MCP `eval` calls; `_tmp = ...` stays local and is excluded from `scene.parts` / `scene: true` exports; `del("name")` deletes a named part; `def f(p1, p2=default) = expr` (per run: 1,000,000 `def` calls, nested 16 deep, and a 50 M-step work budget, about 5 s); `[expr for i in range(n)]` with 1/2/3-arg `range` (512 items per `range()` or list, 1,000,000 comprehension steps per run); math `+ - * / % sqrt sin cos tan asin acos atan atan2 abs pi floor ceil round min max clamp pow rand(i, seed=0)` (`%` floored as in Python; `rand` a seeded hash in `[0, 1)` of whole numbers: loop index and literal seed); last assigned part exports).
 - Variants: `a if cond else b` (lazy, chains), `< > <= >= == !=`, `and`/`or`/`not`, `xs[i]` (negative from the end), `a, b = [..]` (also `base, lid = lidbox(...)`), `+` joins lists and strings, `len(xs)`, `sum(xs)`, string escapes `\n \t \\ \" \'`.
 - Common placement kwargs on primitives: `at=(x,y,z)` or `at=[(x,y,z),...]`, `z0=Z` (rests bottom at Z), `rot=(rx,ry,rz)`.
 - Primitives:
@@ -77,7 +83,7 @@ cargo build --release
   - `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0)` (`bore` = shaft hole radius; tooth 0 on `+X`; mesh pair at center dist `m*(z1+z2)/2` with gear 2 rotated `180/z2` deg if `z2` is even, `0` deg if odd)
   - `revolve([(r,z), ...], segs=32)` (around Z, auto-closes to `r=0`)
   - `arc_tube(center=(x,y,z), rx=, rz=, start=-90, end=90, r=0.08)` (XZ elliptical arc)
-  - `tube([(x,y,z), ...], r=0.08, closed=false)`
+  - `tube([(x,y,z), ...], r=0.08, closed=false)` (path from a point list or `bezier()`/`spline()`; `spline(points, interp=true)` passes through every point, the default only through the ends)
   - `extrude2d([(x,y), ...], z0=0, z1=1, holes=)`
   - `loft([(z, [(x,y), ...]), ...], segs=24)` (`segs` 8..128)
   - `thread(r_minor, r_major, pitch, turns, segs=28)` (`segs` 12..96)
@@ -86,14 +92,13 @@ cargo build --release
   - `sheet([[(x,y,z),...],...], t=0.02)` (thickened surface through a grid of points)
   - `load("path.glb|obj|stl|3mf", yup=, plate=)` (import mesh or uploaded asset key in `codesculpt-server`; `plate=N` reads one plate of a slicer project)
   - `outline("f.svg", z0, z1, width=)`, `trace("img.png", z0, z1, width=, threshold="auto", invert=false, stroke=, min_area=)`, `heightmap("img.png", width=, depth=1, base=1)`, `polyhedron(points, faces)`
-  - Gallery of 58 example models (30 to print, 28 to model): https://amchuri.github.io/codesculpt/gallery.html, scripts in `examples/gallery/`
   - Maker recipes: `pot`, `tray`, `lidbox`, `plaque`, `star`, `rrect`, `teardrop`, `peg`, `dovetail`, `snap_hook`, `magnet`, `fit` (`codesculpt spec --topic maker`)
 - Pipeline Ops (`mesh | op(...)` or `op(mesh, ...)`):
   - Booleans: `add(b, at=)`, `cut(b, at=)`, `intersect(b)` (batch-accelerated when `at=[...]`); `fillet=r` rounds the seam where the two solids meet
   - Modeling: `bevel(edges, w, segs=1)` (`vertical|top_rim|bottom_rim|outer_rim|sharp|all`), `fillet(edges, r)`, `chamfer(edges, w)`, `displace(pattern, depth=)`, `repair()`, `shell(t, open_top=true)`, `extrude(faces, d)`, `inset(faces, amt, depth=0)` (`top|bottom|sides|all`), `subsurf(levels=1, crease=false)`, `mirror(x|y|z)`, `pattern_linear(n, step)` / `array(n, step)`, `pattern_radial(n, r=, axis=z)` / `radial(n, r=, axis=z)`, `decimate(ratio=0.5, faces=)`, `remesh(voxel_size=0.0)`
   - Placement: `move(x,y,z)`, `rot(rx,ry,rz)`, `scale(sx,sy,sz)`, `align(x|y|z, min|center|max, val)`, `on(base, gap=0)`, `align_z0(z)`
   - Materials: `mat(name, color=(r,g,b), metallic=0.1, roughness=0.5, faces=)`, `color(r,g,b)`
-- Scene: `part | group("a/b")` (parent nodes), `inst(proto, at=[...], group=)` (copies sharing one mesh; scatter with it, not `add`). More ops (`vcolor`, `pivot`, `unwrap`, `bezier`): `codesculpt spec --topic deform|curves|uv|remesh|scene`.
+- Scene: `part | group("a/b")` (parent nodes), `inst(proto, at=[...], group=)` (copies sharing one mesh; scatter with it, not `add`). More ops (`vcolor`, `pivot`, `unwrap`, `bezier`, `arrange`, `copies`, `print`): `codesculpt spec --topic maker|deform|curves|uv|remesh|scene`.
 - Spatial Queries & State (emitted in compact observation output):
   - `clearance(part_a, part_b)` — exact 3D minimum surface distance & collision check
   - `section(part, z)` — exact 2D cross-section loop count, area, perimeter, XY bounds
@@ -103,11 +108,11 @@ cargo build --release
 ## Supported Runtimes & Deployment Targets
 
 - **Edge & Browsers (zero `node:*` imports):** Cloudflare Workers (zero boilerplate — `workerd` condition auto-imports `codesculpt.wasm` via `lib/workerd.mjs`), Vercel Edge / Netlify Edge / Fastly (`import wasm from "codesculpt/codesculpt.wasm"; await exportMesh(code, "glb", { wasm })`), Deno Deploy, Supabase Edge Functions, and browsers/Web Workers (`loadCodeSculpt(fetch("/codesculpt.wasm"))`).
-- **Cloud & Serverless:** AWS Lambda (`x86_64` & `aarch64` via `codesculpt` Node runtime, static `musl` binary, or Lambda Layer with `sandbox/codesculpt.py`), AWS ECS/Fargate/App Runner, Cloudflare Containers, Google Cloud Run, Fly.io, Azure Container Apps, Railway, Render (via `< 5 MB` `FROM scratch` `Dockerfile`).
+- **Cloud & Serverless:** AWS Lambda (`x86_64` & `aarch64` via `codesculpt` Node runtime, static `musl` binary, or Lambda Layer with `sandbox/codesculpt.py`), AWS ECS/Fargate/App Runner, Cloudflare Containers, Google Cloud Run, Fly.io, Azure Container Apps, Railway, Render (via the ~10 MB `FROM scratch` `Dockerfile`).
 - **Agent VMs & Notebooks:** `boat.dev`, Modal, E2B, Daytona, Google Colab, Kaggle, Codespaces (`npx -y codesculpt` or native binary).
 - **No-Network Sandboxes (ChatGPT VM / Custom GPTs, air-gapped containers):** Upload `codesculpt-sandbox-linux-x86_64.zip` from GitHub Releases (static `x86_64-unknown-linux-musl` `codesculpt` binary + `sandbox/codesculpt.py` + `SKILL.md`).
 
-## MCP Tools (`codesculpt-mcp`, 721 o200k tokens total)
+## MCP Tools (`codesculpt-mcp`, ~1,280 o200k tokens total)
 
 1. `eval({ code, strict?, scene?, out?, print? })` — Run transactional CodeSculpt-Pipe code (auto-rollback on error; scalar variables persist across calls; `out: ["x.bambu.3mf", "x.html"]` with `scene: true` exports in the same call; `print: "a1/pla"` or `true` appends one `PRINT` line, native server only); returns compact ~100-token diff (`V`, `F`, `WT`, `NM`, `B`, `g` genus, `vol`, `bbox`, `size`, tags, query results).
 2. `inspect({ part?, topic? })` — Return current scene summary without mutating state, compiled CAD facts for `part` (planes, bores/bosses, symmetry, wall thickness), or an on-demand domain spec (`maker|deform|curves|uv|remesh|scene`).

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, statSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { deflateSync } from "node:zlib";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadCodeSculpt, evalPipe, exportMesh, renderPng, drawSvg, getSpec, getSpecTopic } from "../lib/index.mjs";
@@ -23,6 +24,121 @@ function sceneNodeNames(path) {
   const glb = readFileSync(path);
   const doc = JSON.parse(glb.toString("utf8", 20, 20 + glb.readUInt32LE(12)));
   return doc.scenes[doc.scene].nodes.map((index) => doc.nodes[index].name).sort();
+}
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+/** A grayscale PNG of w x h pixels, brightness px(x, y) in 0..255. */
+function grayPng(w, h, px) {
+  const crc32 = (b) => {
+    let c = 0xffffffff;
+    for (const x of b) c = CRC_TABLE[(c ^ x) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(data.length);
+    const tail = Buffer.alloc(4);
+    tail.writeUInt32BE(crc32(body));
+    return Buffer.concat([head, body, tail]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; // 8-bit grayscale
+  const raw = Buffer.alloc((w + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw[y * (w + 1) + 1 + x] = px(x, y);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+/** A one-glyph TrueType font: 'H' is a 400 x 700 box on a 1000-unit em. */
+function boxFontTtf() {
+  const u16 = (...v) => {
+    const b = Buffer.alloc(2 * v.length);
+    v.forEach((x, i) => b.writeUInt16BE(x & 0xffff, 2 * i));
+    return b;
+  };
+  const head = Buffer.alloc(54);
+  head.writeUInt32BE(0x00010000, 0);
+  head.writeUInt32BE(0x5f0f3cf5, 12);
+  head.writeUInt16BE(1000, 18); // unitsPerEm; indexToLocFormat (50) = 0, short loca
+  const hhea = Buffer.alloc(36);
+  hhea.writeUInt32BE(0x00010000, 0);
+  hhea.writeUInt16BE(2, 34); // numberOfHMetrics
+  // glyph 1: one contour of 4 on-curve points, clockwise, coordinates as 16-bit deltas
+  const glyph = Buffer.concat([u16(1, 100, 0, 500, 700, 3, 0), Buffer.from([1, 1, 1, 1]), u16(100, 0, 400, 0), u16(0, 700, 0, -700)]);
+  // cmap format 4: 'H' (72) -> glyph 1, then the 0xFFFF end segment
+  const cmap = Buffer.concat([u16(0, 1, 3, 1, 0, 12), u16(4, 32, 0, 4, 4, 1, 0, 72, 0xffff, 0, 72, 0xffff, 1 - 72, 1, 0, 0)]);
+  const tables = [
+    ["cmap", cmap],
+    ["glyf", glyph],
+    ["head", head],
+    ["hhea", hhea],
+    ["hmtx", u16(500, 0, 600, 0)],
+    ["loca", u16(0, 0, glyph.length / 2)],
+    ["maxp", u16(0, 0x5000, 2)],
+  ];
+  const records = [];
+  const bodies = [];
+  let offset = 12 + 16 * tables.length;
+  for (const [tag, data] of tables) {
+    const rec = Buffer.alloc(16);
+    rec.write(tag, 0, "latin1");
+    rec.writeUInt32BE(offset, 8);
+    rec.writeUInt32BE(data.length, 12);
+    records.push(rec);
+    const body = Buffer.concat([data, Buffer.alloc((4 - (data.length % 4)) % 4)]);
+    bodies.push(body);
+    offset += body.length;
+  }
+  return Buffer.concat([u16(1, 0, tables.length, 0, 0, 0), ...records, ...bodies]);
+}
+
+/** Files for the scripts that read local files: a picture, an SVG, a font and an STL. */
+function writeAssetFixtures(dir) {
+  mkdirSync(dir, { recursive: true });
+  // a dark 16 x 16 square in the middle of a white 32 x 32 picture
+  writeFileSync(join(dir, "blob.png"), grayPng(32, 32, (x, y) => (x >= 8 && x < 24 && y >= 8 && y < 24 ? 0 : 255)));
+  writeFileSync(join(dir, "shape.svg"), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8"/></svg>');
+  writeFileSync(join(dir, "box.ttf"), boxFontTtf());
+  const tri = (a, b, c) => `facet normal 0 0 0\nouter loop\nvertex ${a}\nvertex ${b}\nvertex ${c}\nendloop\nendfacet\n`;
+  writeFileSync(
+    join(dir, "tet.stl"),
+    "solid tet\n" + tri("0 0 0", "0 1 0", "1 0 0") + tri("0 0 0", "1 0 0", "0 0 1") + tri("0 0 0", "0 0 1", "0 1 0") + tri("1 0 0", "0 1 0", "0 0 1") + "endsolid tet\n"
+  );
+}
+
+/** A script that reads every fixture of writeAssetFixtures by a relative path. */
+const ASSET_SCRIPT = [
+  'units("mm")',
+  't = trace("blob.png", 0, 2, width=20)',
+  'o = outline(file="shape.svg", z0=0, z1=1) | move(30, 0, 0)',
+  'h = heightmap("blob.png", width=20, depth=1) | move(60, 0, 0)',
+  'f = text3d("H", height=10, depth=1, font="box.ttf") | move(90, 0, 0)',
+  "l = load('tet.stl') | scale(10) | move(120, 0, 0)",
+  'd = cyl(5, 10) | displace("blob.png", depth=0.3)',
+  "",
+].join("\n");
+
+/** Each part of ASSET_SCRIPT came from its file: sizes from the fixtures. */
+function checkAssetParts(parts, where) {
+  const size = (p) => parts[p]?.size?.map((v) => Math.round(v * 100) / 100);
+  assert.deepEqual(size("t"), [20, 20, 2], `${where}: trace("blob.png")`);
+  assert.deepEqual(size("o"), [8, 8, 1], `${where}: outline("shape.svg")`);
+  assert.deepEqual(size("h").slice(0, 2), [20, 20], `${where}: heightmap("blob.png")`);
+  assert.deepEqual(size("f"), [5.71, 10, 1], `${where}: text3d(font="box.ttf")`);
+  assert.deepEqual(size("l"), [10, 10, 10], `${where}: load("tet.stl")`);
+  assert.ok(parts.d?.tags?.displaced > 0, `${where}: displace("blob.png")`);
 }
 
 try {
@@ -339,10 +455,30 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   console.log("PASS 2/5: Edge / Cloudflare Workers / Browser API (WebAssembly.Module, Response, trap recovery, zero node:*)");
 
   // 2. CLI bin/codesculpt.mjs
+  // One version everywhere: Cargo.toml's [workspace.package], package.json, and the engine
+  // inside wasm/codesculpt.wasm (its glTF generator is "codesculpt-core X.Y.Z"). The CLI and MCP
+  // print package.json's, so they are checked against Cargo.toml, not against package.json.
+  const cargoToml = readFileSync(join(ROOT, "Cargo.toml"), "utf-8");
+  const cargoVersion = /^\[workspace\.package\]\s[^[]*?^version\s*=\s*"([^"]+)"/m.exec(cargoToml)?.[1];
+  assert.ok(cargoVersion, "Cargo.toml must set version in [workspace.package]");
   const pkgVersion = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8")).version;
+  assert.equal(pkgVersion, cargoVersion, "package.json version must match Cargo.toml [workspace.package] version");
+  const versionGlb = Buffer.from(await exportMesh("p = box(1,1,1)", "glb"));
+  const versionAsset = JSON.parse(versionGlb.toString("utf8", 20, 20 + versionGlb.readUInt32LE(12))).asset;
+  assert.equal(
+    versionAsset.generator,
+    `codesculpt-core ${cargoVersion}`,
+    "wasm/codesculpt.wasm was built from another version than Cargo.toml: npm run build:wasm"
+  );
+  assert.equal(versionAsset.extras?.codesculpt_version, cargoVersion);
   const cli = join(ROOT, "bin", "codesculpt.mjs");
   const ver = execFileSync(process.execPath, [cli, "--version"], { encoding: "utf-8" }).trim();
-  assert.equal(ver, `codesculpt ${pkgVersion}`, ver);
+  assert.equal(ver, `codesculpt ${cargoVersion}`, ver);
+  const mcpInit = spawnSync(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs")], {
+    input: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) + "\n",
+    encoding: "utf-8",
+  });
+  assert.equal(JSON.parse(mcpInit.stdout).result.serverInfo.version, cargoVersion, mcpInit.stdout + mcpInit.stderr);
 
   const boxInput = { input: "p = box(1,1,1)\n", encoding: "utf-8" };
   const critique = execFileSync(process.execPath, [cli, "eval", "--critique", "--raw-box"], boxInput);
@@ -640,7 +776,41 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   const topViewBytes = await renderPng(twoPartCode, 128, { scene: true, view: "top", strict: true });
   assert.equal(topViewBytes[0], 0x89);
   assert.equal(topViewBytes[1], 0x50);
-  console.log("PASS 3/5: CLI bin/codesculpt.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg)");
+
+  // The WASM engine reads no files itself: the CLI hands it the files a script names (trace,
+  // outline, heightmap, displace texture, text3d font=, load), from the script's folder.
+  const assetDir = join(tmp, "assets", "sub");
+  writeAssetFixtures(assetDir);
+  writeFileSync(join(assetDir, "all.sculpt"), ASSET_SCRIPT);
+  const assetRun = spawnSync(process.execPath, [cli, "eval", "--json", join("assets", "sub", "all.sculpt")], {
+    cwd: tmp,
+    encoding: "utf-8",
+  });
+  assert.equal(assetRun.status, 0, assetRun.stdout + assetRun.stderr);
+  checkAssetParts(JSON.parse(assetRun.stdout).parts, "CLI script file");
+  assert.equal(assetRun.stderr, "", "assets found next to the script need no note");
+  // stdin scripts read from the current directory
+  const stdinAssets = spawnSync(process.execPath, [cli, "eval", "--json", "-"], { cwd: assetDir, input: ASSET_SCRIPT, encoding: "utf-8" });
+  assert.equal(stdinAssets.status, 0, stdinAssets.stdout + stdinAssets.stderr);
+  checkAssetParts(JSON.parse(stdinAssets.stdout).parts, "CLI stdin");
+  // a script written for the old cwd-relative lookup still runs, with the native CLI's note
+  writeFileSync(join(assetDir, "old.sculpt"), 'units("mm")\nl = load("assets/sub/tet.stl")\n');
+  const oldAssets = spawnSync(process.execPath, [cli, "eval", join("assets", "sub", "old.sculpt")], { cwd: tmp, encoding: "utf-8" });
+  assert.equal(oldAssets.status, 0, oldAssets.stderr);
+  assert.match(oldAssets.stderr, /NOTE: asset paths were resolved from the current directory/);
+  // a missing file says where it was looked for; --no-fs reads nothing, as native
+  writeFileSync(join(assetDir, "missing.sculpt"), 't = trace("nope.png", 0, 1, width=5)\n');
+  const missingAsset = spawnSync(process.execPath, [cli, "eval", join(assetDir, "missing.sculpt")], { encoding: "utf-8" });
+  assert.equal(missingAsset.status, 1);
+  assert.ok(missingAsset.stderr.includes(`cannot read 'nope.png': no such file in '${assetDir}'`), missingAsset.stderr);
+  const noFsAssets = spawnSync(process.execPath, [cli, "eval", "--no-fs", join(assetDir, "all.sculpt")], { encoding: "utf-8" });
+  assert.equal(noFsAssets.status, 1);
+  assert.match(noFsAssets.stderr, /filesystem import disabled in sandboxed mode; upload 'blob.png'/);
+  // a path held in a variable is not read: the error says to quote it in the call
+  const varAsset = spawnSync(process.execPath, [cli, "eval", "-"], { cwd: assetDir, input: 'p = "blob.png"\nt = trace(p, 0, 1, width=5)\n', encoding: "utf-8" });
+  assert.equal(varAsset.status, 1);
+  assert.match(varAsset.stderr, /cannot read 'blob.png': the npm build reads a file only when the call names it as a quoted path/);
+  console.log("PASS 3/5: CLI bin/codesculpt.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg, local files)");
 
   // 3. Test every recipe inside SKILL.md via npm WASM CLI + verify packaged docs/llms.txt links (#102, #103)
   const skillMd = readFileSync(join(ROOT, "SKILL.md"), "utf-8");
@@ -1161,7 +1331,49 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   assert.equal(existsSync(join(tmp, "rel-escape.glb")), false);
   assert.ok(existsSync(join(outsideDir, "rel.jsonl")), "the journal must stay in the launch folder");
   assert.equal(existsSync(join(rootDir, "rel.jsonl")), false);
-  console.log("PASS 6/6: MCP --root confinement (writes, symlinks, dangling symlinks, '..' after a symlink, .blend, load())");
+  // Files the code names (trace, outline, heightmap, displace, text3d font=, load) are read
+  // from the root, and the same --root rules refuse one outside it: '..', or a symlink out.
+  writeAssetFixtures(rootDir);
+  writeFileSync(join(tmp, "outside.png"), readFileSync(join(rootDir, "blob.png")));
+  writeFileSync(join(outsideDir, "out.png"), readFileSync(join(rootDir, "blob.png")));
+  const assetReqs = [
+    ["eval", { code: ASSET_SCRIPT }],
+    ["eval", { code: 'x = trace("../outside.png", 0, 1, width=5)' }],
+    ["eval", { code: 'x = trace(path="link/out.png", z0=0, z1=1, width=5)' }],
+    ["eval", { code: `x = text3d("H", height=10, depth=1, font="${join(outsideDir, "out.png")}")` }],
+    ["eval", { code: 'x = heightmap("nope.png", width=5)' }],
+    ["inspect", {}],
+  ];
+  const assetMcp = spawnSync(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs"), "--root", rootDir], {
+    cwd: outsideDir,
+    input: assetReqs.map(([name, args], i) => JSON.stringify({
+      jsonrpc: "2.0", id: i + 1, method: "tools/call", params: { name, arguments: args },
+    })).join("\n") + "\n",
+    encoding: "utf-8",
+    env: { ...process.env, CODESCULPT_MCP_ROOT: "", CODESCULPT_MCP_LOG: "" },
+  });
+  const assetResps = assetMcp.stdout.trim().split("\n").map((l) => JSON.parse(l).result);
+  const assetText = (i) => assetResps[i].content[0].text;
+  assert.equal(assetResps[0].isError, false, assetText(0));
+  // "- t: V=.. size=[20.00,20.00,2.00]" and "tags: displaced(N)" lines of the observation
+  const mcpParts = {};
+  let lastPart = null;
+  for (const line of assetText(0).split("\n")) {
+    const m = /^- (\w+): .*size=\[([^\]]+)\]/.exec(line);
+    if (m) mcpParts[(lastPart = m[1])] = { size: m[2].split(",").map(Number), tags: {} };
+    const tag = /displaced\((\d+)\)/.exec(line);
+    if (tag && lastPart) mcpParts[lastPart].tags.displaced = Number(tag[1]);
+  }
+  checkAssetParts(mcpParts, "MCP --root");
+  for (const i of [1, 2, 3]) {
+    assert.equal(assetResps[i].isError, true, assetText(i));
+    assert.ok(assetText(i).includes("outside the allowed --root"), assetText(i));
+  }
+  assert.ok(assetText(1).includes("trace() path '../outside.png'"), assetText(1));
+  assert.equal(assetResps[4].isError, true);
+  assert.ok(assetText(4).includes("cannot read 'nope.png': no such file"), assetText(4));
+  assert.doesNotMatch(assetText(5), /- x:/, "a refused file must not make a part");
+  console.log("PASS 6/6: MCP --root confinement (writes, symlinks, dangling symlinks, '..' after a symlink, .blend, load(), local files)");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

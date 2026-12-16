@@ -1,12 +1,14 @@
 # Using CodeSculpt with AI Agents
 
-CodeSculpt is a ~1.7 MB native (~0.8 MB WASM) pure-Rust headless 3D polyhedral modeling engine built so any LLM or coding agent can create, inspect, and export watertight 3D models in milliseconds with minimal token overhead.
+CodeSculpt is code-first 3D modelling for LLM agents and makers: model, view, render and print. It is a pure-Rust headless engine (a 4-5.5 MB native binary per platform, a 2.4 MB WASM module for npm) that lets an LLM or coding agent create, inspect, view, render and export watertight 3D models in milliseconds with few tokens: GLB/STEP/OBJ for other tools, a one-file HTML viewer, studio renders, and print-ready STL/3MF or a multi-colour Bambu Studio / OrcaSlicer project.
+
+Worked examples: [`examples/gallery/`](examples/gallery/) holds 58 scripts of 6-15 lines each, one folder per kind of object: 28 models to view (`game-assets/`, `product/`, `architecture/`, `art/`, `mechanical/`, `scenes/`) and 30 things to print (`desk/`, `kitchen/`, `home/`, `workshop/`, `gadgets/`, `toys/`). [`examples/gallery/gallery.json`](examples/gallery/gallery.json) lists each one's size, print check and slicer time and grams; the rendered gallery is <https://amchuri.github.io/codesculpt/gallery.html>.
 
 ---
 
 ## 1. Connect via MCP (`codesculpt-mcp`) — Recommended
 
-`codesculpt-mcp` is a stateful stdio JSON-RPC 2.0 server with **4 tools** totaling **~1,000 `o200k` tokens** (including the compact `CodeSculpt-Pipe` syntax spec and advertised topic ops), with full Native ↔ WASM parity, automatic zero-token-when-clean lint on `eval`, and optional `--log <path>` / `CODESCULPT_MCP_LOG` JSONL session journaling.
+`codesculpt-mcp` is a stateful stdio JSON-RPC 2.0 server with **4 tools** totaling **~1,280 `o200k` tokens** (including the compact `CodeSculpt-Pipe` syntax spec and advertised topic ops), with full Native ↔ WASM parity, automatic zero-token-when-clean lint on `eval`, and optional `--log <path>` / `CODESCULPT_MCP_LOG` JSONL session journaling.
 
 Build the binary once:
 ```bash
@@ -42,7 +44,7 @@ Add to your MCP client config (Claude Code, Cursor, Codex, Antigravity, etc.) �
 If your agent already has a shell tool, you don't even need MCP—pipe scripts directly into `codesculpt`:
 
 ```bash
-# 1. Read the compact zero-shot language spec (~485 o200k tokens) and optional topics
+# 1. Read the compact zero-shot language spec (~830 o200k tokens) and optional topics
 codesculpt spec
 codesculpt spec --topic maker    # also: deform, curves, uv, remesh, scene
 
@@ -172,6 +174,7 @@ The grammar covers every call and pipe op (maker recipes, `fillet`, `chamfer`, `
 
 ## 6. Common Pitfalls & Best Practices
 
+- **Line breaks:** a statement ends at the end of its line. A line that ends in an operator (`+ - * / // % < > <= >= == != = | and or not if else`) carries on to the next line, and line breaks inside `( )` and `[ ]` are free. Outside brackets, only a leading `|` continues a line; a line that starts with any other operator (`+ [3, 4]`) is an error, so end the line above with the operator or wrap the expression in parentheses.
 - **Cutting through-holes cleanly:** Make cutting cylinders slightly taller than the target plate (e.g., `cyl(0.5, 1.0)` for a `0.4` thick plate) to avoid grazing coplanar caps.
 - **Blending one form into another:** Add `fillet=r` to the boolean that joins them (`plate | add(boss, fillet=0.1)`); it rounds exactly the seam between the two operands, concave for `add`, convex for `cut`/`intersect`. `bevel(...)` is for a single solid's own edges.
 - **Multi-hole patterns:** Pass `at=[(x1,y1,z1), ...]` or a list comprehension `at=[(r*cos(2*pi*i/n), r*sin(2*pi*i/n), 0) for i in range(n)]` in a single `| cut(...)` or `| add(...)` call—CodeSculpt automatically batches pairwise-disjoint booleans in one pass.

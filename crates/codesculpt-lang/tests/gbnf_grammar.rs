@@ -521,3 +521,45 @@ fn grammar_and_parser_agree_on_comments_strings_and_comprehensions() {
         );
     }
 }
+
+/// A line that ends in an operator carries on; a line that starts with one (other than `|`) is
+/// an error, so the grammar must not generate it either.
+#[test]
+fn grammar_and_parser_agree_on_operators_at_line_ends() {
+    use codesculpt_core::Scene;
+    use codesculpt_lang::{eval_script, Dialect};
+
+    let grammar = Grammar::parse(SPEC_PIPE_GBNF).expect("CodeSculpt-Pipe grammar");
+    for script in [
+        "xs = [1, 2] +\n   [3, 4]",
+        "x = 5 *\n  -2",
+        "x = 7 - # comment\n  4",
+        "x = 2 >\n  1",
+        "p = box(1, 1, 1) |\n  move(1, 0, 0)",
+        "p = box(1, 1, 1)\n  | move(1, 0, 0)",
+        "xs = ([1, 2]\n  + [3, 4])",
+        "p = box(1, 1, 1)\nq = -p[0] if False else 1",
+    ] {
+        eval_script(&mut Scene::new(), Dialect::Pipe, script)
+            .unwrap_or_else(|err| panic!("{script:?}: {err}"));
+        assert_eq!(
+            stop_point(&grammar, script).expect("match script"),
+            None,
+            "parser accepted but grammar refused {script:?}"
+        );
+    }
+    for invalid in [
+        "xs = [1, 2]\n   + [3, 4]",
+        "x = 5\n  - 2",
+        "x = 5\n  * 2",
+        "-5",
+    ] {
+        assert!(eval_script(&mut Scene::new(), Dialect::Pipe, invalid).is_err(), "{invalid:?}");
+        assert!(
+            stop_point(&grammar, invalid)
+                .expect("match invalid script")
+                .is_some(),
+            "grammar accepted {invalid:?}"
+        );
+    }
+}

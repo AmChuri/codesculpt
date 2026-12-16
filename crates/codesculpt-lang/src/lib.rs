@@ -163,6 +163,7 @@ fn eval_script_core(
     scene.with_transaction(|sc| {
         if let Some(unit) = unit {
             sc.unit = unit;
+            sc.unit_set = true;
         }
         sc.take_notes();
         sc.take_warnings();
@@ -200,10 +201,11 @@ pub fn is_invariant_violation_err(err: &str) -> bool {
 /// Formal GBNF grammar for zero-syntax-error constrained decoding (llama.cpp / XGrammar / vLLM).
 pub const SPEC_PIPE_GBNF: &str = include_str!("../../../grammar/codesculpt_pipe.gbnf");
 
-/// Concise reference for CodeSculpt-Pipe (~485 o200k tokens).
-/// Keeps core MCP tool schemas strictly under 800 tokens; advanced topics load on demand via `spec_topic`.
+/// Concise reference for CodeSculpt-Pipe (~830 o200k tokens).
+/// It is part of the MCP `eval` tool description (the four tools are ~1,280 o200k tokens in all), so it
+/// stays short; advanced topics load on demand via `spec_topic`.
 pub const SPEC_PIPE: &str = r#"CodeSculpt-Pipe (Z-up, watertight, default m; scalars persist):
-name = expr | op (multi-line |; _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n)], [e for x in xs for y in range(x)], [e for (x, z) in pairs] (a mesh list pipes as its union; add/cut/union([..])); # or line-start // comments; math +-*/ // % sqrt sin cos tan asin acos atan atan2 abs pi; a if c else b (lazy), < > <= >= == != and or not; list+list, str+str or str+num ("tile_"+i), xs[i], a, b = [..], len sum; assert cond[, "msg"] fails the run (assert clearance(lid, base) >= 0.25); last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
+name = expr | op (multi-line: leading |, trailing op or ( ); _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n)], [e for x in xs for y in range(x)], [e for (x, z) in pairs] (a mesh list pipes as its union; add/cut/union([..])); # or line-start // comments; math +-*/ // % sqrt sin cos tan asin acos atan atan2 abs pi; a if c else b (lazy), < > <= >= == != and or not; list+list, str+str or str+num ("tile_"+i), xs[i], a, b = [..], len sum; assert cond[, "msg"] fails the run (assert clearance(lid, base) >= 0.25); last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
 Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz)):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r,segs=32,rings=) icosphere(r,subdiv=1) torus(R,r,segs=32,rings=) pipe(ro,ri,h)
 revolve(profile,segs=32) [(r,z) pairs or bezier/spline(...) of them] extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=radius)
@@ -314,7 +316,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Pass `scene: true` to MCP `export` (or `--scene` in `codesculpt eval` / `codesculpt render` / `codesculpt draw`) to export ALL named parts & instances together (`.glb`/`.blend` hierarchy, `.obj` `o <name>` groups, multi-`<object>` `.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg` previews). Without `--scene`, only the last-modified part exports.\n\
              - Prefix temporary/helper meshes with `_` (e.g. `_bar = ...`) so they stay local and do not appear in `scene.parts` or `scene: true` exports; remove an existing named part or instance set with `del(\"name\")`."
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene)")),
+        other => Err(format!("unknown spec topic '{other}' (valid: maker, deform, curves, uv, remesh, scene)")),
     }
 }
 
@@ -336,6 +338,29 @@ Notes: centered unless `@ x y z` or `z0 z`. `cyl` 6 segs vertices at k*60deg. Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spec_topic_error_lists_every_topic() {
+        let err = spec_topic("fluid_sim").expect_err("unknown topic is refused");
+        let listed: Vec<&str> = err
+            .split("(valid: ")
+            .nth(1)
+            .and_then(|rest| rest.strip_suffix(')'))
+            .expect("the error lists the valid topics")
+            .split(", ")
+            .collect();
+        for t in &listed {
+            assert!(spec_topic(t).is_ok(), "listed topic '{t}' is refused: {err}");
+        }
+        // The same topics, in the same order, as the spec's `Topics (inspect):` line.
+        let line = SPEC_PIPE
+            .lines()
+            .find_map(|l| l.strip_prefix("Topics (inspect): "))
+            .expect("SPEC_PIPE has a Topics line");
+        let named: Vec<&str> = line.split_whitespace().filter_map(|w| w.split('(').next()).collect();
+        assert_eq!(listed, named, "{err}");
+        assert!(listed.contains(&"maker"), "{err}");
+    }
 
     #[test]
     fn test_unknown_kwargs_and_clamp_warnings() {

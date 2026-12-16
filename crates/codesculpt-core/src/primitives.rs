@@ -1547,6 +1547,8 @@ pub fn make_sweep(
         profile_2d.to_vec()
     };
 
+    let (path, closed) = weld_loop_end(path, closed, &prof);
+    let path = path.as_slice();
     let n = path.len();
     let mut m = PolyMesh::new();
     let rings = add_sweep_rings(&mut m, path, closed, Vec3::Z, "sweep", &|_| prof.clone())?;
@@ -1929,6 +1931,18 @@ const MIN_MITER_COS: f64 = 1e-6;
 ///
 /// Errors name what cannot be built instead of returning a folded solid: a duplicate point, a turn
 /// that doubles back (it has no miter plane), and a segment too short for the miters at its ends.
+/// A sweep path whose last point repeats its first is a closed loop written out in full (`for i in
+/// range(n + 1)` round a circle): drop the repeat, which would be a zero-length segment (or two caps
+/// on one spot), and close the loop so the seam ring is shared.
+pub(crate) fn weld_loop_end(path: &[Vec3], closed: bool, profile: &[(f64, f64)]) -> (Vec<Vec3>, bool) {
+    let reach = profile.iter().fold(0.0f64, |r, &(x, y)| r.max(x.hypot(y)));
+    let tol = (reach * 1e-6).max(1e-12);
+    match (path.first(), path.last()) {
+        (Some(&a), Some(&b)) if path.len() >= 4 && (b - a).len() <= tol => (path[..path.len() - 1].to_vec(), true),
+        _ => (path.to_vec(), closed),
+    }
+}
+
 pub(crate) fn add_sweep_rings(
     m: &mut PolyMesh,
     path: &[Vec3],
@@ -1973,6 +1987,9 @@ pub(crate) fn add_sweep_rings(
             binormal = dirs[k].cross(normal).normalized();
         }
         frames.push((normal, binormal));
+    }
+    if closed {
+        close_frame_loop(path, &dirs, &mut frames, &turn);
     }
 
     let mut rings: Vec<Vec<Vec3>> = Vec::with_capacity(n);
@@ -2024,6 +2041,36 @@ pub(crate) fn add_sweep_rings(
         }
     }
     Ok(rings.into_iter().map(|ring| ring.into_iter().map(|p| m.add_vert(p)).collect()).collect())
+}
+
+/// Parallel transport round a closed path that does not lie in a plane comes back turned about
+/// the tangent (its holonomy: a trefoil knot's frame returns some tens of degrees off). Left as
+/// it is, the whole turn lands in the closing segment, which pinches the sweep at the seam. Spread
+/// it over the loop instead, in proportion to arc length, so the frame carried round from the last
+/// segment meets the first one and every segment twists by the same small amount per unit length.
+fn close_frame_loop(
+    path: &[Vec3],
+    dirs: &[Vec3],
+    frames: &mut [(Vec3, Vec3)],
+    turn: &dyn Fn(Vec3, Vec3, Vec3) -> Option<Vec3>,
+) {
+    let n = dirs.len();
+    let (first, last) = (frames[0].0, frames[n - 1].0);
+    let carried = turn(last, dirs[n - 1], dirs[0]).unwrap_or(last);
+    // Angle about the first tangent from the first frame to the frame carried round the loop.
+    let holonomy = dirs[0].dot(first.cross(carried)).atan2(first.dot(carried).clamp(-1.0, 1.0));
+    if holonomy.abs() < 1e-12 {
+        return;
+    }
+    let lengths: Vec<f64> = (0..n).map(|k| (path[(k + 1) % n] - path[k]).len()).collect();
+    let total: f64 = lengths.iter().sum();
+    let mut run = 0.0;
+    for k in 0..n {
+        let angle = -holonomy * run / total;
+        let normal = rodrigues(frames[k].0, dirs[k], angle).normalized();
+        frames[k] = (normal, dirs[k].cross(normal).normalized());
+        run += lengths[k];
+    }
 }
 
 fn rodrigues(v: Vec3, axis: Vec3, angle: f64) -> Vec3 {

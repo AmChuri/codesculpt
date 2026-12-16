@@ -1,4 +1,4 @@
-# Multi-stage minimal headless CodeSculpt HTTP microservice (< 5 MB final scratch image)
+# Multi-stage minimal headless CodeSculpt HTTP microservice (about 10 MB final scratch image)
 FROM rust:1.83-alpine AS builder
 RUN apk add --no-cache musl-dev
 WORKDIR /src

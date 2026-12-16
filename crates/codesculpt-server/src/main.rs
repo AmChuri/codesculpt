@@ -117,7 +117,7 @@ fn parse_args() -> Config {
                      USAGE: codesculpt-server [--bind 127.0.0.1:8080] [--workers 4]\n\
                      ENDPOINTS:\n\
                        GET  /health\n\
-                       GET  /spec[?dialect=compact|gbnf=1|topic=deform|curves|uv|remesh|scene]\n\
+                       GET  /spec[?dialect=compact|gbnf=1|topic=maker|deform|curves|uv|remesh|scene]\n\
                        POST /v1/eval\n\
                        POST /v1/process"
                 );
@@ -247,7 +247,10 @@ fn handle_eval(body: &[u8]) -> HttpResponse {
     scene.strict_manifold = strict;
     if let Some(u) = req.get("unit").and_then(|v| v.as_str()) {
         match codesculpt_core::Unit::parse(u) {
-            Ok(unit) => scene.unit = unit,
+            Ok(unit) => {
+                scene.unit = unit;
+                scene.unit_set = true;
+            }
             Err(e) => return HttpResponse::json(400, "Bad Request", json!({ "ok": false, "error": e })),
         }
     }

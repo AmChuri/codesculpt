@@ -1,72 +1,61 @@
 # CodeSculpt Roadmap
 
-A quick look at what works today, what's up next, and where to jump in. See [`CONTRIBUTING.md`](CONTRIBUTING.md) to get started.
+What works today and what comes next. See [`CONTRIBUTING.md`](CONTRIBUTING.md) to get started, and
+[`UPSTREAM.md`](UPSTREAM.md) for what we take from upstream Sculta.
 
-## Works Today (`v0.6.0`)
+## Works Today
 
-- **Watertight pure-Rust mesh kernel:** booleans (with multi-hole batching), bevels, shell, crease-aware Catmull-Clark `subsurf`, voxel `remesh`, QEM `decimate`, `pipe`, `loft`, `sweep`, `thread`, `text3d`, and linear/radial patterns.
-- **`CodeSculpt-Pipe` & strict safety:** semantic selectors, relational placement (`on`, `align`), `clearance()` / `section()` queries, transactional rollback, strict-by-default manifold checks, and GBNF grammar.
-- **Zero-GPU visuals & I/O:** ~4 ms 4-view studio PNG renderer, vector SVG blueprints, `.glb`/`.obj`/`.stl` import, and `.glb`/`.step`/`.3mf`/`.stl`/`.obj`/`.svg`/`.blend` export.
-- **3D Printing Addon (`codesculpt-print` Tier 1):** Opt-in workspace crate (`crates/codesculpt-print`, excluded from `default-members` — `0 bytes` core impact) with 20 printer profiles, 9 materials, 6 heat-set insert specs, 9 pure-Rust DFM checks, 4-view DFM heatmap PNGs, auto-orientation, Deflate AMS/MMU `.3mf` + mm `.step` export, opt-in `--mcp` server, offline research RAG KB (`research/`), and a 222-test E2E suite (`tests/e2e/`).
-- **Distribution:** ~1.7–1.8 MB native CLI/MCP, ~0.8 MB WASM npm package (`codesculpt`), and opt-in `codesculpt-server`.
+- **Kernel:** watertight pure-Rust mesh kernel with strict manifold checks and rollback; fast
+  localized booleans (hole patterns in one batch), `fillet=` seams, bevel/fillet/chamfer, shell,
+  subsurf, remesh, decimate, repair; loft, sweep, revolve with spline profiles, thread, gear,
+  `text3d` (built-in outline font or any TrueType font), groups, instancing, materials and vertex
+  colours.
+- **Language:** `CodeSculpt-Pipe` with `def` macros, comprehensions, conditionals, `assert`, verified
+  `fix:` lines on errors, a GBNF grammar, and progressive `spec --topic` references.
+- **Maker toolkit:** recipes (`pot`, `tray`, `lidbox`, `plaque`, `star`), joints and measured fits
+  (`peg`, `dovetail`, `snap_hook`, `magnet`, `fit()`), `outline()` for SVG, `heightmap()` reliefs,
+  `trace()` for drawings and photos, `displace()` textures, `lay_flat()`.
+- **Printing:** multi-colour `.bambu.3mf` projects for Bambu Studio, OrcaSlicer and PrusaSlicer;
+  `copies()` and `arrange()` with real slicer plates; per-object `| print()` settings;
+  `eval --print` printability check; `codesculpt slice` runs a slicer headless for time and grams;
+  slicer `.3mf` projects load back with their plates and colours.
+- **From Blender:** `codesculpt from-blender` turns a `.blend` into a script; `load("x.blend")`
+  reads one through a local Blender.
+- **View and render:** one-file `.html` viewer and `codesculpt view` for several models, `.png`
+  previews with section/wire/scale modes, path-traced `.studio.png` stills (light or dark studio),
+  `.svg` blueprints.
+- **Formats:** import `.glb`, `.obj`, `.stl`, `.3mf` (and `.blend` natively); export `.glb`,
+  `.step`, `.3mf`, `.bambu.3mf`, `.stl`, `.obj`, `.html`, `.png`, `.studio.png`, `.svg`, `.blend`.
+- **Examples and site:** 58 gallery scripts in [`examples/gallery/`](examples/gallery/) (28 to
+  view, 30 to print), and the [website](https://amchuri.github.io/codesculpt/) with the gallery, a
+  live playground running the WASM build in the browser, and the docs.
+- **For agents:** `codesculpt-mcp` (4 tools, `--root` file confinement, `--terse`), `SKILL.md`,
+  `AGENTS.md`, `llms.txt`.
+- **Distribution:** release binaries for macOS and Linux with an install script and a Homebrew
+  tap, the npm package (WASM library, CLI and MCP server, also on Windows), the opt-in
+  `codesculpt-server` with a Dockerfile, and an offline sandbox kit.
 
-## Up Next
+## Next
 
-| Track | Focus | Notes / Blueprint | Milestone |
-|---|---|---|---|
-| **Core & Craftsmanship** | Curved-tool fuzzing, bevel clamping, `--critique` lint, `assert` spatial contracts, `def` macros, cutaway/wire previews | [`contribute/craftsmanship.md`](contribute/craftsmanship.md) | [Milestone #1](https://github.com/AmChuri/codesculpt/milestone/1) |
-| **3D Printing (`codesculpt-print` Tier 2/3)** | Tier 1 shipped (`crates/codesculpt-print`); next: SLA suction-cup/hollowing, 2D plate nesting, auto-split dovetails, PIP hinges/joints, `@codesculpt/print` WASM, optional slicer CLI & LAN dispatch | [`contribute/codesculpt-print.md`](contribute/codesculpt-print.md) | [Milestone #2](https://github.com/AmChuri/codesculpt/milestone/2) |
-| **Unreal Engine (`codesculpt-ue`)** | Opt-in crate: `UCX_`/`UBX_` collision hulls, lightmap UV2, auto-LODs, pure-Rust `.usda` (OpenUSD) | [`contribute/codesculpt-ue.md`](contribute/codesculpt-ue.md) | [Milestone #3](https://github.com/AmChuri/codesculpt/milestone/3) |
+- **General modelling:**
+  - materials, image textures and whole scenes (lights, cameras, environments);
+  - organic and SDF-style modelling;
+  - procedural noise and terrain: noise displacement (upstream #771) and `mat()` by face slope
+    (upstream #772);
+  - viewer upgrades such as AR view and measuring;
+  - simple animation;
+  - more export formats.
+- **Language:** per-station profile scales in `sweep()` (upstream #770), so a profile can bulge
+  and pinch along its path.
+- **Bugs:** `shell(2)` on a twisted `loft()` leaves walls as thin as 0.29 mm (`--print` reports it;
+  the playground's twisted cup cuts an inner loft instead).
+- **Platforms:** native Windows builds (today Windows uses the npm package or the Linux build
+  in WSL).
 
-*Later / Deferred:* Curvature-aligned quad retopology (`codesculpt-retopo`) — feasibility note in [`contribute/retopo.md`](contribute/retopo.md).
+## Out of Core Scope
 
-## TODO: Benchmark CodeSculpt vs Sculta vs Blender
-
-The benchmark numbers in [`docs/EXTENDED_BENCHMARK_REPORT.md`](docs/EXTENDED_BENCHMARK_REPORT.md)
-were measured upstream on Sculta before the fork. CodeSculpt needs its own head-to-head run
-with three arms on the same tasks and the same LLMs:
-
-- **Blender** (headless `bpy`, `BLENDER_BIN`), the baseline most agents use today.
-- **Sculta 0.4.6** (upstream at fork commit `ef4024e`, its own CLI/MCP and spec).
-- **CodeSculpt** (this repo, `--terse`, maker recipes, several `--out` per eval).
-
-Tasks:
-
-- [x] Keep the 12 canonical upstream tasks (`bench/tasks.py`) so results compare with the old report:
-      all three arms run them with reference solutions, verified by `bench/verify.py`
-      (`bench/canonical_three_way.py`).
-- [x] Add a maker/printing suite (`bench/maker_tasks.py`): name tag with magnet pocket, lidded box
-      with a slip fit, textured pot (weave/ribs), coaster from an SVG logo, peg-and-hole joint,
-      two-colour plaque for an AMS/MMU, and repairing a broken STL.
-- [x] Reference geometry and checks per task (dimensions, fit clearance, watertight, IoU vs reference).
-
-Metrics, per arm and model:
-
-- [x] Geometric accuracy of the reference solutions (IoU, Chamfer, exact dimensions within 0.1 mm):
-      [`canonical_three_way_2026-12-15.md`](bench/results/canonical_three_way_2026-12-15.md),
-      [`three_way_2026-12-15.md`](bench/results/three_way_2026-12-15.md).
-- [ ] Pass@1 / Pass@3 per model (`bench/llm_three_way.py --live`).
-- [x] Exact `o200k_base` script tokens per task and arm (tiktoken, no bytes/4 estimate).
-- [ ] Prompt, completion and tool-result tokens; number of turns and tool calls per model (the
-      harness records them; needs the live run).
-- [x] Wall time per task and per tool call; cold start; peak memory; install size.
-- [x] Printability in OrcaSlicer (`codesculpt slice --slicer orca`): print time and filament grams,
-      and colours on the right extruders (each arm's own multi-colour project file sliced, grams per
-      filament slot checked).
-- [ ] Printability in Bambu Studio and PrusaSlicer.
-- [ ] Cost per solved task at current API prices.
-
-Method:
-
-- [ ] Same system prompt budget for each arm (each tool's own spec/skill file), same temperature,
-      3 trials per task and model, at least 4 model families (`llm_three_way.py` enforces the budget
-      and settings; the live run is pending).
-- [ ] Publish raw logs under `bench/results/` (done for the offline runs) and a report in `docs/`;
-      replace the README "Benchmarks" pointer with the new numbers only after they are reproduced.
-
-## Separate Companion Apps (Out of Core Scope)
-
-To keep CodeSculpt's modeling kernel fast and tiny, these are planned as separate companion apps/addons that consume CodeSculpt's `.glb` output rather than living in core:
-
-- **Headless PBR / EEVEE-style renderer** (a dedicated headless rendering app inspired by Blender's renderer and EEVEE).
-- **Character rigging, skinning, shape keys, animation retargeting, and map baking.**
+Rigging, skinning and animation retargeting, texture painting and map baking, and film-quality
+rendering stay with Blender or companion tools that read CodeSculpt's `.glb` output. Big domain
+pipelines go in crates of their own (`codesculpt-print`, and `codesculpt-cad` and
+`codesculpt-server`, which a default build leaves out); the blueprints in
+[`contribute/`](contribute/README.md) describe planned ones.

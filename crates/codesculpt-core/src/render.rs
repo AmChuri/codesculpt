@@ -2535,7 +2535,7 @@ pub fn render_blueprint_svg_string_with_unit(
     // ISO Engineering Title Block
     let wt_str = if inv.watertight && inv.non_manifold_edges == 0 { "WATERTIGHT (NM=0)" } else { "NON-MANIFOLD" };
     let esc_title = title.replace('&', "&amp;").replace('<', "&lt;");
-    let version = env!("CARGO_PKG_VERSION");
+    let version = crate::VERSION;
     svg.push_str(&format!(
         r##"<g font-family="ui-monospace, Menlo, monospace">
 <rect x="615" y="795" width="555" height="75" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>

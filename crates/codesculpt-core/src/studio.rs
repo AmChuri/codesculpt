@@ -1,7 +1,8 @@
 //! Studio renderer: a small CPU path tracer for product-style stills of printed parts. GGX
-//! metal/roughness + Lambert materials from each part's `mat()`/`color()`, smooth shading across
-//! soft edges, a procedural studio (softboxes that show up in metal reflections, a key light with
-//! soft shadows, a light grey floor), filmic tone mapping, all CPU cores, no GPU.
+//! metal/roughness + Lambert materials from each part's `mat()`/`color()` (times its `vcolor()`
+//! vertex colours, blended across each triangle), smooth shading across soft edges, a procedural
+//! studio (softboxes that show up in metal reflections, a key light with soft shadows, a light
+//! grey floor), filmic tone mapping, all CPU cores, no GPU.
 //! [`Backdrop::Dark`] swaps the white sweep for a near-black one with dim walls and a rim light.
 
 use crate::math::Vec3;
@@ -98,6 +99,9 @@ struct Tri {
     p: [Vec3; 3],
     n: [Vec3; 3],
     m: usize,
+    /// Per-corner linear albedo from `vcolor()` (times the material colour, as glTF `COLOR_0`
+    /// times `baseColorFactor`); `None` uses the material albedo.
+    c: Option<[Vec3; 3]>,
 }
 
 // ---------------------------------------------------------------- BVH
@@ -458,10 +462,21 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
             } else {
                 base + (f.mat_id as usize).min(m.materials.len() - 1)
             };
+            // vertex colours are display sRGB: to linear, then times the material colour (white
+            // when the part has no material), like the GLB export and the plain renderer
+            let c = (f.colors.len() == f.verts.len() && f.colors.len() >= 3).then(|| {
+                let tint = if m.materials.is_empty() { Vec3::new(1.0, 1.0, 1.0) } else { mats[mid].albedo };
+                let lin = |c: [f32; 4]| {
+                    let ch = |x: f32| srgb2lin(if x.is_finite() { x.clamp(0.0, 1.0) } else { 1.0 });
+                    mulv(tint, Vec3::new(ch(c[0]), ch(c[1]), ch(c[2])))
+                };
+                [lin(f.colors[0]), lin(f.colors[1]), lin(f.colors[2])]
+            });
             tris.push(Tri {
                 p: [m.verts[f.verts[0]], m.verts[f.verts[1]], m.verts[f.verts[2]]],
                 n: ns,
                 m: mid,
+                c,
             });
         }
     }
@@ -600,7 +615,15 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                                 if gn.dot(d) > 0.0 {
                                     n = -n;
                                 }
-                                (org + d * hh.t, n, mats[t.m])
+                                let m = match t.c {
+                                    // vertex colours: blend the corners' linear albedo at the hit
+                                    Some(c) => Mat {
+                                        albedo: c[0] * w0 + c[1] * hh.u + c[2] * hh.v,
+                                        ..mats[t.m]
+                                    },
+                                    None => mats[t.m],
+                                };
+                                (org + d * hh.t, n, m)
                             }
                             _ if tf < f64::MAX && tf > 0.0 => {
                                 let fp = org + d * tf;

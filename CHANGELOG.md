@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-16
+
+### Upgrade notes
+
+- A line that starts with `+ - * / % < > <= >= == != = and or else` (outside brackets) is now an
+  error. It used to start a statement whose value was thrown away. End the line above with the
+  operator or wrap the expression in `( )`; a leading `|` works as before.
+- New run limits: 1,000,000 `def` calls and 1,000,000 comprehension steps per run (were 2,048 and
+  8,192), and a work budget of 50 M interpreter steps (about 5 s).
+- A script without `units()` (or `--unit`) gets a `fix:` prefix on its `PRINT` line and a `fix`
+  field in the `--json` print object.
+- The floating-island count and z on the `PRINT` line changed: each island is counted once (some
+  counts halve), and the z is the lowest island's, the same on every run.
+- The MCP servers (native and npm) refuse unknown or mistyped tool arguments before running
+  anything.
+- Small geometry changes: closed `sweep()` / `tube()` loops on paths that are not flat,
+  `shell(t, open_top=true)` on leaning walls, and `lay_flat()` on parts with holes.
+- Multi-plate Bambu Studio / OrcaSlicer 3MF imports lay the plates left to right with part names
+  prefixed `p1_`, `p2_` ... (`load("x.3mf", plate=N)` reads one plate where it stands).
+- GLB `TEXCOORD_0` UVs are kept.
+- A GLB that requires `KHR_meshopt_compression` is refused.
+- `codesculpt-cad import-step` refuses an incomplete import unless `--no-strict`.
+- `codesculpt inspect` skips the plane and cylinder search above 300,000 faces (`--full` forces
+  it).
+- Removed files: `assets/readme_benchmarks.png`, `assets/readme_quad_views.png`, `assets/launch/`,
+  `docs/showcase.html` and `bench/build_launch_assets.py`.
+
+### Added
+
 - Print plates. `arrange(printer="a1")` (or `bed=(w, d)`, `gap=5`, `parts=`, `plate=`, `rotate=`,
   `tower=`) packs every object (a part, a `group()`, an instance) onto printer beds: bottom-left
   MaxRects on footprints, largest first, an object may turn 90 deg about z but keeps its face down, a new
@@ -38,40 +67,139 @@
   0.1 s. Works on uploaded assets (WASM `insertAsset`). The PNG reader unfilters row by row,
   3.5x faster on a 12 MP photo, and names JPEG, GIF, WebP, BMP, TIFF and HEIC files it cannot
   read instead of "unsupported format".
-
 - `spline()`, `bspline()` and `nurbs()` take `interp=true` for a curve through every point (centripetal
   Catmull-Rom, no loops on uneven spacing; `segs=` pieces in all, every point a sample). The docs now say
   the default curve approximates: it passes through the first and last point only.
+- From upstream Sculta (the other merged changes are under Fixed): #592 `icosphere(r, subdiv=1)`
+  (compact `ico`), 20 * 4^subdiv near-equal triangles (#531 Sukhpal Gill, #554 MSedge); #593 (#532,
+  Sukhpal Gill) `"tile_" + i` joins strings and numbers.
+- Studio renders take a dark studio: `--bg dark` (or `CODESCULPT_STUDIO_BG=dark`) gives a near-black
+  sweep, dimmed walls and a rim light behind the part. The light studio is unchanged (same pixels).
+- `install.sh`: one-line install for macOS and Linux
+  (`curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/install.sh | sh`). Picks the release build
+  for the machine, checks its SHA-256 (release `.sha256` file or GitHub's asset digest), installs `codesculpt` and
+  `codesculpt-mcp` to `~/.local/bin`, prints the PATH line if needed. README and site install sections rewritten:
+  script, manual download per platform, npm (and what is native-only), Homebrew, Cargo, check, agent setup,
+  optional slicer/Blender, uninstall. Linux release tarballs now ship a `.sha256` file too.
+- Homebrew: `brew install AmChuri/codesculpt/codesculpt` installs the prebuilt release binaries (no Rust
+  needed) from the `AmChuri/homebrew-codesculpt` tap. The formula in `packaging/homebrew/codesculpt.rb`
+  was moved to v0.6.0, and `scripts/update_formula.sh vX.Y.Z` points it at each new release.
+- `scripts/upstream_guard.py` scans upstream ports and pull requests for supply-chain and
+  prompt-injection risks. BLOCK: CI and automation, build and install scripts, cargo config,
+  toolchain pins, git hooks, filters and submodules, npm bin and lifecycle scripts, new dependencies
+  or non-crates.io sources, prebuilt binaries, JS process spawning, `eval` of strings, Rust network
+  clients, secrets from the environment, credential and AI agent config paths, encoded blobs, prompt
+  injection in agent-facing text, chat-template markers and hidden Unicode. REVIEW: agent-facing
+  text, Rust process spawning, unsafe/FFI, embeds, lockfiles, unknown links and hidden HTML comments.
+  Modes `--range`, `--commit`, `--pr`, `--diff`, `--patch`, `--tree`, and `--allow RULE[:glob]`.
+  `scripts/port_upstream.py` runs it before each step and stops on BLOCK (`--allow` after a human
+  review), refuses a dirty tree instead of resetting it, and drops AI co-author trailers. Every GitHub
+  Action is pinned to a commit SHA, and a CI job runs the guard from `main` (so a pull request cannot
+  weaken it) on the whole tree and on each pull request's diff. CONTRIBUTING.md documents the policy.
+
+### Changed
+
+- A line that starts with an operator is an error instead of a statement whose value is thrown
+  away. `_xs = [1, 2]` followed by `   + [3, 4]` gave `len(_xs) == 2` with no message (a list of
+  numbers on its own line was evaluated and dropped; only mesh lists already failed). Now
+  `line 3: a line cannot start with '+' ...; fix: end line 2 with '+' (_xs = [1, 2] +) or wrap the
+  expression in parentheses (_xs = ([1, 2] ... + [3, 4]))`, for `+ - * / % < > <= >= == != = and
+  or else`. A line that ends in one of these operators (or `|`, `not`, `if`) now carries on to the
+  next line, so that fix works; a leading `|` and line breaks inside `( )` and `[ ]` work as
+  before. The GBNF grammar follows: a bare statement never starts with `+`/`-`, a line break may
+  follow an operator, and inside brackets it may also come before one (three gallery scripts with
+  `(...\n + ...)` were refused by the grammar).
+- A line holding only a negative number (`x = 3` then `-1`) now gets `fix: delete line 2, or assign
+  it (e.g. 'name = -1')` instead of `end line 1 with '-' (x = 3 -)`, which would change `x`. A spaced
+  minus (`- 1`), a minus before a name or call, and other leading operators (`+ [3, 4]`) keep the
+  join-or-parenthesize fix.
+- `def` macros are no longer capped at 2048 calls per run (a 61 x 61 terrain grid built with a
+  height `def` makes 7442 and failed), and the 8192 steps all comprehensions of a run shared are
+  now 1,000,000. Both are 1,000,000 per run, under a deterministic work budget (50 M tokens the
+  interpreter steps through, plus 16 per call, about 5 s) that bounds the time instead; a 200 x 200
+  def-built grid evaluates in about half a second. The recursion depth stays 16. Each error now names
+  its limit and how to restructure (`total macro calls exceed limit (1000000 def calls per run); call
+  a def once per row instead of once per point ...`). The limits are listed in
+  `docs/reference/language-and-formats.md`.
+- `--print` says first when a script never set its unit. Without `units()` or `--unit`, 1.0 is 1 m
+  (unchanged), so a 70 mm name tag reported "'name+tag' 69998x25999x4191 mm does not fit 256x256x256
+  (scale down or split)" with bridge, wall and watertight errors. The line now starts with
+  `fix: no units() set, so 1.0 = 1 m; add units("mm") (or --unit mm) for print parts;` (also `fix` in
+  the `--json` print object), and a part more than ten times the bed in a unit other than mm says
+  `(1.0 = 1 m here: add units("mm"))` instead of "scale down or split". Scripts that set a unit get
+  the same `PRINT` line as before.
+- `text3d(..., font="pixel")` says when it changes the text: the 5 x 7 block font has capitals only, so
+  `"Hello"` now gives `WARN: text3d: font="pixel" has capitals only: "Hello" is drawn as "HELLO" (the
+  default font has lowercase)` (upstream issue #765). The default outline font is unchanged. Docs say so
+  (`maker.md`, `language-and-formats.md`, whose `text3d` row still described the pixel font as the default).
 - `fit()` names match in any case: `fit("Slip")`, `lidbox(..., fit="SLIP")`.
-- Docs: `gear(bore=)` is the shaft hole's radius (spec, `maker.md` has a `gear` section now,
-  `language-and-formats.md`, SKILL.md, llms.txt).
+- The HTML viewer (`--out x.html`, `codesculpt view`) uses the brand tokens: light and dark themes that
+  follow the system until toggled, a frosted side panel, size/part/triangle pills, check badges
+  (`watertight` or `N open parts`, total volume), and theme, PNG and panel buttons at the top right.
+  Small font subsets are embedded (about 35 KB), so the page stays offline; every feature and URL
+  option is kept.
+- 3MF slicer projects with several plates: Bambu Studio and OrcaSlicer keep plates 2+ at grid
+  offsets (1.2 bed widths apart, rows going to negative y), so imports landed far off the bed. The
+  plate list in `Metadata/model_settings.config` is now read: by default each plate is moved back
+  onto the bed and the plates are laid left to right, bed width + 20 mm apart, with part names
+  prefixed `p1_`, `p2_` ... and a note; `load("x.3mf", plate=N)` / `load_scene(..., plate=N)` reads
+  one plate where it stands on the bed. `inspect` and `view` print a plate-count `NOTE:` (`plates` in
+  `inspect --json`). One-plate projects and plain 3MF files are read as before.
+- 3MF import takes up to 8M triangles (`CODESCULPT_3MF_MAX_FACES` to change).
+- `codesculpt inspect` stays fast on huge meshes: above 300,000 faces the plane and cylinder search
+  (about 25 us a face on fine organic meshes) is skipped with a `NOTE:` line (`features.skipped` in
+  `--json`); size, symmetry and wall thickness are still measured. `--full` forces the search. A
+  4.85M-triangle 9-up slicer plate: 2.5 min -> 9 s. `features::extract_features_bounded` is the API.
+- `fillet(r)` with no edge selector is faster on hollow and round parts: the every-edge attempt
+  only rounds a box, and elsewhere it built a whole-mesh chamfer that was always thrown away, so
+  it now runs first only on a box and last (only for the "how much room" message) elsewhere.
+  `pot(40, 45) | fillet(2)` takes 0.23 s instead of 0.53 s; every result is the same.
+- `npm test` fails when the version in `Cargo.toml` (`[workspace.package]`), `package.json` and the
+  engine in `wasm/codesculpt.wasm` disagree, and checks the npm CLI `--version` and MCP `serverInfo`
+  against it (the old CLI `--version` check compared `package.json` with itself).
 
-- `lay_flat()` scores a resting face with its holes filled. A shelf bracket (60 x 60 side with a
-  triangular window, 45 deg brace) flipped onto its brace when its two bolt holes grew from 3.6 to 4 mm:
-  the side counted only its raw face area (window left out) and the bigger holes' down-facing halves tipped
-  the balance. Both sizes, and 3-5 mm holes, now lie on the 60 x 60 side. The reported bed contact is
-  still the real face area.
+### Fixed
 
-- `--print` no longer reports engraved-text notches and thread crests as thin walls
-  (`box(60, 20, 5) | cut(text3d("g", height=7, depth=1, at=(0, 0, 4.4)))` gave "wall 0.01 < 0.84 mm",
-  `thread(3.3, 4, 1.25, 8)` "wall 0.37"). The knife-edge test stepped back the full distance a wedge needs
-  to grow by one wall, which leaves a small feature (the corner of solid between two strokes, the last turn
-  of a thread) and counted that as "not a wedge". It now samples a quarter, half and all of the way, skips
-  samples outside the solid and needs every sample inside to show the wedge growing. Even fins (0.3 mm),
-  tapering fins, needles, thin shells (smooth, ribbed or woven) and thin walls between pockets are still
-  reported; every repo script gives the same `PRINT` line as before.
-
+- `sweep(profile, path, closed=true)` on a path that does not lie in a plane no longer pinches at
+  the seam. Parallel transport round a closed knot comes back turned about the tangent (153 deg on
+  the gallery trefoil), and all of that turn fell in the closing segment. The turn is now spread
+  over the loop by arc length, so the seam rolls like every other segment (under 1 deg) and the
+  trefoil's volume is profile area x length to 0.05% (was 0.33% short). `tube()` loops get the same
+  fix. A sweep path that repeats its first point at the end is welded into a closed loop (it was
+  "duplicate adjacent points"), and a closed `twist=360` sweep turns evenly all the way round.
+- `--print` no longer reports engraved text, thread crests or lofted blade edges as thin walls.
+  Engraved-text notches and thread crests (`box(60, 20, 5) | cut(text3d("g", height=7, depth=1,
+  at=(0, 0, 4.4)))` gave "wall 0.01 < 0.84 mm", `thread(3.3, 4, 1.25, 8)` "wall 0.37"): the
+  knife-edge test stepped back the full distance a wedge needs to grow by one wall, which leaves a
+  small feature (the corner of solid between two strokes, the last turn of a thread) and counted that
+  as "not a wedge". It now samples a quarter, half and all of the way, skips samples outside the solid
+  and needs every sample inside to show the wedge growing. Engraved 6s and 9s
+  (`box(40, 20, 5, z0=0) | cut(text3d("60 90", height=5.5, depth=1, at=(0, 0, 4.4)))` gave
+  "wall 0.04 < 0.84 mm" at heights 4.25 to 6 (Arial digits from 4 to 5.5), but not from 6.25 up): the
+  solid cusp where a 6's or 9's tail meets its bowl is a 28 deg wedge whose tail side curves toward the
+  bowl side, and the test stepped back from the tip beside that face, a few microns off it, so every
+  sample left the solid and the reading was kept. Samples now step back along the wedge's bisector,
+  halfway between the two faces, and only count when the straight path to them stays inside the solid.
+  The gallery sword's lofted blade edge ("wall 0") is no longer reported either; the twisted column
+  still reports its star-point tips at the top (0.08 mm, was 0). Even fins (0.3 mm), tapering fins,
+  needles, thin shells (smooth, ribbed or woven) and 0.3 mm walls between pockets, grooves, round
+  pockets or engraved strokes are still reported; every other gallery, playground and repo `PRINT`
+  line is unchanged by this fix.
+- The print check counts each floating island once. Its two passes (low points of the surface and
+  slices with nothing under them) both found most islands and each counted it, so one floating cube
+  read `2 floating islands` and eight boxes `16`. A loop the slice pass finds is now the same island as
+  a low point it grows from (the surface under it, back down to the slice below), and an island only
+  one pass finds still counts. Gallery counts halve where both passes saw the island (lattice-sphere
+  96 -> 48, terrain 21 -> 13, still-life 6 -> 3); the reported z and the marked faces are unchanged.
+- `--print` gives the same line on every run: `N floating islands from z=...` named whichever island a
+  hash map listed first (the gallery lattice sphere gave z=20.9, 29.8 or 50 from the same binary and
+  script). It now names the lowest island, where the first one starts printing. The wall-thickness tip
+  search no longer depends on hash-map order either.
 - `shell(t, open_top=true)` keeps the opening at the part's top on walls that lean: the inner rim was
   offset along the wall normal, so a flaring cup grew taller (`cone(20, 30, 50) | shell(2, open_top=true)`
   was 50.39 mm, the playground vase 130.51 instead of 130) and a tapering one got a sloped rim. The inner
   rim now slides along the wall back to the top, flat at the original height (cones, revolves, lofts).
   A shell whose inner wall turns inside out reports that before the self-intersection it causes.
-
-- `text3d(..., font="pixel")` says when it changes the text: the 5 x 7 block font has capitals only, so
-  `"Hello"` now gives `WARN: text3d: font="pixel" has capitals only: "Hello" is drawn as "HELLO" (the
-  default font has lowercase)` (upstream issue #765). The default outline font is unchanged. Docs say so
-  (`maker.md`, `language-and-formats.md`, whose `text3d` row still described the pixel font as the default).
-
 - `shell()` on a prism (gears, extruded outlines) no longer fails for a band of thicknesses that thinner and
   thicker walls handle (upstream issue #767: `gear(20, m=0.1, h=0.3) | shell(t)` refused t = 0.074-0.088
   with "exceeds wall or notch width"). The inner offset now follows the wavefront: collapsed edges are
@@ -81,58 +209,56 @@
   tooth roots, `gear(8, m=0.1) | shell(0.099)` had thin spots. Every inner outline is checked to stay a
   wall thickness from the part's outline (refused otherwise), and once a gear's shell is refused, every
   thicker one is too.
-
 - Booleans: a many-point outline joined to or cut from a large face is now exact (upstream issue #763:
   `box(30, 30, 3) | add(knob)` with a 360-point five-lobed knob failed `--strict` as non-manifold, as did
   240-480 points with lobes 0.3-1). An outline vertex a hair off the face's diagonal made a sub-weld
   segment, and a face crossed by more than 192 outline edges was refused; both sent the whole face to the
   plane splitter. Short segments now merge into one vertex in the exact split, which takes up to 2048
   points per face. `bench/csg_fuzz.py` (4000 models): no new failures, 4 volume and 6 area oracle misses fixed.
-
-- Playground: 17 more examples, grouped in the picker (Everyday prints, Joints & fits, Text & art, Shapes &
-  mechanical, Language features): low-poly tealight holder, phone stand, cable clip, honeycomb coaster,
-  magnet-lid box, fit test strip, dovetail, door sign, PNG relief, evenodd SVG inlay, gears, bolt and nut,
-  knurled knob, spline vase, twisted loft cup, battery holder (sizes + `assert`) and a `lay_flat()` bracket.
-  Each is 4-10 lines in `examples/playground/`, watertight and `PRINT a1/pla: ok`; `#ex=<id>` opens any of
-  them. The self-test runs every example and checks its files, exports, share link and a 2 s run budget.
-
-- README scene picture redone in the brand style: dark and light renders that follow GitHub's theme, brand
-  filament colours, a tighter layout facing the camera, and newer parts (rounded-rim pot and box, gear, knurled
-  knob, two-colour name tag). `examples/maker/shelf.sculpt` builds it.
-
-- `install.sh`: one-line install for macOS and Linux
-  (`curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/install.sh | sh`). Picks the release build
-  for the machine, checks its SHA-256 (release `.sha256` file or GitHub's asset digest), installs `codesculpt` and
-  `codesculpt-mcp` to `~/.local/bin`, prints the PATH line if needed. README and site install sections rewritten:
-  script, manual download per platform, npm (and what is native-only), Homebrew, Cargo, check, agent setup,
-  optional slicer/Blender, uninstall. Linux release tarballs now ship a `.sha256` file too.
-
-- Website at <https://amchuri.github.io/codesculpt/> (`site/`, deployed by `.github/workflows/pages.yml`):
-  a landing page in the brand style (dark and light, the banner's sourced numbers linked to their
-  bench files, the six renders, install, `from-blender`, slicers), a live playground that runs the
-  npm WASM build in a Web Worker (examples, run as you type, verified one-click fixes, attach SVG,
-  PNG, mesh and font files, download `.bambu.3mf`, `.3mf`, `.stl`, `.glb`, `.html`, `.studio.png`
-  and `.sculpt`, share links that carry the script in the URL), and the docs rendered with search.
-  `python3 site/build.py` builds it with the Python standard library only; `selftest.html` checks
-  every example and export in the browser. README and package.json link to it.
-- Brand kit in `assets/brand/`: design tokens for light and dark (`tokens.css`, filament colours on
-  near-black or warm paper), bundled OFL fonts (Space Grotesk, Inter, JetBrains Mono), a logo (a
-  "C" made of printed layers) and its wordmarks. The README hero is a new banner in dark and light
-  (`<picture>`), plus `assets/social-card.png`; every number and badge on them is real output, rebuilt
-  by `python3 assets/brand/build.py` (renders, `eval --print`, OrcaSlicer slicing, headless Chrome).
-- The HTML viewer (`--out x.html`, `codesculpt view`) uses the brand tokens: light and dark themes that
-  follow the system until toggled, a frosted side panel, size/part/triangle pills, check badges
-  (`watertight` or `N open parts`, total volume), and theme, PNG and panel buttons at the top right.
-  Small font subsets are embedded (about 35 KB), so the page stays offline; every feature and URL
-  option is kept.
-- Studio renders take a dark studio: `--bg dark` (or `CODESCULPT_STUDIO_BG=dark`) gives a near-black
-  sweep, dimmed walls and a rim light behind the part. The light studio is unchanged (same pixels).
-- Bench results 2026-12-15: `bench/results/three_way_2026-12-15.md` (CodeSculpt 0.6.0 passes 7/7
-  maker tasks, Sculta 0.4.6 6/7) and `bench/results/csg_vs_sculta_2026-12-15.md` (booleans
-  2.0-15.8x faster than Sculta 0.4.6 where both build the same solid, plate100 13x).
-  `bench/three_way.py` writes portable binary paths.
+- `lay_flat()` scores a resting face with its holes filled. A shelf bracket (60 x 60 side with a
+  triangular window, 45 deg brace) flipped onto its brace when its two bolt holes grew from 3.6 to 4 mm:
+  the side counted only its raw face area (window left out) and the bigger holes' down-facing halves tipped
+  the balance. Both sizes, and 3-5 mm holes, now lie on the 60 x 60 side. The reported bed contact is
+  still the real face area.
+- `codesculpt slice` keeps the prime tower on the bed: a plate with 4 or more colours on the A1
+  (or 2 colours on a tall part) failed in OrcaSlicer with "found gcode in unprintable area", because
+  the slicer CLI keeps the preset tower spot (15, 220) whatever the tower size. The tower footprint
+  is estimated the way OrcaSlicer does and the tower is moved down just enough (a `NOTE:` says where).
+- `.studio.png` renders show `vcolor()` vertex colours, as the `.png` preview and the GLB already
+  did. The path tracer took each part's material colour only; it now blends the corner colours
+  of every triangle at the hit point in linear light, times the material colour (glTF `COLOR_0`
+  times `baseColorFactor`). On the gallery terrain the green of the land now runs from dark
+  valleys to light ridges (5th to 95th percentile green 114 -> 165, was a flat 173 -> 187). Parts
+  without vertex colours render byte for byte as before.
+- Exported files name the real version: the OBJ comment, the binary STL header, the STEP
+  `FILE_NAME` and the glTF `asset.generator` of plain `.glb` / `.html` exports said
+  `codesculpt-core 0.4`; they now say `codesculpt-core` with the package version. All writers
+  take it from one place, `codesculpt_core::VERSION` / `GENERATOR`, and a test fails on any
+  version typed by hand. The 3MF `Application` value stays `CodeSculpt`.
+- The npm CLI and MCP server read the files a script names. The WASM engine opens no files, so
+  `node bin/codesculpt.mjs` failed `trace()`, `outline()`, `heightmap()`, `displace("x.png")`,
+  `text3d(font=)` and `load("x.stl")` with `filesystem import disabled in sandboxed mode`, and the npm
+  MCP read only `load()`/`import()` files. Both now find every quoted path in a file-reading call
+  (`load`, `import`, `load_scene`, `load_solid`, `trace`, `outline`, `heightmap`, a `displace` image,
+  a `text3d` font) and pass the file to the engine. The CLI reads from the script's folder, then the
+  current directory with the native CLI's note; stdin scripts use the current directory, and `--no-fs`
+  reads none. The MCP reads inside `--root` under the same `..` and symlink rules as before. A missing
+  file says where it was looked for (`cannot read 'logo.png': no such file in '...'`); a path held in
+  a variable is not read, and the error says to quote it in the call.
+- Native `codesculpt-mcp` lists `.html`, `.bambu.3mf` and `.studio.png` in the `export` tool
+  description, as the npm server does (it already exported them); a test keeps the native and npm
+  tool descriptions the same.
+- The Linux release now publishes a `.sha256` next to each asset:
+  `codesculpt-linux-<arch>-musl.tar.gz.sha256` was written but never uploaded (so `install.sh` fell
+  back to GitHub's digest), and `codesculpt-server-linux-<arch>-musl.tar.gz` and
+  `codesculpt-sandbox-linux-<arch>.zip` get one too.
+- `scripts/update_formula.sh` stops on a missing or empty release asset instead of writing the
+  empty-file sha256 (`e3b0c442...`) into the Homebrew formula: bash with `set -euo pipefail`,
+  `curl -f` downloads, the empty hash refused, the release's own `.sha256` checked when there is one,
+  and all hashes taken before the formula is edited.
 - Merged from upstream Sculta (upstream/main up to `f50ff23`; authors kept on each commit, the
-  original PR author where the maintainer integrated someone's PR):
+  original PR author where the maintainer integrated someone's PR; the new `icosphere()` and string
+  joins are under Added):
   - Booleans: #507 an edge that only touches a face is not an overlap (a 64-segment cylinder
     touching a box failed `--strict`), a cutter whose bounds only touch the part is skipped
     (also inside a batch), and a cavity sharing an edge with the outside is not a second solid;
@@ -145,9 +271,6 @@
     profiles of different sizes are resampled; #544 tests for bevel/remesh/decimate argument
     checks; #600 (#423, Mustafa Duran) exported triangle counts match after a bevel; #607 a
     guard for `gear | subsurf | cut`.
-  - New: #592 `icosphere(r, subdiv=1)` (compact `ico`), 20 * 4^subdiv near-equal triangles
-    (#531 Sukhpal Gill, #554 MSedge); #593 (#532, Sukhpal Gill) `"tile_" + i` joins strings and
-    numbers.
   - Import: #543 (#49, ShuaixinHuang) ASCII STL facets are read whole (no vertices borrowed
     from the next facet); #549 the binary STL length check cannot wrap on wasm32; #626 (#619,
     Bortlesboat) OBJ lines continued with `\`; #634 (#633, 2SinceJuly) a GLB that requires
@@ -176,33 +299,92 @@
     previews keep clipped corner colours and hide edges behind opaque walls; #589 duplicate
     render tests removed.
   - Tests: #493.
-- 3MF import takes up to 8M triangles (`CODESCULPT_3MF_MAX_FACES` to change).
-- `codesculpt slice` keeps the prime tower on the bed: a plate with 4 or more colours on the A1
-  (or 2 colours on a tall part) failed in OrcaSlicer with "found gcode in unprintable area", because
-  the slicer CLI keeps the preset tower spot (15, 220) whatever the tower size. The tower footprint
-  is estimated the way OrcaSlicer does and the tower is moved down just enough (a `NOTE:` says where).
-- `codesculpt inspect` stays fast on huge meshes: above 300,000 faces the plane and cylinder search
-  (about 25 us a face on fine organic meshes) is skipped with a `NOTE:` line (`features.skipped` in
-  `--json`); size, symmetry and wall thickness are still measured. `--full` forces the search. A
-  4.85M-triangle 9-up slicer plate: 2.5 min -> 9 s. `features::extract_features_bounded` is the API.
-- `fillet(r)` with no edge selector is faster on hollow and round parts: the every-edge attempt
-  only rounds a box, and elsewhere it built a whole-mesh chamfer that was always thrown away, so
-  it now runs first only on a box and last (only for the "how much room" message) elsewhere.
-  `pot(40, 45) | fillet(2)` takes 0.23 s instead of 0.53 s; every result is the same.
-- 3MF slicer projects with several plates: Bambu Studio and OrcaSlicer keep plates 2+ at grid
-  offsets (1.2 bed widths apart, rows going to negative y), so imports landed far off the bed. The
-  plate list in `Metadata/model_settings.config` is now read: by default each plate is moved back
-  onto the bed and the plates are laid left to right, bed width + 20 mm apart, with part names
-  prefixed `p1_`, `p2_` ... and a note; `load("x.3mf", plate=N)` / `load_scene(..., plate=N)` reads
-  one plate where it stands on the bed. `inspect` and `view` print a plate-count `NOTE:` (`plates` in
-  `inspect --json`). One-plate projects and plain 3MF files are read as before.
-- Removed upstream Sculta's old images that the README no longer shows: `assets/readme_benchmarks.png`,
+
+### Removed
+
+- Upstream Sculta's old images that the README no longer shows: `assets/readme_benchmarks.png`,
   `assets/readme_quad_views.png` and the `assets/launch/` pack, with the only page that used the pack
   (`docs/showcase.html`, also dropped from `docs/README.md`) and its generator
   `bench/build_launch_assets.py` (about 3.2 MB less in the repository and the npm `docs/` folder).
+
+### Docs and site
+
+- Website at <https://amchuri.github.io/codesculpt/> (`site/`, deployed by `.github/workflows/pages.yml`):
+  a landing page in the brand style (dark and light, the banner's sourced numbers linked to their
+  bench files, the six renders, install, `from-blender`, slicers), a live playground that runs the
+  npm WASM build in a Web Worker (examples, run as you type, verified one-click fixes, attach SVG,
+  PNG, mesh and font files, download `.bambu.3mf`, `.3mf`, `.stl`, `.glb`, `.html`, `.studio.png`
+  and `.sculpt`, share links that carry the script in the URL), and the docs rendered with search.
+  `python3 site/build.py` builds it with the Python standard library only; `selftest.html` checks
+  every example and export in the browser. README and package.json link to it.
+- Gallery: 58 example models in `examples/gallery/<category>/<id>.sculpt` (30 to print, 28 to
+  model), 6 to 15 lines each, units mm, watertight under `--strict`. The print models (desk,
+  kitchen, home, workshop, gadgets, toys) are checked with `eval --print` (29 of 30 pass; the cable
+  chain reports one issue, which the gallery explains: its snap pins print as short overhangs) and sliced in OrcaSlicer for time and grams; the
+  modelling ones (game assets, product design, architecture, procedural art, mechanical, scenes) use
+  materials, `inst()`, loft, sweep, revolve and multi-part scenes. `site/make_gallery.py` checks,
+  slices and renders every model (light and dark studio, 800 x 600 WebP in `assets/gallery/`) and
+  writes `examples/gallery/gallery.json`. The site's gallery page has All / 3D printing / 3D
+  modelling, category chips, search, cards with print time and grams or parts, triangles and size,
+  and a detail panel with the script, a live 3D view, Open in playground and in-browser downloads
+  (STL, 3MF, `.bambu.3mf`; GLB, OBJ, STL, HTML viewer). It is linked from the nav, footer, landing
+  page, README and maker quickstart.
+- Playground: 17 more examples, grouped in the picker (Everyday prints, Joints & fits, Text & art, Shapes &
+  mechanical, Language features): low-poly tealight holder, phone stand, cable clip, honeycomb coaster,
+  magnet-lid box, fit test strip, dovetail, door sign, PNG relief, evenodd SVG inlay, gears, bolt and nut,
+  knurled knob, spline vase, twisted loft cup, battery holder (sizes + `assert`) and a `lay_flat()` bracket.
+  Each is 4-10 lines in `examples/playground/`, watertight and `PRINT a1/pla: ok`; `#ex=<id>` opens any of
+  them. The self-test runs every example and checks its files, exports, share link and a 2 s run budget.
+- Playground: nine "Gallery picks" in the picker (spice rack, egg holder, fidget spinner, dice tower,
+  wristwatch, desk lamp, spiral staircase, trefoil knot, low-poly cottage), an OBJ download, and
+  scenes made only of instances (`inst()` with no named part) now show and export. The self-test
+  checks the OBJ export and runs and exports every gallery model.
 - Playground: an example's own file (`logo.svg` of the SVG coaster) is attached and listed under
   Files only for a script that names it, not for every example; the self-test runs each example
   with just those files and checks that only the coaster gets `logo.svg`.
+- A Compare page (same task in CodeSculpt, Sculta and Blender with a live 3D view; headline numbers
+  with baseline, spread, runs and source; what CodeSculpt adds over Sculta with code evidence; "Will
+  it print?" plates with real PRINT lines on six printer profiles and a real OrcaSlicer slice;
+  script-to-print stages; limits). A "For agents" strip with llms.txt, SKILL.md, the grammar and a
+  copy-ready setup prompt; a wireframe view in the playground; a "Repair a broken STL" playground
+  example; the landing page presents model, view, render and print; the install card's MCP tab sits
+  inside its card again.
+- Brand kit in `assets/brand/`: design tokens for light and dark (`tokens.css`, filament colours on
+  near-black or warm paper), bundled OFL fonts (Space Grotesk, Inter, JetBrains Mono), a logo (a
+  "C" made of printed layers) and its wordmarks. The README hero is a new banner in dark and light
+  (`<picture>`), plus `assets/social-card.png`; every number and badge on them is real output, rebuilt
+  by `python3 assets/brand/build.py` (renders, `eval --print`, OrcaSlicer slicing, headless Chrome).
+- README scene picture redone in the brand style: dark and light renders that follow GitHub's theme, brand
+  filament colours, a tighter layout facing the camera, and newer parts (rounded-rim pot and box, gear, knurled
+  knob, two-colour name tag). `examples/maker/shelf.sculpt` builds it.
+- CodeSculpt is described as code-first 3D modelling for LLM agents and makers: model, view, render and
+  print (README lead and Why bullets, llms.txt, SKILL.md, AGENTS.md, docs/README.md, package.json and
+  workspace descriptions).
+- `language-and-formats.md` matches the code: `.3mf` and `.blend` (native, local Blender) import, GLB
+  `TEXCOORD_0` UVs survive load and re-export (#467), rows for `.bambu.3mf`, `.html` and `.studio.png`,
+  import limits per format (3MF up to 8M triangles, `CODESCULPT_3MF_MAX_FACES`), and a `maker` topic row
+  so `trace`, `arrange`, `copies` and `print` are reachable; duplicate primitive rows removed.
+- `cli.md` documents `--` (end of options for eval, lint, render and draw) and the
+  `CODESCULPT_3MF_MAX_FACES`, `CODESCULPT_OVERWRITE_SLICER_3MF`, `CODESCULPT_MCP_ROOT` and
+  `CODESCULPT_MCP_LOG` variables; `apis.md` lists the export formats, options and session methods
+  `lib/index.d.ts` declares.
+- Measured numbers replace stale ones: the four MCP tool definitions are about 1,280 o200k tokens (1,259
+  for the npm server; docs said 721, 900 and "<800"), `codesculpt spec` about 830 (was "~485"), release
+  binaries 4-5.5 MB native per platform and the WASM module 2.4 MB (was 1.7 / 0.8 MB), the `FROM scratch`
+  image about 10 MB (was "< 5 MB").
+- SKILL.md, AGENTS.md and llms.txt point to the 58 gallery scripts as worked examples, state the
+  line-break rule, and cover `arrange`/`copies`/`| print()` with multi-plate `.bambu.3mf`, `trace`,
+  `interp=`, `--bg` and the `def` limits. The README gallery paragraph says 29 of the 30 print models pass
+  `eval --print` (the cable chain reports one issue).
+- `gear(bore=)` is the shaft hole's radius (spec, `maker.md` has a `gear` section now,
+  `language-and-formats.md`, SKILL.md, llms.txt).
+- ROADMAP.md rewritten; UPSTREAM.md refreshed (#377 regression done, npm provenance, upstream at #772 with
+  pull requests turned off, status of upstream #763-#772); new SECURITY.md (private vulnerability
+  reporting is on).
+- Bench results 2026-12-15: `bench/results/three_way_2026-12-15.md` (CodeSculpt 0.6.0 passes 7/7
+  maker tasks, Sculta 0.4.6 6/7) and `bench/results/csg_vs_sculta_2026-12-15.md` (booleans
+  2.0-15.8x faster than Sculta 0.4.6 where both build the same solid, plate100 13x).
+  `bench/three_way.py` writes portable binary paths.
 
 ## 0.6.0
 

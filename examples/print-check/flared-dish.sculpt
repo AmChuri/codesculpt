@@ -1,0 +1,3 @@
+units("mm")
+# a dish 172 mm across whose walls lean 62 degrees from vertical
+dish = cone(20, 86, 35, z0=0, segs=96) | shell(2.4, open_top=true) | color(0.95, 0.71, 0.19)

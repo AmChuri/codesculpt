@@ -19,10 +19,11 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 rust-version = "1.82"
 license = "GPL-3.0-or-later"
+description = "Code-first 3D modelling for LLM agents and makers: model, view, render and print from short scripts."
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

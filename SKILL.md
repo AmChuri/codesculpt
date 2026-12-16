@@ -1,11 +1,13 @@
 ---
 name: codesculpt
-description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using CodeSculpt (a small pure-Rust headless 3D modeling engine). Use whenever a task involves 3D printing (pots, boxes with lids, trays, name plaques, joints, fits, magnets, text, SVG outlines, image reliefs, textures, multi-colour Bambu Studio .bambu.3mf), 3D mesh/CAD generation, mechanical parts, gears, enclosures, threads, lofts, booleans, mesh repair, .glb/.step/.3mf/.stl/.obj export, a one-file .html 3D viewer, .png previews, path-traced .studio.png stills, or .svg blueprints.
+description: Code-first 3D modelling for LLM agents and makers with CodeSculpt (a pure-Rust headless engine): model, view, render and print watertight 3D models from short scripts. Use whenever a task involves 3D models to view or export (game assets, product mock-ups, rooms, mechanical parts, gears, enclosures, threads, lofts, booleans, .glb/.step/.obj, a one-file .html 3D viewer, .png previews, path-traced .studio.png stills, .svg blueprints) or 3D printing (pots, boxes with lids, plaques, joints, fits, text, SVG outlines, tracing a picture or drawing into a solid or stencil, image reliefs, textures, mesh repair, multi-colour Bambu Studio .bambu.3mf, batches of parts arranged on print plates).
 ---
 
 # CodeSculpt — Headless 3D Modeling Skill
 
-CodeSculpt is a lightweight pure-Rust headless 3D modeling engine built for AI agents. It evaluates a compact declarative pipe language (`CodeSculpt-Pipe`) into strict, watertight polyhedral solid geometry in milliseconds with zero GPU required.
+CodeSculpt is a pure-Rust headless 3D modelling engine for LLM agents and makers: model, view, render and print. It evaluates a compact declarative pipe language (`CodeSculpt-Pipe`) into strict, watertight polyhedral solid geometry in milliseconds with zero GPU required.
+
+**Worked examples:** [`examples/gallery/`](https://github.com/AmChuri/codesculpt/tree/main/examples/gallery) holds 58 scripts of 6-15 lines each, one folder per kind of object: 28 models to view (`game-assets/`, `product/`, `architecture/`, `art/`, `mechanical/`, `scenes/`) and 30 things to print (`desk/`, `kitchen/`, `home/`, `workshop/`, `gadgets/`, `toys/`). Every script there evaluates with `--strict`; the print scripts are print-checked and sliced. Rendered: https://amchuri.github.io/codesculpt/gallery.html
 
 ## Maker workflow (3D printing, mm)
 
@@ -36,7 +38,7 @@ One run checks every part, prints one line per healthy part (`--terse`), adds on
 - **From Blender:** `codesculpt from-blender model.blend -o model.sculpt` turns a `.blend` into a script (primitives + Boolean/Bevel/Solidify/Array/Mirror as code, other objects as `.glb` assets), checked part by part against Blender; `load_scene("model.blend")` reads it directly. Needs a local Blender.
 - **Colour printing:** each colour gets a filament slot; parts in the same `| group("x")` become one multi-part object (inlays); `color_change(z, slot)` swaps filament at that height.
 - **Batches and plates:** `copies(tile, 12)` prints a part (or group) 12 times; `arrange(printer="a1")` packs every object onto beds and spills to plate 2, 3 ... (real plates in `.bambu.3mf`); `lid = lid | print(layer=0.12, ironing=true)` gives one object its own slicer settings.
-- **Gallery:** `codesculpt view a.sculpt b.stl -o gallery.html`.
+- **Several models in one viewer page:** `codesculpt view a.sculpt b.stl -o models.html`.
 
 ## Cross-engine goal planner
 
@@ -56,7 +58,7 @@ Connect `codesculpt-mcp` (native binary) or `npx -y -p codesculpt codesculpt-mcp
   }
 }
 ```
-Exposed tools (4 tools, 900 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
+Exposed tools (4 tools, ~1,280 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
 - `eval` — Run transactional `CodeSculpt-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
 - `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "maker"|"deform"|"curves"|"uv"|"remesh"|"scene"`).
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.
@@ -70,7 +72,7 @@ Exposed tools (4 tools, 900 `o200k` tokens total, Native = WASM parity; optional
 ### Option B — CLI (single-shot Unix pipes)
 Use either the compiled native binary (`codesculpt`) or the cross-platform npm CLI (`npx -y codesculpt`):
 ```bash
-codesculpt spec                                       # Print ~485-token core language reference
+codesculpt spec                                       # Print ~830-token core language reference
 codesculpt spec --topic maker                         # Load a topic: maker | deform | curves | uv | remesh | scene
 codesculpt spec --gbnf                                # Print GBNF grammar for constrained decoding
 codesculpt lint --json script.sculpt                   # Deterministic Layer A lint + contact graph
@@ -104,7 +106,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
 
 ## 3. CodeSculpt-Pipe Language Reference
 
-- **Syntax:** `name = expr | op | op` (multi-line `|` supported).
+- **Syntax:** `name = expr | op | op`. A statement ends at the end of its line, except: a line that ends in an operator (`+ - * / // % < > <= >= == != = | and or not if else`) carries on to the next line; line breaks inside `( )` and `[ ]` are free; outside brackets, only a leading `|` continues a line. A line that starts with any other operator is an error, not a continuation.
 - **Comments** start with `#` and run to the end of the line; a line that starts with `//` is a comment too. Elsewhere `//` is floor division. Block comments (`/* */`) are unsupported.
 - **Parametric helpers:**
   - Persistent scalars across MCP `eval` calls (`m = 2.0`, `h = 8.0`; rolled back by `tx`).
@@ -137,7 +139,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
 | `tube([(x,y,z), ...], r=0.08)` | Polyline pipe sweep |
 | `sheet([[(x,y,z), ...], ...], t=0.02)` | Thickened surface through a grid of points (cloth, canopy, curved panel) |
 | `text3d("TEXT", height=, depth=, font=)` | Built-in rounded outline font (`\n` for lines, capital H = `height`); `font="x.ttf"` any TrueType, `font="pixel"` block font (capitals only) |
-| `load("path.glb\|obj\|stl")` | Import existing `.glb`, `.obj`, or `.stl` mesh (or uploaded asset key in `codesculpt-server`) |
+| `load("path.glb\|obj\|stl\|3mf", plate=)` | Import an existing `.glb`, `.obj`, `.stl` or `.3mf` mesh (or uploaded asset key in `codesculpt-server`); `plate=N` reads one plate of a slicer project |
 | `outline("file.svg", z0, z1, scale=1, width=, height=, center=true, tol=)` | Extrude the filled shapes of an SVG (`path` incl. curves/arcs, `polygon`, `rect`, `circle`, `ellipse`, `transform=`); holes from winding or nesting; overlapping shapes are unioned; y flipped so it reads as drawn. `width=`/`height=` fit the drawing; `tol` = curve flattening (default 0.02 mm). Good for traced outlines and shaped text (any script) exported as SVG |
 
 ### Operations & Selectors
@@ -163,7 +165,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - `section(part, z)` — returns 2D cross-section loop count & area at plane `Z`.
   - `clearance(a, b)` — returns exact minimum 3D distance between parts `a` and `b`.
 - **Advanced Topics (load via `codesculpt spec --topic <name>` or MCP `inspect({ topic })`):**
-  - `maker`: `pot`, `tray`, `lidbox`, `plaque`, `star`, `rrect`, `teardrop`, `peg`, `dovetail`, `snap_hook`, `magnet`, `fit`, `outline`, `heightmap`, `polyhedron`, `displace`, `.bambu.3mf`, `.html`, `.studio.png`
+  - `maker`: `pot`, `tray`, `lidbox`, `plaque`, `star`, `rrect`, `teardrop`, `peg`, `dovetail`, `snap_hook`, `magnet`, `fit`, `outline`, `heightmap`, `trace`, `polyhedron`, `displace`, `lay_flat`, `copies`, `arrange`, `print`, `.bambu.3mf`, `.html`, `.studio.png`
   - `deform`: `solidify(t, offset=-1.0, open_top=false)`, `deform("bend"|"twist"|"taper"|"curve"|"lattice", ...)`
   - `curves`: `bezier([...])`, `nurbs([...])`, `sweep(profile2d, path3d, scale_end=, twist=)`
   - `uv`: `smooth(angle=35)`, `flat()`, `unwrap()`, `vcolor()` (`COLOR_0`), `decimate(ratio=)`

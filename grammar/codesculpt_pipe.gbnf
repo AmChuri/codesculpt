@@ -2,27 +2,52 @@
 # Guarantees 0% syntax errors under grammar-constrained LLM generation.
 # Precedence, loosest first: `a if c else b`, or, and, not, comparison, `|` pipe, + -, * / // %, unary, xs[i].
 # Comments: `#` to the end of the line, `//` only at the start of a line (inside a line `//` is floored division).
+# Lines: a line that ends in an operator carries on; outside brackets a line never starts with one (only
+# a leading `|` continues a line), so a bare statement never starts with + or -. Inside ( ) and [ ] line
+# breaks are free (the `n...` rules).
 
 root       ::= ([ \t]* "//" [^\n]*)? ws-nl (stmt (nl stmt)*)? ws-nl ("#" [^\n]*)?
-stmt       ::= def-stmt | assert-stmt | ident ws "=" ws expr | multi-assign | expr
+stmt       ::= def-stmt | assert-stmt | ident ws "=" ws-nl expr | multi-assign | bare-expr
 assert-stmt ::= "assert" [ \t]+ expr (ws "," ws expr)?
-multi-assign ::= ident (ws "," ws ident)+ ws "=" ws expr
+multi-assign ::= ident (ws "," ws ident)+ ws "=" ws-nl expr
 def-stmt   ::= "def" [ \t]+ ident ws "(" ws-nl param-list? ws-nl ")" ws "=" ws expr
 param-list ::= param (ws-nl "," ws-nl param)* (ws-nl ",")?
-param      ::= ident (ws "=" ws expr)?
+param      ::= ident (ws "=" ws nexpr)?
 expr       ::= or-expr ([ \t]+ "if" [ \t]+ or-expr [ \t]+ "else" [ \t]+ expr)?
 or-expr    ::= and-expr ([ \t]+ "or" [ \t]+ and-expr)*
 and-expr   ::= not-expr ([ \t]+ "and" [ \t]+ not-expr)*
 not-expr   ::= "not" [ \t]+ not-expr | cmp-expr
-cmp-expr   ::= pipe-expr (ws cmp-op ws pipe-expr)?
+cmp-expr   ::= pipe-expr (ws cmp-op ws-nl pipe-expr)?
 cmp-op     ::= "<=" | ">=" | "==" | "!=" | "<" | ">"
-pipe-expr  ::= add-expr (ws-nl "|" ws pipe-call)*
+pipe-expr  ::= add-expr (ws-nl "|" ws-nl pipe-call)*
 pipe-call  ::= pipe-op "(" ws-nl arg-list? ws-nl ")"
 
-add-expr   ::= mul-expr (ws ("+" | "-") ws mul-expr)*
-mul-expr   ::= unary-expr (ws ("*" | "//" | "/" | "%") ws unary-expr)*
+add-expr   ::= mul-expr (ws ("+" | "-") ws-nl mul-expr)*
+mul-expr   ::= unary-expr (ws ("*" | "//" | "/" | "%") ws-nl unary-expr)*
 unary-expr ::= ("+" | "-") ws unary-expr | postfix
-postfix    ::= atom ("[" ws-nl expr ws-nl "]")*
+
+# A statement of its own: the same expression, but it may not start with + or -.
+bare-expr  ::= bare-or ([ \t]+ "if" [ \t]+ or-expr [ \t]+ "else" [ \t]+ expr)?
+bare-or    ::= bare-and ([ \t]+ "or" [ \t]+ and-expr)*
+bare-and   ::= bare-not ([ \t]+ "and" [ \t]+ not-expr)*
+bare-not   ::= "not" [ \t]+ not-expr | bare-cmp
+bare-cmp   ::= bare-pipe (ws cmp-op ws-nl pipe-expr)?
+bare-pipe  ::= bare-add (ws-nl "|" ws-nl pipe-call)*
+bare-add   ::= bare-mul (ws ("+" | "-") ws-nl mul-expr)*
+bare-mul   ::= postfix (ws ("*" | "//" | "/" | "%") ws-nl unary-expr)*
+
+# Inside brackets: the same expression with a line break allowed before or after any operator
+# (`//` right after a line break is a comment there, so floored division stays on its line).
+nexpr      ::= nor-expr (sep "if" sep nor-expr sep "else" sep nexpr)?
+nor-expr   ::= nand-expr (sep "or" sep nand-expr)*
+nand-expr  ::= nnot-expr (sep "and" sep nnot-expr)*
+nnot-expr  ::= "not" sep nnot-expr | ncmp-expr
+ncmp-expr  ::= npipe-expr (ws-nl cmp-op ws-nl npipe-expr)?
+npipe-expr ::= nadd-expr (ws-nl "|" ws-nl pipe-call)*
+nadd-expr  ::= nmul-expr (ws-nl ("+" | "-") ws-nl nmul-expr)*
+nmul-expr  ::= nunary-expr ((ws-nl ("*" | "/" | "%") | ws "//") ws-nl nunary-expr)*
+nunary-expr ::= ("+" | "-") ws-nl nunary-expr | postfix
+postfix    ::= atom ("[" ws-nl nexpr ws-nl "]")*
 
 atom       ::= call
              | tuple-or-paren
@@ -33,14 +58,14 @@ atom       ::= call
 
 call       ::= ident "(" ws-nl arg-list? ws-nl ")"
 arg-list   ::= arg (ws-nl "," ws-nl arg)* (ws-nl ",")?
-arg        ::= (ident ws "=" ws)? expr
+arg        ::= (ident ws "=" ws)? nexpr
 
-tuple-or-paren ::= "(" ws-nl (expr (ws-nl "," ws-nl expr)* (ws-nl ",")?)? ws-nl ")"
-list-lit       ::= "[" ws-nl (list-comp | expr (ws-nl "," ws-nl expr)* (ws-nl ",")?)? ws-nl "]"
-list-comp      ::= expr comp-for+
-comp-for       ::= [ \t\r\n]+ "for" ([ \t\r\n]+ comp-names | ws "(" ws-nl ident (ws-nl "," ws-nl ident)* (ws-nl ",")? ws-nl ")") [ \t\r\n]+ "in" [ \t\r\n]+ ("range" "(" ws-nl range-args ws-nl ")" | expr)
+tuple-or-paren ::= "(" ws-nl (nexpr (ws-nl "," ws-nl nexpr)* (ws-nl ",")?)? ws-nl ")"
+list-lit       ::= "[" ws-nl (list-comp | nexpr (ws-nl "," ws-nl nexpr)* (ws-nl ",")?)? ws-nl "]"
+list-comp      ::= nexpr comp-for+
+comp-for       ::= [ \t\r\n]+ "for" ([ \t\r\n]+ comp-names | ws "(" ws-nl ident (ws-nl "," ws-nl ident)* (ws-nl ",")? ws-nl ")") [ \t\r\n]+ "in" [ \t\r\n]+ ("range" "(" ws-nl range-args ws-nl ")" | nexpr)
 comp-names     ::= ident (ws "," ws ident)*
-range-args     ::= expr (ws-nl "," ws-nl expr (ws-nl "," ws-nl expr)?)?
+range-args     ::= nexpr (ws-nl "," ws-nl nexpr (ws-nl "," ws-nl nexpr)?)?
 
 pipe-op    ::= "add" | "union" | "cut" | "sub" | "diff" | "intersect"
              | "bevel" | "fillet" | "chamfer" | "shell" | "extrude" | "inset" | "subsurf" | "subdiv"
@@ -57,3 +82,4 @@ string     ::= "\"" ([^"\\] | "\\" [^\n])* "\"" | "'" ([^'\\] | "\\" [^\n])* "'"
 nl         ::= ([ \t]* (("#" [^\n]*)? "\r"? "\n" ([ \t]* "//" [^\n]*)? | ";"))+ [ \t]*
 ws-nl      ::= ([ \t\r] | ("#" [^\n]*)? "\n" ([ \t]* "//" [^\n]*)?)*
 ws         ::= [ \t]*
+sep        ::= ([ \t\r] | ("#" [^\n]*)? "\n" ([ \t]* "//" [^\n]*)?)+

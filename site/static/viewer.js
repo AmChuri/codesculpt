@@ -1,7 +1,8 @@
 // A small WebGL2 viewer for the playground, adapted from CodeSculpt's own HTML viewer
 // (crates/codesculpt-core/src/viewer/template.html): same GLB reader, shading and camera.
-// Colours come from the page theme (--cs-viewer-grid, --pg-edge); the canvas is transparent so the
-// page's studio backdrop shows through.
+// Colours come from the page theme (--cs-viewer-grid, --pg-edge, --pg-wire); the canvas is transparent so
+// the page's studio backdrop shows through. Shading: smooth (default) or wireframe (every triangle edge
+// over a faint fill that hides the lines behind it).
 
 // ---------------------------------------------------------------- math (column-major 4x4)
 const M = {
@@ -104,6 +105,20 @@ function flatNormals(pos, idx, nrm) {
   for (let i = 0; i < nrm.length; i += 3) { const n = norm([nrm[i], nrm[i + 1], nrm[i + 2]]); nrm[i] = n[0]; nrm[i + 1] = n[1]; nrm[i + 2] = n[2]; }
 }
 
+/** Every triangle edge once (by vertex index; edges split by flat shading may appear twice). */
+function triEdges(pr) {
+  const seen = new Set(), out = [], nv = pr.pos.length / 3;
+  for (let t = 0; t < pr.idx.length; t += 3) {
+    for (let k = 0; k < 3; k++) {
+      const i = pr.idx[t + k], j = pr.idx[t + (k + 1) % 3], key = i < j ? i * nv + j : j * nv + i;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(pr.pos[3 * i], pr.pos[3 * i + 1], pr.pos[3 * i + 2], pr.pos[3 * j], pr.pos[3 * j + 1], pr.pos[3 * j + 2]);
+    }
+  }
+  return new Float32Array(out);
+}
+
 function featureEdges(pr) {
   if (pr.idx.length > 600000) return new Float32Array(0);
   const key = (i) => `${pr.pos[3 * i].toFixed(6)},${pr.pos[3 * i + 1].toFixed(6)},${pr.pos[3 * i + 2].toFixed(6)}`;
@@ -163,7 +178,7 @@ export class Viewer {
     this.ok = !!this.gl;
     this.parts = [];
     this.st = { yaw: 0.75, pitch: 0.45, dist: 3, target: [0, 0, 0], center: [0, 0, 0], radius: 1, bb: null };
-    this.grid = true; this.edges = false; this.dirty = true;
+    this.grid = true; this.edges = false; this.wire = false; this.dirty = true;
     this.colors = new Map();
     if (!this.ok) return;
     const gl = this.gl;
@@ -199,6 +214,7 @@ export class Viewer {
       for (const b of pr.bufs || []) gl.deleteBuffer(b);
       if (pr.vao) gl.deleteVertexArray(pr.vao);
       if (pr.lvao) gl.deleteVertexArray(pr.lvao);
+      if (pr.wvao) gl.deleteVertexArray(pr.wvao);
     }
     if (this.gridVao) { gl.deleteVertexArray(this.gridVao); gl.deleteBuffer(this.gridBuf); this.gridVao = null; }
     this.parts = [];
@@ -220,7 +236,7 @@ export class Viewer {
       if (pr.col) pr.bufs.push(this._buf(pr.col, ac, 3)); else { gl.disableVertexAttribArray(ac); gl.vertexAttrib3f(ac, 1, 1, 1); }
       const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, pr.idx, gl.STATIC_DRAW);
       pr.bufs.push(ib); pr.count = pr.idx.length;
-      pr.lvao = null; pr.lcount = 0;
+      pr.lvao = null; pr.lcount = 0; pr.wvao = null; pr.wcount = 0;
       gl.bindVertexArray(null);
     }
     this.parts = parts;
@@ -231,6 +247,7 @@ export class Viewer {
     this._grid();
     if (!keepView || !had) this.setView("iso");
     if (this.edges) this._edges();
+    if (this.wire) this._wires();
     this.dirty = true;
     return { tris, parts: parts.length };
   }
@@ -244,6 +261,17 @@ export class Viewer {
       const e = featureEdges(pr);
       pr.lvao = gl.createVertexArray(); gl.bindVertexArray(pr.lvao);
       pr.bufs.push(this._buf(e, gl.getAttribLocation(this.PL, "aP"), 3)); pr.lcount = e.length / 3;
+      gl.bindVertexArray(null);
+    }
+  }
+
+  _wires() {
+    const gl = this.gl;
+    for (const p of this.parts) for (const pr of p.prims) {
+      if (pr.wvao) continue;
+      const e = triEdges(pr);
+      pr.wvao = gl.createVertexArray(); gl.bindVertexArray(pr.wvao);
+      pr.bufs.push(this._buf(e, gl.getAttribLocation(this.PL, "aP"), 3)); pr.wcount = e.length / 3;
       gl.bindVertexArray(null);
     }
   }
@@ -271,6 +299,8 @@ export class Viewer {
   }
   setGrid(on) { this.grid = on; this.dirty = true; }
   setEdges(on) { this.edges = on; if (on && this.ok) this._edges(); this.dirty = true; }
+  /** Wireframe: every triangle edge over a faint fill (false = smooth shading). */
+  setWireframe(on) { this.wire = !!on; if (this.wire && this.ok) this._wires(); this.dirty = true; }
   eye() { const st = this.st, cp = Math.cos(st.pitch); return add(st.target, scl([Math.sin(st.yaw) * cp, Math.sin(st.pitch), Math.cos(st.yaw) * cp], st.dist)); }
 
   _color(name, fallback) {
@@ -304,11 +334,15 @@ export class Viewer {
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
     for (const p of this.parts) for (const pr of p.prims) {
       gl.uniform3fv(U(this.P, "uCol"), pr.color); gl.uniform1f(U(this.P, "uMetal"), pr.metal); gl.uniform1f(U(this.P, "uRough"), pr.rough);
-      gl.uniform1f(U(this.P, "uUseVC"), pr.col ? 1 : 0); gl.uniform1f(U(this.P, "uAlpha"), pr.alpha);
+      gl.uniform1f(U(this.P, "uUseVC"), pr.col ? 1 : 0); gl.uniform1f(U(this.P, "uAlpha"), this.wire ? pr.alpha * 0.16 : pr.alpha);
       gl.bindVertexArray(pr.vao); gl.drawElements(gl.TRIANGLES, pr.count, gl.UNSIGNED_INT, 0);
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
-    if (this.edges) {
+    if (this.wire) {
+      gl.useProgram(this.PL); gl.uniformMatrix4fv(U(this.PL, "uVP"), false, vp); gl.uniform4fv(U(this.PL, "uCol"), this._color("--pg-wire", "rgba(26,24,20,0.7)"));
+      for (const p of this.parts) for (const pr of p.prims) if (pr.wvao) { gl.bindVertexArray(pr.wvao); gl.drawArrays(gl.LINES, 0, pr.wcount); }
+    }
+    if (this.edges && !this.wire) {
       gl.useProgram(this.PL); gl.uniformMatrix4fv(U(this.PL, "uVP"), false, vp); gl.uniform4fv(U(this.PL, "uCol"), this._color("--pg-edge", "rgba(26,24,20,0.8)"));
       for (const p of this.parts) for (const pr of p.prims) if (pr.lvao) { gl.bindVertexArray(pr.lvao); gl.drawArrays(gl.LINES, 0, pr.lcount); }
     }

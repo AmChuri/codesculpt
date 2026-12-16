@@ -67,3 +67,9 @@ pub use scene::{Observation, Scene, SceneError};
 pub use selector::{EdgeSelector, FaceSelector};
 pub use spatial::{ClearanceReport, ContactKind, PartContact, SectionReport};
 pub use units::Unit;
+
+/// The CodeSculpt version (`Cargo.toml`), for every file header and metadata field that names one.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// `codesculpt-core <VERSION>`: the generator written into OBJ, STL, STEP and glTF headers.
+pub const GENERATOR: &str = concat!("codesculpt-core ", env!("CARGO_PKG_VERSION"));

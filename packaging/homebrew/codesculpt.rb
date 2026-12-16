@@ -3,7 +3,7 @@
 # Installs the prebuilt release binaries (no Rust or Xcode tools needed). For a new release,
 # update version and the four sha256 values from the release's *.tar.gz files.
 class Codesculpt < Formula
-  desc "Code-first 3D modelling for makers and LLM agents (CLI + MCP server)"
+  desc "Code-first 3D modelling for LLM agents and makers: model, view, render, print"
   homepage "https://github.com/AmChuri/codesculpt"
   version "0.6.0"
   license "GPL-3.0-or-later"

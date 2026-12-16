@@ -1,7 +1,7 @@
 {
   "name": "codesculpt",
-  "version": "0.6.0",
-  "description": "Code-first 3D modelling for makers and LLM agents: short scripts to watertight, print-ready models, Bambu Studio projects, HTML viewers and studio renders. CLI, WASM library and MCP server.",
+  "version": "0.7.0",
+  "description": "Code-first 3D modelling for LLM agents and makers: model, view, render and print from short scripts. Watertight meshes, GLB/STEP/3MF, a one-file HTML viewer, studio renders and multi-colour Bambu/Orca projects. CLI, WASM library and MCP server.",
   "license": "GPL-3.0-or-later",
   "author": "Amay",
   "contributors": [

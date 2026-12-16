@@ -7,15 +7,16 @@ CodeSculpt forked, and what is worth bringing over.
 
 | | |
 |---|---|
-| Date | 2026-12-15 |
+| Date | 2026-12-16 (issue numbers and head); 2026-12-15 (merge triage) |
 | Fork point | `ef4024e` (Sculta 0.4.6) |
-| upstream/main head | `f50ff23` (post-release 0.4.8-dev, #746; release 0.4.7 is `72f85d5`, #376) |
-| Highest number seen on GitHub | **#762** (issues and PRs share numbers); 62 open issues |
+| upstream/main head | `bdf8553` (docs only: issues-only contributions, pull request instructions removed); triaged up to `f50ff23` (post-release 0.4.8-dev, #746; release 0.4.7 is `72f85d5`, #376) |
+| Highest number seen on GitHub | **#772** (issue); 73 open issues, 164 in all (`gh issue list -R wrong-nebula/sculta`). Pull requests are turned off on the repository (`has_pull_requests: false`; `gh pr list` returns nothing and the pulls API answers 404; head `bdf8553` documents issues-only contributions); former PRs come back as issues ("Former PR #194" is #760, "Former PR #621" is #761) |
 | Triaged this pass | every first-parent merge on upstream/main from `739a894` to `f50ff23` (103 merges, section 0a) |
 | CodeSculpt tested | HEAD after the section 0a ports, 2026-12-15 |
 
-Next check: `git fetch upstream && git log --oneline --first-parent f50ff23..upstream/main`, then
-open PRs numbered above #496 (not triaged: only what reached upstream/main was). Upstream now
+Next check: `git fetch upstream && git log --oneline --first-parent bdf8553..upstream/main`, then
+issues numbered above #772 (`gh issue list -R wrong-nebula/sculta --state all`). Upstream takes
+contributions as issues now, so new fixes arrive as maintainer merges on main. Upstream now
 integrates contributor PRs through `codex/*` maintainer branches; the merge on main carries a
 new number (for example #515 integrates #403 and #410), so look for both numbers in our
 `port:` commits (subject has the merge number, body the original PR).
@@ -31,6 +32,26 @@ Scripts for this pass are in the session scratch folder `ports3/`: `port.py SHA`
 merges one upstream merge (against its first parent, renamed, Tear harness files and the
 bundled wasm skipped), `both.py` resolves conflict blocks, `commit.py` commits exactly the
 listed paths with the PR author.
+
+---
+
+## 00. Upstream issues #763-#772 (filed 2026-12-15)
+
+Checked against CodeSculpt main on 2026-12-16 (native build of main, the CHANGELOG and the code).
+Issue text is the reporters' data; scripts from it were run here, nothing else was taken.
+
+| Issue | What | CodeSculpt status |
+|---|---|---|
+| #763 | `add()`/`cut()` of a 360-point outline on a box fails | **Fixed here** (CHANGELOG Unreleased; `many_point_outline_boolean.rs`) |
+| #764 | `subsurf(1)` after `add()` wrinkles the seam; `--strict --critique` reports nothing | **Reproduces**: the issue script gives the same counts here (edges sharper than 15 deg: 0 convex / 48 concave before `subsurf(1)`, 72 / 210 after) and `--critique` is silent. Candidate (a seam-aware subsurf, or a lint warning) |
+| #765 | `text3d()` turns lowercase into capitals | **Fixed here**: only the `font="pixel"` block font has capitals only; it now warns (`pixel_font_case.rs`) |
+| #766 | `cargo build` fails for mise users: no Rust version set | Not applicable as filed: `Cargo.toml` sets `rust-version = "1.82"` and the README says Rust 1.82+. We have no `rust-toolchain.toml` either; adding one is a toolchain pin (guard BLOCK, human review) |
+| #767 | `shell(t)` on a small-module gear fails for a band of thicknesses | **Fixed here** (CHANGELOG Unreleased; `shell_offset_pinch.rs`) |
+| #768 | `-cad import-step` skips faces whose surface or trim curve is a `COMPLEX` instance | **Applies** (by code): `codesculpt-cad/src/step_import.rs` `parse_nurbs_surface` returns early unless the entity is `B_SPLINE_SURFACE_WITH_KNOTS`, and `sample_edge_curve` has no `COMPLEX` arm. Candidate (STEP import correctness) |
+| #769 | `-cad import-step` tessellates B-spline faces without trimming (open shell) | **Applies** (by code): the NURBS branch of `tessellate_solid` tessellates the whole patch and never calls `collect_face_loops`. Candidate, with #768 |
+| #770 | `sweep(..., scales=[...])`: per-station profile scales | Missing (we have `scale_end` and `twist`). Candidate (feature; in [ROADMAP.md](ROADMAP.md)) |
+| #771 | `deform("noise", ...)` displacement for rocks and terrain | Missing (`displace()` has knurl/weave/ribs/dots/brick/image patterns, no noise). Candidate (feature; in ROADMAP.md) |
+| #772 | `mat(..., faces=slope(a, b))`: material by face slope | Missing (`faces=` takes `top`, `bottom`, `sides`, `all`). Candidate (feature; in ROADMAP.md) |
 
 ---
 
@@ -221,7 +242,7 @@ T / ISO.
 2026-12-09/10. They are one piece of work: a rewrite of the boolean engine for speed (localized
 booleans, exact CDT splitting, certificates, SIMD, a shared 4-wide BVH). No new language features.
 
-**Status (2026-12-11): ported on branch `upstream-boolean`**, one commit per upstream commit
+**Status: merged into main** (ported 2026-12-11 on branch `upstream-boolean`, `68c50ea` .. `d391721`), one commit per upstream commit
 (upstream author kept, renamed, AI trailer lines removed), then CodeSculpt fixes. #377, #320 and
 #21 stay on top of the new engine (#320's reflected retry now sits in `boolean_op_unchecked_core`
 so owned pipe stages keep it; `fillet=` drops the boolean's certificates). Measured on the branch
@@ -290,9 +311,10 @@ compared to an exact cell decomposition to 1e-9 (`--json` full-precision volume)
 
 So upstream main does **not** replace #377: keep it when porting.
 
-### Regression in CodeSculpt from our #377 port (fix before anything else)
+### Regression in CodeSculpt from our #377 port (done)
 
-**Fixed on `upstream-boolean`:** the conformed seam is now finished alongside the unconformed one
+**Done, checked 2026-12-16:** the script below gives `OK ... WT=ok NM=0 B=0 g=3 vol=118.551` on a
+native build of main and in the npm WASM build. **Fixed on `upstream-boolean`** (now on main): the conformed seam is now finished alongside the unconformed one
 when conforming leaves it open, and the better one is kept
 (`crates/codesculpt-lang/tests/boolean_touching_regressions.rs`). The new engine's split already
 closes this script; the fix keeps the old failure mode from coming back.
@@ -406,16 +428,16 @@ numbers, the commit messages do not.
 | #364 | Upstream contribution licensing terms and DCO check (their policy; see licensing below). |
 | #367 #378 | Benchmarks for upstream's README claims. Useful reading for our CodeSculpt vs Sculta vs Blender benchmark TODO. |
 | #380 | Blender review example. |
-| #120 #122 #251 #252 #266 #309 #363 #373 #381 | Upstream README/docs. #381 reminds us we have no SECURITY.md either. |
+| #120 #122 #251 #252 #266 #309 #363 #373 #381 | Upstream README/docs. #381 asked for a SECURITY.md; ours is [SECURITY.md](SECURITY.md). |
 
 ### 2.6 Recommended port order
 
-1. Fix our #377 regression (`mill_min.sculpt` above). Not a port, but it breaks common geometry.
+1. ~~Fix our #377 regression (`mill_min.sculpt` above)~~ (done; passes on main 2026-12-16).
 2. Tiny fixes: ~~#402, #401 (with its test change), #284, #47~~ (done), #375, the `[profile.release]` block
    from `be9172a`, and ~~`cargo update -p serde_json` (issue #355)~~ (done).
 3. ~~#399 loft corners, #388 discarded statements, #400 (#394/#395 parts only)~~ (done 2026-12-10).
 4. #359 and the npm batch #403-#412 (only if the npm package stays).
-5. Upstream main boolean series on its own branch, keeping #377 (fixed), #320 and #21 on top.
+5. ~~Upstream main boolean series on its own branch, keeping #377 (fixed), #320 and #21 on top~~ (merged into main).
 6. ~~Language: #390 spline revolve, then #391 and the nested-comprehension part of #194, then #133 assert~~ (done 2026-12-12).
 7. Output extras: #389 hidden lines, #383 camera path, #369 STEP, #387 security.
 
@@ -431,7 +453,7 @@ numbers, the commit messages do not.
 | #767 | `gear(20, m=0.1, h=0.3) \| shell(t)` fails for t = 0.074-0.088 ("exceeds wall or notch width") while 0.072 and 0.090 work | **Yes** (same band; also `gear(8)` and `gear(12)`). **Fixed here** 2026-12-15, the issue's idea (keep the largest loop where the offset crosses itself) taken further: edge collapses in time order, the split made where the fronts first meet and the offset continued from the main loop, and a wall-distance check on every offset; the sweep is monotonic and thick gear shells keep the full wall (`shell_offset_pinch.rs`) | none (open; patch in the issue) |
 | #765 | `text3d()` silently turns lowercase into capitals | Only with `font="pixel"` (our default outline font has lowercase). **Fixed here** 2026-12-15: one `WARN` line naming the drawn text (`pixel_font_case.rs`); docs updated | none (open) |
 | #398 | `loft()` cuts profile corners (up to 2.5 mm) and passes `--strict` | Fixed by our #399 port (was vol 4335.866 vs 4455.800, height 46.92 vs 47.60; now identical to `extrude2d`) | PR #399 |
-| #193 | Many-hole booleans scale badly | **Yes**: 400-hole panel 5.45 s (upstream main 0.34 s). Also: a single `cut(cyl(3, 20, at=[400 points]))` on a 400 mm plate **fails `--strict`** (non-manifold, 111 s with 32 segments, 37 s with 16). 100 holes pass. Fails the same way on upstream main and with #199; not yet reported upstream. **Fixed on `upstream-boolean`**: a tool of 8+ pieces with pairwise-disjoint boxes is cut as a batch of its pieces (400 holes in 1.3 s; failure started at 68 holes on the 400 mm plate) | Upstream main for speed; the single-cut fix is ours (could go upstream) |
+| #193 | Many-hole booleans scale badly | **Yes**: 400-hole panel 5.45 s (upstream main 0.34 s). Also: a single `cut(cyl(3, 20, at=[400 points]))` on a 400 mm plate **fails `--strict`** (non-manifold, 111 s with 32 segments, 37 s with 16). 100 holes pass. Fails the same way on upstream main and with #199; not yet reported upstream. **Fixed on `upstream-boolean`** (now on main): a tool of 8+ pieces with pairwise-disjoint boxes is cut as a batch of its pieces (400 holes in 1.3 s; failure started at 68 holes on the 400 mm plate) | Upstream main for speed; the single-cut fix is ours (could go upstream) |
 | #396 | FLOATING_SHELL for `at=[...]` instancing, PART_INTERSECTION for intended overlaps | **Yes** (`cyl(3, 3.2, at=[3 points])` gives FLOATING_SHELL; seated button gives PART_INTERSECTION) | Part of #194 (severity to Info) |
 | #395 | Bevel fallback warning has no location; `gear()` error names wrong params; no `_` hint | Fixed by our #400 port (all three) | PR #400 |
 | #394 | Single-part `.blend` object named `codesculpt_mesh` | Fixed by our #400 port (checked on the glTF the Blender bridge imports; Blender not on PATH) | PR #400 |
@@ -466,9 +488,9 @@ numbers, the commit messages do not.
 | #264 | path tracer | Done differently: our studio path-traced `*.studio.png` |
 | #68 | multi-material merge without booleans | Partly: `group()` makes multi-part objects in `.bambu.3mf` |
 | #43 | prebuilt binaries | We ship a Homebrew formula |
-| #274 | npm provenance | Not in our `npm-publish.yml`; worth adding |
-| #379 | private security reporting | We have no SECURITY.md |
-| #191 | size budgets | Our release binary is 4.9 MB unstripped; take the release profile from `be9172a` |
+| #274 | npm provenance | Done: `.github/workflows/npm-publish.yml` publishes with `npm publish --access public --provenance` |
+| #379 | private security reporting | [SECURITY.md](SECURITY.md) (GitHub private vulnerability reporting must be turned on in the repository settings) |
+| #191 | size budgets | Release profile taken (thin LTO, one codegen unit, stripped symbols; releases use full LTO): the 0.6.0 CLI is 4.2 MB (macOS arm64, Linux aarch64) to 5.5 MB (Linux x86_64), the WASM module 2.4 MB |
 | #67 #167 #234 #249 #258 #271 #334 #338 #360 #370 #256 #362 | UVs for tiling, game-asset field report, skinned poses, rig crate, fuzzing, USDA, textures, DXF/PDF, articulation clearance, sheet metal, community recipes, licensing | Not needed for maker work now; DXF (#338) could matter for laser-cut stencils later |
 
 ---

@@ -824,6 +824,7 @@ fn main() {
         scene.export_settings = export_settings;
         if let Some(u) = unit {
             scene.unit = u;
+            scene.unit_set = true;
         }
         scene
     };

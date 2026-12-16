@@ -9,7 +9,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.png">
-    <img src="assets/banner-light.png" width="100%" alt="CodeSculpt: code-first 3D modelling for makers and LLM agents. A 6-line name tag script with its real eval output, benchmark numbers, and six parts rendered by codesculpt (textured pot, lidded box, name tag, SVG coaster, peg-and-hole joint, 3-colour plaque), each watertight, print-checked and sliced in OrcaSlicer.">
+    <img src="assets/banner-light.png" width="100%" alt="CodeSculpt: code-first 3D modelling for LLM agents and makers: model, view, render and print. A 6-line name tag script with its real eval output, benchmark numbers, and six parts rendered by codesculpt (textured pot, lidded box, name tag, SVG coaster, peg-and-hole joint, 3-colour plaque), each watertight, print-checked and sliced in OrcaSlicer.">
   </picture>
 </p>
 <p align="center"><sub>Everything on the banner is real output of <code>codesculpt</code> 0.6.0, measured 2026-12-15 on an Apple-silicon Mac (<a href="bench/results/three_way_2026-12-15.md">on battery</a>, other apps running).
@@ -24,9 +24,10 @@ Rebuild: <code>python3 assets/brand/build.py</code> (with <code>tiktoken</code>)
 <p align="center"><img src="assets/demo.gif" width="800" alt="Demo, about 14 seconds, looping: an agent asks for a knurled knob for a 6 mm D-shaft, a two-colour key tag that says ADA, and a box with a slip-fit lid. For each, a short CodeSculpt-Pipe script is typed, the path-traced studio render of that script turns, and the real codesculpt --terse output appears: OK with the run time, one line per part, and PRINT a1/pla: ok; the key tag also lists its two Bambu filament slots. It ends on the CodeSculpt logo, the one-line install and the links."></p>
 <p align="center"><sub>Real scripts, real <code>codesculpt</code> 0.6.0 output and studio renders (<a href="assets/brand/make_demo.py">make_demo.py</a>). Try it in your browser: <a href="https://amchuri.github.io/codesculpt/playground.html">live playground</a>.</sub></p>
 
-**Code-first 3D modelling for makers and LLM agents.** Describe a part in a few lines of
-`CodeSculpt-Pipe`, get a watertight, print-ready model, a Bambu Studio project, a one-file 3D
-viewer and a studio photo, from one command. One small Rust binary, no Blender, no GPU.
+**Code-first 3D modelling for LLM agents and makers: model, view, render and print.** Describe an
+object in a few lines of `CodeSculpt-Pipe` and get a watertight model, a one-file 3D viewer, a
+studio render, GLB/STEP for other tools, and print-ready files with a multi-colour Bambu Studio /
+OrcaSlicer project, all from one command. One Rust binary, no Blender, no GPU.
 
 CodeSculpt is a fork of [Sculta](https://github.com/wrong-nebula/sculta) (GPL-3.0-or-later) by
 wrong-nebula. Sculta built the fast, strict manifold kernel and the pipe language; CodeSculpt
@@ -37,6 +38,10 @@ adds the maker toolkit on top. See [NOTICE.md](NOTICE.md) and [CHANGELOG.md](CHA
 - **Short scripts, cheap tokens.** A name tag with a magnet pocket is 4 lines. Recipes
   (`pot`, `lidbox`, `tray`, `plaque`, `peg`, `dovetail`, `snap_hook` ...) replace pages of
   boolean code, so an agent writes less and gets it right first time.
+- **Models to look at, parts to print.** The same language builds game assets, product mock-ups,
+  rooms, procedural art and mechanical assemblies with materials, instancing, loft, sweep and
+  revolve. The [gallery](https://amchuri.github.io/codesculpt/gallery.html) has 28 models to view
+  and 30 to print, each a script of 6 to 15 lines.
 - **Terse feedback.** `--terse` answers with one line per part (size, position, volume, holes)
   and a short, verified fix line when something fails.
 - **Fits that print.** `fit("slip")`, `fit("snug")`, `fit("magnet")` ... return clearances
@@ -85,7 +90,7 @@ letters on two filaments,
 | Everyday objects | `pot(h, d, belly=, neck=, wall=)`, `tray`, `lidbox(w, d, h, fit=)`, `plaque`, `star`, `rrect` |
 | Joints and fits | `pin, hole = peg(d, h)`, `tail, socket = dovetail(...)`, `snap_hook`, `magnet(d, h)`, `teardrop` holes that print without support, `fit("press"\|"snug"\|"slip"\|"loose"\|"magnet"\|"hole")` |
 | Text | `text3d("Name")` with a built-in rounded outline font (Latin, ₹, €), any `.ttf` with `font=`, multi-line |
-| Your drawings | `outline("logo.svg", z0, z1, width=)` for paths, shapes and text in any script; `heightmap("photo.png", width=, depth=)` for reliefs |
+| Your drawings | `outline("logo.svg", z0, z1, width=)` for paths, shapes and text in any script; `trace("photo.png", 0, 3, width=80)` extrudes the dark shapes of a drawing, logo or cut-out photo (`stroke=2.4` turns pen lines into a stencil); `heightmap("photo.png", width=, depth=)` for reliefs |
 | Surface finish | `\| displace("weave"\|"knurl"\|"ribs"\|"dots"\|"brick"\|"texture.png", depth=)`, `fillet`, `chamfer`, `bevel` |
 | Broken meshes | `load("scan.stl") \| repair()` welds, fixes winding, fills holes, drops debris |
 | Coming from Blender | `codesculpt from-blender model.blend` writes a readable script: plain boxes, cylinders, cones, spheres and tori with Boolean, Bevel, Solidify, Array and Mirror modifiers become code, everything else a `.glb` it loads, all checked against Blender's own mesh; `load("model.blend")` / `load_scene()` read it directly (needs a local Blender) |
@@ -103,10 +108,11 @@ lint, blueprint drawings and `.step` export.
 ## Gallery
 
 The [gallery](https://amchuri.github.io/codesculpt/gallery.html) has 58 models, each a script of
-6 to 15 lines in [examples/gallery](examples/gallery/): 30 everyday things to 3D print (desk, kitchen,
-home, workshop, gadgets, toys), each passing `eval --print` and sliced in OrcaSlicer for print time
-and grams, and 28 3D models (low-poly game assets, product design, architecture and interior,
-procedural art, mechanical assemblies, scenes) with materials, instancing, loft, sweep and revolve.
+6 to 15 lines in [examples/gallery](examples/gallery/): 28 3D models to view (low-poly game assets,
+product design, architecture and interior, procedural art, mechanical assemblies, scenes) with
+materials, instancing, loft, sweep and revolve, and 30 everyday things to 3D print (desk, kitchen,
+home, workshop, gadgets, toys), all sliced in OrcaSlicer for print time and grams. 29 of the 30 pass
+`eval --print` with no issues; the cable chain reports one (a 10 mm² unsupported ceiling on its link).
 Open any of them in the playground, look at it in 3D, or download STL, 3MF, `.bambu.3mf`, GLB, OBJ or
 an HTML viewer, made in the browser. `python3 site/make_gallery.py` re-checks, re-slices and
 re-renders them into [gallery.json](examples/gallery/gallery.json).
@@ -125,7 +131,7 @@ curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/install.sh 
 It picks the right build for your machine (macOS Apple silicon or Intel, Linux x86_64 or aarch64),
 checks it against the SHA-256 published with the [release](https://github.com/AmChuri/codesculpt/releases/latest),
 puts both programs in `~/.local/bin` and tells you if that folder is not on your `PATH` yet.
-Options: `CODESCULPT_VERSION=v0.6.0` for a specific release, `CODESCULPT_INSTALL_DIR=/somewhere/bin` for
+Options: `CODESCULPT_VERSION=v0.7.0` for a specific release, `CODESCULPT_INSTALL_DIR=/somewhere/bin` for
 another folder. Run the same command again to update.
 
 ### 2. Download a release by hand
@@ -157,9 +163,12 @@ npx -y codesculpt eval --strict --out part.stl part.sculpt   # no install
 npm install -g codesculpt                                    # codesculpt and codesculpt-mcp on PATH
 ```
 
-The same engine compiled to WebAssembly. It covers modelling and every export, but not the parts
-that need your machine: `codesculpt slice`, `eval --print`, `view`, `from-blender` and `load("x.blend")`
-are native only. On Windows use npm, or the Linux build inside WSL.
+The same engine compiled to WebAssembly. It covers modelling and every export, and reads the files a
+script names (`load("x.stl")`, `trace("logo.png")`, `outline`, `heightmap`, `displace("x.png")`,
+`text3d(font=)`) when the path is a quoted string in the call: relative paths start from the
+script's folder in the CLI and inside `--root` in the MCP server. The parts that need your machine
+are native only: `codesculpt slice`, `eval --print`, `view`, `from-blender` and `load("x.blend")`.
+On Windows use npm, or the Linux build inside WSL.
 
 ### 4. Homebrew (macOS, Linux)
 
@@ -240,7 +249,7 @@ Available engines include CodeSculpt for geometry and CAD export, [Hullyeah](htt
 
 ### MCP Server Setup (`codesculpt-mcp` / `npx -p codesculpt codesculpt-mcp`)
 
-Add CodeSculpt's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **900 `o200k` tokens** total, with fused `eval(out=[])`, batched `export(paths=[])`, named `view`, `inspect(part/lint)`, delta-first `observe()`, staleness `sync:`, and opt-in `--log` JSONL session journaling across native & WASM) to any MCP client:
+Add CodeSculpt's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1,280 `o200k` tokens** total, most of it the language spec in `eval`'s description, with fused `eval(out=[])`, batched `export(paths=[])`, named `view`, `inspect(part/lint)`, delta-first `observe()`, staleness `sync:`, and opt-in `--log` JSONL session journaling across native & WASM) to any MCP client:
 
 ```json
 {
@@ -255,7 +264,7 @@ Add CodeSculpt's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **90
 
 Or invoke directly from any shell-capable agent:
 ```bash
-codesculpt spec                                                # ~485-token language reference
+codesculpt spec                                                # ~830-token language reference
 codesculpt eval --strict --critique --out out.glb script.sculpt # transactional eval + 0-tok clean critique
 codesculpt inspect part.stl                                    # invariants + compiled CAD facts (planes, bores, wall thickness)
 codesculpt lint --json script.sculpt                            # Layer A geometric lint + contact graph
@@ -294,7 +303,7 @@ Because `wasm/codesculpt.wasm` is a zero-import WebAssembly module (zero WASI, z
 | Environment | Providers / Runtimes | How to Run |
 |---|---|---|
 | **Edge & Browsers** | Cloudflare Workers, Vercel Edge, Netlify Edge, Deno Deploy, Supabase Edge Functions, Fastly Compute, Chrome/Safari/Firefox | Zero-boilerplate on Cloudflare Workers (`workerd` auto-imports `codesculpt.wasm`); `codesculpt/edge` + `codesculpt/codesculpt.wasm` (or `fetch()`) everywhere else |
-| **Serverless & Containers** | AWS Lambda (`x86_64` & Graviton `aarch64`), ECS/Fargate, App Runner, Cloudflare Containers, Google Cloud Run, Fly.io, Azure, Railway, Render | `npm install codesculpt` on Node runtimes, static `musl` binary, or the `< 5 MB` `FROM scratch` [`Dockerfile`](Dockerfile) (`codesculpt-server`) |
+| **Serverless & Containers** | AWS Lambda (`x86_64` & Graviton `aarch64`), ECS/Fargate, App Runner, Cloudflare Containers, Google Cloud Run, Fly.io, Azure, Railway, Render | `npm install codesculpt` on Node runtimes, static `musl` binary, or the ~10 MB `FROM scratch` [`Dockerfile`](Dockerfile) (`codesculpt-server` + `codesculpt`) |
 | **Agent VMs & Notebooks** | `boat.dev`, Modal, E2B, Daytona, Google Colab, Kaggle, Codespaces, Gitpod | `npx -y codesculpt`, `cargo build --release`, or static Linux binary |
 | **No-Network Sandboxes** | ChatGPT VM (Code Interpreter / Custom GPTs), air-gapped AWS Lambda & containers | Upload `codesculpt-sandbox-linux-x86_64.zip` from GitHub Releases (static `codesculpt` + zero-dep [`sandbox/codesculpt.py`](sandbox/codesculpt.py) + `SKILL.md`) |
 
@@ -355,7 +364,7 @@ Start from the [**Documentation Hub (`docs/README.md`)**](docs/README.md) or jum
 | Embed `codesculpt` in Node.js, Cloudflare Workers, Edge, or browsers | [How to embed codesculpt in JS, Edge, and Browsers](docs/how-to/embed-wasm-js.md) |
 | Deploy `codesculpt-server`, Docker, AWS Lambda, or offline sandboxes | [How to deploy CodeSculpt (HTTP, Docker, Cloud & Sandboxes)](docs/how-to/deploy-http-server.md) |
 | Author in `mm`/`in` or heal & decimate existing meshes | [How to work with units and process existing meshes](docs/how-to/units-and-mesh-processing.md) |
-| CLI flags, exit codes, and native vs WASM parity | [Reference: CLI (`codesculpt` and `codesculpt`)](docs/reference/cli.md) |
+| CLI flags, exit codes, and native vs WASM parity | [Reference: CLI (native and npm `codesculpt`)](docs/reference/cli.md) |
 | `CodeSculpt-Pipe`, `CodeSculpt-DSL`, units, and format matrix | [Reference: Language, units, and formats](docs/reference/language-and-formats.md) |
 | MCP schemas, JS/TS/Edge API, and HTTP endpoints & limits | [Reference: MCP, JS/TS/Edge, and HTTP APIs](docs/reference/apis.md) |
 | Design rationale, 6-crate workspace, and transactional kernel | [Why CodeSculpt exists](docs/explanation/why-codesculpt.md) · [Architecture](docs/explanation/architecture.md) |
@@ -381,7 +390,8 @@ same three arms ([`bench/canonical_three_way.py`](bench/canonical_three_way.py),
 Contributions are welcome! Start here:
 
 - **Contributor Guide:** [`CONTRIBUTING.md`](CONTRIBUTING.md) — build/test commands, crate layout, non-negotiable binary/token/manifold budgets, and design-review process.
-- **Public Roadmap:** [`ROADMAP.md`](ROADMAP.md) — what works today, planned core improvements, opt-in zero-bloat addons, and companion-app boundaries.
+- **Public Roadmap:** [`ROADMAP.md`](ROADMAP.md) — what works today, what comes next, and what stays out of core.
+- **Security:** [`SECURITY.md`](SECURITY.md) — how to report a vulnerability privately, and what is in scope.
 - **Blueprints & RFCs:** [`contribute/`](contribute/README.md) — detailed specs for [`codesculpt-print`](contribute/codesculpt-print.md) (3D printing DFM & multi-color `.3mf`), [`codesculpt-ue`](contribute/codesculpt-ue.md) (UE5 / OpenUSD), [`craftsmanship`](contribute/craftsmanship.md), and [`retopo`](contribute/retopo.md).
 
 ---

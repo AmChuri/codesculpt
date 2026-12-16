@@ -37,6 +37,8 @@ body { color: var(--cs-ink); font-family: var(--cs-font-body); -webkit-font-smoo
 #banner { width: 2400px; height: 1350px; padding: 58px 72px 50px; grid-template-rows: auto auto 1fr auto; row-gap: 30px; }
 .hd { display: flex; justify-content: space-between; align-items: flex-start; gap: 40px; }
 .hd .wordmark { height: 104px; margin-left: -4px; }
+.hd > div:first-child { min-width: 0; }
+#banner .tagline { white-space: nowrap; }
 .tagline { font: 500 52px/1.15 var(--cs-font-display); letter-spacing: var(--cs-tracking-display); margin: 22px 0 0; }
 .tagline b { font-weight: 700; color: var(--cs-accent-ink); }
 .sub { font: 400 30px/1.35 var(--cs-font-body); color: var(--cs-ink-2); margin: 14px 0 0; }
@@ -143,7 +145,7 @@ pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
     <div>
       <img class="wordmark wm-dark" src="logo/wordmark-dark.svg" alt="CodeSculpt">
       <img class="wordmark wm-light" src="logo/wordmark-light.svg" alt="CodeSculpt">
-      <p class="tagline">Code-first 3D modelling for <b>makers</b> and <b>LLM agents</b></p>
+      <p class="tagline">Code-first 3D modelling for <b>LLM agents</b> and <b>makers</b>: model, view, render and print</p>
       <p class="sub">Short scripts in; watertight, print-ready parts out, with a slicer project, 3D viewer and studio photo.</p>
     </div>
     <div class="hd-right">
@@ -168,7 +170,7 @@ pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
   <div class="left">
     <img class="wordmark wm-dark" src="logo/wordmark-dark.svg" alt="CodeSculpt">
     <img class="wordmark wm-light" src="logo/wordmark-light.svg" alt="CodeSculpt">
-    <p class="tagline">Code-first 3D modelling for <b>makers</b> and <b>LLM agents</b></p>
+    <p class="tagline">Code-first 3D modelling for <b>LLM&nbsp;agents</b> and <b>makers</b>:<br>model, view, render and print</p>
     <p class="sub">Short scripts in, watertight print-ready parts out.</p>
     <p class="url">github.com/AmChuri/codesculpt</p>
     <div class="mini" id="mini"></div>

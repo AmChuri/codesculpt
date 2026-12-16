@@ -1,6 +1,6 @@
 # MCP, JS/TS/Edge, and HTTP API reference
 
-Exact interface contracts verified against `AmChuri/codesculpt` `v0.6.0` (`crates/codesculpt-mcp/src/main.rs`, `bin/codesculpt-mcp.mjs`, `lib/edge.mjs`, `lib/workerd.mjs`, `lib/index.mjs`, `lib/index.d.ts`, and `crates/codesculpt-server/src/main.rs`).
+Exact interface contracts verified against `AmChuri/codesculpt` `v0.7.0` (`crates/codesculpt-mcp/src/main.rs`, `bin/codesculpt-mcp.mjs`, `lib/edge.mjs`, `lib/workerd.mjs`, `lib/index.mjs`, `lib/index.d.ts`, and `crates/codesculpt-server/src/main.rs`).
 
 ## MCP stdio JSON-RPC 2.0 API
 
@@ -8,9 +8,9 @@ Exact interface contracts verified against `AmChuri/codesculpt` `v0.6.0` (`crate
 - **Transport**: newline-delimited JSON-RPC 2.0 over stdin/stdout.
 - **Frame limit** (native server): a single request line larger than 16 MiB is rejected with JSON-RPC error `-32600`; the rest of the line is drained and the session stays usable.
 - **Protocol version**: `"2024-11-05"`.
-- **Server identity**: `{ "name": "codesculpt-mcp", "version": "0.6.0" }`.
+- **Server identity**: `{ "name": "codesculpt-mcp", "version": "0.7.0" }`.
 - **Supported methods**: `initialize`, `ping`, `tools/list`, `tools/call`.
-- **Token budget**: The contributor ceiling is fewer than 800 `o200k` tokens across all four tool definitions.
+- **Token cost**: the four tool definitions are about 1,280 `o200k` tokens: 1,280 for the native `codesculpt-mcp` and 1,259 for the npm server, which has no `print` argument (compact JSON of the `tools/list` result, counted with tiktoken `o200k_base` on 2026-12-16). 832 of them are the `CodeSculpt-Pipe` spec that `eval`'s description embeds (`codesculpt spec`); topic specs load on demand through `inspect({ topic })`.
 - **File-access roots (opt-in)**: start either server with `--root DIR` (repeatable) or `CODESCULPT_MCP_ROOT=DIR[:DIR]` to confine `eval.out`, `export.path`/`paths`, and `load()`/`import()` files to those folders. Symlinks (including dangling links) are resolved and `..` is collapsed before the check; a request with any path outside the roots is refused whole, before anything is written. A relative path resolves against the server's working folder; a server started outside every root (as MCP clients often start it) works in the first root, so `out: ["b.glb"]` writes `<root>/b.glb`. Without a root the servers keep their unrestricted behaviour. The native `codesculpt-mcp`, `codesculpt-print --mcp` and `codesculpt-cad --mcp` exit 2 when a root is blank, a `--root` has no folder, or a root is not an existing folder. Recommended whenever an agent can be steered by untrusted content.
 - **Same roots for `codesculpt-print --mcp` and `codesculpt-cad --mcp`**: both accept the same `--root DIR` / `CODESCULPT_MCP_ROOT` and apply it to every file a tool reads or writes: `input` files, `out` and `heatmap_out`, and `load()`/`import()` inside scripts. Any argument after `--mcp` other than `--root` is a usage error (exit 2), so a typo cannot start an unrestricted server.
 
@@ -44,7 +44,7 @@ Zero runtime dependencies and zero top-level `node:*` imports.
 | --- | --- | --- |
 | `loadCodeSculpt` | `loadCodeSculpt(wasmSource?: WasmSource, opts?: LoadCodeSculptOptions)` | `Promise<CodeSculptEngine>` |
 | `evalPipe` | `evalPipe(code: string, opts?: EvalOptions)` | `Promise<CodeSculptObservation>` |
-| `exportMesh` | `exportMesh(code: string, format?: "glb" \| "step" \| "stp" \| "3mf" \| "stl" \| "obj" \| "svg" \| "png", opts?: ExportOptions)` | `Promise<Uint8Array>` |
+| `exportMesh` | `exportMesh(code: string, format?: "glb" \| "step" \| "stp" \| "3mf" \| "stl" \| "obj" \| "svg" \| "png" \| "html" \| "htm" \| "bambu.3mf" \| "studio.png", opts?: ExportOptions)` | `Promise<Uint8Array>` |
 | `renderPng` | `renderPng(code: string, size?: number, opts?: ExportOptions)` | `Promise<Uint8Array>` |
 | `drawSvg` | `drawSvg(code: string, opts?: ExportOptions)` | `Promise<string>` |
 | `getSpec` | `getSpec(opts?: SpecOptions)` | `Promise<string>` |
@@ -54,9 +54,10 @@ Zero runtime dependencies and zero top-level `node:*` imports.
 
 - `WasmSource`: `WebAssembly.Module | WebAssembly.Instance | CodeSculptEngine | ArrayBuffer | ArrayBufferView | Response | URL | string` (or a `Promise` resolving to any of those).
 - `LoadCodeSculptOptions`: `{ fresh?: boolean }` (`fresh: true` creates a new `WebAssembly.Instance` instead of reusing the cached engine).
-- `SessionEvalOptions`: `{ dialect?: CodeSculptDialect; strict?: boolean; unit?: CodeSculptUnit | string }` (`strict` defaults to `true`, `dialect` defaults to `"pipe"`).
+- `SessionEvalOptions`: `{ dialect?: CodeSculptDialect; strict?: boolean; unit?: CodeSculptUnit | string; terse?: boolean }` (`strict` defaults to `true`, `dialect` defaults to `"pipe"`; `terse: true` gives one short line per healthy part, like `--terse`, and stays on for the session).
 - `EvalOptions extends SessionEvalOptions`: adds `{ wasm?: WasmSource }`.
-- `ExportOptions extends EvalOptions`: adds `{ part?: string; size?: number }`.
+- `ExportOptions extends EvalOptions`: adds `{ part?: string; scene?: boolean; size?: number; view?: CodeSculptView | string; spp?: number }` (`scene: true` exports all named parts; `size` is the PNG size, default `512`, or the `.studio.png` width, default `900`; `spp` is samples per pixel for `.studio.png`, default `64`).
+- `StudioPngOptions`: `{ part?: string; scene?: boolean; size?: number; view?: CodeSculptView | string; spp?: number }`.
 - `EngineSpecOptions`: `{ dialect?: CodeSculptDialect; gbnf?: boolean }`; `SpecOptions extends EngineSpecOptions` adds `{ wasm?: WasmSource }`.
 - `TopicOptions`: `{ wasm?: WasmSource }`.
 - `CodeSculptObservation`: `{ ok: boolean; elapsed_ms: number; parts: Record<string, CodeSculptInvariants>; diff: string; warnings: string[]; text: string }`.
@@ -65,15 +66,24 @@ Zero runtime dependencies and zero top-level `node:*` imports.
 ### `CodeSculptEngine`, `CodeSculptSession`, and isolate trap recovery
 
 - `engine.spec(opts?: EngineSpecOptions): string`: returns the compiled language specification or GBNF grammar.
-- `engine.specTopic(topic: string): string`: returns the domain specification for `"deform"`, `"curves"`, `"uv"` / `"normals"`, `"remesh"`, or `"scene"`.
+- `engine.specTopic(topic: string): string`: returns the domain specification for `"maker"` / `"recipes"`, `"deform"`, `"curves"`, `"uv"` / `"normals"`, `"remesh"`, or `"scene"`.
 - `engine.createSession(): CodeSculptSession`: allocates a stateful WASM scene session.
 - `session.setUnit(unit: CodeSculptUnit | string): string`: sets the session model unit (`m|cm|mm|um|in|ft`).
+- `session.setTerse(on?: boolean): string`: token-lean observations, like CLI `--terse`.
+- `session.insertAsset(name: string, bytes: Uint8Array): string`: attaches a file by name (WASM has no filesystem): meshes for `load("name")` (`.glb`, `.obj`, `.stl`, `.3mf`), SVGs for `outline()`, pictures for `heightmap()` and `trace()`, fonts for `text3d(font=)`.
 - `session.eval(code: string, opts?: SessionEvalOptions): CodeSculptObservation`: evaluates code against the persistent scene.
 - `session.inspect(): CodeSculptObservation`: returns the current scene observation without mutating state.
+- `session.inspectPart(part: string): string`: one part's invariants, tags and sync status.
+- `session.syncStatus(): CodeSculptSyncStatus`: revision and render/export staleness.
+- `session.lint(opts?: { includeRawBox?: boolean }): CodeSculptLintReport`: Layer A craftsmanship lint and the assembly contact graph.
 - `session.tx(action: "checkpoint" | "rollback" | "undo" | "reset", tag?: string): string`: manages O(1) scene snapshots.
-- `session.exportBytes(format, opts?: { part?: string; size?: number }): Uint8Array`: exports a single part or visual render.
-- `session.exportSceneBytes(): Uint8Array`: exports all named parts as a multi-node `.glb` scene graph.
+- `session.exportBytes(format, opts?: { part?: string; size?: number; view?: string; spp?: number }): Uint8Array`: exports a single part or visual render in any `exportMesh` format.
+- `session.exportSceneBytes(format?, opts?: { size?: number; view?: string; spp?: number }): Uint8Array`: exports all named parts together (`.glb` by default, a multi-node scene graph; also `.obj`, `.3mf`, `.stl`, `.step`, `.svg`, `.png`, `.html`, `.bambu.3mf`, `.studio.png`).
+- `session.exportStudioPngBytes(opts?: StudioPngOptions): Uint8Array`: path-traced `.studio.png` of a part or the whole scene (one core in WASM, so slower than native).
+- `session.exportScenePngBytes(size?, view?)`, `session.exportViewPngBytes(opts?)`: PNG previews of the whole scene or of one part; `session.markRendered()` records that the current revision was rendered.
+- `session.exportSceneSvg(): string`: 1200 x 900 dimensioned SVG blueprint of all named parts.
 - `session.invariants(part?: string): CodeSculptInvariants`: returns structured invariants for the specified or last-modified part.
+- `session.features(part?: string): CodeSculptFeaturesResult`: compiled, cached CAD facts (planes, bores/bosses, symmetry, wall thickness).
 - `session.free(): void`: releases the WASM-allocated session handle.
 - **Trap recovery:** If any WASM call throws `WebAssembly.RuntimeError` (e.g. out-of-memory), `CodeSculptEngine` automatically evicts itself from internal caches so subsequent calls instantiate a clean `WebAssembly.Instance`.
 
@@ -92,7 +102,7 @@ Binary built with `cargo build --profile static-release -p codesculpt-server` (e
 
 | Method and path | Request | Response |
 | --- | --- | --- |
-| `GET /health` | None | `200 OK` JSON: `{"status":"ok","version":"0.6.0","workers":N}` |
+| `GET /health` | None | `200 OK` JSON: `{"status":"ok","version":"0.7.0","workers":N}` |
 | `GET /spec` | Optional query `gbnf=1`, `dialect=compact`, or `topic=<name>` | `200 OK` `text/plain; charset=utf-8` |
 | `POST /v1/eval` | JSON `{ code, strict?, dialect?, format?, size?, part?, unit?, assets? }` | `format="json"` (default) returns JSON (`ok`, `elapsed_ms`, `text`, `parts`, `diff`, `warnings`); `format="text"` returns `text/plain`; `glb`, `obj`, `stl`, `3mf`, `step`/`stp`, `png`, `svg` return binary + `X-CodeSculpt-*` headers. |
 | `POST /v1/process` | JSON `{ asset_base64, input_format?, output_format?, size?, yup?, scale?, center_z0?, decimate?, target_faces?, unit? }` | `scale` accepts a uniform number or `[sx, sy, sz]`; `target_faces` works with or without `decimate`. Returns binary mesh/render (`output_format` defaults to `"glb"`) + `X-CodeSculpt-*` headers. |

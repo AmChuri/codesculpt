@@ -1,12 +1,12 @@
 # Language, units, and formats reference
 
-Authoritative specification for CodeSculpt's two modeling dialects, semantic selectors, progressive topic extensions, unit system, and import/export formats (`v0.6.0`). For the exact live compiled prompt text, run `codesculpt spec` or `npx codesculpt spec`.
+Authoritative specification for CodeSculpt's two modeling dialects, semantic selectors, progressive topic extensions, unit system, and import/export formats (`v0.7.0`). For the exact live compiled prompt text, run `codesculpt spec` or `npx codesculpt spec`.
 
 ## Coordinate system and evaluation rules
 
 - **Axes**: Right-handed Z-up internally. `glTF` (`.glb`) export automatically converts to Y-up (`[x, z, -y]`).
 - **Default unit**: `1.0` equals one meter (`Unit::Meter`) unless overridden by `units("...")`, `--unit`, JS `{ unit }`, or HTTP `unit`.
-- **Export target**: The last assigned or modified part exports by default unless a specific `part` or multi-part `scene` export/render (`scene: true` / `--scene` for `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, or `.svg`) is requested.
+- **Export target**: The last assigned or modified part exports by default unless a specific `part` or multi-part `scene` export/render (`scene: true` / `--scene` for `.glb`, `.blend`, `.obj`, `.3mf`, `.bambu.3mf`, `.stl`, `.step`, `.html`, `.png`, `.studio.png`, or `.svg`) is requested.
 - **Variables & scope**: Scalar variables persist across stateful `eval` calls (such as MCP sessions) and roll back with `tx`. Mesh variables prefixed with `_` (for example `_tmp = ...`) stay local to the script and do not pollute `scene.parts` or `scene: true` exports. Use `del("name")` to delete a named part from `scene.parts`.
 - **Comments** start with `#` and run to the end of the line in both dialects. Put one on its own line or after a statement such as `base = box(4, 2, 0.4)  # plate`. CodeSculpt-Pipe keeps a quoted `#` as text, also treats a line that starts with `//` as a comment, uses `//` elsewhere for floor division and rejects `/* */` comments.
 - **Undo and rollback** apply to the session. A successful edit creates one undo step for the entire `eval_script` call. Read-only queries and checkpoints leave the undo stack unchanged. If a statement fails or violates strict invariants, CodeSculpt restores the previous geometry, scalar variables, units and history. To return to a point within a script, use `checkpoint("x")` before editing and `rollback("x")` to restore it. In Compact, use `ckpt x` and `rb x`.
@@ -16,8 +16,39 @@ Authoritative specification for CodeSculpt's two modeling dialects, semantic sel
 
 | Dialect | CLI `--dialect` values | Structure | Formal grammar |
 | --- | --- | --- | --- |
-| `CodeSculpt-Pipe` (default) | `pipe`, `codesculpt-pipe`, `a`, `default` | Expression pipeline: `name = prim \| op \| op` with multi-line `\|`, macros (`def name(p1, p2=default) = expr`), list comprehensions (`[expr for i in range(n)]`, 1/2/3-arg `range`), arithmetic (`+ - * / % sqrt sin cos tan asin acos atan atan2 abs deg rad floor ceil round min max clamp pow rand len sum pi`, see [Expression maths](#expression-maths)), keyword arguments, and coordinate lists `at=[(x,y,z), ...]`. | `grammar/codesculpt_pipe.gbnf` (`spec --gbnf`) |
+| `CodeSculpt-Pipe` (default) | `pipe`, `codesculpt-pipe`, `a`, `default` | Expression pipeline: `name = prim \| op \| op` with multi-line `\|` (see [Line breaks](#line-breaks)), macros (`def name(p1, p2=default) = expr`), list comprehensions (`[expr for i in range(n)]`, 1/2/3-arg `range`), arithmetic (`+ - * / % sqrt sin cos tan asin acos atan atan2 abs deg rad floor ceil round min max clamp pow rand len sum pi`, see [Expression maths](#expression-maths)), keyword arguments, and coordinate lists `at=[(x,y,z), ...]`. | `grammar/codesculpt_pipe.gbnf` (`spec --gbnf`) |
 | `CodeSculpt-DSL` (compact) | `compact`, `dsl`, `codesculpt-dsl`, `b` | Line-oriented imperative statements (`new`, `add`, `sub`, `int`, `bev`, `shl`, `ext`, `ins`, `subdiv`, `mov`, `rot`, `scl`, `z0`, `mir`, `del`, `ckpt`, `rb`, `undo`, `units`). | Built-in EBNF (`spec --dialect compact`) |
+
+## Line breaks
+
+A statement ends at the end of its line, except in three cases:
+
+- A line that starts with `|` carries on the pipe of the line above.
+- Inside `( )` and `[ ]`, line breaks are free.
+- A line that ends in an operator (`+ - * / // % < > <= >= == != = | and or not if else`) carries on to the next line.
+
+Any other line that starts with an operator is an error. `xs = [1, 2]` followed by `   + [3, 4]` would otherwise be a statement of its own whose value is thrown away, so the error names the line above and the fix: end it with the operator (`xs = [1, 2] +`), or wrap the whole expression in parentheses.
+
+```text
+_xs = [1, 2] +
+      [3, 4]
+_ys = ([1, 2]
+       + [3, 4])
+```
+
+## Run limits
+
+A script runs under limits that stop a runaway loop in the playground or on a server:
+
+| Limit | Per run | Restructure |
+| --- | --- | --- |
+| `def` calls inside one another | 16 | Build repeated values with a list comprehension, not recursion. |
+| `def` calls | 1,000,000 | Call a `def` once per row (`def row(y) = [(x, y, h) for x in range(n)]`) or write the expression inline. |
+| Items in one `range()` or list a comprehension walks | 512 | Use a coarser grid or `array()`/`radial()`/`inst()`. |
+| Comprehension steps, all comprehensions together | 1,000,000 | Use a coarser grid or `array()`/`radial()`/`inst()`. |
+| Evaluation work (tokens stepped through, plus 16 per `def` call) | 50,000,000 (about 5 s) | Fewer or coarser points, shorter `def` bodies. |
+
+A 200 x 200 terrain grid built through two `def`s takes 80,000 calls and about 3,000,000 units of work.
 
 ## Expression maths
 
@@ -60,11 +91,8 @@ apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in ra
 | `sphere` | `sphere(r, segs=32, rings=)` | Closed watertight UV/polyhedral sphere. `segs` sets the longitude sectors and `rings` the latitude bands (default `max(segs/2, 12)`, range 3-48), so `sphere(r, segs=6, rings=4)` gives a low-poly ball. |
 | `icosphere` | `icosphere(r, subdiv=1)` | Closed watertight icosphere: an icosahedron with every triangle split into four per subdivision level and the new vertices pushed out to `r`. `subdiv` 0-5 gives `20 * 4^subdiv` near-equal triangles (20 to 20,480) with no poles. Compact syntax is `new p ico 1 2` for radius 1 and level 2. Both dialects reject negative, fractional and over-limit levels. |
 | `torus` | `torus(R, r, segs=32, rings=)` | Major radius `R`, minor tube radius `r`. `segs` sets the segments around the ring (range 3-96) and `rings` the segments around the tube (default `max(segs/2, 12)`, range 3-48), so `torus(R, r, segs=6, rings=4)` gives a low-poly ring. |
-| `revolve` | `revolve([(r, z), ...], segs=32)` | Lathe profile around Z; auto-closes to `r = 0`. `segs` ranges 3-128, so a low count gives a faceted solid (`segs=5` is five-sided). |
-| `cone` | `cone(r0, r1, h)` | Tapered frustum or cone when `r1=0`. |
-| `sphere` | `sphere(r)` | Closed watertight UV/polyhedral sphere. |
-| `torus` | `torus(R, r)` | Major radius `R`, minor tube radius `r`. |
-| `revolve` | `revolve([(r, z), ...], segs=32)` | Lathe profile around Z; open single-wall profiles auto-close to `r = 0`. For a hollow bowl, trace outer wall, rim, and inner wall back to `r = 0` (e.g. `revolve([(0,0),(50,0),(55,20),(48,20),(32,2),(0,2)], segs=48)`), or close an annular wall loop by repeating the first `(r, z)` point. |
+| `revolve` | `revolve([(r, z), ...], segs=32)` | Lathe profile around Z; open single-wall profiles auto-close to `r = 0`. `segs` ranges 3-128, so a low count gives a faceted solid (`segs=5` is five-sided). For a hollow bowl, trace outer wall, rim, and inner wall back to `r = 0` (e.g. `revolve([(0,0),(50,0),(55,20),(48,20),(32,2),(0,2)], segs=48)`), or close an annular wall loop by repeating the first `(r, z)` point. `revolve(spline([(r, z), ...]))` gives a smooth profile. |
+| `sheet` | `sheet([[(x, y, z), ...], ...], t=0.02, closed=false)` | Thickened surface through a grid of points (rows of equal length). |
 | `arc_tube` | `arc_tube(center=(x, y, z), rx=, rz=, start=-90, end=90, r=0.08)` | Swept tube along an XZ elliptical arc (degrees). |
 | `tube` | `tube([(x, y, z), ...], r=0.08)` | Circular tube along a 3D polyline or `bezier()`/`nurbs()` path. |
 | `extrude2d` | `extrude2d([(x, y), ...], z0, z1, holes=)` | Watertight 2D polygon extrusion with optional inner hole loops. |
@@ -72,7 +100,7 @@ apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in ra
 | `gear` | `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0)` | Involute spur gear; `bore` is the shaft hole's radius (0 = none; a 5 mm shaft is `bore=2.5 + fit("hole")`). Tooth 0 on `+X`; meshing pair at center distance `m*(z1+z2)/2` with gear 2 rotated `180/z2` degrees when `z2` is even, `0` degrees when `z2` is odd). |
 | `loft` | `loft([(z, [(x, y), ...]), ...])` | Lofted solid between planar cross-sections at heights `z`. Equal-size profiles connect their original corners directly. With different vertex counts, `segs` (default 24, range 8-128) sets the ring size: shorter profiles gain points along edges, longer ones are resampled by perimeter and may lose corners. |
 | `thread` | `thread(r0, r1, pitch, turns)` | Helical screw thread solid (`r0`/`r_minor`, `r1`/`r_major`). |
-| `sweep` | `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` | Parallel-transport 3D rail sweep with optional taper and twist. |
+| `sweep` | `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` | Parallel-transport 3D rail sweep with optional taper and twist. `closed=true` joins the last point to the first; on a path that does not lie in a plane (a knot) the frame's turn round the loop is spread evenly, so the seam does not pinch. A path that repeats its first point at the end is closed. |
 | `text3d` | `text3d("TEXT", height=0.5, depth=0.1)` | Watertight 3D extruded text (`size=` alias supported). Built-in rounded outline font (upper and lowercase, Latin-1 accents); `font="x.ttf"` any TrueType font; `font="pixel"` 5x7 block font with capitals only (lowercase is drawn as capitals, with a `WARN`), 0-9, space and `- . _ : / , ' ! ? ( ) [ ] + = % # & ; < > * $`. |
 
 ## Core `CodeSculpt-Pipe` operators and queries
@@ -102,11 +130,12 @@ Query via `codesculpt spec --topic <name>`, `npx codesculpt spec --topic <name>`
 
 | Topic | Aliases | Exposed operators / behavior |
 | --- | --- | --- |
+| `maker` | `maker`, `recipes` | Printable parts in mm, on z=0 and centred: `pot`, `tray`, `lidbox`, `plaque`, `star`, `teardrop`, `rrect`, `polyhedron`; joints `peg`, `dovetail`, `snap_hook`, `magnet` and `fit("press"\|"snug"\|"slip"\|"loose"\|"magnet"\|"hole")`; `text3d` fonts; `outline("f.svg", ...)`, `heightmap("img.png", ...)`, `trace("img.png", z0, z1, ...)`; `\| displace(...)`, `\| lay_flat()`; `.bambu.3mf` filament slots, `group()` objects and `color_change(z, slot)`; print plates `copies(part, n)`, `arrange(printer=, bed=, gap=)`, per-object `\| print(layer=, infill=, ...)`; `.html` viewer and `.studio.png` still. Full reference: [Maker toolkit](maker.md), plates in [Print plates](maker.md#print-plates). |
 | `deform` | `deform` | `solidify(t, offset=-1.0, open_top=false)`, `deform("bend"\|"twist"\|"taper", axis=, angle=, factor=, subdivs=)`, `deform("curve", path=, axis=)`, `deform("lattice", corners=[8 Vec3 points in (x,y,z) bit order])` |
-| `curves` | `curves` | `bezier([(x,y,z), ...], segs=24)`, `nurbs([(x,y,z), ...], degree=3, segs=32, weights=)` (alias `bspline`, `spline`; passes through the end points only, `interp=true` through every point), `extrude2d(outer, z0, z1, holes=...)`, `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` |
-| `uv` | `uv`, `normals` | `smooth(angle=35, weighted=true)`, `flat()`, `unwrap(angle=45, margin=0.01)`, `decimate(ratio=0.5, faces=)` |
-| `remesh` | `remesh` | `remesh(voxel_size=0.0)` (`0` = auto `diag/28`), `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)`, `load("path.glb\|3mf\|obj\|stl", yup=, plate=)` |
-| `scene` | `scene` | Multi-object scene graph export & rendering (`--scene` in CLI, `scene: true` in MCP `export` for `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, and `.svg`, `exportSceneBytes(format)` in JS/TS); `_`-prefixed locals and `del("name")`. |
+| `curves` | `curves` | `bezier([(x,y,z), ...], segs=24)`, `nurbs([(x,y,z), ...], degree=3, segs=32, weights=)` (alias `bspline`, `spline`; passes through the end points only, `interp=true` through every point), `extrude2d(outer, z0, z1, holes=...)`, `outline(...)`, `heightmap(...)`, `trace(...)`, `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` |
+| `uv` | `uv`, `normals` | `smooth(angle=35, weighted=true)`, `flat()`, `unwrap(angle=45, margin=0.01)`, `vcolor(color=, low=, high=, axis=z, sun=, ...)` (glTF `COLOR_0`), `decimate(ratio=0.5, faces=)` |
+| `remesh` | `remesh` | `repair(tol=, holes=true, max_hole=500, min_part=0)`, `remesh(voxel_size=0.0)` (`0` = auto `diag/28`), `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)`, `load("path.glb\|3mf\|obj\|stl", yup=, plate=)`, `load("x.blend")` (native, local Blender), `features(part)` |
+| `scene` | `scene` | `group("a/b")` parent nodes, `inst(proto, at=[...], rot=, scale=, group=)` shared-mesh copies, `pivot("base"\|"center"\|"origin")`. Multi-object export & rendering (`--scene` in CLI, `scene: true` in MCP `eval`/`export`, for `.glb`, `.blend`, `.obj`, `.3mf`, `.bambu.3mf`, `.stl`, `.step`, `.html`, `.png`, `.studio.png`, and `.svg`; `exportSceneBytes(format)` in JS/TS); `_`-prefixed locals and `del("name")`. |
 
 ## Invariant metrics (`MeshInvariants`)
 
@@ -134,18 +163,21 @@ Query via `codesculpt spec --topic <name>`, `npx codesculpt spec --topic <name>`
 
 ## Export and import formats
 
-Import and export support are tracked separately below for core CodeSculpt (`codesculpt`, `codesculpt-mcp`, `codesculpt`, `codesculpt-server`):
+Import and export support are tracked separately below for core CodeSculpt (the native `codesculpt` CLI and `codesculpt-mcp` server, the npm WebAssembly build, and `codesculpt-server`):
 
 | Format | Extension | Import (core) | Export (core) | Unit handling | Axis / notes |
 | --- | --- | --- | --- | --- | --- |
-| Binary glTF 2.0 | `.glb` | Yes (`load()`, `inspect`) | Yes (`--out`, `--scene`) | Scaled to meters (`meters_per_unit()`) on export; converted back to scene unit on import | Y-up ↔ Z-up conversion, PBR material factors, optional `TEXCOORD_0` UVs generated via `unwrap()`; supports multi-node `--scene` / `scene: true`. See the round-trip matrix below. |
+| Binary glTF 2.0 | `.glb` | Yes (`load()`, `load_scene()`, `inspect`) | Yes (`--out`, `--scene`) | Scaled to meters (`meters_per_unit()`) on export; converted back to scene unit on import | Y-up ↔ Z-up conversion, PBR material factors, `TEXCOORD_0` UVs (kept from an imported file, or generated via `unwrap()`); supports multi-node `--scene` / `scene: true`. See the round-trip matrix below. |
 | Wavefront OBJ | `.obj` | Yes (`load()`, `inspect`) | Yes (`--out`, `--scene`) | Raw model units (format has no unit field) | Polygons/triangles (`v`, `f` geometry only on import); supports multi-object `o <name>` `--scene` / `scene: true`. |
 | Binary / ASCII STL | `.stl` | Yes (`load()`, `inspect`) | Yes (binary `.stl`) | Raw model units (format has no unit field) | Triangulated mesh; supports combined `--scene` / `scene: true`. |
-| STEP AP214 | `.step`, `.stp` | No in core (opt-in `codesculpt-cad` crate) | Yes (`--out`, `--scene`) | Declares model unit in header | Lifts analytic B-Rep surfaces (`PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE`) with exact analytic edges on tagged primitives/booleans, and falls back to watertight planar facets (`PLANE` faces) on untagged, imported, or deformed meshes; supports multi-solid `--scene` / `scene: true`. |
-| 3D Manufacturing Format | `.3mf` | No | Yes (`--out`, `--scene`) | Declares `model/@unit` | Ready for modern 3D-printing slicers; supports multi-object `--scene` / `scene: true`. |
-| PNG preview | `.png` | No | Yes (`--render`, `codesculpt render`) | Scale-invariant framed view | Pure-Rust software rasterizer (4-view `quad` default; single views `front\|back\|right\|left\|top\|iso`); supports `--scene` / `scene: true`. |
-| SVG blueprint | `.svg` | No | Yes (`--draw`, `codesculpt draw`) | Dimensioned in model units | 3-view orthographic engineering drawing; supports `--scene` / `scene: true`. |
-| Blender scene | `.blend` | No | Yes (CLI & MCP via local Blender bridge) | Scaled to meters via `.glb` bridge | Export-only: invokes a local Blender executable (`BLENDER_BIN` or `blender` on `PATH`) to import CodeSculpt's `.glb` and save `.blend`; CodeSculpt does not read existing `.blend` files. |
+| STEP AP214 | `.step`, `.stp` | No in core (opt-in `codesculpt-cad` crate: `codesculpt-cad import-step part.step --out part.glb`, then `load()` the `.glb`) | Yes (`--out`, `--scene`) | Declares model unit in header | Lifts analytic B-Rep surfaces (`PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE`) with exact analytic edges on tagged primitives/booleans, and falls back to watertight planar facets (`PLANE` faces) on untagged, imported, or deformed meshes; supports multi-solid `--scene` / `scene: true`. |
+| 3D Manufacturing Format | `.3mf` | Yes (`load()`, `load_scene()`, `load_solid()`, `inspect`, `view`, `slice`) | Yes (`--out`, `--scene`) | Declares `model/@unit`; on import, converted from the file's `unit` (millimetres if none) to the scene unit | Plain 3MF files and Bambu Studio / OrcaSlicer / PrusaSlicer projects: every build item becomes a part, colours come from filament slots or 3MF materials, `plate=N` reads one plate of a multi-plate project ([details](maker.md#loadfile3mf-plate-and-load_scenefile3mf-plate)); supports multi-object `--scene` / `scene: true`. |
+| Bambu Studio project | `.bambu.3mf` | Yes (read as `.3mf`) | Yes (`--out`, `--scene`) | Written in millimetres | Multi-colour slicer project for Bambu Studio, OrcaSlicer and PrusaSlicer: one filament slot per colour, `group()` parts as one object, `color_change(z, slot)`, real plates after `arrange()`, per-object `\| print(...)` settings. See [How to print and share](../how-to/print-and-share.md#export-a-multi-colour-project-bambu3mf). |
+| HTML viewer | `.html` | No | Yes (`--out`, `--scene`; `codesculpt view` for several models) | Shows sizes in the scene unit | One self-contained offline WebGL page with the model embedded as glTF. |
+| PNG preview | `.png` | No (`heightmap()` and `trace()` read PNG pictures, not meshes) | Yes (`--render`, `codesculpt render`) | Scale-invariant framed view | Pure-Rust software rasterizer (4-view `quad` default; single views `front\|back\|right\|left\|top\|iso`); supports `--scene` / `scene: true`. |
+| Studio still | `.studio.png` | No | Yes (`--out`, `--render`, `--scene`) | Scale-invariant framed view | Path-traced product shot (`--spp`, `--view`, `--size`; `--bg dark` on the native CLI). |
+| SVG blueprint | `.svg` | No (`outline()` extrudes SVG shapes) | Yes (`--draw`, `codesculpt draw`) | Dimensioned in model units | 3-view orthographic engineering drawing; supports `--scene` / `scene: true`. |
+| Blender scene | `.blend` | Native only, through a local Blender (`load()`, `load_scene()`, `codesculpt from-blender`) | Yes (CLI & MCP via local Blender bridge) | Scaled to meters via `.glb` bridge on export; the file's unit scale converted on import | Both directions run a local Blender executable (`BLENDER_BIN` or `blender` on `PATH`): export imports CodeSculpt's `.glb` and saves `.blend`; import reads every visible object with its modifiers applied, on a scratch copy. Refused in WASM and with `--no-fs`. |
 | Autodesk FBX | `.fbx` | No | No | — | Not supported directly; convert to or from `.glb` in Blender or your DCC tool. |
 
 ### What survives a `.glb` import → export round trip
@@ -158,16 +190,20 @@ Import and export support are tracked separately below for core CodeSculpt (`cod
 | Node hierarchy, world transforms & `EXT_mesh_gpu_instancing` | Baked to world coordinates | Re-emitted per named part/instance | `load()` merges visual primitives into one part in world space; `read_glb_parts()` splits per visual node while skipping `UCX_*` collision and `*_LOD1+` helper nodes. `load_scene()` keeps each part's named ancestor nodes as its `group()` path, so a `--scene` export writes those parent nodes again; their transforms stay baked into the parts, and the re-emitted parents carry the identity transform. Export writes clean single-part or `--scene` node hierarchies. |
 | PBR scalar/color factors (`name`, `baseColorFactor`, `metallicFactor`, `roughnessFactor`, `emissiveFactor`, `doubleSided`, `KHR_materials_emissive_strength`, `KHR_materials_transmission`, `KHR_materials_ior`) | Yes | Yes | Linear ↔ display sRGB conversion; `alpha < 1` exports `alphaMode: "BLEND"`. |
 | Image textures (`baseColorTexture`, normal/roughness/metallic/AO maps, `images`, `samplers`) | Dropped | Not exported | Core CodeSculpt exports solid PBR factors only. |
-| UV coordinates (`TEXCOORD_0`) | Dropped | Generated fresh only after `unwrap()` | Imported UVs are not kept; run `\| unwrap(...)` to generate new LSCM UVs on export. |
+| UV coordinates (`TEXCOORD_0`) | Yes (float, normalized unsigned byte or short) | Yes, when the part has UVs | Imported UVs are written back unchanged; they survive `move`, `rot` and `scale`, while booleans such as `cut` drop them. `\| unwrap(...)` generates new LSCM UVs. A part with no UVs exports none. |
 | Normals (`NORMAL`) & tangents (`TANGENT`) | Dropped | Recomputed on export | Normals are angle-weighted and smooth across edges under 35 degrees, so curved surfaces shade smooth and sharper edges stay hard; `\| smooth(angle)` or `\| flat()` changes one part, a bare `smooth(...)` or `flat()` (or `--smooth DEG`) every part. Tangents are not written. |
-| Vertex colors (`COLOR_0`) | Yes | Yes, for parts that have them | `\| vcolor(...)` paints per-corner colors. Moving, rotating, scaling, `smooth()`, `mirror()`, `decimate()` and booleans (`add`, `cut`, `intersect`) preserve them. Booleans interpolate colors on split faces. Faces from an unpainted part keep their material color. |
+| Vertex colors (`COLOR_0`) | Yes | Yes, for parts that have them | `\| vcolor(...)` paints per-corner colors. Moving, rotating, scaling, `smooth()`, `mirror()`, `decimate()` and booleans (`add`, `cut`, `intersect`) preserve them. Booleans interpolate colors on split faces. Faces from an unpainted part keep their material color. `.png` previews and `.studio.png` renders show them too, times the part's material color. |
 | Skeletons, skin weights (`JOINTS_0`/`WEIGHTS_0`), morph targets, animations, cameras & lights | Dropped | Not exported | Handled downstream in Blender or dedicated companion tools. |
 
-Import safety budgets (`crates/codesculpt-core/src/import.rs`): 32 MB max file size, 200,000 faces per import, 4,096 mesh instances, and 16,384 node visits.
+Import safety budgets:
+
+- `.glb`, `.obj` and `.stl` (`crates/codesculpt-core/src/import.rs`): 32 MB max file size and 200,000 faces per import; a `.glb` also stops at 4,096 mesh instances and 16,384 node visits.
+- `.3mf` (`crates/codesculpt-core/src/import_3mf.rs`): 256 MB max file size, 512 MB per decompressed zip entry, 8,000,000 triangles over all imported parts (set `CODESCULPT_3MF_MAX_FACES` to change it), and components nested at most 16 deep.
+- After import, a part over the scene's per-part face budget (200,000 by default) needs `--max-faces N` (`0` turns the budget off); `codesculpt view` has no per-part budget.
 
 ### Blender interoperability and companion boundaries
 
 CodeSculpt focuses on fast headless procedural solid/mesh modeling, strict-by-default manifold booleans, CAD/slicer exports, engineering blueprints, and lightweight studio previews:
 
-- **Use CodeSculpt** to construct parametric geometry, run CSG booleans/bevels/shells, verify watertightness and clearances, and export `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, or hand-off `.blend` files.
-- **Hand off to Blender or companion tools** for opening/editing existing `.blend` scenes, rigging and skinning, keyframe animation, organic sculpting, image texture painting / map baking, and final path-traced rendering. See [`ROADMAP.md`](../../ROADMAP.md) for the companion-app boundary and the [Goal Planner guide](../../examples/goal-planner/README.md) for multi-engine pipelines (`Hullyeah` for mesh conditioning/colliders, `BoneDry` for rigging/animation, `Jolteon` for lighting/rendering).
+- **Use CodeSculpt** to construct parametric geometry, run CSG booleans/bevels/shells, verify watertightness and clearances, and export `.glb`, `.step`, `.3mf`, `.bambu.3mf`, `.stl`, `.obj`, `.html`, `.svg`, `.png`, `.studio.png`, or hand-off `.blend` files. It reads existing `.blend` files through a local Blender (`load()`, `load_scene()`, `codesculpt from-blender`).
+- **Hand off to Blender or companion tools** for editing `.blend` scenes, rigging and skinning, keyframe animation, organic sculpting, image texture painting / map baking, and film-quality rendering. See [`ROADMAP.md`](../../ROADMAP.md) for the companion-app boundary and the [Goal Planner guide](../../examples/goal-planner/README.md) for multi-engine pipelines (`Hullyeah` for mesh conditioning/colliders, `BoneDry` for rigging/animation, `Jolteon` for lighting/rendering).

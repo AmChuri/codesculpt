@@ -1,4 +1,4 @@
-//! codesculpt-mcp: Compact stdio JSON-RPC 2.0 MCP server (~1,000 o200k tokens across 4 tools).
+//! codesculpt-mcp: Compact stdio JSON-RPC 2.0 MCP server (~1,280 o200k tokens across 4 tools).
 //!
 //! Tools:
 //!   1. `eval`    — Execute transactional CodeSculpt-Pipe code; returns compact state & spatial diff
@@ -139,7 +139,7 @@ fn tools_schema() -> Value {
         },
         {
             "name": "export",
-            "description": "Export .glb/.step/.3mf/.stl/.obj/.svg/.blend/.png (PNGs return inline).",
+            "description": "Export .glb/.step/.3mf/.stl/.obj/.svg/.html/.bambu.3mf/.blend/.png/.studio.png (PNGs return inline).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1030,6 +1030,27 @@ mod tests {
         let mut scene = Scene::new();
         let r = handle_tool_call(&mut scene, "eval", &json!({ "code": code, "print": "nope" }));
         assert!(r.text.contains("PRINT: unknown printer 'nope'"), "{}", r.text);
+    }
+
+    /// The npm server (bin/codesculpt-mcp.mjs) advertises the same tool descriptions.
+    #[test]
+    fn tool_descriptions_match_the_npm_server() {
+        let js_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bin/codesculpt-mcp.mjs");
+        let js = std::fs::read_to_string(js_path).expect("read bin/codesculpt-mcp.mjs");
+        let schema = tools_schema();
+        for tool in schema.as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            let at = js.find(&format!("name: \"{name}\",")).unwrap_or_else(|| panic!("npm server has no '{name}' tool"));
+            let rest = &js[at..];
+            let start = rest.find("description: ").expect("description") + "description: ".len();
+            let quoted = &rest[start..];
+            let close = if quoted.starts_with('`') { '`' } else { '"' };
+            let npm = &quoted[1..1 + quoted[1..].find(close).unwrap()];
+            // eval appends the spec: compare the line before it
+            let npm = npm.split("\\n").next().unwrap();
+            let native = tool["description"].as_str().unwrap().lines().next().unwrap();
+            assert_eq!(native, npm, "'{name}' description differs from bin/codesculpt-mcp.mjs");
+        }
     }
 
     #[test]

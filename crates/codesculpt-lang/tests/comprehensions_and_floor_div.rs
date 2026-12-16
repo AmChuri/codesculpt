@@ -159,7 +159,7 @@ fn nested_comprehensions() {
     assert_eq!(s.get_scalar("m"), Some(3.0));
 
     // the total iteration budget still applies
-    assert!(err("v = [0 for x in range(512) for y in range(512)]").contains("exceed limit"));
+    assert!(err("v = [0 for x in range(512) for y in range(512) for z in range(4)]").contains("exceed limit"));
 }
 
 #[test]

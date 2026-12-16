@@ -130,7 +130,7 @@ Every iteration was gated by strict automated assertions on all 8 macro-modeling
    - Added **`sweep(profile_2d, path_3d)`**, **`text3d(text, size, depth)`**, **`pattern_linear(n, step)`**, and **`pattern_radial(n)`** in `CodeSculpt-Pipe` + `grammar/codesculpt_pipe.gbnf`.
 4. **Broadcast Launch Video Asset Pack (`assets/launch/` & `docs/showcase.html`):**
    - Generated 6× 1024×1024 pure-Rust SSAO+Deflate studio PNGs (`43–169 KB`), 3× SVG technical blueprints, `.step`/`.3mf`/`.glb` files, 3× 1920×1080 dark-mode PRISMATLAS broadcast charts, and standalone `docs/showcase.html`.
-   - (CodeSculpt 0.6: the pack, `docs/showcase.html` and its generator `bench/build_launch_assets.py` were removed from the repository; they showed upstream Sculta's launch.)
+   - (CodeSculpt 0.7: the pack, `docs/showcase.html` and its generator `bench/build_launch_assets.py` were removed from the repository; they showed upstream Sculta's launch.)
 5. **Final Gate Verification (`gate_verify.py`):** **12/12 PASS** (`WT=True, NM=0, BL=True, SLICE=True`), **16.92 ms** median cold-start CLI+eval+export, `.blend` bridge PASS, MCP stdio E2E PASS at **`789 o200k` tokens `< 800`**.
 
 

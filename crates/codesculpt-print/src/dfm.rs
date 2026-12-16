@@ -1310,11 +1310,15 @@ pub fn audit_mesh(
         checks.insert("floating_islands".into(), DfmCheckStatus::Pass);
     } else {
         let mut island_faces = BTreeSet::new();
+        // One entry per island (the island's id is its index): where it starts printing.
         let mut island_locations: Vec<[f64; 3]> = Vec::new();
         let mut plateau_z_levels: Vec<f64> = Vec::new();
 
         // Prong A: Vertex-Plateau Local Z-Minima
         let n_verts = mesh.verts.len();
+        // The island each vertex belongs to: the plateau verts of a Prong A island, then the surface
+        // under each Prong B loop. Both prongs find most islands; this counts each one once.
+        let mut vert_island: Vec<Option<usize>> = vec![None; n_verts];
         let mut dsu: Vec<usize> = (0..n_verts).collect();
         for &(u, v) in adj.edge_faces.keys() {
             if u < n_verts
@@ -1324,11 +1328,15 @@ pub fn audit_mesh(
                 dsu_union(&mut dsu, u, v);
             }
         }
-        let mut plateau_verts: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut plateau_of_root: HashMap<usize, Vec<usize>> = HashMap::new();
         for vi in 0..n_verts {
             let root = dsu_find(&mut dsu, vi);
-            plateau_verts.entry(root).or_default().push(vi);
+            plateau_of_root.entry(root).or_default().push(vi);
         }
+        // Visit plateaus by their lowest vertex index, not in hash-map order: the islands are then
+        // found (and listed) in the same order on every run.
+        let mut plateau_verts: Vec<Vec<usize>> = plateau_of_root.into_values().collect();
+        plateau_verts.sort_unstable_by_key(|p| p[0]);
 
         // Build vertex->neighbors adjacency from edge keys
         let mut vert_neighbors: Vec<Vec<usize>> = vec![Vec::new(); n_verts];
@@ -1348,7 +1356,7 @@ pub fn audit_mesh(
         }
 
         let mut slice_below_cache: HashMap<i64, Vec<SliceLoop>> = HashMap::new();
-        for p_verts in plateau_verts.values() {
+        for p_verts in &plateau_verts {
             let z_p = p_verts
                 .iter()
                 .map(|&vi| mesh.verts[vi].z)
@@ -1404,6 +1412,7 @@ pub fn audit_mesh(
                 for &vi in p_verts {
                     sum_x += mesh.verts[vi].x;
                     sum_y += mesh.verts[vi].y;
+                    vert_island[vi] = Some(island_locations.len());
                     for &fi in &vert_faces[vi] {
                         island_faces.insert(fi);
                     }
@@ -1468,14 +1477,17 @@ pub fn audit_mesh(
                         continue;
                     }
                     if !is_loop_supported_by_prev(lp, &cur_loops, &prev_loops, support_tol) {
-                        let ref_loops: &[SliceLoop] = if zk - prev_z > layer_h + 1e-6 {
-                            let z_ref = (zk - layer_h).max(z_min + 0.25 * layer_h);
+                        // The slice the loop is finally tested against: one layer down when the
+                        // schedule steps further than that, else the previous slice.
+                        let refine = zk - prev_z > layer_h + 1e-6;
+                        let z_ref = if refine { (zk - layer_h).max(z_min + 0.25 * layer_h) } else { prev_z };
+                        let ref_loops: &[SliceLoop] = if refine {
                             refine_loops_cache.get_or_insert_with(|| extract_slice_loops(&slicer, z_ref))
                         } else {
                             &prev_loops
                         };
-                        let supported_at_layer = zk - prev_z > layer_h + 1e-6
-                            && is_loop_supported_by_prev(lp, &cur_loops, ref_loops, support_tol);
+                        let supported_at_layer =
+                            refine && is_loop_supported_by_prev(lp, &cur_loops, ref_loops, support_tol);
                         // A sliver of a textured or flared wall that starts beside the layer below
                         // (within ledge reach) prints as part of that wall, not as a floating island.
                         let beside_wall = printer.tech == Tech::Fdm
@@ -1485,8 +1497,18 @@ pub fn audit_mesh(
                             for &fi in &lp.face_indices {
                                 island_faces.insert(fi);
                             }
-                            if let Some(p0) = lp.pts.first() {
+                            // The loop's island starts on the surface under it, between the two
+                            // slices. If a Prong A plateau or an earlier loop owns a vertex there,
+                            // it is that island again; otherwise it is a new one.
+                            let under = verts_under_loop(mesh, &lp.face_indices, &vert_faces, z_ref, zk);
+                            let owner = under.iter().filter_map(|&vi| vert_island[vi]).min();
+                            let id = owner.unwrap_or_else(|| {
+                                let p0 = lp.pts[0];
                                 island_locations.push([p0.0, p0.1, zk]);
+                                island_locations.len() - 1
+                            });
+                            for &vi in &under {
+                                vert_island[vi].get_or_insert(id);
                             }
                         }
                     }
@@ -1504,7 +1526,11 @@ pub fn audit_mesh(
             }
             let island_count = island_locations.len().max(1);
             stats.floating_island_count = island_count;
-            let loc = island_locations.first().copied();
+            // Report the lowest island (then the smallest x, y): where the first one prints.
+            let loc = island_locations
+                .iter()
+                .copied()
+                .min_by(|a, b| a[2].total_cmp(&b[2]).then(a[0].total_cmp(&b[0])).then(a[1].total_cmp(&b[1])));
             let affected: Vec<usize> = island_faces.into_iter().collect();
             checks.insert("floating_islands".into(), DfmCheckStatus::Fail);
             issues.push(DfmIssue {
@@ -1563,6 +1589,11 @@ pub fn audit_mesh(
                     vert_neighbors[v].push((u, len));
                 }
             }
+        }
+        // Edge keys come in hash-map order; the tip search stops after 64 vertices, so which ones
+        // it reaches must not depend on that order.
+        for nbrs in &mut vert_neighbors {
+            nbrs.sort_unstable_by_key(|&(v, _)| v);
         }
 
         // Vertices whose faces all lie within 30 deg of each other (smooth or textured surface).
@@ -2153,8 +2184,12 @@ const KNIFE_MIN_ANGLE_DEG: f64 = 12.0;
 /// thin shell with a bumpy face, is not one.
 ///
 /// The solid is sampled stepping back from the edge, a quarter, a half and all of the way to
-/// where a wedge would have grown by one minimum wall. A small feature (a notch between letter
-/// strokes, the last turn of a thread) ends before that, so samples that leave the solid are
+/// where a wedge would have grown by one minimum wall. The samples move along the wedge's
+/// bisector, halfway between the two faces, so they stay inside a wedge whose faces curve or
+/// bend (the cusp where a 6's or a 9's tail meets its bowl, a lofted blade's edge, a twisted
+/// ridge); the thickness is still measured along face 1's normal. A small feature (a notch
+/// between letter strokes, the last turn of a thread) ends before that, so samples that leave
+/// the solid, or that the straight path from the reading only reaches through a gap, are
 /// skipped; every sample inside it must show the wedge growing, and two such samples (or one,
 /// when the others are outside) are enough. A bump on a thin shell may thicken it once, but not
 /// in step with the distance.
@@ -2166,6 +2201,9 @@ fn is_knife_edge_reading(bvh: &TriBvh, origin: Vec3, dir: Vec3, n1: Vec3, hit: &
     }
     // Along face 1, `toward` points to where the two faces meet.
     let toward = (n2 - n1 * n1.dot(n2)) * (1.0 / sin_phi);
+    // Rise off face 1 per unit stepped back along it that keeps a sample on the bisector: the
+    // tangent of half the wedge angle (the faces meet at 12 deg or more, so 1 - n1.n2 > 0.02).
+    let rise = sin_phi / (1.0 - n1.dot(n2));
     let t_perp = hit.t * (-dir.dot(n1)).max(0.0);
     // Step back far enough that a wedge should have grown by about one minimum wall.
     let step = (min_wall / sin_phi).min(8.0 * min_wall);
@@ -2173,7 +2211,13 @@ fn is_knife_edge_reading(bvh: &TriBvh, origin: Vec3, dir: Vec3, n1: Vec3, hit: &
     let mut grew = 0;
     for frac in [0.25, 0.5, 1.0] {
         let s = frac * step;
-        let q = mid - toward * s;
+        // A sample stepped back beside face 1 (half a reading, a few microns, off it) left the
+        // solid as soon as face 1 curved toward face 2, so no sample showed the wedge growing.
+        let q = mid - toward * s - n1 * (rise * s);
+        let (path, reach) = ((q - mid).normalized(), (q - mid).len());
+        if bvh.raycast_min_t(mid, path, 1e-7, None).is_some_and(|h| h.t < reach) {
+            continue;
+        }
         let thickness_along = |d: Vec3| -> Option<f64> {
             let h = bvh.raycast_min_t(q, d, 1e-7, None)?;
             (h.normal.dot(d) > 0.0).then_some(h.t)
@@ -2740,6 +2784,39 @@ fn edge_is_downward_supported_by_face(
                 .len_sq()
                 <= tol_sq
     })
+}
+
+/// The vertices on the surface under a slice loop: those at `z_lo <= z < z_hi` (between the
+/// reference slice and the loop's slice) that the loop's faces reach through shared faces. A loop
+/// with nothing under it at `z_lo` starts in that band, so its lowest point is among them.
+fn verts_under_loop(
+    mesh: &PolyMesh,
+    loop_faces: &[usize],
+    vert_faces: &[Vec<usize>],
+    z_lo: f64,
+    z_hi: f64,
+) -> Vec<usize> {
+    let n_verts = mesh.verts.len();
+    let in_band = |vi: usize| vi < n_verts && mesh.verts[vi].z >= z_lo - 1e-6 && mesh.verts[vi].z < z_hi;
+    let mut seen = BTreeSet::new();
+    let mut stack: Vec<usize> = Vec::new();
+    for &fi in loop_faces {
+        for &vi in &mesh.faces[fi].verts {
+            if in_band(vi) && seen.insert(vi) {
+                stack.push(vi);
+            }
+        }
+    }
+    while let Some(vi) = stack.pop() {
+        for &fi in &vert_faces[vi] {
+            for &vj in &mesh.faces[fi].verts {
+                if in_band(vj) && seen.insert(vj) {
+                    stack.push(vj);
+                }
+            }
+        }
+    }
+    seen.into_iter().collect()
 }
 
 fn dsu_find(parent: &mut [usize], mut x: usize) -> usize {
@@ -4719,6 +4796,74 @@ mod tests {
         with_tip.append_mesh(&inv_cone);
         let rep3 = audit_mesh(&with_tip, p1s, pla, &DfmOptions::default());
         assert_eq!(rep3.checks["floating_islands"], DfmCheckStatus::Fail);
+    }
+
+    #[test]
+    fn floating_islands_count_each_island_once() {
+        // Both passes find a floating box: its bottom is a vertex plateau (A) and its first slice
+        // a loop with nothing under it (B). Each used to add an island, so one box read as 2.
+        let p1s = get_printer("bambu_p1s").unwrap();
+        let pla = get_material("PLA").unwrap();
+        // A plate on the bed plus boxes (size x, y, z at centre x, y, z), as separate shells.
+        let part = |boxes: &[([f64; 3], [f64; 3])]| {
+            let mut m = make_box(80.0, 80.0, 2.0, 1);
+            m.translate(Vec3::new(0.0, 0.0, 1.0));
+            for (s, c) in boxes {
+                let mut b = make_box(s[0], s[1], s[2], 2);
+                b.translate(Vec3::new(c[0], c[1], c[2]));
+                m.append_mesh(&b);
+            }
+            m
+        };
+        // (island count, location of the lowest island); the issue count matches the stats.
+        let islands = |m: &PolyMesh| {
+            let rep = audit_mesh(m, p1s, pla, &DfmOptions::default());
+            let n = rep.stats.floating_island_count;
+            match rep.issues.iter().find(|i| i.check == "floating_islands") {
+                Some(i) => {
+                    assert_eq!(rep.checks["floating_islands"], DfmCheckStatus::Fail);
+                    assert_eq!((i.count, i.measured_value), (n, Some(n as f64)));
+                    (n, i.location_mm)
+                }
+                None => {
+                    assert_eq!(rep.checks["floating_islands"], DfmCheckStatus::Pass);
+                    assert_eq!(n, 0);
+                    (n, None)
+                }
+            }
+        };
+
+        // No island: a block standing on the plate.
+        assert_eq!(islands(&part(&[([10.0, 10.0, 10.0], [0.0, 0.0, 7.0])])).0, 0);
+
+        // One 10 mm cube floating 3 mm above the plate.
+        let cube = ([10.0, 10.0, 10.0], [0.0, 0.0, 10.0]);
+        let (n, loc) = islands(&part(&[cube]));
+        assert_eq!(n, 1);
+        assert_eq!(loc.map(|l| l[2]), Some(5.0));
+
+        // Eight boxes with bottoms at z = 4, 7, ... 25.
+        let eight: Vec<_> = (0..8)
+            .map(|i| ([4.0, 4.0, 2.0], [-35.0 + 9.0 * i as f64, 20.0, 5.0 + 3.0 * i as f64]))
+            .collect();
+        let (n, loc) = islands(&part(&eight));
+        assert_eq!(n, 8);
+        assert_eq!(loc.map(|l| l[2]), Some(4.0));
+
+        // A bar floating 1 mm beside a post. Its near edge is within ledge reach (1.4 mm) of the
+        // post, so the plateau pass takes it as attached; only the slice pass finds it, and it
+        // reports the slice just above the bar's bottom (z = 10). It must still count.
+        let post = ([4.0, 4.0, 20.0], [0.0, 0.0, 12.0]);
+        let bar = ([10.0, 4.0, 2.0], [8.0, 0.0, 11.0]);
+        let (n, loc) = islands(&part(&[post, bar]));
+        assert_eq!(n, 1);
+        let z = loc.map_or(0.0, |l| l[2]);
+        assert!(z > 10.0 && z < 10.2, "{z}");
+        // Beside a cube both passes find: two islands, the cube's (lower) one reported.
+        let low_cube = ([4.0, 4.0, 2.0], [-20.0, 20.0, 8.0]);
+        let (n, loc) = islands(&part(&[post, bar, low_cube]));
+        assert_eq!(n, 2);
+        assert_eq!(loc.map(|l| l[2]), Some(7.0));
     }
 
     #[test]

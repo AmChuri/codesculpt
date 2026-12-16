@@ -1,9 +1,9 @@
 # CLI reference (codesculpt and codesculpt-mcp)
 
-CodeSculpt ships two command-line executables backed by the same `codesculpt-lang` and `codesculpt-core` crates (`v0.6.0`):
+CodeSculpt ships two command-line executables backed by the same `codesculpt-lang` and `codesculpt-core` crates (`v0.7.0`):
 
 - `codesculpt`: native Rust binary compiled from `crates/codesculpt-cli/src/main.rs`.
-- `codesculpt` (alias `codesculpt` inside the npm package): Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/codesculpt.mjs`.
+- `codesculpt` from the npm package: Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/codesculpt.mjs`.
 
 For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.studio.png`, `view`, `--terse`), the print check (`--print`) and `slice`, see [How to print and share](../how-to/print-and-share.md).
 
@@ -21,7 +21,7 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `from-blender` | Yes | No | Convert a Blender `.blend` scene into a readable `.sculpt` script using a local Blender (see [`from-blender`](#from-blender)). |
 | `slice` | Yes | No | Slice a `.sculpt`, `.3mf` or `.stl` with an installed OrcaSlicer, Bambu Studio or PrusaSlicer, headless, and print the time, grams per filament slot, colour changes and layers (see [`slice`](#slice)). |
 | `mcp` | Separate binary (`codesculpt-mcp`) | Yes (`codesculpt mcp` / `codesculpt-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
-| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`codesculpt 0.6.0`). |
+| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`codesculpt 0.7.0`). |
 | `help` / `--help` / `-h` | Yes | Yes | Print usage summary. |
 
 ## `eval` options
@@ -46,7 +46,8 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `--size <px>` | `512` | Yes | Yes | Output PNG dimension in pixels (`quad` renders 4-view preview at `size`). For `.studio.png` it sets the width; the height is 7/9 of it (default 900 x 700). |
 | `--mode <section\|wire\|scale>` | None | Yes | No | Native PNG critique mode. `section` cuts at the view bounding-box mid-plane, `wire` renders clay plus hidden-line edges with a density guard, and `scale` draws an orthographic ruler with model-unit labels. |
 | `--draw <path.svg>` | None | Yes | Yes | Emit 3-view orthographic SVG engineering drawing. |
-| `--print [PRINTER[/MATERIAL]]` | Off; `a1/pla` when given without a value | Yes | No | Append one `PRINT` line that checks every part on the plate for printing: overhangs, unsupported ceilings, long bridges, thin walls, bed fit, floating parts and gaps that may fuse. Also `--print=p1s/petg`. With `--json` the result is a `print` object (`ok`, `line`, `issues`, `notes`). Only for `eval`; an unknown printer or material is exit `2`. See [Check that a model will print](../how-to/print-and-share.md#check-that-a-model-will-print---print). |
+| `--print [PRINTER[/MATERIAL]]` | Off; `a1/pla` when given without a value | Yes | No | Append one `PRINT` line that checks every part on the plate for printing: overhangs, unsupported ceilings, long bridges, thin walls, bed fit, floating parts and gaps that may fuse. Also `--print=p1s/petg`. With `--json` the result is a `print` object (`ok`, `line`, `issues`, `notes`). A script with no `units()` and no `--unit` (so 1.0 = 1 m) gets `fix: no units() set, so 1.0 = 1 m; add units("mm") (or --unit mm) for print parts` at the start of the line and as `fix` in the JSON. Only for `eval`; an unknown printer or material is exit `2`. See [Check that a model will print](../how-to/print-and-share.md#check-that-a-model-will-print---print). |
+| `--` | None | Yes | Yes | Ends the options: the next argument is the script file even if it starts with `-` (`codesculpt eval --strict -- -draft.sculpt`). Also for `lint`, `render` and `draw`; only one file may follow. |
 | `[file\|-]` | stdin | Yes | Yes | Script file path; reads stdin when omitted or `-`. |
 
 ## `render`, `draw`, and `spec` options
@@ -175,6 +176,10 @@ The printability check [`eval --print`](../how-to/print-and-share.md) (and the o
 | `CODESCULPT_STUDIO_BG` | Native `.studio.png` renders (CLI and MCP) | `light` | Studio backdrop: `light` or `dark`. `--bg` wins; other values are ignored. |
 | `CODESCULPT_SLICER` | `slice` | Unset (search) | Path to the slicer program. Add `--slicer bambu\|orca\|prusa` if the path does not say which one it is. |
 | `CODESCULPT_SLICER_PROFILES` | `slice` | The slicer's bundled `profiles` folder | Folder of vendor profile folders to read presets from, when the slicer keeps them somewhere unusual. |
+| `CODESCULPT_3MF_MAX_FACES` | `.3mf` import (`load()`, `load_scene()`, `inspect`, `view`) | `8000000` | Triangle budget over all parts of one imported `.3mf`; a positive whole number. A bigger file fails with `3MF exceeds max face budget (...); set CODESCULPT_3MF_MAX_FACES higher to load it anyway`. |
+| `CODESCULPT_OVERWRITE_SLICER_3MF` | Native `.3mf` / `.bambu.3mf` export | Unset | `1` lets an export overwrite an existing `.3mf` that CodeSculpt did not write, or that a slicer has saved since (print settings, G-code). Without it the export fails and the file is left alone, so a tuned slicer project is never lost. |
+| `CODESCULPT_MCP_ROOT` | `codesculpt-mcp` (native and npm), `codesculpt-print --mcp`, `codesculpt-cad --mcp` | Unset (no restriction) | Folders (`DIR[:DIR]`) the MCP server may read and write, like `--root DIR`. See [File-access roots](apis.md#mcp-stdio-json-rpc-20-api). |
+| `CODESCULPT_MCP_LOG` | `codesculpt-mcp` (native and npm) | Unset | Path of a JSONL session journal, like `--log PATH`. |
 
 ## Native vs WASM parity matrix
 
@@ -188,6 +193,7 @@ The printability check [`eval --print`](../how-to/print-and-share.md) (and the o
 | `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.png`, `.svg` | Yes | Yes | Identical exporters and software rasterizer. |
 | `.bambu.3mf`, `.html`, `.studio.png` outputs | Yes | Yes | Same exporters. The WASM studio render runs on one core, so it is slower. |
 | Several `--out` files, `--terse`, `--spp` | Yes | Yes | |
+| Local files a script names: `load`/`import`/`load_scene`/`load_solid`, `trace`, `outline`, `heightmap`, `displace("x.png")`, `text3d(font=)` | Yes | Yes (Node CLI/MCP) | Relative paths start from the script's folder (stdin: the current folder); the MCP server reads inside `--root` only. WASM reads a path only when it is a quoted string in the call, not one held in a variable. `--no-fs` reads none. |
 | `view` subcommand | Yes | No | Native CLI only. |
 | `eval --print` print check, `slice` subcommand | Yes | No | Native CLI only (MCP: native `codesculpt-mcp` `eval(print=...)`). |
 | `.blend` stock-Blender bridge export | Yes | Yes (Node CLI/MCP) | Uses local Blender (`BLENDER_BIN` or `blender` on `PATH`). |
