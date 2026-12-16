@@ -204,6 +204,15 @@
   Files only for a script that names it, not for every example; the self-test runs each example
   with just those files and checks that only the coaster gets `logo.svg`.
 
+### Fixed
+
+- `.studio.png` renders show `vcolor()` vertex colours, as the `.png` preview and the GLB already
+  did. The path tracer took each part's material colour only; it now blends the corner colours
+  of every triangle at the hit point in linear light, times the material colour (glTF `COLOR_0`
+  times `baseColorFactor`). On the gallery terrain the green of the land now runs from dark
+  valleys to light ridges (5th to 95th percentile green 114 -> 165, was a flat 173 -> 187). Parts
+  without vertex colours render byte for byte as before.
+
 ## 0.6.0
 
 - `codesculpt from-blender FILE.blend [-o x.sculpt] [--assets DIR] [--unit mm] [--scale K]
