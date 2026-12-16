@@ -164,7 +164,7 @@
   the seam. Parallel transport round a closed knot comes back turned about the tangent (153 deg on
   the gallery trefoil), and all of that turn fell in the closing segment. The turn is now spread
   over the loop by arc length, so the seam rolls like every other segment (under 1 deg) and the
-  trefoil's volume is profile area x length to 0.05% (was 0.33% short). `tube()` loops get the same
+  trefoil's volume is profile area x length to 0.05% (was 0.19% short). `tube()` loops get the same
   fix. A sweep path that repeats its first point at the end is welded into a closed loop (it was
   "duplicate adjacent points"), and a closed `twist=360` sweep turns evenly all the way round.
 - `--print` no longer reports engraved text, thread crests or lofted blade edges as thin walls.
