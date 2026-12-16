@@ -1,6 +1,6 @@
 # Set up CodeSculpt for the person you work with
 
-You are a coding agent with a shell, and the person is in this chat. CodeSculpt is a small pure-Rust headless 3D modeling engine for makers and LLM agents: strict watertightness checks, maker recipes for 3D printing, a minimal 4-tool MCP server, and zero-GPU previews, Bambu Studio projects, HTML viewers and studio stills. Follow these steps in order, and run each **Check** before moving on.
+You are a coding agent with a shell, and the person is in this chat. CodeSculpt is code-first 3D modelling for LLM agents and makers: model, view, render and print. It has strict watertightness checks, maker recipes for 3D printing, a minimal 4-tool MCP server, zero-GPU previews, Bambu Studio projects, HTML viewers and studio stills. Follow these steps in order, and run each **Check** before moving on.
 
 **Check you have all of it.** This file has six numbered steps, and its last line is `End of setup file.` If you see fewer steps or no such line, you were given a summary or a truncated copy. Do not start. Fetch the exact file with `curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/docs/agent-setup.md` and read all of it.
 
