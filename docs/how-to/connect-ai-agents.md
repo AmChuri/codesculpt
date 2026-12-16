@@ -4,7 +4,7 @@ Use this guide to connect an AI coding agent, cloud VM, or local LLM to CodeScul
 
 ## Option A: Connect via MCP (recommended for interactive agents)
 
-CodeSculpt exposes a stdio JSON-RPC 2.0 MCP server (`protocolVersion: "2024-11-05"`) with four tools (`eval`, `inspect`, `tx`, `export`) totaling `721` `o200k` tokens.
+CodeSculpt exposes a stdio JSON-RPC 2.0 MCP server (`protocolVersion: "2024-11-05"`) with four tools (`eval`, `inspect`, `tx`, `export`) totaling about 1,280 `o200k` tokens (832 of them the language spec in `eval`'s description).
 
 ### Zero-install setup with npm (`codesculpt-mcp`)
 
@@ -23,7 +23,7 @@ Add the following entry to your MCP client configuration (`.mcp.json` for Claude
 
 ### Native Rust binary setup (`codesculpt-mcp`)
 
-If you built the native workspace (`cargo build --release`), point the client at `target/release/codesculpt-mcp` for lower startup latency (both `codesculpt-mcp` and `codesculpt-mcp` support `.blend` export whenever Blender is installed locally):
+If you built the native workspace (`cargo build --release`), point the client at `target/release/codesculpt-mcp` for lower startup latency (the native `codesculpt-mcp` and the npm `codesculpt-mcp` both support `.blend` export whenever Blender is installed locally):
 
 ```json
 {

@@ -1,6 +1,6 @@
 # CodeSculpt Documentation
 
-CodeSculpt (`v0.6.0`) is a headless, pure-Rust 3D polyhedral modeling engine built for AI agents, edge runtimes, CI pipelines, and developers. It runs through a native CLI (`codesculpt`), a zero-dependency universal npm WASM package (`codesculpt` for Node.js, Cloudflare Workers, Edge, and browsers), an MCP stdio server (`codesculpt-mcp` / `codesculpt-mcp`), an opt-in HTTP microservice (`codesculpt-server`), and an offline Python sandbox kit (`sandbox/codesculpt.py`).
+CodeSculpt (`v0.6.0`) is code-first 3D modelling for LLM agents and makers: model, view, render and print. A few lines of `CodeSculpt-Pipe` give a watertight model, a one-file 3D viewer, a studio render, GLB/STEP for other tools, and print-ready files with a multi-colour Bambu Studio / OrcaSlicer project. It is a headless, pure-Rust engine that runs through a native CLI (`codesculpt`), a zero-dependency universal npm WASM package (`codesculpt` for Node.js, Cloudflare Workers, Edge, and browsers), an MCP stdio server (native `codesculpt-mcp`, or `codesculpt-mcp` from the npm package), an opt-in HTTP microservice (`codesculpt-server`), and an offline Python sandbox kit (`sandbox/codesculpt.py`). Worked examples: the 58 scripts in [`examples/gallery`](../examples/gallery/) (28 models to view, 30 to print).
 
 ```mermaid
 flowchart LR
@@ -46,7 +46,7 @@ flowchart LR
 | Deploy to AWS, Cloudflare, Docker, `boat.dev`, or air-gapped VMs | [How to deploy CodeSculpt (HTTP, Docker, Cloud, and Sandboxes)](how-to/deploy-http-server.md) |
 | Model in millimeters/inches or clean up existing meshes | [How to work with units and process existing meshes](how-to/units-and-mesh-processing.md) |
 | Export a multi-colour project for Bambu Studio, OrcaSlicer, PrusaSlicer or Cura, check that a model will print (`eval --print`), slice it headless (`codesculpt slice`), share an offline 3D viewer, render a studio photo, or repair a broken STL | [How to print and share your models](how-to/print-and-share.md) |
-| Look up CLI flags, exit codes, and native vs WASM parity | [Reference: CLI (codesculpt and codesculpt)](reference/cli.md) |
+| Look up CLI flags, exit codes, and native vs WASM parity | [Reference: CLI (native and npm codesculpt)](reference/cli.md) |
 | Look up `CodeSculpt-Pipe`, `CodeSculpt-DSL`, spec topics, and formats | [Reference: Language, units, and formats](reference/language-and-formats.md) |
 | Look up maker recipes, joints and fits, text, SVG and picture input, `lay_flat`, textures, repair, and the language additions | [Reference: Maker toolkit](reference/maker.md) |
 | Look up MCP tool schemas, JS/TS/Edge API, and HTTP endpoints | [Reference: MCP, JS/TS, and HTTP APIs](reference/apis.md) |
@@ -84,7 +84,7 @@ These root files are packaged inside the `codesculpt` npm tarball and tuned for 
 ## Contributor docs and blueprints
 
 - [`CONTRIBUTING.md`](../CONTRIBUTING.md): Hard budgets for binary size, MCP tokens, strict manifoldness, and opt-in crates.
-- [`ROADMAP.md`](../ROADMAP.md): Project roadmap and milestone status.
+- [`ROADMAP.md`](../ROADMAP.md): Project roadmap: what works today and what comes next.
 - [`contribute/README.md`](../contribute/README.md): Design blueprints for planned opt-in addons (`codesculpt-print`, `codesculpt-ue`, craftsmanship, retopology feasibility).
 
 ## Archived benchmark and engineering reports

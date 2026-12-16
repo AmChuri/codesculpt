@@ -13,7 +13,7 @@ enclosure = box(100, 60, 25, z0=0)
   | shell(2.4, open_top=true)
 ```
 
-You can also set the starting unit from outside the script via `--unit` on both CLIs (`codesculpt` and `codesculpt`), `{ unit: "mm" }` in the JS/TS API, or `"unit": "mm"` in `codesculpt-server` (`POST /v1/eval`):
+You can also set the starting unit from outside the script via `--unit` on both CLIs (the native `codesculpt` and the npm `codesculpt`), `{ unit: "mm" }` in the JS/TS API, or `"unit": "mm"` in `codesculpt-server` (`POST /v1/eval`):
 
 ```bash
 codesculpt eval --unit mm --out enclosure.3mf enclosure.sculpt
@@ -123,4 +123,4 @@ If you run `codesculpt-server`, use `POST /v1/process` to perform Y-up to Z-up c
 ## Related references
 
 - [Reference: Language, units, and formats](../reference/language-and-formats.md)
-- [Reference: CLI (codesculpt and codesculpt)](../reference/cli.md)
+- [Reference: CLI (native and npm codesculpt)](../reference/cli.md)

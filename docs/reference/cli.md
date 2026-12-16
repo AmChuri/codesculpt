@@ -3,7 +3,7 @@
 CodeSculpt ships two command-line executables backed by the same `codesculpt-lang` and `codesculpt-core` crates (`v0.6.0`):
 
 - `codesculpt`: native Rust binary compiled from `crates/codesculpt-cli/src/main.rs`.
-- `codesculpt` (alias `codesculpt` inside the npm package): Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/codesculpt.mjs`.
+- `codesculpt` from the npm package: Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/codesculpt.mjs`.
 
 For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.studio.png`, `view`, `--terse`), the print check (`--print`) and `slice`, see [How to print and share](../how-to/print-and-share.md).
 
@@ -47,6 +47,7 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `--mode <section\|wire\|scale>` | None | Yes | No | Native PNG critique mode. `section` cuts at the view bounding-box mid-plane, `wire` renders clay plus hidden-line edges with a density guard, and `scale` draws an orthographic ruler with model-unit labels. |
 | `--draw <path.svg>` | None | Yes | Yes | Emit 3-view orthographic SVG engineering drawing. |
 | `--print [PRINTER[/MATERIAL]]` | Off; `a1/pla` when given without a value | Yes | No | Append one `PRINT` line that checks every part on the plate for printing: overhangs, unsupported ceilings, long bridges, thin walls, bed fit, floating parts and gaps that may fuse. Also `--print=p1s/petg`. With `--json` the result is a `print` object (`ok`, `line`, `issues`, `notes`). A script with no `units()` and no `--unit` (so 1.0 = 1 m) gets `fix: no units() set, so 1.0 = 1 m; add units("mm") (or --unit mm) for print parts` at the start of the line and as `fix` in the JSON. Only for `eval`; an unknown printer or material is exit `2`. See [Check that a model will print](../how-to/print-and-share.md#check-that-a-model-will-print---print). |
+| `--` | None | Yes | Yes | Ends the options: the next argument is the script file even if it starts with `-` (`codesculpt eval --strict -- -draft.sculpt`). Also for `lint`, `render` and `draw`; only one file may follow. |
 | `[file\|-]` | stdin | Yes | Yes | Script file path; reads stdin when omitted or `-`. |
 
 ## `render`, `draw`, and `spec` options
@@ -175,6 +176,10 @@ The printability check [`eval --print`](../how-to/print-and-share.md) (and the o
 | `CODESCULPT_STUDIO_BG` | Native `.studio.png` renders (CLI and MCP) | `light` | Studio backdrop: `light` or `dark`. `--bg` wins; other values are ignored. |
 | `CODESCULPT_SLICER` | `slice` | Unset (search) | Path to the slicer program. Add `--slicer bambu\|orca\|prusa` if the path does not say which one it is. |
 | `CODESCULPT_SLICER_PROFILES` | `slice` | The slicer's bundled `profiles` folder | Folder of vendor profile folders to read presets from, when the slicer keeps them somewhere unusual. |
+| `CODESCULPT_3MF_MAX_FACES` | `.3mf` import (`load()`, `load_scene()`, `inspect`, `view`) | `8000000` | Triangle budget over all parts of one imported `.3mf`; a positive whole number. A bigger file fails with `3MF exceeds max face budget (...); set CODESCULPT_3MF_MAX_FACES higher to load it anyway`. |
+| `CODESCULPT_OVERWRITE_SLICER_3MF` | Native `.3mf` / `.bambu.3mf` export | Unset | `1` lets an export overwrite an existing `.3mf` that CodeSculpt did not write, or that a slicer has saved since (print settings, G-code). Without it the export fails and the file is left alone, so a tuned slicer project is never lost. |
+| `CODESCULPT_MCP_ROOT` | `codesculpt-mcp` (native and npm), `codesculpt-print --mcp`, `codesculpt-cad --mcp` | Unset (no restriction) | Folders (`DIR[:DIR]`) the MCP server may read and write, like `--root DIR`. See [File-access roots](apis.md#mcp-stdio-json-rpc-20-api). |
+| `CODESCULPT_MCP_LOG` | `codesculpt-mcp` (native and npm) | Unset | Path of a JSONL session journal, like `--log PATH`. |
 
 ## Native vs WASM parity matrix
 

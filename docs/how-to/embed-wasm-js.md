@@ -143,4 +143,4 @@ const deformDocs = await getSpecTopic("deform");
 ## Related references
 
 - [Reference: MCP, JS/TS, and HTTP APIs](../reference/apis.md)
-- [Reference: CLI (codesculpt and codesculpt)](../reference/cli.md)
+- [Reference: CLI (native and npm codesculpt)](../reference/cli.md)
