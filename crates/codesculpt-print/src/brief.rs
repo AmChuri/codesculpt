@@ -612,6 +612,21 @@ mod tests {
     }
 
     #[test]
+    fn each_floating_island_is_counted_once() {
+        // The plateau and slice passes both find a floating box; it used to read as 2 islands.
+        let cube = "units(\"mm\")\np = box(80, 80, 2) | align_z0()\np = p | union(box(10, 10, 10, at=(0, 0, 10)))";
+        let b = brief(cube, "a1");
+        assert!(b.line.contains("; 1 floating island from z=5 on 'p'"), "{}", b.line);
+        let eight = "units(\"mm\")\np = box(80, 80, 2) | align_z0()\n\
+                     p = p | union([box(4, 4, 2, at=(-35 + 9 * i, 20, 4 + 3 * i)) for i in range(8)])";
+        let b = brief(eight, "a1");
+        assert!(b.line.contains("; 8 floating islands from z=3 on 'p'"), "{}", b.line);
+        let none = "units(\"mm\")\np = box(80, 80, 2) | align_z0()\np = p | union(box(10, 10, 10, at=(0, 0, 6)))";
+        let b = brief(none, "a1");
+        assert!(b.ok && !b.line.contains("floating"), "{}", b.line);
+    }
+
+    #[test]
     fn lay_flat_fixes_a_standing_plate() {
         let standing = brief("units(\"mm\")\nb = box(40, 3, 20) | rot(0, 0, 0) | align_z0()\nc = cone(10, 0.5, 20) | rot(180, 0, 0) | align_z0() | move(50, 0, 0)", "a1");
         assert!(!standing.ok, "{}", standing.line);
