@@ -65,6 +65,7 @@
       <button type="button" data-view="iso">Iso</button><button type="button" data-view="front">Front</button>
       <button type="button" data-view="right">Right</button><button type="button" data-view="top">Top</button>
       <button type="button" id="fit">Fit</button><span class="sep"></span>
+      <span class="seg" role="group" aria-label="Shading"><button type="button" data-shade="smooth" aria-pressed="true" class="on">Smooth</button><button type="button" data-shade="wire" aria-pressed="false">Wireframe</button></span><span class="sep"></span>
       <button type="button" id="edges" aria-pressed="false">Edges</button><button type="button" id="grid" aria-pressed="true" class="on">Grid</button>
     </div>
     <div class="pg-info" id="info"></div>
@@ -75,6 +76,7 @@
     <div class="pg-head"><span class="file">Output</span><span class="meta" id="status"></span></div>
     <pre id="out" aria-live="polite"></pre>
   </section>
+  {{agents_strip}}
 </main>
 <div class="toast" id="toast" role="status" hidden></div>
 </body>

@@ -371,6 +371,14 @@ document.addEventListener("click", (e) => { if (!menu.hidden && !e.target.closes
 // ------------------------------------------------------------------ view controls, toast
 document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => viewer.setView(b.dataset.view)));
 $("fit").addEventListener("click", () => viewer.fit());
+const shadeBtns = [...document.querySelectorAll("[data-shade]")];
+for (const b of shadeBtns) {
+  b.addEventListener("click", () => {
+    const wire = b.dataset.shade === "wire";
+    for (const o of shadeBtns) { const on = o === b; o.setAttribute("aria-pressed", String(on)); o.classList.toggle("on", on); }
+    viewer.setWireframe(wire);
+  });
+}
 for (const [id, fn] of [["edges", (on) => viewer.setEdges(on)], ["grid", (on) => viewer.setGrid(on)]]) {
   const b = $(id);
   b.addEventListener("click", () => { const on = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", String(on)); b.classList.toggle("on", on); fn(on); });

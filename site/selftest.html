@@ -16,13 +16,17 @@
   <h1>Playground self-test</h1>
   <p>Runs every playground example through the same WebAssembly worker the playground uses, checks each export
     (GLB, OBJ, STL, 3MF, Bambu project, HTML viewer), the share-link round trip, the error and fix path, runs every
-    gallery model with its main download, and draws one model with the viewer. Nothing leaves this page.</p>
+    gallery model with its main download, and draws one model with the viewer. It also loads the Compare page (its data,
+    the task picker, the 3D view in smooth and wireframe, the .glb download and the playground link), runs every
+    CodeSculpt script of the comparison, and follows the "For agents" links. Nothing leaves this page.</p>
   <p id="st-summary" class="st-summary">Running…</p>
   <div class="table-wrap"><table class="st-table">
     <thead><tr><th>Check</th><th>Result</th><th>Details</th></tr></thead>
     <tbody id="st-rows"></tbody>
   </table></div>
   <canvas id="st-gl" width="480" height="320" aria-label="Viewer test render"></canvas>
+  <h2 class="st-sub">Compare page under test</h2>
+  <iframe id="st-compare" class="st-frame" title="Compare page under test" width="1200" height="900"></iframe>
 </main>
 {{footer}}
 </body>

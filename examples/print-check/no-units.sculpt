@@ -1,0 +1,2 @@
+# no units() line: 1.0 means 1 metre, so this tag is 70 m wide
+tag = plaque(70, 26, t=3) | color(0.95, 0.71, 0.19)
