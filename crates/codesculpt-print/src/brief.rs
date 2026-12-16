@@ -14,7 +14,7 @@ use crate::profiles::{default_material_for_printer, get_material, get_printer, M
 use codesculpt_core::boolean::{boolean_batch, BoolOp};
 use codesculpt_core::math::{Aabb, Vec3};
 use codesculpt_core::spatial::clearance;
-use codesculpt_core::{PolyMesh, Scene};
+use codesculpt_core::{PolyMesh, Scene, Unit};
 use serde::Serialize;
 
 /// Printer used when none is named.
@@ -37,6 +37,10 @@ pub struct PrintBrief {
     pub issues: Vec<String>,
     /// Non-blocking notes.
     pub notes: Vec<String>,
+    /// What to fix first, when the script never set its unit (`units()` or `--unit`): the line
+    /// then starts with `fix: no units() set, so 1.0 = 1 m; ...`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 /// Parse `"a1"`, `"a1/petg"`, `"bambu_p1s/PLA"` or `""` (default printer, its default material).
@@ -103,14 +107,24 @@ pub fn print_brief(scene: &Scene, spec: &str) -> Result<PrintBrief, String> {
             line: format!("PRINT {label}: nothing to print"),
             issues: vec!["nothing to print".into()],
             notes: Vec::new(),
+            fix: None,
         });
     }
     let per_plate = colours.iter().map(|(p, _)| colours.iter().filter(|(q, _)| q == p).count()).max().unwrap_or(0);
     let slots_needed = scene.bambu_changes.iter().map(|c| c.slot).fold(per_plate, usize::max);
     let (bodies, overlap_notes) = merge_touching(parts, &groups);
     let plates: Vec<usize> = bodies.iter().map(|b| plate_of(&b.mesh)).collect();
-    let mut brief = brief_bodies(&bodies, &plates, printer, material, &label, overlap_notes, slots_needed);
+    let mut brief = brief_bodies(&bodies, &plates, printer, material, &label, overlap_notes, slots_needed, scene.unit);
     brief.line = brief.line.trim_end().to_string();
+    // Without units() a script is in metres: a 70 mm tag drawn as 70 is 70 m wide, and the bed
+    // fit, bridge and wall checks all report that. Say the cause first.
+    if !scene.unit_set {
+        let fix = format!("no units() set, so 1.0 = 1 {}; add units(\"mm\") (or --unit mm) for print parts", scene.unit.symbol());
+        let head = format!("PRINT {label}: ");
+        let rest = brief.line.strip_prefix(&head).unwrap_or(&brief.line);
+        brief.line = format!("{head}fix: {fix}; {rest}");
+        brief.fix = Some(fix);
+    }
     Ok(brief)
 }
 
@@ -194,6 +208,7 @@ fn aabb_gap(a: &Aabb, b: &Aabb) -> f64 {
     (gx * gx + gy * gy + gz * gz).sqrt()
 }
 
+#[expect(clippy::too_many_arguments, reason = "the bodies, their plates, the print target and the scene unit")]
 fn brief_bodies(
     bodies: &[Body],
     plates: &[usize],
@@ -202,6 +217,7 @@ fn brief_bodies(
     label: &str,
     mut notes: Vec<String>,
     slots_needed: usize,
+    unit: Unit,
 ) -> PrintBrief {
     let mut issues: Vec<String> = Vec::new();
     // Colours are counted over the whole plate: each body alone may well fit the AMS.
@@ -227,7 +243,7 @@ fn brief_bodies(
         if rep.issues.iter().any(|i| i.check == "build_volume" && i.severity == FaceSeverity::Critical) {
             any_body_oversize = true;
         }
-        summarize_body(&b.name, &rep, printer, &mut issues, &mut notes);
+        summarize_body(&b.name, &rep, printer, unit, &mut issues, &mut notes);
     }
 
     // Plate-wide: everything on a plate must fit the bed together.
@@ -283,7 +299,7 @@ fn brief_bodies(
         line.push_str("; note: ");
         line.push_str(&join_capped(&notes, MAX_ITEMS.saturating_sub(issues.len()).max(2)));
     }
-    PrintBrief { ok, line, issues, notes }
+    PrintBrief { ok, line, issues, notes, fix: None }
 }
 
 fn join_capped(items: &[String], cap: usize) -> String {
@@ -295,7 +311,7 @@ fn join_capped(items: &[String], cap: usize) -> String {
 }
 
 /// Turn one body's DFM report into short phrases.
-fn summarize_body(name: &str, rep: &DfmReport, printer: &PrinterProfile, issues: &mut Vec<String>, notes: &mut Vec<String>) {
+fn summarize_body(name: &str, rep: &DfmReport, printer: &PrinterProfile, unit: Unit, issues: &mut Vec<String>, notes: &mut Vec<String>) {
     let crit = |i: &&DfmIssue| i.severity == FaceSeverity::Critical;
     let st = &rep.stats;
 
@@ -375,16 +391,27 @@ fn summarize_body(name: &str, rep: &DfmReport, printer: &PrinterProfile, issues:
                     notes.push(format!("'{name}' small bed contact {} mm² (brim)", f0(a)));
                 }
             }
-            ("build_volume", true) => issues.push(format!(
-                "'{name}' {}x{}x{} mm does not fit {}x{}x{} ({})",
-                f0(st.size_mm[0]),
-                f0(st.size_mm[1]),
-                f0(st.size_mm[2]),
-                f0(printer.build_volume_mm[0]),
-                f0(printer.build_volume_mm[1]),
-                f0(printer.build_volume_mm[2]),
-                if i.message.contains("exclusion") { "exclusion zone" } else { "scale down or split" }
-            )),
+            ("build_volume", true) => {
+                let [bx, by, bz] = printer.build_volume_mm;
+                let [sx, sy, sz] = st.size_mm;
+                // over 10x the bed in a unit other than mm: most likely drawn in mm without units("mm")
+                let how = if i.message.contains("exclusion") {
+                    "exclusion zone".to_string()
+                } else if unit != Unit::Millimeter && (sx / bx).max(sy / by).max(sz / bz) > 10.0 {
+                    format!("1.0 = 1 {} here: add units(\"mm\")", unit.symbol())
+                } else {
+                    "scale down or split".to_string()
+                };
+                issues.push(format!(
+                    "'{name}' {}x{}x{} mm does not fit {}x{}x{} ({how})",
+                    f0(sx),
+                    f0(sy),
+                    f0(sz),
+                    f0(bx),
+                    f0(by),
+                    f0(bz),
+                ))
+            }
             ("material_and_swaps", _) if i.message.contains("purge") => {}
             // slots are counted per plate in `brief_bodies`
             ("material_and_swaps", _) if i.message.contains("multi-material slot") => {}
@@ -529,6 +556,30 @@ mod tests {
     }
 
     #[test]
+    fn engraved_digits_are_not_thin_walls_at_any_height() {
+        // The solid cusp where the tail of a 6 or a 9 meets its bowl is a 28 deg wedge whose
+        // flank curves: samples stepped back beside that flank left the solid, so at heights
+        // 4.25 to 6 it read as "wall 0.03 < 0.84 mm".
+        for h in [4.25, 4.75, 5.0, 5.5, 6.0, 7.0] {
+            for text in ["60 90", "0689"] {
+                let src = format!("units(\"mm\")\np = box(40, 20, 5, z0=0) | cut(text3d(\"{text}\", height={h}, depth=1, at=(0, 0, 4.4)))");
+                let b = brief(&src, "a1");
+                assert!(!b.issues.iter().any(|i| i.starts_with("wall ")), "{src}\n{}", b.line);
+            }
+        }
+        // Thin walls next to engraving stay flagged: 0.3 mm between two grooves, between two
+        // round pockets, and between the strokes of a small engraved %.
+        for src in [
+            "units(\"mm\")\np = box(30, 20, 5, z0=0) | cut(box(3, 15, 2, at=(-1.65, 0, 5))) | cut(box(3, 15, 2, at=(1.65, 0, 5)))",
+            "units(\"mm\")\np = box(30, 20, 5, z0=0) | cut(cyl(3, 10, at=(-3.15, 0, 5))) | cut(cyl(3, 10, at=(3.15, 0, 5)))",
+            "units(\"mm\")\np = box(30, 20, 5, z0=0) | cut(text3d(\"%\", height=4, depth=1, at=(0, 0, 4.4)))",
+        ] {
+            let b = brief(src, "a1");
+            assert!(b.issues.iter().any(|i| i.starts_with("wall ")), "{src}\n{}", b.line);
+        }
+    }
+
+    #[test]
     fn colours_are_counted_over_the_whole_plate() {
         let mut src = String::from("units(\"mm\")\n");
         for (i, c) in ["1, 0, 0", "0, 0, 1", "0, 0.5, 0", "1, 1, 0", "1, 1, 1"].iter().enumerate() {
@@ -561,5 +612,29 @@ mod tests {
         // without the layout the same scene is one plate that does not fit
         let unarranged = brief("units(\"mm\")\nt = plaque(45, 45, t=3)\ncopies(t, 30)", "a1");
         assert!(unarranged.line.contains("exceeds 256x256 bed"), "{}", unarranged.line);
+    }
+
+    #[test]
+    fn a_script_without_units_is_told_first() {
+        let fix = "no units() set, so 1.0 = 1 m; add units(\"mm\") (or --unit mm) for print parts";
+        // A 70 mm tag drawn without units() is 70 m: the line starts with the fix, and the bed fit
+        // names units("mm") instead of "scale down or split".
+        let b = brief("t = plaque(70, 26, t=3, border=2)", "a1");
+        assert_eq!(b.fix.as_deref(), Some(fix));
+        assert!(!b.ok);
+        assert!(b.line.starts_with(&format!("PRINT a1/pla: fix: {fix}; ")), "{}", b.line);
+        assert!(b.line.contains("70000x26000x4000 mm does not fit 256x256x256 (1.0 = 1 m here: add units(\"mm\"))"), "{}", b.line);
+        // a part that really is in metres still gets the fix, and keeps its verdict
+        let b = brief("b = box(0.02, 0.02, 0.01) | align_z0()", "a1");
+        assert!(b.ok, "{}", b.line);
+        assert_eq!(b.line, format!("PRINT a1/pla: fix: {fix}; ok"));
+        // a set unit, even metres, gives no fix; only a huge part in metres names units("mm")
+        let b = brief("units(\"m\")\nb = box(0.02, 0.02, 0.01) | align_z0()", "a1");
+        assert_eq!((b.line.as_str(), b.fix.is_none()), ("PRINT a1/pla: ok", true));
+        let b = brief("units(\"m\")\nt = plaque(70, 26, t=3, border=2)", "a1");
+        assert!(b.line.starts_with("PRINT a1/pla: ") && !b.line.contains("fix:"), "{}", b.line);
+        assert!(b.line.contains("(1.0 = 1 m here: add units(\"mm\"))"), "{}", b.line);
+        let b = brief("units(\"mm\")\nb = box(3000, 20, 10) | align_z0()", "a1");
+        assert!(b.line.contains("3000x20x10 mm does not fit 256x256x256 (scale down or split)"), "{}", b.line);
     }
 }

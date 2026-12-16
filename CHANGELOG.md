@@ -231,6 +231,27 @@
 - Playground: an example's own file (`logo.svg` of the SVG coaster) is attached and listed under
   Files only for a script that names it, not for every example; the self-test runs each example
   with just those files and checks that only the coaster gets `logo.svg`.
+- `--print` says first when a script never set its unit. Without `units()` or `--unit`, 1.0 is 1 m
+  (unchanged), so a 70 mm name tag reported "'name+tag' 69998x25999x4191 mm does not fit 256x256x256
+  (scale down or split)" with bridge, wall and watertight errors. The line now starts with
+  `fix: no units() set, so 1.0 = 1 m; add units("mm") (or --unit mm) for print parts;` (also `fix` in
+  the `--json` print object), and a part more than ten times the bed in a unit other than mm says
+  `(1.0 = 1 m here: add units("mm"))` instead of "scale down or split". Scripts that set a unit get
+  the same `PRINT` line as before.
+
+### Fixed
+
+- `--print` no longer reports engraved 6s and 9s as thin walls:
+  `box(40, 20, 5, z0=0) | cut(text3d("60 90", height=5.5, depth=1, at=(0, 0, 4.4)))` gave
+  "wall 0.04 < 0.84 mm" at heights 4.25 to 6 (Arial digits from 4 to 5.5), but not from 6.25 up. The
+  solid cusp where a 6's or 9's tail meets its bowl is a 28 deg wedge whose tail side curves toward the
+  bowl side. The knife-edge test stepped back from the tip beside that face, a few microns off it, so
+  every sample left the solid and the reading was kept. Samples now step back along the wedge's
+  bisector, halfway between the two faces, and only count when the straight path to them stays inside
+  the solid. The gallery sword's lofted blade edge ("wall 0") is no longer reported either; the
+  twisted column still reports its star-point tips at the top (0.08 mm, was 0). Even and tapering
+  fins, needles, thin shells and 0.3 mm walls between pockets, grooves, round pockets or engraved
+  strokes are still reported; every other gallery and playground `PRINT` line is unchanged.
 
 ### Fixed
 

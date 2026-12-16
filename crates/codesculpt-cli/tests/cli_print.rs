@@ -74,3 +74,24 @@ fn eval_print_json_and_bad_printer() {
     assert_eq!(code, 2);
     assert!(err.contains("--print only works with `codesculpt eval`"), "{err}");
 }
+
+#[test]
+fn eval_print_without_units_starts_with_the_fix() {
+    // No units() and no --unit: 1.0 = 1 m, so this 70 mm tag is 70 m wide.
+    let tag = "tag = plaque(70, 26, t=3, border=2)\nname = text3d(\"Hi\", height=10, depth=1.2) | move(0, 0, 2.99)\n";
+    let fix = "no units() set, so 1.0 = 1 m; add units(\"mm\") (or --unit mm) for print parts";
+    let (code, out, _) = run(&["eval", "--print", "-"], tag);
+    assert_eq!(code, 0);
+    let last = out.lines().last().unwrap_or_default();
+    assert!(last.starts_with(&format!("PRINT a1/pla: fix: {fix}; ")), "{out}");
+    assert!(last.contains("does not fit 256x256x256 (1.0 = 1 m here: add units(\"mm\"))"), "{out}");
+    let (_, out, _) = run(&["eval", "--json", "--print", "-"], tag);
+    let v: serde_json::Value = serde_json::from_str(out.trim()).expect("json");
+    assert_eq!(v["print"]["fix"], fix);
+    // --unit mm sets it as units("mm") does; a script with units() has no `fix` key
+    let (_, out, _) = run(&["eval", "--print", "--unit", "mm", "-"], tag);
+    assert!(out.lines().last().unwrap_or_default().starts_with("PRINT a1/pla: ok"), "{out}");
+    let (_, out, _) = run(&["eval", "--json", "--print", "-"], PLAQUE);
+    let v: serde_json::Value = serde_json::from_str(out.trim()).expect("json");
+    assert!(v["print"].get("fix").is_none(), "{out}");
+}
