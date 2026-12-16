@@ -529,6 +529,30 @@ mod tests {
     }
 
     #[test]
+    fn engraved_digits_are_not_thin_walls_at_any_height() {
+        // The solid cusp where the tail of a 6 or a 9 meets its bowl is a 28 deg wedge whose
+        // flank curves: samples stepped back beside that flank left the solid, so at heights
+        // 4.25 to 6 it read as "wall 0.03 < 0.84 mm".
+        for h in [4.25, 4.75, 5.0, 5.5, 6.0, 7.0] {
+            for text in ["60 90", "0689"] {
+                let src = format!("units(\"mm\")\np = box(40, 20, 5, z0=0) | cut(text3d(\"{text}\", height={h}, depth=1, at=(0, 0, 4.4)))");
+                let b = brief(&src, "a1");
+                assert!(!b.issues.iter().any(|i| i.starts_with("wall ")), "{src}\n{}", b.line);
+            }
+        }
+        // Thin walls next to engraving stay flagged: 0.3 mm between two grooves, between two
+        // round pockets, and between the strokes of a small engraved %.
+        for src in [
+            "units(\"mm\")\np = box(30, 20, 5, z0=0) | cut(box(3, 15, 2, at=(-1.65, 0, 5))) | cut(box(3, 15, 2, at=(1.65, 0, 5)))",
+            "units(\"mm\")\np = box(30, 20, 5, z0=0) | cut(cyl(3, 10, at=(-3.15, 0, 5))) | cut(cyl(3, 10, at=(3.15, 0, 5)))",
+            "units(\"mm\")\np = box(30, 20, 5, z0=0) | cut(text3d(\"%\", height=4, depth=1, at=(0, 0, 4.4)))",
+        ] {
+            let b = brief(src, "a1");
+            assert!(b.issues.iter().any(|i| i.starts_with("wall ")), "{src}\n{}", b.line);
+        }
+    }
+
+    #[test]
     fn colours_are_counted_over_the_whole_plate() {
         let mut src = String::from("units(\"mm\")\n");
         for (i, c) in ["1, 0, 0", "0, 0, 1", "0, 0.5, 0", "1, 1, 0", "1, 1, 1"].iter().enumerate() {

@@ -190,8 +190,8 @@ the plate the way a slicer would see it:
 - **Bridges** longer than the printer can span (20 mm on the Bambu A1).
 - **Thin walls** below two perimeters for the material (0.84 mm for PLA with a 0.4 mm nozzle).
   Knife edges and tips are left out: where two faces meet at 12 degrees or more and the part
-  thickens away from the edge (a chamfered rim, a cone's point), the slicer just prints the edge
-  slightly blunted. A fin or wall that stays thin is still reported.
+  thickens away from the edge (a chamfered rim, a cone's point, the cusp inside an engraved 6 or 9),
+  the slicer just prints the edge slightly blunted. A fin or wall that stays thin is still reported.
 - **Bed contact**: parts that rest on a point or an edge, touch the bed with a tiny area, or tip
   over.
 - **Bed fit**: a part, or the whole plate, bigger than the printer's bed.

@@ -2153,8 +2153,12 @@ const KNIFE_MIN_ANGLE_DEG: f64 = 12.0;
 /// thin shell with a bumpy face, is not one.
 ///
 /// The solid is sampled stepping back from the edge, a quarter, a half and all of the way to
-/// where a wedge would have grown by one minimum wall. A small feature (a notch between letter
-/// strokes, the last turn of a thread) ends before that, so samples that leave the solid are
+/// where a wedge would have grown by one minimum wall. The samples move along the wedge's
+/// bisector, halfway between the two faces, so they stay inside a wedge whose faces curve or
+/// bend (the cusp where a 6's or a 9's tail meets its bowl, a lofted blade's edge, a twisted
+/// ridge); the thickness is still measured along face 1's normal. A small feature (a notch
+/// between letter strokes, the last turn of a thread) ends before that, so samples that leave
+/// the solid, or that the straight path from the reading only reaches through a gap, are
 /// skipped; every sample inside it must show the wedge growing, and two such samples (or one,
 /// when the others are outside) are enough. A bump on a thin shell may thicken it once, but not
 /// in step with the distance.
@@ -2166,6 +2170,9 @@ fn is_knife_edge_reading(bvh: &TriBvh, origin: Vec3, dir: Vec3, n1: Vec3, hit: &
     }
     // Along face 1, `toward` points to where the two faces meet.
     let toward = (n2 - n1 * n1.dot(n2)) * (1.0 / sin_phi);
+    // Rise off face 1 per unit stepped back along it that keeps a sample on the bisector: the
+    // tangent of half the wedge angle (the faces meet at 12 deg or more, so 1 - n1.n2 > 0.02).
+    let rise = sin_phi / (1.0 - n1.dot(n2));
     let t_perp = hit.t * (-dir.dot(n1)).max(0.0);
     // Step back far enough that a wedge should have grown by about one minimum wall.
     let step = (min_wall / sin_phi).min(8.0 * min_wall);
@@ -2173,7 +2180,13 @@ fn is_knife_edge_reading(bvh: &TriBvh, origin: Vec3, dir: Vec3, n1: Vec3, hit: &
     let mut grew = 0;
     for frac in [0.25, 0.5, 1.0] {
         let s = frac * step;
-        let q = mid - toward * s;
+        // A sample stepped back beside face 1 (half a reading, a few microns, off it) left the
+        // solid as soon as face 1 curved toward face 2, so no sample showed the wedge growing.
+        let q = mid - toward * s - n1 * (rise * s);
+        let (path, reach) = ((q - mid).normalized(), (q - mid).len());
+        if bvh.raycast_min_t(mid, path, 1e-7, None).is_some_and(|h| h.t < reach) {
+            continue;
+        }
         let thickness_along = |d: Vec3| -> Option<f64> {
             let h = bvh.raycast_min_t(q, d, 1e-7, None)?;
             (h.normal.dot(d) > 0.0).then_some(h.t)
