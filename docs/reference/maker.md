@@ -1301,7 +1301,7 @@ These make one parametric script cover several variants.
 | Comparisons | `<  >  <=  >=  ==  !=` | Work on numbers and strings. |
 | Logic | `and`, `or`, `not` | `true` and `false` are literals. |
 | List join | `[10, 20] + [30]` | `+` on two lists makes one list. |
-| String join | `"Size " + SIZE` | `+` on two strings. |
+| String join | `"Size " + SIZE`, `"tile_" + i` | `+` with a string on either side joins strings and numbers, left to right: `"tile_" + 3` is `"tile_3"`, `1 + 2 + "x"` is `"3x"`. Put arithmetic in parentheses: `"tile_" + (i + 1)`. |
 | Indexing | `xs[0]`, `xs[-1]` | Negative counts from the end. Out of range is an error. |
 | Destructuring | `a, b = [x, y]` | The counts must match. Recipes that return pairs use this. |
 | `len(xs)` | `len([1, 2, 3])`, `len("abc")` | Lists and strings. |
