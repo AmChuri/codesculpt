@@ -752,3 +752,96 @@ impl Cdt {
         orient(self.pt(tri[0]), self.pt(tri[1]), self.pt(tri[2]))
     }
 }
+
+fn ring_area(r: &[(f64, f64)]) -> f64 {
+    let n = r.len();
+    (0..n).map(|i| r[i].0 * r[(i + 1) % n].1 - r[(i + 1) % n].0 * r[i].1).sum::<f64>() / 2.0
+}
+
+fn ring_bbox(r: &[(f64, f64)]) -> [f64; 4] {
+    r.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)])
+}
+
+/// Cap triangles of a flat piece: the region inside `rings[0]` (counter-clockwise) and outside
+/// the other rings (clockwise holes), as indices into the rings' points taken in order, from a
+/// constrained Delaunay triangulation. Any number of holes. `None` when the triangulation cannot
+/// be trusted (merged points, a constraint it could not recover, or caps whose area is not the
+/// piece's). Used by `trace()` and as the fallback of the `extrude2d` ear clipper.
+pub(crate) fn ring_caps(rings: &[&[(f64, f64)]]) -> Option<Vec<[usize; 3]>> {
+    let pts: Vec<(f64, f64)> = rings.iter().flat_map(|r| r.iter().copied()).collect();
+    let b = ring_bbox(&pts);
+    let (cx, cy) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+    let r = (b[2] - b[0]).hypot(b[3] - b[1]).max(1e-9);
+    let mut s = CdtScratch::with_capacity(pts.len() + 3, 2 * pts.len() + 8);
+    let sup = [[cx, cy + 20.0 * r], [cx - 17.4 * r, cy - 10.0 * r], [cx + 17.4 * r, cy - 10.0 * r]];
+    if !s.cdt.reset(sup, r * 1e-13) {
+        return None;
+    }
+    for (i, p) in pts.iter().enumerate() {
+        // every point must become its own vertex, in order (3 + i)
+        if s.cdt.insert([p.0, p.1])? as usize != 3 + i {
+            return None;
+        }
+    }
+    let mut ring_edges: Vec<(u32, u32)> = Vec::with_capacity(pts.len());
+    let mut start = 0u32;
+    for ring in rings {
+        let n = ring.len() as u32;
+        ring_edges.extend((0..n).map(|i| (3 + start + i, 3 + start + (i + 1) % n)));
+        start += n;
+    }
+    // Dense contours are almost all Delaunay edges already: recover only the missing ones (each
+    // recovery scans every vertex), then fix every ring edge in place.
+    let edge_map = |t: &[[u32; 3]]| -> std::collections::HashMap<(u32, u32), (usize, usize)> {
+        let mut m = std::collections::HashMap::with_capacity(t.len() * 3);
+        for (ti, tri) in t.iter().enumerate() {
+            for k in 0..3 {
+                m.insert((tri[(k + 1) % 3], tri[(k + 2) % 3]), (ti, k));
+            }
+        }
+        m
+    };
+    for _ in 0..3 {
+        let map = edge_map(&s.cdt.t);
+        let missing: Vec<(u32, u32)> = ring_edges.iter().copied().filter(|&(a, b)| !map.contains_key(&(a, b)) && !map.contains_key(&(b, a))).collect();
+        if missing.is_empty() {
+            break;
+        }
+        for (a, b) in missing {
+            s.constrain(a, b)?;
+        }
+    }
+    let map = edge_map(&s.cdt.t);
+    for &(a, b) in &ring_edges {
+        let mut found = false;
+        for e in [(a, b), (b, a)] {
+            if let Some(&(ti, k)) = map.get(&e) {
+                s.cdt.fixed[ti][k] = true;
+                found = true;
+            }
+        }
+        if !found {
+            return None;
+        }
+    }
+    s.compute_regions();
+    // the piece is the region left of the outline's first edge
+    let (a, c) = (3u32, 4u32);
+    let inside = s.cdt.t.iter().position(|t| (0..3).any(|k| t[k] == a && t[(k + 1) % 3] == c))?;
+    let lab = s.label[inside];
+    let mut tris = Vec::with_capacity(pts.len() * 2);
+    let mut cap_area = 0.0;
+    for (t, &l) in s.cdt.t.iter().zip(&s.label) {
+        if l != lab {
+            continue;
+        }
+        if t.iter().any(|&v| v < 3) {
+            return None;
+        }
+        let tri = [t[0] as usize - 3, t[1] as usize - 3, t[2] as usize - 3];
+        cap_area += ring_area(&[pts[tri[0]], pts[tri[1]], pts[tri[2]]]);
+        tris.push(tri);
+    }
+    let want: f64 = rings.iter().map(|r| ring_area(r)).sum();
+    ((cap_area - want).abs() <= 1e-9 * want.abs().max(1e-300)).then_some(tris)
+}

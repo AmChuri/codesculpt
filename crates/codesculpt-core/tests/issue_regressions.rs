@@ -823,6 +823,56 @@ fn seeded_plates_with_many_holes_stay_watertight() {
     }
 }
 
+/// `n` points round a circle, the first at angle 0.
+fn circle_pts(cx: f64, cy: f64, r: f64, n: usize) -> Vec<(f64, f64)> {
+    (0..n)
+        .map(|i| {
+            let a = 2.0 * std::f64::consts::PI * i as f64 / n as f64;
+            (cx + r * a.cos(), cy + r * a.sin())
+        })
+        .collect()
+}
+
+/// [`assert_plate`] for a part of any size, `h` high: volume to 1e-9 of itself, no cap triangle
+/// turned over, and no self-intersection (what `--strict` checks).
+fn assert_small_plate(outer: &[(f64, f64)], holes: &[Vec<(f64, f64)>], h: f64, label: &str) {
+    use codesculpt_core::boolean::{check_self_intersections, SELF_INTERSECTION_BUDGET};
+    use codesculpt_core::curves::make_extrude_2d_with_holes;
+    let m = make_extrude_2d_with_holes(outer, holes, 0.0, h, 1).unwrap_or_else(|e| panic!("{label}: {e}"));
+    let inv = MeshInvariants::compute(&m);
+    assert!(
+        inv.watertight && inv.non_manifold_edges == 0 && inv.non_manifold_verts == 0 && inv.boundary_edges == 0,
+        "{label}: {inv:?}"
+    );
+    assert_eq!(inv.genus as usize, holes.len(), "{label}: one tunnel per hole");
+    let want = h * (loop_area(outer).abs() - holes.iter().map(|h| loop_area(h).abs()).sum::<f64>());
+    assert!((inv.volume - want).abs() < 1e-9 * want, "{label}: volume {} vs {want}", inv.volume);
+    for f in m.faces.iter().filter(|f| f.has_tag("top")) {
+        let [a, b, c] = [0, 1, 2].map(|k| m.verts[f.verts[k]]);
+        assert!((b - a).cross(c - a).z > 0.0, "{label}: a top triangle is turned over");
+    }
+    assert_eq!(check_self_intersections(&m, SELF_INTERSECTION_BUDGET), OverlapCheck::Clear, "{label}");
+}
+
+#[test]
+fn fine_round_holes_on_a_small_plate_keep_flat_caps() {
+    // Plates in metres with 0.1 mm round holes: the ear clipper's fixed tolerances (1e-11 of
+    // area) took points near its tiny triangles for points inside them, ran out of ears and
+    // clipped a corner over other triangles, and --strict blamed a bevel, shell or solidify.
+    // One 64-point hole in a 64-gon 30 mm round:
+    let outer = circle_pts(0.0, 0.0, 0.03, 64);
+    assert_small_plate(&outer, &[circle_pts(-0.012, -0.012, 1e-4, 64)], 0.002, "one fine hole");
+    // A 512-point disc 10 mm round with 32 holes of 32 to 125 points:
+    let outer = circle_pts(0.0, 0.0, 0.01, 512);
+    let holes: Vec<Vec<(f64, f64)>> = (0..32)
+        .map(|k| circle_pts(0.01 * (0.13 * (k % 6) as f64 - 0.33), 0.01 * (0.11 * (k / 6) as f64 - 0.3), 1e-4, 32 + 3 * k))
+        .collect();
+    assert_small_plate(&outer, &holes, 0.001, "32 fine holes");
+    // the same plate in millimetres was always fine
+    let mm = |l: &[(f64, f64)]| -> Vec<(f64, f64)> { l.iter().map(|&(x, y)| (x * 1e3, y * 1e3)).collect() };
+    assert_small_plate(&mm(&outer), &holes.iter().map(|h| mm(h)).collect::<Vec<_>>(), 1.0, "32 holes in mm");
+}
+
 
 #[test]
 fn bisect_preserves_the_open_boundary_of_a_missing_face() {

@@ -93,3 +93,22 @@ fn valid_holes_still_extrude() {
     let want = 80.0 - (5.0 + 1.0 + 0.999 + 0.999 + 0.29);
     assert!((inv.volume - want).abs() < 1e-6, "volume {} vs {want}", inv.volume);
 }
+
+#[test]
+fn a_wall_too_thin_to_build_is_named() {
+    // A hole 1e-6 from a 10 wide outline built, but --strict took its wall and the outline's for
+    // one face passing through the other and blamed a bevel, shell or solidify.
+    const THIN: &str = "the wall is too thin to build (keep holes at least 1.0e-5 from the outline and from each other)";
+    let square = "[(0,0),(10,0),(10,10),(0,10)]";
+    let e = err(square, "[[(8,0.000001),(9,0.000001),(9,1),(8,1)]]");
+    assert_eq!(e, format!("line 1: extrude2d(): hole 0 is 1.0e-6 from the outline; {THIN}"));
+    // a concave outline with the tip of a second hole under its notch
+    let e = err("[(0,0),(10,0),(10,10),(5,6),(0,10)]", "[[(1,1),(2,1),(2,2),(1,2)],[(4.9,3),(5.1,3),(5,5.999999)]]");
+    assert_eq!(e, format!("line 1: extrude2d(): hole 1 is 1.0e-6 from the outline; {THIN}"));
+    let e = err(square, "[[(2,2),(3,2),(3,3),(2,3)],[(3.0000005,2),(4,2),(4,3),(3.0000005,3)]]");
+    assert_eq!(e, format!("line 1: extrude2d(): holes 0 and 1 are 5.0e-7 apart; {THIN}"));
+    // the limit is 1e-6 of the part's largest size: twice it builds and passes --strict
+    let inv = eval(square, "[[(8,0.00002),(9,0.00002),(9,1),(8,1)]]", true).unwrap_or_else(|e| panic!("{e}"));
+    assert!(inv.watertight && inv.non_manifold_edges == 0 && inv.boundary_edges == 0, "{inv:?}");
+    assert!((inv.volume - 99.00002).abs() < 1e-9, "volume {}", inv.volume);
+}

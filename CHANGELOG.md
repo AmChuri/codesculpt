@@ -2,16 +2,6 @@
 
 ## Unreleased
 
-### Fixed
-
-- A scene of only `inst()` instances exports `.bambu.3mf` and `.studio.png` without `--scene`,
-  each instance an object as with `--scene`; it failed with "scene has no parts to export".
-- The npm CLI and MCP server never overwrite a `.3mf` that a slicer saved or that CodeSculpt did not
-  write, as the native ones already did (`CODESCULPT_OVERWRITE_SLICER_3MF=1` allows it). The npm
-  CLI no longer says "exported only the last part" for a scene of only instances.
-- `codesculpt eval --out x.svg` without `--scene` writes the engineering blueprint (the same file
-  as `--draw x.svg`); it failed with an unsupported-extension error.
-
 ## 0.7.0 — 2026-12-17
 
 ### Upgrade notes
@@ -47,6 +37,10 @@
   now an assembly.
 - `--render` PNGs draw crease lines on edges sharper than 30.5 deg (was the 35 deg auto-smooth
   angle); a few models gain short lines.
+- The npm CLI and MCP server refuse to overwrite a `.3mf` that a slicer saved or that CodeSculpt
+  did not write, as the native tools do (`CODESCULPT_OVERWRITE_SLICER_3MF=1` allows it).
+- `extrude2d(holes=)` refuses a wall thinner than 1e-6 of the part's size (such walls used to
+  build only when they were above 1e-7).
 
 ### Added
 
@@ -181,6 +175,16 @@
 
 ### Fixed
 
+- A scene of only `inst()` instances exports `.bambu.3mf` and `.studio.png` without `--scene`,
+  each instance an object as with `--scene`; it failed with "scene has no parts to export".
+- The npm CLI and MCP server never overwrite a `.3mf` that a slicer saved or that CodeSculpt did not
+  write, as the native ones already did (`CODESCULPT_OVERWRITE_SLICER_3MF=1` allows it). The npm
+  CLI no longer says "exported only the last part" for a scene of only instances.
+- `codesculpt eval --out x.svg` without `--scene` writes the engineering blueprint (the same file
+  as `--draw x.svg`); it failed with an unsupported-extension error.
+- `extrude2d(holes=)` builds fine round holes on small parts (0.1 mm holes in metres folded its caps
+  and `--strict` blamed a bevel, shell or solidify) and is about 5x faster with many holes; a wall
+  thinner than 1e-6 of the part's size gets an error naming the hole and the gap.
 - Exports are the same bytes on every run: `displace()` numbered its new vertices and `repair()`
   filled holes in hash-map order (a fresh seed per process), so STEP, OBJ, 3MF and `--draw` SVG
   files of textured parts (knob, pen cup), and any export of a repaired mesh, changed every run.
