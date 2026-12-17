@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- A scene of only `inst()` instances exports `.bambu.3mf` and `.studio.png` without `--scene`,
+  each instance an object as with `--scene`; it failed with "scene has no parts to export".
+
 ## 0.7.0 — 2026-12-17
 
 ### Upgrade notes

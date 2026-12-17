@@ -1730,6 +1730,22 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
     }
 
     #[test]
+    fn export_of_an_instance_only_scene_writes_every_instance_to_bambu() {
+        let mut scene = Scene::new();
+        let code = "units(\"mm\")\n_rock = box(10, 10, 6)\nrocks = inst(_rock, at=[(0, 0, 0), (30, 0, 0), (0, 30, 0)])";
+        let ev = handle_tool_call(&mut scene, "eval", &json!({ "code": code }));
+        assert!(!ev.is_error, "{}", ev.text);
+        let path = std::env::temp_dir().join(format!("codesculpt-mcp-inst-only-{}.bambu.3mf", std::process::id()));
+        let exp = handle_tool_call(&mut scene, "export", &json!({ "path": path.to_str().unwrap() }));
+        assert!(!exp.is_error, "{}", exp.text);
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let objects = codesculpt_core::import_3mf::read_3mf_parts(&bytes, codesculpt_core::Unit::Millimeter).unwrap();
+        assert_eq!(objects.len(), 3);
+        assert!(exp.text.contains("WT=ok") && !exp.text.contains("NOTE: exported last part"), "{}", exp.text);
+    }
+
+    #[test]
     fn mcp_ax_auto_lint_nested_dirs_partial_out_and_multipart_note() {
         let schema = tools_schema();
         let tools = schema.as_array().unwrap();
