@@ -3,7 +3,9 @@
 
 use codesculpt_core::analytic::AnalyticSurface;
 use codesculpt_core::boolean::{boolean_batch, boolean_op, BoolOp};
-use codesculpt_core::export::{write_scene_step_bytes_with_unit, write_step_bytes, write_step_bytes_with_unit};
+use codesculpt_core::export::{
+    write_scene_step_bytes_with_groups, write_scene_step_bytes_with_unit, write_step_bytes, write_step_bytes_with_unit,
+};
 use codesculpt_core::math::Vec3;
 use codesculpt_core::mesh::Material;
 use codesculpt_core::ops::{array_radial, bevel_edges, mirror_mesh, shell_solid, subsurf_catmull_clark};
@@ -1076,4 +1078,155 @@ fn ap214_colors_and_multi_part_assembly_hierarchy_emit_valid_step() {
     assert!(asm_step.contains("COLOUR_RGB('red_top',0.850000,0.200000,0.200000)"));
     assert!(asm_step.contains("COLOUR_RGB('brass',0.860000,0.670000,0.250000)"));
     assert!(asm_step.contains("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION"));
+}
+
+/// Parent -> child `PRODUCT` names of every `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, in file order.
+fn step_assembly_links(step: &str) -> Vec<(String, String)> {
+    let mut product = HashMap::new();
+    let mut formation = HashMap::new();
+    let mut definition = HashMap::new();
+    let mut occurrences = Vec::new();
+    for line in step.lines() {
+        let Some((id, rest)) = line.strip_prefix('#').and_then(|l| l.split_once('=')) else {
+            continue;
+        };
+        let Some((kind, args)) = rest.split_once('(') else {
+            continue;
+        };
+        let id: usize = id.parse().expect("STEP entity id");
+        let fields = split_top_level(args.trim_end_matches(");"));
+        match kind {
+            "PRODUCT" => drop(product.insert(id, fields[0].trim_matches('\'').to_string())),
+            "PRODUCT_DEFINITION_FORMATION" => drop(formation.insert(id, parse_ref(fields[2]))),
+            "PRODUCT_DEFINITION" => drop(definition.insert(id, parse_ref(fields[2]))),
+            "NEXT_ASSEMBLY_USAGE_OCCURRENCE" => occurrences.push((parse_ref(fields[3]), parse_ref(fields[4]))),
+            _ => {}
+        }
+    }
+    let name = |pd: usize| product[&formation[&definition[&pd]]].clone();
+    occurrences.into_iter().map(|(parent, child)| (name(parent), name(child))).collect()
+}
+
+fn links(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs.iter().map(|&(p, c)| (p.to_string(), c.to_string())).collect()
+}
+
+#[test]
+fn grouped_scene_step_nests_sub_assemblies_at_identity_placements() {
+    let body = make_box(100.0, 100.0, 100.0, 1);
+    let mut lid = make_box(100.0, 100.0, 20.0, 2);
+    lid.translate(Vec3::new(0.0, 0.0, 110.0));
+    let mut pin_0 = make_cylinder(5.0, 15.0, 16, 3);
+    pin_0.translate(Vec3::new(-30.0, -30.0, 120.0));
+    let mut pin_1 = make_cylinder(5.0, 15.0, 16, 4);
+    pin_1.translate(Vec3::new(30.0, 30.0, 120.0));
+    let mut loose = make_box(10.0, 10.0, 10.0, 5);
+    loose.translate(Vec3::new(200.0, 0.0, 0.0));
+    let flat = [("body", &body), ("lid", &lid), ("pin_0", &pin_0), ("pin_1", &pin_1), ("loose", &loose)];
+    // Surrounding spaces and empty segments are dropped, as in `.glb` export.
+    let groups = [Some("asm/main"), Some(" asm // main "), Some("asm/fasteners"), Some("asm/fasteners/"), Some(" / ")];
+    let grouped: Vec<_> = flat.iter().zip(groups).map(|(&(n, m), g)| (n, g, m)).collect();
+    let step = String::from_utf8(write_scene_step_bytes_with_groups(&grouped, Unit::Millimeter).unwrap()).unwrap();
+
+    assert_eq!(
+        step_assembly_links(&step),
+        links(&[
+            ("codesculpt_scene", "asm"),
+            ("asm", "main"),
+            ("main", "body"),
+            ("main", "lid"),
+            ("asm", "fasteners"),
+            ("fasteners", "pin_0"),
+            ("fasteners", "pin_1"),
+            ("codesculpt_scene", "loose"),
+        ])
+    );
+    assert_eq!(verify_step_brep(&step, 1e-5).solids, 5);
+    // Each link is placed by the identity, and the solids are the same bytes as in the flat
+    // export, so every part keeps its world position.
+    let ents = parse_step_entities(&step);
+    let transforms: Vec<_> = step.lines().filter(|l| l.contains("=ITEM_DEFINED_TRANSFORMATION(")).collect();
+    assert_eq!(transforms.len(), 8);
+    for line in transforms {
+        let args = line.split_once("('','',").unwrap().1.trim_end_matches(");");
+        for ax in split_top_level(args) {
+            let (origin, z, x) = get_axis2(&ents, parse_ref(ax));
+            assert_eq!((origin, z, x), (Vec3::ZERO, Vec3::Z, Vec3::X), "{line}");
+        }
+    }
+    let flat_step = String::from_utf8(write_scene_step_bytes_with_unit(&flat, Unit::Millimeter).unwrap()).unwrap();
+    let solids_end = |s: &str| s.find("AXIS2_PLACEMENT_3D('world'").unwrap();
+    assert_eq!(step[..solids_end(&step)], flat_step[..solids_end(&flat_step)]);
+    assert!(step_assembly_links(&flat_step).iter().all(|(parent, _)| parent == "codesculpt_scene"));
+
+    // One grouped part is still a component of its group.
+    let one = String::from_utf8(write_scene_step_bytes_with_groups(&[("body", Some("asm"), &body)], Unit::Millimeter).unwrap()).unwrap();
+    assert_eq!(step_assembly_links(&one), links(&[("codesculpt_scene", "asm"), ("asm", "body")]));
+}
+
+#[test]
+fn ungrouped_scene_step_keeps_its_flat_assembly_bytes() {
+    let base = make_box(20.0, 20.0, 5.0, 1);
+    let mut pin = make_cylinder(3.0, 10.0, 16, 2);
+    pin.translate(Vec3::new(0.0, 0.0, 5.0));
+    let flat = [("base", &base), ("pin", &pin)];
+    let step = String::from_utf8(write_scene_step_bytes_with_unit(&flat, Unit::Millimeter).unwrap()).unwrap();
+    let blank: Vec<_> = flat.iter().zip([None, Some(" / ")]).map(|(&(n, m), g)| (n, g, m)).collect();
+    assert_eq!(write_scene_step_bytes_with_groups(&blank, Unit::Millimeter).unwrap(), step.as_bytes());
+
+    // The assembly block as written before `group()` paths were exported, with its ids counted
+    // from the block start (`@n`) and the solid ids as `#S`.
+    let start = step.find("AXIS2_PLACEMENT_3D('world'").unwrap();
+    let start = step[..start].rmatch_indices('\n').nth(3).unwrap().0 + 1;
+    let end = step.find("PRODUCT_RELATED_PRODUCT_CATEGORY").unwrap();
+    let end = end + step[end..].find('\n').unwrap();
+    let block = &step[start..end];
+    let base_id: usize = block[1..block.find('=').unwrap()].parse().unwrap();
+    let mut normalized = String::new();
+    let mut rest = block;
+    while let Some(at) = rest.find('#') {
+        normalized.push_str(&rest[..at]);
+        let digits = rest[at + 1..].find(|c: char| !c.is_ascii_digit()).unwrap();
+        let id: usize = rest[at + 1..at + 1 + digits].parse().unwrap();
+        normalized.push_str(&match id {
+            0..20 => format!("#{id}"),
+            id if id < base_id => "#S".to_string(),
+            id => format!("@{}", id - base_id),
+        });
+        rest = &rest[at + 1 + digits..];
+    }
+    normalized.push_str(rest);
+    let expected = "\
+@0=CARTESIAN_POINT('',(0.00000000,0.00000000,0.00000000));
+@1=DIRECTION('',(0.00000000,0.00000000,1.00000000));
+@2=DIRECTION('',(1.00000000,0.00000000,0.00000000));
+@3=AXIS2_PLACEMENT_3D('world',@0,@1,@2);
+@4=SHAPE_REPRESENTATION('codesculpt_scene',(@3),#13);
+@5=SHAPE_DEFINITION_REPRESENTATION(#8,@4);
+@6=PRODUCT('base','base','',(#3));
+@7=PRODUCT_DEFINITION_FORMATION('','',@6);
+@8=PRODUCT_DEFINITION('design','',@7,#6);
+@9=PRODUCT_DEFINITION_SHAPE('','',@8);
+@10=AXIS2_PLACEMENT_3D('base',@0,@1,@2);
+@11=ADVANCED_BREP_SHAPE_REPRESENTATION('base',(#S,@10),#13);
+@12=SHAPE_DEFINITION_REPRESENTATION(@9,@11);
+@13=ITEM_DEFINED_TRANSFORMATION('','',@3,@10);
+@14=(REPRESENTATION_RELATIONSHIP('','',@11,@4)REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(@13)SHAPE_REPRESENTATION_RELATIONSHIP());
+@15=NEXT_ASSEMBLY_USAGE_OCCURRENCE('base','base','',#7,@8,$);
+@16=PRODUCT_DEFINITION_SHAPE('','',@15);
+@17=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(@14,@16);
+@18=PRODUCT('pin','pin','',(#3));
+@19=PRODUCT_DEFINITION_FORMATION('','',@18);
+@20=PRODUCT_DEFINITION('design','',@19,#6);
+@21=PRODUCT_DEFINITION_SHAPE('','',@20);
+@22=AXIS2_PLACEMENT_3D('pin',@0,@1,@2);
+@23=ADVANCED_BREP_SHAPE_REPRESENTATION('pin',(#S,@22),#13);
+@24=SHAPE_DEFINITION_REPRESENTATION(@21,@23);
+@25=ITEM_DEFINED_TRANSFORMATION('','',@3,@22);
+@26=(REPRESENTATION_RELATIONSHIP('','',@23,@4)REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(@25)SHAPE_REPRESENTATION_RELATIONSHIP());
+@27=NEXT_ASSEMBLY_USAGE_OCCURRENCE('pin','pin','',#7,@20,$);
+@28=PRODUCT_DEFINITION_SHAPE('','',@27);
+@29=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(@26,@28);
+@30=PRODUCT_RELATED_PRODUCT_CATEGORY('part','',(#4,@6,@18));";
+    assert_eq!(normalized, expected);
 }

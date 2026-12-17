@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `--scene` STEP export keeps `group("a/b")` paths as nested sub-assemblies (one `PRODUCT` per
+  group); scenes without groups write the same file as before.
+
 ## 0.7.0 — 2026-12-16
 
 ### Upgrade notes

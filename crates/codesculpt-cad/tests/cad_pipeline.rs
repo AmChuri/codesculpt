@@ -74,6 +74,51 @@ pin = cyl(4.5, 18, segs=32)
 }
 
 #[test]
+fn step_import_reads_nested_group_assemblies_at_world_positions() {
+    let script = r#"
+units("mm")
+body = box(100, 100, 100) | group("asm/main")
+lid = box(100, 100, 20) | on(body) | group("asm/main")
+_pin = cyl(5, 15, segs=16)
+inst(_pin, at=[(-30, -30, 120), (30, 30, 120)], group="asm/fasteners", name="pin")
+"#;
+    let mut scene = Scene::new();
+    eval_script(&mut scene, Dialect::Pipe, script).expect("eval script");
+    let step_bytes = scene.export_scene_bytes("step").expect("export STEP");
+
+    let summary = inspect_step_bytes(&step_bytes).expect("inspect STEP");
+    let links: Vec<(&str, &str)> = summary
+        .assembly
+        .iter()
+        .map(|n| (n.parent.as_str(), n.child.as_str()))
+        .collect();
+    for link in [
+        ("codesculpt_scene", "asm"),
+        ("asm", "main"),
+        ("main", "body"),
+        ("main", "lid"),
+        ("asm", "fasteners"),
+        ("fasteners", "pin_0"),
+        ("fasteners", "pin_1"),
+    ] {
+        assert!(links.contains(&link), "missing {link:?} in {links:?}");
+    }
+    assert_eq!(links.len(), 7);
+
+    let imported = import_step_bytes(&step_bytes).expect("import STEP");
+    assert!(imported.is_watertight(), "{:?}", imported.defect_summary());
+    for node in scene.placed_nodes() {
+        let want = node.world_mesh().aabb();
+        let got = imported.scene.get_part(node.name).expect("imported part").aabb();
+        assert!(
+            (got.min - want.min).len() < 1e-6 && (got.max - want.max).len() < 1e-6,
+            "{}: imported {got:?}, exported {want:?}",
+            node.name
+        );
+    }
+}
+
+#[test]
 fn nurbs_coons_patch_evaluates_and_tessellates() {
     let patch = NurbsSurface::coons_patch(
         &[

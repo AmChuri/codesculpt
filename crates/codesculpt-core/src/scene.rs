@@ -898,12 +898,19 @@ impl Scene {
                 crate::export::write_stl_binary_bytes(&merged).map_err(SceneError::OpFailed)
             }
             "step" | "stp" => {
-                let meshes = self.collect_scene_meshes()?;
-                let refs: Vec<(&str, &PolyMesh)> = meshes
-                    .iter()
-                    .map(|(n, m)| (n.as_str(), m.as_ref()))
+                if self.parts.is_empty() && self.instances.is_empty() {
+                    return Err(SceneError::EmptyScene);
+                }
+                // The same parts as `collect_scene_meshes`, with `group()` paths for sub-assemblies.
+                let meshes: Vec<_> = self
+                    .placed_nodes()
+                    .map(|node| (node.name, node.group, node.world_mesh()))
                     .collect();
-                crate::export::write_scene_step_bytes_with_unit(&refs, self.unit)
+                let refs: Vec<(&str, Option<&str>, &PolyMesh)> = meshes
+                    .iter()
+                    .map(|(n, g, m)| (*n, *g, m.as_ref()))
+                    .collect();
+                crate::export::write_scene_step_bytes_with_groups(&refs, self.unit)
                     .map_err(SceneError::OpFailed)
             }
             "png" => self.render_preview_scene_bytes(512),
