@@ -448,14 +448,134 @@ pub(crate) fn triangulate_polygon_with_holes_2d(
     ear_clip_2d(&stitched_pts, &stitched_idx)
 }
 
+/// Squared distance from `p` to the closed segment `a`-`b`.
+fn pt_seg_dist2_2d(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+    let (ex, ey) = (a.0 + t * dx - p.0, a.1 + t * dy - p.1);
+    ex * ex + ey * ey
+}
+
+/// Whether segments `a`-`b` and `c`-`d` cross, or come within `tol` of each other (a shared
+/// vertex, a vertex on the other edge, or overlapping collinear edges).
+fn segs_meet_2d(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64), tol: f64) -> bool {
+    let t2 = tol * tol;
+    if pt_seg_dist2_2d(c, a, b) <= t2
+        || pt_seg_dist2_2d(d, a, b) <= t2
+        || pt_seg_dist2_2d(a, c, d) <= t2
+        || pt_seg_dist2_2d(b, c, d) <= t2
+    {
+        return true;
+    }
+    // every end is farther than `tol` from the other segment: a crossing has both ends of each
+    // segment more than `tol` to either side of the other's line
+    let side = |v: f64, len: f64| {
+        if v > tol * len {
+            1
+        } else if v < -tol * len {
+            -1
+        } else {
+            0
+        }
+    };
+    let (lab, lcd) = ((b.0 - a.0).hypot(b.1 - a.1), (d.0 - c.0).hypot(d.1 - c.1));
+    side(cross2d(a, b, c), lab) * side(cross2d(a, b, d), lab) < 0
+        && side(cross2d(c, d, a), lcd) * side(cross2d(c, d, b), lcd) < 0
+}
+
+/// Holes [`make_extrude_2d_with_holes`] cannot cut: the first hole (by index) that touches,
+/// crosses or lies outside the outline, else the first two holes that touch, cross or nest.
+/// Loops closer than 1e-9 of the outline's size count as touching. Edges of different loops are
+/// paired by a bounding-box sweep, so long traced outlines stay fast.
+fn check_extrude_holes(outer: &[(f64, f64)], holes: &[Vec<(f64, f64)>]) -> Result<(), String> {
+    if holes.is_empty() {
+        return Ok(());
+    }
+    let bbox = |pts: &[(f64, f64)]| {
+        pts.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, p| {
+            [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)]
+        })
+    };
+    let ob = bbox(outer);
+    let size = (ob[2] - ob[0]).max(ob[3] - ob[1]).max(ob.iter().fold(0.0, |m: f64, v| m.max(v.abs())));
+    let tol = 1e-9 * size;
+    let loops: Vec<&[(f64, f64)]> = std::iter::once(outer).chain(holes.iter().map(Vec::as_slice)).collect();
+    let mut segs = Vec::new();
+    let mut owner = Vec::new();
+    for (li, lp) in loops.iter().enumerate() {
+        for i in 0..lp.len() {
+            segs.push((lp[i], lp[(i + 1) % lp.len()]));
+            owner.push(li);
+        }
+    }
+    // meet[a * nl + b] (a < b): some edge of loop a meets some edge of loop b (loop 0 = outline)
+    let nl = loops.len();
+    let mut meet = vec![false; nl * nl];
+    crate::polyfill::sweep_segment_pairs(&segs, tol, |i, j| {
+        let (a, b) = (owner[i].min(owner[j]), owner[i].max(owner[j]));
+        if a != b && !meet[a * nl + b] && segs_meet_2d(segs[i].0, segs[i].1, segs[j].0, segs[j].1, tol) {
+            meet[a * nl + b] = true;
+        }
+        false
+    });
+    // a hole that meets no edge of the outline is wholly inside or wholly outside it
+    for (hi, h) in holes.iter().enumerate() {
+        if meet[hi + 1] || !pt_in_poly_2d(h[0], outer) {
+            return Err(format!(
+                "hole {hi} must lie strictly inside the outline (it touches, crosses or lies outside it)"
+            ));
+        }
+    }
+    let boxes: Vec<[f64; 4]> = holes.iter().map(|h| bbox(h)).collect();
+    let nested = |a: usize, b: usize| {
+        let (ba, bb) = (boxes[a], boxes[b]);
+        bb[0] >= ba[0] && bb[1] >= ba[1] && bb[2] <= ba[2] && bb[3] <= ba[3] && pt_in_poly_2d(holes[b][0], &holes[a])
+    };
+    for i in 0..holes.len() {
+        for j in i + 1..holes.len() {
+            if meet[(i + 1) * nl + j + 1] || nested(i, j) || nested(j, i) {
+                return Err(format!("holes {i} and {j} overlap or touch; merge them into one hole or move them apart"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Extrude a 2D polygon with arbitrary inner holes along Z in `[z0, z1]` into a 100% watertight solid!
 /// Uses mutual-visibility hole bridging (sorted by rightmost hole vertex) + ear-clipping triangulation.
+/// Each hole must lie strictly inside the outline and apart from the other holes (an error names
+/// the first that does not).
 pub fn make_extrude_2d_with_holes(
     outer_in: &[(f64, f64)],
     holes_in: &[Vec<(f64, f64)>],
     z0: f64,
     z1: f64,
     op_id: u32,
+) -> Result<PolyMesh, String> {
+    extrude_2d_with_holes(outer_in, holes_in, z0, z1, op_id, true)
+}
+
+/// [`make_extrude_2d_with_holes`] without the hole check, for holes that come out of a polygon
+/// union, a tracer or an offset that already keeps them inside and apart (a union may leave a
+/// hole sharing one vertex with its outline, which builds).
+pub(crate) fn make_extrude_2d_with_known_holes(
+    outer_in: &[(f64, f64)],
+    holes_in: &[Vec<(f64, f64)>],
+    z0: f64,
+    z1: f64,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    extrude_2d_with_holes(outer_in, holes_in, z0, z1, op_id, false)
+}
+
+fn extrude_2d_with_holes(
+    outer_in: &[(f64, f64)],
+    holes_in: &[Vec<(f64, f64)>],
+    z0: f64,
+    z1: f64,
+    op_id: u32,
+    check_holes: bool,
 ) -> Result<PolyMesh, String> {
     if outer_in.len() < 3 {
         return Err("extrude2d requires at least 3 outer polygon points".into());
@@ -483,6 +603,9 @@ pub fn make_extrude_2d_with_holes(
             hv.reverse(); // CW for inner holes
         }
         holes.push(hv);
+    }
+    if check_holes {
+        check_extrude_holes(&outer, &holes)?;
     }
 
     // Add all bottom and top vertices directly to PolyMesh

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- `extrude2d(holes=)` checks its holes first (upstream #775): a hole that touches or leaves the outline,
+  or holes that overlap, touch or nest, get an error naming the hole, not wrong `--strict` advice.
+
 ## 0.7.0 — 2026-12-16
 
 ### Upgrade notes
