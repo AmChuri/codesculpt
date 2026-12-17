@@ -113,6 +113,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - Macros: `def name(p1, p2=default) = expr`
   - List comprehensions: `[expr for i in range(n)]` (`range(stop)`, `range(start, stop)`, `range(start, stop, step)`), over any list `[expr for p in pts]`, nested `[(x, y, 0) for x in range(4) for y in range(4)]`, unpacking `[(x, 0, z) for (x, z) in pairs]`.
   - A list of meshes acts as its boolean union wherever a mesh is expected: `[cyl(0.1, 1, at=(i, 0, 0)) for i in range(5)] | flat()`, `union([a, b, c])`, `plate | cut(_holes)` with `_holes` a list of different cutters.
+  - A mesh list assigned to a name (`posts = [...]`) is a variable, not a part: it is not exported and gets a `WARN`. Use `posts = union([...])` (or `[...] | flat()`) for one part, or `_posts` for a helper.
   - With three placements in `inst(_part, at=..., scale=...)`, use `scale=[(1,2,3)]` for one shared XYZ scale or `scale=[(1,1,1),(2,2,2),(3,3,3)]` for three different sizes. A flat triple of unequal numbers is ambiguous.
   - Local mesh helpers: `_tmp = ...` stays local to the script and is excluded from `scene.parts` and `scene: true` exports.
   - Delete named part: `del("name")`.

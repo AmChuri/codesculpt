@@ -1336,7 +1336,8 @@ diff: +base (vol=11798.118); +label (vol=80.837); +lid (vol=6345.124); +tag (vol
 Gotchas:
 
 - A list of meshes is not a part by itself. `tiles = [box(...) for i in range(4)]` creates no
-  part; pipe it (`[...] | flat()`) or wrap it (`union([...])`) to make one.
+  part (a `WARN` says so; `_tiles` is a quiet helper); pipe it (`[...] | flat()`) or wrap it
+  (`union([...])`) to make one.
 - `a if cond` without `else` is an error: `expected 'else' after 'if' condition`.
 - `a, b = [box(1,1,1)]` is an error: `2 names but the right side has 1 values`.
 

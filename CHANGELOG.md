@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- A list of meshes assigned to a name (`posts = [...]`) is no longer dropped from the scene without
+  a word: a `WARN` gives the line, the name and the fix (upstream #774, #777).
+
 ## 0.7.0 — 2026-12-16
 
 ### Upgrade notes
