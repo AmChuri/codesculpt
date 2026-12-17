@@ -2,7 +2,7 @@
 """OpenCASCADE Technology (OCCT) external verification suite for CodeSculpt analytic B-Rep STEP exports.
 
 Usage:
-    # Run the full 18-part analytic CAD suite + XCAF colored assembly + 3 live OCCT B-Rep edits:
+    # Run the full 19-part analytic CAD suite + XCAF colored assembly + 3 live OCCT B-Rep edits:
     uv run --python 3.12 --with cadquery-ocp python bench/verify_occt_step.py --suite
 
     # Validate one or more existing .step files:
@@ -674,7 +674,7 @@ def run_suite(codesculpt_bin: Path, out_dir: Path | None) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify CodeSculpt STEP exports with OpenCASCADE (cadquery-ocp).")
     parser.add_argument("files", nargs="*", type=Path, help="STEP files to validate")
-    parser.add_argument("--suite", action="store_true", help="Generate and verify the 18-part analytic CAD suite + XCAF assembly + live OCCT edits")
+    parser.add_argument("--suite", action="store_true", help="Generate and verify the 19-part analytic CAD suite + XCAF assembly + live OCCT edits")
     parser.add_argument("--codesculpt", type=str, default=None, help="Path to codesculpt CLI binary (default: ./target/release/codesculpt)")
     parser.add_argument("--out-dir", type=Path, default=None, help="Optional directory to keep generated suite STEP files")
     args = parser.parse_args()

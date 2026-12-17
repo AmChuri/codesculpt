@@ -951,7 +951,7 @@ Two forms:
 Parts that share a group become one multi-part object in `.bambu.3mf` (so colour inlays and raised
 letters stay registered to their base), and one parent node in `.glb`. `arrange()` and `copies()`
 move and copy a group as one object. Nested paths such as
-`"shelf/box"` build a hierarchy in `.glb`.
+`"shelf/box"` build a hierarchy in `.glb` and in `--scene` `.step` (nested sub-assemblies).
 
 ```python
 units("mm")

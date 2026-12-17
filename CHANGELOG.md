@@ -5,7 +5,7 @@
 ### Added
 
 - `--scene` STEP export keeps `group("a/b")` paths as nested sub-assemblies (one `PRODUCT` per
-  group); scenes without groups write the same file as before.
+  group; upstream #789); scenes without groups write the same file as before.
 
 ### Fixed
 
