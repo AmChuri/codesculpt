@@ -66,8 +66,12 @@ fn refine(m: &PolyMesh, edge: f64, max_faces: usize, keep: &dyn Fn(Vec3) -> bool
         .map(|tr| keep((verts[tr[1]] - verts[tr[0]]).cross(verts[tr[2]] - verts[tr[0]])))
         .collect();
     loop {
-        // edges to split: long edges of region faces
+        // edges to split: long edges of region faces. Midpoints are numbered in the order the
+        // faces first reach their edge, never in map order (HashMap order changes per process, so
+        // the vertex order of OBJ / STEP exports would too).
+        let base = verts.len();
         let mut split: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut order: Vec<(usize, usize)> = Vec::new();
         for (tr, &r) in tris.iter().zip(&region) {
             if !r {
                 continue;
@@ -75,16 +79,19 @@ fn refine(m: &PolyMesh, edge: f64, max_faces: usize, keep: &dyn Fn(Vec3) -> bool
             for k in 0..3 {
                 let (a, b) = (tr[k], tr[(k + 1) % 3]);
                 if (verts[a] - verts[b]).len() > edge {
-                    split.entry((a.min(b), a.max(b))).or_insert(usize::MAX);
+                    let key = (a.min(b), a.max(b));
+                    split.entry(key).or_insert_with(|| {
+                        order.push(key);
+                        base + order.len() - 1
+                    });
                 }
             }
         }
         if split.is_empty() || tris.len() + 3 * split.len() > max_faces {
             break;
         }
-        for (&(a, b), v) in split.iter_mut() {
+        for &(a, b) in &order {
             verts.push((verts[a] + verts[b]) * 0.5);
-            *v = verts.len() - 1;
         }
         let mid = |a: usize, b: usize| split.get(&(a.min(b), a.max(b))).copied();
         let mut next = Vec::with_capacity(tris.len() * 2);

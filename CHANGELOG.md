@@ -9,6 +9,9 @@
 
 ### Fixed
 
+- Exports are the same bytes on every run: `displace()` numbered its new vertices and `repair()`
+  filled holes in hash-map order (a fresh seed per process), so STEP, OBJ, 3MF and `--draw` SVG
+  files of textured parts (knob, pen cup), and any export of a repaired mesh, changed every run.
 - A list of meshes assigned to a name (`posts = [...]`) is no longer dropped from the scene without
   a word: a `WARN` gives the line, the name and the fix (upstream #774, #777).
 - `mat()`, `color()` and `vcolor()` / `bake_color()` still clamp out-of-range values but now warn
