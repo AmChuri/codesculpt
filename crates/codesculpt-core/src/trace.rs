@@ -865,95 +865,14 @@ pub fn trace_rings(img: &Gray, o: &TraceOpts) -> Result<Traced, String> {
     Ok(Traced { pieces, threshold, auto_threshold: auto, pixel: k / f as f64, image: (iw, ih), hint })
 }
 
-/// Cap triangles of a piece (indices into its rings' points, outline first, counter-clockwise)
-/// from a constrained Delaunay triangulation. `None` when the triangulation cannot be trusted
-/// (merged points, a constraint it could not recover, or caps whose area is not the piece's).
-fn cdt_caps(rings: &[&[Pt]]) -> Option<Vec<[usize; 3]>> {
-    let pts: Vec<Pt> = rings.iter().flat_map(|r| r.iter().copied()).collect();
-    let b = bbox(&pts);
-    let (cx, cy) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
-    let r = (b[2] - b[0]).hypot(b[3] - b[1]).max(1e-9);
-    let mut s = crate::cdt::CdtScratch::with_capacity(pts.len() + 3, 2 * pts.len() + 8);
-    let sup = [[cx, cy + 20.0 * r], [cx - 17.4 * r, cy - 10.0 * r], [cx + 17.4 * r, cy - 10.0 * r]];
-    if !s.cdt.reset(sup, r * 1e-13) {
-        return None;
-    }
-    for (i, p) in pts.iter().enumerate() {
-        // every point must become its own vertex, in order (3 + i)
-        if s.cdt.insert([p.0, p.1])? as usize != 3 + i {
-            return None;
-        }
-    }
-    let mut ring_edges: Vec<(u32, u32)> = Vec::with_capacity(pts.len());
-    let mut start = 0u32;
-    for ring in rings {
-        let n = ring.len() as u32;
-        ring_edges.extend((0..n).map(|i| (3 + start + i, 3 + start + (i + 1) % n)));
-        start += n;
-    }
-    // Dense contours are almost all Delaunay edges already: recover only the missing ones (each
-    // recovery scans every vertex), then fix every ring edge in place.
-    let edge_map = |t: &[[u32; 3]]| -> std::collections::HashMap<(u32, u32), (usize, usize)> {
-        let mut m = std::collections::HashMap::with_capacity(t.len() * 3);
-        for (ti, tri) in t.iter().enumerate() {
-            for k in 0..3 {
-                m.insert((tri[(k + 1) % 3], tri[(k + 2) % 3]), (ti, k));
-            }
-        }
-        m
-    };
-    for _ in 0..3 {
-        let map = edge_map(&s.cdt.t);
-        let missing: Vec<(u32, u32)> = ring_edges.iter().copied().filter(|&(a, b)| !map.contains_key(&(a, b)) && !map.contains_key(&(b, a))).collect();
-        if missing.is_empty() {
-            break;
-        }
-        for (a, b) in missing {
-            s.constrain(a, b)?;
-        }
-    }
-    let map = edge_map(&s.cdt.t);
-    for &(a, b) in &ring_edges {
-        let mut found = false;
-        for e in [(a, b), (b, a)] {
-            if let Some(&(ti, k)) = map.get(&e) {
-                s.cdt.fixed[ti][k] = true;
-                found = true;
-            }
-        }
-        if !found {
-            return None;
-        }
-    }
-    s.compute_regions();
-    // the piece is the region left of the outline's first edge
-    let (a, c) = (3u32, 4u32);
-    let inside = s.cdt.t.iter().position(|t| (0..3).any(|k| t[k] == a && t[(k + 1) % 3] == c))?;
-    let lab = s.label[inside];
-    let mut tris = Vec::with_capacity(pts.len() * 2);
-    let mut cap_area = 0.0;
-    for (t, &l) in s.cdt.t.iter().zip(&s.label) {
-        if l != lab {
-            continue;
-        }
-        if t.iter().any(|&v| v < 3) {
-            return None;
-        }
-        let tri = [t[0] as usize - 3, t[1] as usize - 3, t[2] as usize - 3];
-        cap_area += area(&[pts[tri[0]], pts[tri[1]], pts[tri[2]]]);
-        tris.push(tri);
-    }
-    let want: f64 = rings.iter().map(|r| area(r)).sum();
-    ((cap_area - want).abs() <= 1e-9 * want.abs().max(1e-300)).then_some(tris)
-}
-
-/// Extrude one piece (outline counter-clockwise, holes clockwise) with caps from [`cdt_caps`]:
+/// Extrude one piece (outline counter-clockwise, holes clockwise) with caps from
+/// [`crate::cdt::ring_caps`]:
 /// any number of holes, no booleans. Tags and planes as in `extrude2d`.
 fn extrude_piece(p: &Piece, z0: f64, z1: f64, op_id: u32) -> Option<PolyMesh> {
     use crate::analytic::{AnalyticSurface, SurfaceRef};
     use crate::math::Vec3;
     let rings: Vec<&[Pt]> = std::iter::once(p.outline.as_slice()).chain(p.holes.iter().map(Vec::as_slice)).collect();
-    let tris = cdt_caps(&rings)?;
+    let tris = crate::cdt::ring_caps(&rings)?;
     let (lo, hi) = (z0.min(z1), z0.max(z1));
     let mut m = PolyMesh::new();
     let mut bot = Vec::new();

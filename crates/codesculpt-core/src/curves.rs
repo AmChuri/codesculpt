@@ -189,10 +189,27 @@ pub(crate) fn segs_properly_intersect(a: (f64, f64), b: (f64, f64), c: (f64, f64
         && ((d3 > 1e-11 && d4 < -1e-11) || (d3 < -1e-11 && d4 > 1e-11))
 }
 
-fn ear_clip_2d(poly: &[(f64, f64)], indices: &[usize]) -> Vec<[usize; 3]> {
-    let mut rem: Vec<usize> = (0..poly.len()).collect();
-    let mut tris = Vec::with_capacity(poly.len().saturating_sub(2));
-    let mut guard = poly.len() * poly.len() + 16;
+/// Ear clipping of `poly` (the outline with every hole joined in by a bridge), as positions in
+/// `poly`. A triangle with two corners of one id (the two copies of a bridge end) is dropped.
+///
+/// A corner that is no ear keeps the point found in its triangle: clipping only removes points,
+/// so while that point is left and the corner has the same neighbours it is still no ear, and
+/// later passes skip it instead of testing every point again. The ears and their order are the
+/// same as testing every corner afresh, which cost O(n^3) on fine curves with many holes.
+fn ear_clip_2d(poly: &[(f64, f64)], ids: &[usize]) -> Vec<[usize; 3]> {
+    let n = poly.len();
+    let mut rem: Vec<usize> = (0..n).collect();
+    let mut left = vec![true; n];
+    // [prev, next, point inside] of a corner found to be no ear
+    let mut blocked_by = vec![[usize::MAX; 3]; n];
+    let mut tris = Vec::with_capacity(n.saturating_sub(2));
+    let push = |tris: &mut Vec<[usize; 3]>, a: usize, b: usize, c: usize| {
+        if ids[a] != ids[b] && ids[b] != ids[c] && ids[c] != ids[a] {
+            tris.push([a, b, c]);
+        }
+    };
+    let same = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).abs() < 1e-10 && (p.1 - q.1).abs() < 1e-10;
+    let mut guard = n * n + 16;
     while rem.len() > 3 && guard > 0 {
         guard -= 1;
         let m = rem.len();
@@ -207,27 +224,24 @@ fn ear_clip_2d(poly: &[(f64, f64)], indices: &[usize]) -> Vec<[usize; 3]> {
             if cross2d(a, b, c) <= 1e-11 {
                 continue;
             }
-            let mut has_inside = false;
-            for &k in &rem {
-                if k == ip || k == ic || k == inx { continue; }
+            let [bp, bn, bk] = blocked_by[ic];
+            if bp == ip && bn == inx && left[bk] {
+                continue;
+            }
+            // Ignore bridge duplicate coordinates
+            let inside = rem.iter().copied().find(|&k| {
                 let pk = poly[k];
-                // Ignore bridge duplicate coordinates
-                if (pk.0 - a.0).abs() < 1e-10 && (pk.1 - a.1).abs() < 1e-10 { continue; }
-                if (pk.0 - b.0).abs() < 1e-10 && (pk.1 - b.1).abs() < 1e-10 { continue; }
-                if (pk.0 - c.0).abs() < 1e-10 && (pk.1 - c.1).abs() < 1e-10 { continue; }
-                if pt_in_tri_2d(pk, a, b, c) {
-                    has_inside = true;
-                    break;
-                }
+                k != ip && k != ic && k != inx && !same(pk, a) && !same(pk, b) && !same(pk, c) && pt_in_tri_2d(pk, a, b, c)
+            });
+            if let Some(k) = inside {
+                blocked_by[ic] = [ip, inx, k];
+                continue;
             }
-            if !has_inside {
-                if indices[ip] != indices[ic] && indices[ic] != indices[inx] && indices[inx] != indices[ip] {
-                    tris.push([indices[ip], indices[ic], indices[inx]]);
-                }
-                rem.remove(i);
-                clipped = true;
-                break;
-            }
+            push(&mut tris, ip, ic, inx);
+            rem.remove(i);
+            left[ic] = false;
+            clipped = true;
+            break;
         }
         if !clipped {
             // Degenerate/collinear fallback: clip best positive-area corner
@@ -240,20 +254,13 @@ fn ear_clip_2d(poly: &[(f64, f64)], indices: &[usize]) -> Vec<[usize; 3]> {
                     best_i = i;
                 }
             }
-            let ip = rem[(best_i + m - 1) % m];
-            let ic = rem[best_i];
-            let inx = rem[(best_i + 1) % m];
-            if indices[ip] != indices[ic] && indices[ic] != indices[inx] && indices[inx] != indices[ip] {
-                tris.push([indices[ip], indices[ic], indices[inx]]);
-            }
+            push(&mut tris, rem[(best_i + m - 1) % m], rem[best_i], rem[(best_i + 1) % m]);
+            left[rem[best_i]] = false;
             rem.remove(best_i);
         }
     }
     if rem.len() == 3 {
-        let (a, b, c) = (indices[rem[0]], indices[rem[1]], indices[rem[2]]);
-        if a != b && b != c && c != a {
-            tris.push([a, b, c]);
-        }
+        push(&mut tris, rem[0], rem[1], rem[2]);
     }
     tris
 }
@@ -314,6 +321,9 @@ fn locally_inside_2d(prev: (f64, f64), a: (f64, f64), next: (f64, f64), b: (f64,
 /// still to be stitched, and its midpoint lies inside `outer` and outside every hole (#184: a bridge
 /// that ran through its own hole produced overlapping triangles). If no such bridge exists (degenerate
 /// input) it falls back to plain edge-crossing visibility, as before.
+///
+/// Vertices are tried closest first (ties by index), so the first one not blocked is the pick; on
+/// a fine outline with many holes only a few of them need the edge tests.
 fn choose_hole_bridge(
     stitched: &[(f64, f64)],
     h_pts: &[(f64, f64)],
@@ -326,59 +336,50 @@ fn choose_hole_bridge(
     let sn = stitched.len();
     let hn = h_pts.len();
     let same = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-10 && (a.1 - b.1).abs() < 1e-10;
-    for strict in [true, false] {
-        let mut best: Option<(usize, f64)> = None;
-        for oi in 0..sn {
-            let op = stitched[oi];
-            let dx = op.0 - hp.0;
-            let dy = op.1 - hp.1;
-            let mut blocked = (0..sn).any(|ei| {
-                let en = (ei + 1) % sn;
-                ei != oi && en != oi && segs_properly_intersect(hp, op, stitched[ei], stitched[en])
-            }) || (0..hn).any(|ei| {
-                let en = (ei + 1) % hn;
-                ei != h_start && en != h_start && segs_properly_intersect(hp, op, h_pts[ei], h_pts[en])
-            });
-            if !blocked && strict {
-                // Enter each end through its material-side wedge: a vertex already used by an
-                // earlier bridge appears twice, and only one copy faces this hole.
-                let (sp, sn_) = (stitched[(oi + sn - 1) % sn], stitched[(oi + 1) % sn]);
-                let (hp_prev, hp_next) = (h_pts[(h_start + hn - 1) % hn], h_pts[(h_start + 1) % hn]);
-                if !locally_inside_2d(sp, op, sn_, hp) || !locally_inside_2d(hp_prev, hp, hp_next, op) {
-                    blocked = true;
-                }
-            }
-            if !blocked && strict {
-                let loops = [stitched, h_pts].into_iter().chain(pending.iter().copied());
-                for lp in loops {
-                    let n = lp.len();
-                    for i in 0..n {
-                        let (e0, e1) = (lp[i], lp[(i + 1) % n]);
-                        if segs_properly_intersect(hp, op, e0, e1)
-                            || (!same(e0, hp) && !same(e0, op) && pt_on_open_seg_2d(e0, hp, op))
-                        {
-                            blocked = true;
-                            break;
-                        }
-                    }
-                    if blocked {
-                        break;
-                    }
-                }
-                let mid = ((hp.0 + op.0) * 0.5, (hp.1 + op.1) * 0.5);
-                if !blocked && (!pt_in_poly_2d(mid, outer) || all_holes.iter().any(|h| pt_in_poly_2d(mid, h))) {
-                    blocked = true;
-                }
-            }
-            if !blocked {
-                let penalty = if dx < -1e-9 { 10.0 } else { 1.0 };
-                let score = (dx * dx + dy * dy) * penalty;
-                if best.is_none_or(|(_, b)| score < b) {
-                    best = Some((oi, score));
-                }
-            }
+    let blocked = |oi: usize, strict: bool| -> bool {
+        let op = stitched[oi];
+        let crosses = (0..sn).any(|ei| {
+            let en = (ei + 1) % sn;
+            ei != oi && en != oi && segs_properly_intersect(hp, op, stitched[ei], stitched[en])
+        }) || (0..hn).any(|ei| {
+            let en = (ei + 1) % hn;
+            ei != h_start && en != h_start && segs_properly_intersect(hp, op, h_pts[ei], h_pts[en])
+        });
+        if crosses || !strict {
+            return crosses;
         }
-        if let Some((oi, _)) = best {
+        // Enter each end through its material-side wedge: a vertex already used by an
+        // earlier bridge appears twice, and only one copy faces this hole.
+        let (sp, sn_) = (stitched[(oi + sn - 1) % sn], stitched[(oi + 1) % sn]);
+        let (hp_prev, hp_next) = (h_pts[(h_start + hn - 1) % hn], h_pts[(h_start + 1) % hn]);
+        if !locally_inside_2d(sp, op, sn_, hp) || !locally_inside_2d(hp_prev, hp, hp_next, op) {
+            return true;
+        }
+        let mut loops = [stitched, h_pts].into_iter().chain(pending.iter().copied());
+        if loops.any(|lp| {
+            let n = lp.len();
+            (0..n).any(|i| {
+                let (e0, e1) = (lp[i], lp[(i + 1) % n]);
+                segs_properly_intersect(hp, op, e0, e1) || (!same(e0, hp) && !same(e0, op) && pt_on_open_seg_2d(e0, hp, op))
+            })
+        }) {
+            return true;
+        }
+        let mid = ((hp.0 + op.0) * 0.5, (hp.1 + op.1) * 0.5);
+        !pt_in_poly_2d(mid, outer) || all_holes.iter().any(|h| pt_in_poly_2d(mid, h))
+    };
+    let mut order: Vec<(f64, usize)> = stitched
+        .iter()
+        .enumerate()
+        .map(|(oi, op)| {
+            let (dx, dy) = (op.0 - hp.0, op.1 - hp.1);
+            let penalty = if dx < -1e-9 { 10.0 } else { 1.0 };
+            ((dx * dx + dy * dy) * penalty, oi)
+        })
+        .collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    for strict in [true, false] {
+        if let Some(&(_, oi)) = order.iter().find(|&&(_, oi)| !blocked(oi, strict)) {
             return oi;
         }
     }
@@ -399,53 +400,108 @@ pub(crate) fn triangulate_polygon_with_holes_2d(
     if outer_pts.len() < 3 || outer_pts.len() != outer_idx.len() {
         return Vec::new();
     }
-    let mut stitched_pts: Vec<(f64, f64)> = outer_pts.to_vec();
-    let mut stitched_idx: Vec<usize> = outer_idx.to_vec();
+    let kept: Vec<&HoleLoop2d> = holes.iter().filter(|(pts, idx)| pts.len() >= 3 && pts.len() == idx.len()).collect();
+    let rings: Vec<&[(f64, f64)]> = std::iter::once(outer_pts).chain(kept.iter().map(|(p, _)| p.as_slice())).collect();
+    let ids: Vec<&[usize]> = std::iter::once(outer_idx).chain(kept.iter().map(|(_, i)| i.as_slice())).collect();
+    let all_holes: Vec<&[(f64, f64)]> = holes.iter().map(|(p, _)| p.as_slice()).collect();
+    triangulate_rings_2d(&rings, &ids, &all_holes)
+}
+
+/// Cap triangles of the region inside `rings[0]` (counter-clockwise) and outside the other rings
+/// (clockwise holes), as triples of `ids` (`ids[r][i]` names point `i` of ring `r`). `all_holes`
+/// are the holes a bridge must stay out of (every hole, also ones not in `rings`).
+///
+/// Each hole is bridged into the outline (rightmost hole first) and the joined loop is ear
+/// clipped. The ear clipper's tolerances are absolute (1e-11 of area, 1e-10 of length), so on a
+/// small part with fine curves (short edges, e.g. round holes in metres) convex corners can look
+/// flat and points near a triangle look inside it; with no ear left it clips a corner blind and
+/// the triangles overlap. Its triangles are therefore checked ([`tiles_rings`]); when they do not
+/// tile the region, the caps come from the constrained Delaunay triangulation `trace()` uses,
+/// which has no fixed tolerance and takes any number of holes. Valid ear clipping is kept as it
+/// was, so existing caps do not change.
+fn triangulate_rings_2d(rings: &[&[(f64, f64)]], ids: &[&[usize]], all_holes: &[&[(f64, f64)]]) -> Vec<[usize; 3]> {
+    let (outer, holes) = (rings[0], &rings[1..]);
+    let mut stitched_pts: Vec<(f64, f64)> = outer.to_vec();
+    let mut stitched_ids: Vec<usize> = ids[0].to_vec();
 
     // Sort holes descending by rightmost X so earlier bridges never obstruct later holes.
     let mut hole_order: Vec<(usize, usize, f64)> = holes
         .iter()
         .enumerate()
-        .filter(|(_, (pts, idx))| pts.len() >= 3 && pts.len() == idx.len())
-        .filter_map(|(hi, (pts, _))| {
-            let (best_j, p) = pts
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1 .0.total_cmp(&b.1 .0))?;
+        .filter_map(|(hi, pts)| {
+            let (best_j, p) = pts.iter().enumerate().max_by(|a, b| a.1 .0.total_cmp(&b.1 .0))?;
             Some((hi, best_j, p.0))
         })
         .collect();
     hole_order.sort_by(cmp_hole_x_desc);
 
-    let all_holes: Vec<&[(f64, f64)]> = holes.iter().map(|(p, _)| p.as_slice()).collect();
     let mut pending: Vec<usize> = hole_order.iter().map(|h| h.0).collect();
     for (hi, h_start, _) in hole_order {
         pending.retain(|&p| p != hi);
-        let (h_pts, h_idx) = &holes[hi];
-        let pend: Vec<&[(f64, f64)]> = pending.iter().map(|&p| holes[p].0.as_slice()).collect();
-        let best_oi = choose_hole_bridge(&stitched_pts, h_pts, h_start, &pend, outer_pts, &all_holes);
-        let sn = stitched_pts.len();
-        let hn = h_pts.len();
+        let (h_pts, h_ids) = (holes[hi], ids[hi + 1]);
+        let pend: Vec<&[(f64, f64)]> = pending.iter().map(|&p| holes[p]).collect();
+        let best_oi = choose_hole_bridge(&stitched_pts, h_pts, h_start, &pend, outer, all_holes);
+        // Splice the hole loop (from h_start round to it again) in after stitched[best_oi], then
+        // that vertex again
+        let (sn, hn) = (stitched_pts.len(), h_pts.len());
         let mut new_pts = Vec::with_capacity(sn + hn + 2);
-        let mut new_idx = Vec::with_capacity(sn + hn + 2);
-        for i in 0..=best_oi {
-            new_pts.push(stitched_pts[i]);
-            new_idx.push(stitched_idx[i]);
-        }
+        let mut new_ids = Vec::with_capacity(sn + hn + 2);
+        new_pts.extend_from_slice(&stitched_pts[..=best_oi]);
+        new_ids.extend_from_slice(&stitched_ids[..=best_oi]);
         for k in 0..=hn {
-            let idx = (h_start + k) % hn;
-            new_pts.push(h_pts[idx]);
-            new_idx.push(h_idx[idx]);
+            new_pts.push(h_pts[(h_start + k) % hn]);
+            new_ids.push(h_ids[(h_start + k) % hn]);
         }
-        for i in best_oi..sn {
-            new_pts.push(stitched_pts[i]);
-            new_idx.push(stitched_idx[i]);
-        }
+        new_pts.extend_from_slice(&stitched_pts[best_oi..]);
+        new_ids.extend_from_slice(&stitched_ids[best_oi..]);
         stitched_pts = new_pts;
-        stitched_idx = new_idx;
+        stitched_ids = new_ids;
     }
 
-    ear_clip_2d(&stitched_pts, &stitched_idx)
+    let tris = ear_clip_2d(&stitched_pts, &stitched_ids);
+    let named = |t: &[[usize; 3]]| -> Vec<[usize; 3]> { t.iter().map(|tri| tri.map(|p| stitched_ids[p])).collect() };
+    let mut all_ids: Vec<usize> = ids.concat();
+    all_ids.sort_unstable();
+    let distinct = all_ids.windows(2).all(|w| w[0] != w[1]);
+    // rings that share a point id (a pinch passed in by a caller) are left to the ear clipper
+    if !distinct || tiles_rings(&tris, &stitched_pts, &stitched_ids, ids) {
+        return named(&tris);
+    }
+    match crate::cdt::ring_caps(rings) {
+        Some(cdt) => {
+            let flat: Vec<usize> = ids.concat();
+            cdt.into_iter().map(|t| t.map(|k| flat[k])).collect()
+        }
+        None => named(&tris),
+    }
+}
+
+/// Whether triangles `tris` (positions in `pts`, whose point ids are `ids`) tile the region
+/// bounded by `rings` (point ids, region on the left of each): every ring edge is used once and
+/// never backwards, every other edge once each way, and no triangle is turned over (beyond
+/// rounding). Then each point of the region is covered by exactly one triangle: the winding
+/// number of the triangles' boundary, which is the rings, counts the triangles over a point.
+fn tiles_rings(tris: &[[usize; 3]], pts: &[(f64, f64)], ids: &[usize], rings: &[&[usize]]) -> bool {
+    let mut edges: Vec<(usize, usize)> = Vec::with_capacity(3 * tris.len());
+    for &[a, b, c] in tris {
+        let (pa, pb, pc) = (pts[a], pts[b], pts[c]);
+        let d2 = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).powi(2) + (p.1 - q.1).powi(2);
+        if cross2d(pa, pb, pc) < -1e-9 * d2(pa, pb).max(d2(pb, pc)).max(d2(pc, pa)) {
+            return false;
+        }
+        let (a, b, c) = (ids[a], ids[b], ids[c]);
+        edges.extend([(a, b), (b, c), (c, a)]);
+    }
+    let mut ring_edges: Vec<(usize, usize)> =
+        rings.iter().flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()]))).collect();
+    edges.sort_unstable();
+    ring_edges.sort_unstable();
+    if edges.windows(2).any(|w| w[0] == w[1]) {
+        return false;
+    }
+    let has = |v: &[(usize, usize)], e: (usize, usize)| v.binary_search(&e).is_ok();
+    ring_edges.iter().all(|&(u, v)| has(&edges, (u, v)) && !has(&edges, (v, u)))
+        && edges.iter().all(|&(u, v)| has(&edges, (v, u)) || has(&ring_edges, (u, v)))
 }
 
 /// Squared distance from `p` to the closed segment `a`-`b`.
@@ -485,10 +541,12 @@ fn segs_meet_2d(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64), tol:
 }
 
 /// Holes [`make_extrude_2d_with_holes`] cannot cut: the first hole (by index) that touches,
-/// crosses or lies outside the outline, else the first two holes that touch, cross or nest.
-/// Loops closer than 1e-9 of the outline's size count as touching. Edges of different loops are
-/// paired by a bounding-box sweep, so long traced outlines stay fast.
-fn check_extrude_holes(outer: &[(f64, f64)], holes: &[Vec<(f64, f64)>]) -> Result<(), String> {
+/// crosses or lies outside the outline, else the first two holes that touch, cross or nest, else
+/// the first wall too thin to build. Loops closer than 1e-9 of the outline's size count as
+/// touching. A wall under [`THIN_WALL`] of the part's largest size (`height` included) is too
+/// thin: `--strict` would see its two faces as one face passing through the other. Edges of
+/// different loops are paired by a bounding-box sweep, so long traced outlines stay fast.
+fn check_extrude_holes(outer: &[(f64, f64)], holes: &[Vec<(f64, f64)>], height: f64) -> Result<(), String> {
     if holes.is_empty() {
         return Ok(());
     }
@@ -500,6 +558,7 @@ fn check_extrude_holes(outer: &[(f64, f64)], holes: &[Vec<(f64, f64)>]) -> Resul
     let ob = bbox(outer);
     let size = (ob[2] - ob[0]).max(ob[3] - ob[1]).max(ob.iter().fold(0.0, |m: f64, v| m.max(v.abs())));
     let tol = 1e-9 * size;
+    let thin = (THIN_WALL * (ob[2] - ob[0]).max(ob[3] - ob[1]).max(height.abs())).max(tol);
     let loops: Vec<&[(f64, f64)]> = std::iter::once(outer).chain(holes.iter().map(Vec::as_slice)).collect();
     let mut segs = Vec::new();
     let mut owner = Vec::new();
@@ -509,13 +568,23 @@ fn check_extrude_holes(outer: &[(f64, f64)], holes: &[Vec<(f64, f64)>]) -> Resul
             owner.push(li);
         }
     }
-    // meet[a * nl + b] (a < b): some edge of loop a meets some edge of loop b (loop 0 = outline)
+    // meet[a * nl + b] (a < b): some edge of loop a meets some edge of loop b (loop 0 = outline);
+    // gap2[a * nl + b]: else the least squared distance of the edges paired (all within `thin`)
     let nl = loops.len();
     let mut meet = vec![false; nl * nl];
-    crate::polyfill::sweep_segment_pairs(&segs, tol, |i, j| {
+    let mut gap2 = vec![f64::INFINITY; nl * nl];
+    crate::polyfill::sweep_segment_pairs(&segs, thin, |i, j| {
         let (a, b) = (owner[i].min(owner[j]), owner[i].max(owner[j]));
-        if a != b && !meet[a * nl + b] && segs_meet_2d(segs[i].0, segs[i].1, segs[j].0, segs[j].1, tol) {
+        if a == b || meet[a * nl + b] {
+            return false;
+        }
+        let ((p, q), (r, t)) = (segs[i], segs[j]);
+        if segs_meet_2d(p, q, r, t, tol) {
             meet[a * nl + b] = true;
+        } else {
+            // apart and not crossing: the closest pair includes an end of one segment
+            let d2 = pt_seg_dist2_2d(p, r, t).min(pt_seg_dist2_2d(q, r, t)).min(pt_seg_dist2_2d(r, p, q)).min(pt_seg_dist2_2d(t, p, q));
+            gap2[a * nl + b] = gap2[a * nl + b].min(d2);
         }
         false
     });
@@ -539,13 +608,34 @@ fn check_extrude_holes(outer: &[(f64, f64)], holes: &[Vec<(f64, f64)>]) -> Resul
             }
         }
     }
+    let keep = format!("keep holes at least {thin:.1e} from the outline and from each other");
+    for hi in 0..holes.len() {
+        if gap2[hi + 1] < thin * thin {
+            let g = gap2[hi + 1].sqrt();
+            return Err(format!("hole {hi} is {g:.1e} from the outline; the wall is too thin to build ({keep})"));
+        }
+    }
+    for i in 0..holes.len() {
+        for j in i + 1..holes.len() {
+            let g2 = gap2[(i + 1) * nl + j + 1];
+            if g2 < thin * thin {
+                return Err(format!("holes {i} and {j} are {:.1e} apart; the wall is too thin to build ({keep})", g2.sqrt()));
+            }
+        }
+    }
     Ok(())
 }
 
+/// Thinnest wall between `extrude2d` loops, as a fraction of the part's largest size. The strict
+/// self-intersection check takes faces closer than 1e-7 of the part's size as touching, so a
+/// thinner wall cannot be checked (and is far below anything printable: 0.1 um on a 100 mm part).
+const THIN_WALL: f64 = 1e-6;
+
 /// Extrude a 2D polygon with arbitrary inner holes along Z in `[z0, z1]` into a 100% watertight solid!
-/// Uses mutual-visibility hole bridging (sorted by rightmost hole vertex) + ear-clipping triangulation.
-/// Each hole must lie strictly inside the outline and apart from the other holes (an error names
-/// the first that does not).
+/// Uses mutual-visibility hole bridging (sorted by rightmost hole vertex) + ear-clipping triangulation,
+/// checked, with a constrained Delaunay fallback (see `triangulate_rings_2d`).
+/// Each hole must lie strictly inside the outline and apart from the other holes, with walls of at
+/// least 1e-6 of the part's largest size (an error names the first that does not).
 pub fn make_extrude_2d_with_holes(
     outer_in: &[(f64, f64)],
     holes_in: &[Vec<(f64, f64)>],
@@ -605,7 +695,7 @@ fn extrude_2d_with_holes(
         holes.push(hv);
     }
     if check_holes {
-        check_extrude_holes(&outer, &holes)?;
+        check_extrude_holes(&outer, &holes, z_hi - z_lo)?;
     }
 
     // Add all bottom and top vertices directly to PolyMesh
@@ -641,74 +731,30 @@ fn extrude_2d_with_holes(
         }
     }
 
-    // Bridge all holes into the outer polygon (sorted descending by max-X vertex of each hole)
-    let mut hole_order: Vec<(usize, usize, f64)> = holes
+    // Caps: number the points (the outline's, then each hole's) and triangulate once for both
+    let rings: Vec<&[(f64, f64)]> = std::iter::once(outer.as_slice()).chain(holes.iter().map(Vec::as_slice)).collect();
+    let mut first = 0;
+    let ids: Vec<Vec<usize>> = rings
         .iter()
-        .enumerate()
-        .filter_map(|(hi, h)| {
-            let (best_j, p) = h
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1 .0.total_cmp(&b.1 .0))?;
-            Some((hi, best_j, p.0))
+        .map(|r| {
+            first += r.len();
+            (first - r.len()..first).collect()
         })
         .collect();
-    hole_order.sort_by(cmp_hole_x_desc);
+    let id_rings: Vec<&[usize]> = ids.iter().map(Vec::as_slice).collect();
+    let tris = triangulate_rings_2d(&rings, &id_rings, &rings[1..]);
+    let (top_of, bot_of) = (top_loops.concat(), bot_loops.concat());
 
-    let mut stitched_pts: Vec<(f64, f64)> = outer.clone();
-    let mut stitched_top: Vec<usize> = top_loops[0].clone();
-    let mut stitched_bot: Vec<usize> = bot_loops[0].clone();
-
-    let all_holes: Vec<&[(f64, f64)]> = holes.iter().map(Vec::as_slice).collect();
-    let mut pending: Vec<usize> = hole_order.iter().map(|h| h.0).collect();
-    for (hi, h_start, _) in hole_order {
-        pending.retain(|&p| p != hi);
-        let h_pts = &holes[hi];
-        let h_top = &top_loops[hi + 1];
-        let h_bot = &bot_loops[hi + 1];
-        let pend: Vec<&[(f64, f64)]> = pending.iter().map(|&p| holes[p].as_slice()).collect();
-        let best_oi = choose_hole_bridge(&stitched_pts, h_pts, h_start, &pend, &outer, &all_holes);
-        let sn = stitched_pts.len();
-
-        // Splice hole loop (starting at h_start) into stitched polygon at best_oi
-        let hn = h_pts.len();
-        let mut new_pts = Vec::with_capacity(sn + hn + 2);
-        let mut new_top = Vec::with_capacity(sn + hn + 2);
-        let mut new_bot = Vec::with_capacity(sn + hn + 2);
-
-        for i in 0..=best_oi {
-            new_pts.push(stitched_pts[i]);
-            new_top.push(stitched_top[i]);
-            new_bot.push(stitched_bot[i]);
-        }
-        for k in 0..=hn {
-            let idx = (h_start + k) % hn;
-            new_pts.push(h_pts[idx]);
-            new_top.push(h_top[idx]);
-            new_bot.push(h_bot[idx]);
-        }
-        for i in best_oi..sn {
-            new_pts.push(stitched_pts[i]);
-            new_top.push(stitched_top[i]);
-            new_bot.push(stitched_bot[i]);
-        }
-        stitched_pts = new_pts;
-        stitched_top = new_top;
-        stitched_bot = new_bot;
-    }
-
-    // Triangulate top cap (CCW -> +Z) and bottom cap (CW -> -Z)
-    let top_tris = ear_clip_2d(&stitched_pts, &stitched_top);
-    let bot_tris = ear_clip_2d(&stitched_pts, &stitched_bot);
+    // Top cap (CCW -> +Z) and bottom cap (CW -> -Z)
     let s_top = m.add_surface(AnalyticSurface::plane(Vec3::new(0.0, 0.0, z_hi), Vec3::Z));
     let s_bot = m.add_surface(AnalyticSurface::plane(Vec3::new(0.0, 0.0, z_lo), -Vec3::Z));
     let side_count = m.faces.len();
-    for [a, b, c] in top_tris {
-        let fi = m.add_face(smallvec![a, b, c], op_id, Some("top"));
+    for &[a, b, c] in &tris {
+        let fi = m.add_face(smallvec![top_of[a], top_of[b], top_of[c]], op_id, Some("top"));
         m.faces[fi].surface = Some(SurfaceRef::new(s_top, true));
     }
-    for [a, b, c] in bot_tris {
-        let fi = m.add_face(smallvec![a, c, b], op_id, Some("bottom"));
+    for &[a, b, c] in &tris {
+        let fi = m.add_face(smallvec![bot_of[a], bot_of[c], bot_of[b]], op_id, Some("bottom"));
         m.faces[fi].surface = Some(SurfaceRef::new(s_bot, true));
     }
     m.ensure_outward_winding();

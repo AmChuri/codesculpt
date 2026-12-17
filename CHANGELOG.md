@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- `extrude2d(holes=)` builds fine round holes on small parts (0.1 mm holes in metres folded its caps
+  and `--strict` blamed a bevel, shell or solidify) and is about 5x faster with many holes; a wall
+  thinner than 1e-6 of the part's size gets an error naming the hole and the gap.
+
 ## 0.7.0 — 2026-12-17
 
 ### Upgrade notes
