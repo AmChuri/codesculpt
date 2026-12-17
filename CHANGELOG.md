@@ -14,6 +14,9 @@
 - `mat()`, `color()` and `vcolor()` / `bake_color()` still clamp out-of-range values but now warn
   for each one, with its line (upstream #776): `mat: color=(255, 128, 0) clamped to (1, 1, 0)
   (colour channels are 0..1; divide 0-255 values by 255)`.
+- `--render` PNGs draw a crease line on every mesh edge sharper than 30.5 deg (flat-shaded meshes:
+  22 deg as before), so the 31.4 deg miters of a twice-chamfered box show at every corner instead
+  of hiding under the 35 deg auto-smooth angle (upstream #788).
 
 ## 0.7.0 — 2026-12-16
 
