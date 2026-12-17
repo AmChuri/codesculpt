@@ -366,7 +366,11 @@ pub fn extract_uv_features_cached(
     let mut turn_sum = 0.0f64;
     let mut smooth_turn_sum = 0.0f64;
 
-    for (&(u, v), inc) in &adj.edge_faces {
+    // Sum in key order, not HashMap order: float sums depend on order, and HashMap order changes
+    // per process, so the UV choice could flip between runs on a tie.
+    let mut edges: Vec<_> = adj.edge_faces.iter().collect();
+    edges.sort_unstable_by_key(|(k, _)| **k);
+    for (&(u, v), inc) in edges {
         if inc.len() == 2 {
             let (fa, fb) = (inc[0], inc[1]);
             let na = face_n[fa];
