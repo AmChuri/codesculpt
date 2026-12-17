@@ -18,7 +18,12 @@ codesculpt eval --strict --terse --scene --out sign.bambu.3mf sign.sculpt
 ```
 
 Use `--scene` so every named part is included. Without it, only the last part is written, and the
-CLI prints a `NOTE:` saying so.
+CLI prints a `NOTE:` saying so (a scene of only `inst()` instances is written whole).
+
+Re-exporting never overwrites a `.3mf` or `.bambu.3mf` that your slicer saved (print settings,
+plates or G-code inside), or one that CodeSculpt did not write: the export stops with an error and
+the file is left alone. This holds for the native CLI and MCP server and for the npm ones. Write to
+a new name, or set `CODESCULPT_OVERWRITE_SLICER_3MF=1` to replace it anyway.
 
 ### Control which colour goes to which filament
 
@@ -507,7 +512,8 @@ codesculpt eval --strict --terse --scene \
 
 | Ending | What you get |
 | --- | --- |
-| `.stl`, `.obj`, `.3mf`, `.glb`, `.step` | Mesh and CAD formats, as before |
+| `.stl`, `.obj`, `.3mf`, `.glb`, `.step` | Mesh and CAD formats, as before; with `--scene`, `.step` nests `group("a/b")` paths as sub-assemblies |
+| `.svg` | Engineering blueprint, the same as `--draw` |
 | `.bambu.3mf` | Multi-colour project for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura (see above) |
 | `.html` | Self-contained 3D viewer page |
 | `.studio.png` | Path-traced studio photo |

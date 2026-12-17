@@ -47,7 +47,9 @@ adds the maker toolkit on top. See [NOTICE.md](NOTICE.md) and [CHANGELOG.md](CHA
 - **Fits that print.** `fit("slip")`, `fit("snug")`, `fit("magnet")` ... return clearances
   measured on real FDM prints, not guesses.
 - **Everything out in one call.** Several `--out` files at once: `.bambu.3mf`, `.stl`, `.3mf`,
-  `.glb`, `.step`, a self-contained `.html` viewer and a path-traced `.studio.png`.
+  `.glb`, `.step` (`group()` paths become nested assemblies), a self-contained `.html` viewer and a
+  path-traced `.studio.png`. The same script gives the same bytes on every run, and a `.3mf` your
+  slicer saved is never overwritten.
 
 ## 30-second example
 
