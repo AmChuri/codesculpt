@@ -23,6 +23,20 @@ pub(crate) fn discarded_expr_error(
     )
 }
 
+/// Warning for `name = [mesh, ...]` (upstream #774, #777): the list is a variable, not a scene
+/// part, so it is not exported. `part_kept` is true when an earlier part with that name stays in
+/// the scene (reassigning a part's name to a non-mesh value never removes the part).
+pub(crate) fn named_mesh_list_warning(stmt_line: usize, name: &str, part_kept: bool) -> String {
+    let kept = if part_kept {
+        format!("; the earlier part '{name}' is still in the scene and will be exported")
+    } else {
+        String::new()
+    };
+    format!(
+        "line {stmt_line}: '{name}' is a list of meshes, not a scene part, so it is not exported{kept}; for one part write '{name} = union([...])' or '{name} = [...] | flat()', or rename it '_{name}' if it is a helper"
+    )
+}
+
 /// Record consumed and overlapping refined operands against the newly committed destination part.
 pub(crate) fn mark_provenance(
     scene: &mut codesculpt_core::Scene,

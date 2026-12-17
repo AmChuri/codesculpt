@@ -1255,6 +1255,14 @@ impl<'a> Parser<'a> {
                 }
                 Val::Num(n)
             }
+            // A list of meshes stays a variable (it can be used later, e.g. `add(posts)`), but it
+            // is not a part, so say so instead of dropping it from the scene without a word.
+            other @ Val::List(_) if !name.starts_with('_') && other.contains_mesh() => {
+                let kept = self.scene.get_part(&name).is_ok();
+                self.scene
+                    .push_warning(crate::bare_expr::named_mesh_list_warning(stmt_line, &name, kept));
+                other
+            }
             other => other,
         };
         self.vars.insert(name, stored_val);
