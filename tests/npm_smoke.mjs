@@ -810,7 +810,52 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   const varAsset = spawnSync(process.execPath, [cli, "eval", "-"], { cwd: assetDir, input: 'p = "blob.png"\nt = trace(p, 0, 1, width=5)\n', encoding: "utf-8" });
   assert.equal(varAsset.status, 1);
   assert.match(varAsset.stderr, /cannot read 'blob.png': the npm build reads a file only when the call names it as a quoted path/);
-  console.log("PASS 3/5: CLI bin/codesculpt.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg, local files)");
+  // Never overwrite a slicer-saved .3mf (same rule and wording as the native overwrite_guard).
+  const guardDir = join(tmp, "guard");
+  mkdirSync(guardDir, { recursive: true });
+  const slicer3mf = join(guardDir, "slicer.3mf");
+  const slicerBytes = "PK..<metadata name=\"Application\">CodeSculpt</metadata>..Metadata/project_settings.config";
+  writeFileSync(slicer3mf, slicerBytes);
+  const foreign3mf = join(guardDir, "foreign.bambu.3mf");
+  writeFileSync(foreign3mf, "PK..3D/3dmodel.model..<metadata name=\"Application\">SomeTool</metadata>");
+  const toSlicer = spawnSync(process.execPath, [cli, "eval", "--out", slicer3mf, "-"], boxInput);
+  assert.equal(toSlicer.status, 1, toSlicer.stderr);
+  assert.match(toSlicer.stderr, /was saved by a slicer .*will not overwrite it/);
+  assert.equal(readFileSync(slicer3mf, "latin1"), slicerBytes, "a slicer-saved .3mf must be left untouched");
+  const toForeign = spawnSync(process.execPath, [cli, "eval", "--out", foreign3mf, "-"], boxInput);
+  assert.equal(toForeign.status, 1, toForeign.stderr);
+  assert.match(toForeign.stderr, /was not written by CodeSculpt; it will not be overwritten/);
+  const own3mf = join(guardDir, "own.3mf");
+  for (let i = 0; i < 2; i++) {
+    const r = spawnSync(process.execPath, [cli, "eval", "--out", own3mf, "-"], boxInput);
+    assert.equal(r.status, 0, `own .3mf export ${i}: ${r.stderr}`);
+  }
+  const forced = spawnSync(process.execPath, [cli, "eval", "--out", foreign3mf, "-"], {
+    ...boxInput,
+    env: { ...process.env, CODESCULPT_OVERWRITE_SLICER_3MF: "1" },
+  });
+  assert.equal(forced.status, 0, forced.stderr);
+  const mcpGuard = spawnSync(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs")], {
+    input:
+      [
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "eval", arguments: { code: "p = box(1,1,1)" } } },
+        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "export", arguments: { path: slicer3mf } } },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    encoding: "utf-8",
+  });
+  const mcpGuardText = mcpGuard.stdout.trim().split("\n").map((l) => JSON.parse(l)).find((r) => r.id === 2)?.result?.content?.[0]?.text ?? "";
+  assert.match(mcpGuardText, /ERR: export .*was saved by a slicer/, mcpGuardText);
+  assert.equal(readFileSync(slicer3mf, "latin1"), slicerBytes, "MCP export must leave a slicer-saved .3mf untouched");
+  // A scene of only instances exports all of them, so no "only the last part" note.
+  const instOnly = spawnSync(process.execPath, [cli, "eval", "--out", join(guardDir, "rocks.glb"), "-"], {
+    input: "_r = box(1,1,1)\nrocks = inst(_r, at=[(0,0,0), (3,0,0)])\n",
+    encoding: "utf-8",
+  });
+  assert.equal(instOnly.status, 0, instOnly.stderr);
+  assert.ok(!instOnly.stderr.includes("only the last part"), instOnly.stderr);
+  console.log("PASS 3/5: CLI bin/codesculpt.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg, local files, slicer .3mf guard)");
 
   // 3. Test every recipe inside SKILL.md via npm WASM CLI + verify packaged docs/llms.txt links (#102, #103)
   const skillMd = readFileSync(join(ROOT, "SKILL.md"), "utf-8");

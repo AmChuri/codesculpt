@@ -9,6 +9,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { dirname, extname, isAbsolute, resolve } from "node:path";
 import { loadCodeSculpt } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
+import { checkOverwrite } from "./overwrite-guard.mjs";
 import { explainAssetError, findLocalAssets, readAssetFile, readFailure } from "./local-assets.mjs";
 
 const VERSION = JSON.parse(
@@ -325,7 +326,8 @@ async function main() {
     const instMatch = /\binsts=(\d+)/.exec(obs.text ?? "");
     const totalObjs = partCount + (instMatch ? Number.parseInt(instMatch[1], 10) : 0);
     const wroteAny = Boolean(outPaths.length > 0 || renderPath || drawPath);
-    if (!exportScene && wroteAny && totalObjs > 1) {
+    // A scene of only instances exports all of them, so nothing is left out.
+    if (!exportScene && wroteAny && partCount > 0 && totalObjs > 1) {
       const note = `scene has ${totalObjs} objects, but exported/rendered only the last part because --scene was not set. Pass --scene to export/render all ${totalObjs} objects together.`;
       process.stderr.write(`NOTE: ${note}\n`);
       // A caller that reads only the JSON on stdout must see it too.
@@ -351,6 +353,8 @@ async function main() {
     const preview = () => exportScene
       ? session.exportScenePngBytes(renderSize, renderView)
       : session.exportBytes("png", { size: renderSize, view: renderView });
+    // Never overwrite a slicer-saved .3mf: check every target before writing any.
+    for (const outPath of outPaths) await checkOverwrite(outPath);
     for (const outPath of outPaths) {
       const ext = outFormat(outPath);
       if (ext === "studio.png") {

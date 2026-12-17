@@ -6,6 +6,9 @@
 
 - A scene of only `inst()` instances exports `.bambu.3mf` and `.studio.png` without `--scene`,
   each instance an object as with `--scene`; it failed with "scene has no parts to export".
+- The npm CLI and MCP server never overwrite a `.3mf` that a slicer saved or that CodeSculpt did not
+  write, as the native ones already did (`CODESCULPT_OVERWRITE_SLICER_3MF=1` allows it). The npm
+  CLI no longer says "exported only the last part" for a scene of only instances.
 
 ## 0.7.0 — 2026-12-17
 

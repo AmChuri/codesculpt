@@ -13,6 +13,7 @@ import { performance } from "node:perf_hooks";
 import { createInterface } from "node:readline";
 import { loadCodeSculpt } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
+import { checkOverwrite } from "./overwrite-guard.mjs";
 import { explainAssetError, findLocalAssets, readAssetFile, readFailure } from "./local-assets.mjs";
 
 const VERSION = JSON.parse(
@@ -289,6 +290,7 @@ function pngDimensions(bytes, fallback) {
 }
 
 async function exportSinglePath(session, p, { part, isScene, size, view }) {
+  await checkOverwrite(p); // never overwrite a slicer-saved .3mf
   const parent = dirname(p);
   if (parent && parent !== ".") {
     await mkdir(parent, { recursive: true });
