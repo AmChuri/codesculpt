@@ -179,24 +179,28 @@ pub fn repair(mesh: &PolyMesh, o: &RepairOpts, op_id: u32) -> Result<(PolyMesh, 
 /// Fill boundary loops up to `max_edges` long. Returns (filled, left open).
 fn fill_holes(m: &mut PolyMesh, tris: &mut Vec<[usize; 3]>, max_edges: usize) -> (usize, usize) {
     // boundary half-edges: a -> b used by exactly one face and no face uses b -> a
-    let mut half: HashSet<(usize, usize)> = HashSet::new();
     let mut count: HashMap<(usize, usize), usize> = HashMap::new();
     for t in tris.iter() {
         for k in 0..3 {
             let (a, b) = (t[k], t[(k + 1) % 3]);
-            half.insert((a, b));
             *count.entry((a.min(b), a.max(b))).or_default() += 1;
         }
     }
+    // Walk the boundary in face order, never in map order: HashMap order changes per process, and
+    // with it which loop is filled first, where each loop starts and so the filled triangles.
     let mut next: HashMap<usize, Vec<usize>> = HashMap::new();
-    for &(a, b) in &half {
-        if count[&(a.min(b), a.max(b))] == 1 {
-            next.entry(a).or_default().push(b);
+    let mut starts: Vec<(usize, usize)> = Vec::new();
+    for t in tris.iter() {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            if count[&(a.min(b), a.max(b))] == 1 {
+                next.entry(a).or_default().push(b);
+                starts.push((a, b));
+            }
         }
     }
     let (mut filled, mut left) = (0, 0);
     let mut used: HashSet<(usize, usize)> = HashSet::new();
-    let starts: Vec<(usize, usize)> = next.iter().flat_map(|(&a, bs)| bs.iter().map(move |&b| (a, b))).collect();
     for (a0, b0) in starts {
         if used.contains(&(a0, b0)) {
             continue;
