@@ -98,3 +98,20 @@ fn json_output_says_when_only_the_last_part_was_written() {
     );
     assert!(eval_json(&["--scene"], "whole_scene").is_empty());
 }
+
+#[test]
+fn instance_only_scene_exports_bambu_3mf_without_scene_flag() {
+    // `_rock` is a helper, so the scene has no part, only the three instances (gallery rocks.sculpt)
+    let script = "units(\"mm\")\n_rock = box(10, 10, 6) | mat(\"stone\", color=(0.5, 0.5, 0.55))\n\
+                  rocks = inst(_rock, at=[(0, 0, 0), (30, 0, 0), (0, 30, 0)])\n";
+    let out = std::env::temp_dir().join(format!("codesculpt_cli_inst_only_{}.bambu.3mf", std::process::id()));
+    let (code, err) = run_codesculpt(&["eval", "--out", out.to_str().unwrap(), "-"], script);
+    assert_eq!(code, 0, "{err}");
+    assert!(!err.contains("only the last part"), "nothing was left out: {err}");
+    let bytes = std::fs::read(&out).expect("bambu project written");
+    let _ = std::fs::remove_file(&out);
+    let marker: &[u8] = b"<metadata name=\"Application\">CodeSculpt</metadata>";
+    assert!(bytes.windows(marker.len()).any(|w| w == marker));
+    let objects = codesculpt_core::import_3mf::read_3mf_parts(&bytes, codesculpt_core::Unit::Millimeter).expect("3mf");
+    assert_eq!(objects.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["rock_0", "rock_1", "rock_2"]);
+}

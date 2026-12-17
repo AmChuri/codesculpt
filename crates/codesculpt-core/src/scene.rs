@@ -954,8 +954,9 @@ impl Scene {
     }
 
     /// Path-traced studio render of the scene (`all`) or one part (`*.studio.png`).
+    /// A scene of only instances is rendered whole either way.
     pub fn render_studio_png_bytes(&self, all: bool, part: Option<&str>, opts: &crate::studio::StudioOpts) -> Result<Vec<u8>, SceneError> {
-        let meshes: Vec<(String, std::borrow::Cow<'_, PolyMesh>)> = if all {
+        let meshes: Vec<(String, std::borrow::Cow<'_, PolyMesh>)> = if self.exports_whole_scene(all, part) {
             self.collect_scene_meshes()?
         } else {
             let p = part.or_else(|| self.last_part_name()).ok_or(SceneError::EmptyScene)?.to_string();
@@ -1884,6 +1885,13 @@ impl Scene {
         self.merged_scene_mesh()
     }
 
+    /// Whether a one-part export (not `all`) writes the whole scene: with no part named and no
+    /// last part, the scene holds only `inst(...)` instances, and the other formats then write
+    /// all of them too (see [`Scene::merged_mesh`]).
+    fn exports_whole_scene(&self, all: bool, part: Option<&str>) -> bool {
+        all || (part.is_none() && self.last_part_name().is_none())
+    }
+
     /// Bambu Studio project bytes for the whole scene (`all`) or one part (see `crate::bambu`).
     pub fn export_bambu_3mf_bytes(&self, all: bool, part: Option<&str>) -> Result<Vec<u8>, SceneError> {
         self.export_bambu_3mf(all, part).map(|(b, _)| b)
@@ -1891,7 +1899,9 @@ impl Scene {
 
     /// Like `export_bambu_3mf_bytes`, plus short notes for the user (filament slots, bed size).
     /// Parts come in creation order (instances after them), so slots follow the script.
+    /// A scene of only instances is written whole either way: each instance is an object.
     pub fn export_bambu_3mf(&self, all: bool, part: Option<&str>) -> Result<(Vec<u8>, Vec<String>), SceneError> {
+        let all = self.exports_whole_scene(all, part);
         let meshes: Vec<(String, std::borrow::Cow<'_, PolyMesh>)> = if all {
             let mut m = self.collect_scene_meshes()?;
             m.sort_by_key(|(n, _)| self.parts.get(n).map_or(u64::MAX, |e| e.seq));
@@ -1914,17 +1924,21 @@ impl Scene {
 
     pub fn export(&self, path: &Path, part_opt: Option<&str>) -> Result<MeshInvariants, SceneError> {
         crate::overwrite_guard::check(path).map_err(SceneError::OpFailed)?;
+        // checks of what a .studio.png / .bambu.3mf holds: the part, or for a scene of only
+        // instances all of them
+        let written = || match part_opt.or_else(|| self.last_part_name()) {
+            Some(p) => self.parts.get(p).map(|e| e.inv.clone()).unwrap_or_else(|| MeshInvariants::compute(&PolyMesh::new())),
+            None => MeshInvariants::compute(&self.merged_scene_mesh().unwrap_or_else(|_| PolyMesh::new())),
+        };
         if path.to_string_lossy().to_lowercase().ends_with(".studio.png") {
             let bytes = self.render_studio_png_bytes(false, part_opt, &crate::studio::StudioOpts::from_env())?;
             std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
-            let p = part_opt.or_else(|| self.last_part_name()).unwrap_or_default().to_string();
-            return Ok(self.parts.get(&p).map(|e| e.inv.clone()).unwrap_or_else(|| MeshInvariants::compute(&PolyMesh::new())));
+            return Ok(written());
         }
         if path.to_string_lossy().to_lowercase().ends_with(".bambu.3mf") {
             let bytes = self.export_bambu_3mf_bytes(false, part_opt)?;
             std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
-            let p = part_opt.or_else(|| self.last_part_name()).unwrap_or_default().to_string();
-            return Ok(self.parts.get(&p).map(|e| e.inv.clone()).unwrap_or_else(|| MeshInvariants::compute(&PolyMesh::new())));
+            return Ok(written());
         }
         if let Some(p) = part_opt.or_else(|| self.last_part_name()) {
             let entry = self
@@ -2687,5 +2701,45 @@ mod tests {
         ));
         assert!(s_evict.rollback("ckpt_00").is_ok());
         assert_eq!(s_evict.latest_checkpoint_tag(), Some("ckpt_63"));
+    }
+
+    #[test]
+    fn instance_only_scene_exports_bambu_and_studio_without_scene_flag() {
+        let mut rock = primitives::make_box(10.0, 10.0, 6.0, 1);
+        rock.materials = vec![crate::mesh::Material { color: [0.5, 0.5, 0.55, 1.0], ..Default::default() }];
+        let at = [Vec3::ZERO, Vec3::new(30.0, 0.0, 0.0), Vec3::new(0.0, 30.0, 0.0)];
+        let mut s = Scene::new();
+        s.unit = Unit::Millimeter;
+        s.add_instances("rocks", rock, at.iter().map(|v| Trs::from_translation(*v)).collect(), None).unwrap();
+        assert!(s.last_part_name().is_none());
+
+        // no part to pick: the whole scene, each instance an object with its colour, as with --scene
+        let (one, notes) = s.export_bambu_3mf(false, None).unwrap();
+        assert_eq!(one, s.export_bambu_3mf_bytes(true, None).unwrap());
+        assert!(notes[0].starts_with("bambu slots: 1=#80808C"), "{notes:?}");
+        let objects = crate::import_3mf::read_3mf_parts(&one, Unit::Millimeter).unwrap();
+        assert_eq!(objects.len(), 3);
+        assert!(objects.iter().all(|(_, m)| m.materials[0].color[2] > m.materials[0].color[0]));
+
+        let studio = crate::studio::StudioOpts { width: 32, height: 24, spp: 1, ..Default::default() };
+        assert_eq!(&s.render_studio_png_bytes(false, None, &studio).unwrap()[1..4], b"PNG");
+
+        // the path export (MCP, CLI) writes it and reports all three, and still leaves a foreign .3mf alone
+        let dir = std::env::temp_dir().join(format!("codesculpt_inst_only_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("rocks.bambu.3mf");
+        let inv = s.export(&out, None).unwrap();
+        assert_eq!(inv.faces, 3 * primitives::make_box(10.0, 10.0, 6.0, 1).faces.len());
+        assert_eq!(std::fs::read(&out).unwrap(), one);
+        let foreign = dir.join("tuned.bambu.3mf");
+        std::fs::write(&foreign, b"PK..<metadata name=\"Application\">BambuStudio</metadata>").unwrap();
+        assert!(s.export(&foreign, None).unwrap_err().to_string().contains("not written by CodeSculpt"));
+        assert_eq!(std::fs::read(&foreign).unwrap(), b"PK..<metadata name=\"Application\">BambuStudio</metadata>");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // with a part, a one-part export is still just the last part
+        s.set_part("plate", primitives::make_box(50.0, 50.0, 2.0, 1)).unwrap();
+        let plate = s.export_bambu_3mf_bytes(false, None).unwrap();
+        assert_eq!(crate::import_3mf::read_3mf_parts(&plate, Unit::Millimeter).unwrap().len(), 1);
     }
 }

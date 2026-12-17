@@ -859,8 +859,8 @@ fn main() {
         Ok(mut obs) => {
             let total_objs = scene.part_names().len() + scene.total_instance_count();
             let wrote_any = !out_paths.is_empty() || render_path.is_some() || draw_path.is_some();
-            if !export_scene && wrote_any && total_objs > 1 {
-                let last = scene.last_part_name().unwrap_or("last");
+            // A scene of only instances has no last part: every format then writes all of them.
+            if let Some(last) = scene.last_part_name().filter(|_| !export_scene && wrote_any && total_objs > 1) {
                 let note = format!(
                     "scene has {total_objs} objects, but exported/rendered only the last part ('{last}') because --scene was not set. Pass --scene to export/render all {total_objs} objects together."
                 );
