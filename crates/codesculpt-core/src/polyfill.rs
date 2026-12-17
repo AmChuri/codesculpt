@@ -48,34 +48,42 @@ fn edges(rings: &[Vec<Pt>]) -> Vec<(Pt, Pt)> {
     rings.iter().flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()]))).collect()
 }
 
-/// Every proper crossing `(i, j, t_i, t_j, point)` between edges, found with a sweep over the
-/// edges' x ranges (traced outlines have thousands of edges; testing all pairs is too slow).
-/// With `first_only` it stops at the first crossing.
-fn crossings(segs: &[(Pt, Pt)], first_only: bool) -> Vec<(usize, usize, f64, f64, Pt)> {
+/// Calls `f(i, j)` (`i < j`) for every pair of segments whose bounding boxes, grown by `pad`,
+/// overlap, found with a sweep over the segments' x ranges (traced outlines have thousands of
+/// edges; testing all pairs is too slow). Stops when `f` returns true.
+pub(crate) fn sweep_segment_pairs(segs: &[(Pt, Pt)], pad: f64, mut f: impl FnMut(usize, usize) -> bool) {
     let mut order: Vec<usize> = (0..segs.len()).collect();
     let lo = |k: usize| segs[k].0 .0.min(segs[k].1 .0);
     let hi = |k: usize| segs[k].0 .0.max(segs[k].1 .0);
     order.sort_by(|&a, &b| lo(a).total_cmp(&lo(b)));
-    let mut out = Vec::new();
     let mut active: Vec<usize> = Vec::new();
     for &i in &order {
-        let x = lo(i);
+        let x = lo(i) - pad;
         active.retain(|&k| hi(k) >= x);
-        let (ylo, yhi) = (segs[i].0 .1.min(segs[i].1 .1), segs[i].0 .1.max(segs[i].1 .1));
+        let (ylo, yhi) = (segs[i].0 .1.min(segs[i].1 .1) - pad, segs[i].0 .1.max(segs[i].1 .1) + pad);
         for &j in &active {
             if segs[j].0 .1.max(segs[j].1 .1) < ylo || segs[j].0 .1.min(segs[j].1 .1) > yhi {
                 continue;
             }
-            let (a, b) = if i < j { (i, j) } else { (j, i) };
-            if let Some((t, u, p)) = seg_hit(segs[a].0, segs[a].1, segs[b].0, segs[b].1) {
-                out.push((a, b, t, u, p));
-                if first_only {
-                    return out;
-                }
+            if f(i.min(j), i.max(j)) {
+                return;
             }
         }
         active.push(i);
     }
+}
+
+/// Every proper crossing `(i, j, t_i, t_j, point)` between edges. With `first_only` it stops at
+/// the first crossing.
+fn crossings(segs: &[(Pt, Pt)], first_only: bool) -> Vec<(usize, usize, f64, f64, Pt)> {
+    let mut out = Vec::new();
+    sweep_segment_pairs(segs, 0.0, |a, b| {
+        if let Some((t, u, p)) = seg_hit(segs[a].0, segs[a].1, segs[b].0, segs[b].1) {
+            out.push((a, b, t, u, p));
+            return first_only;
+        }
+        false
+    });
     out
 }
 

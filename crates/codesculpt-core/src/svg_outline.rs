@@ -12,7 +12,7 @@
 //! both `fill-rule` values for the usual non-overlapping outlines (traced shapes, font glyphs).
 
 use crate::boolean::{boolean_op, BoolOp};
-use crate::curves::make_extrude_2d_with_holes;
+use crate::curves::{make_extrude_2d_with_holes, make_extrude_2d_with_known_holes};
 use crate::mesh::PolyMesh;
 use crate::polyfill::FillRule;
 
@@ -779,7 +779,7 @@ pub fn extrude_nested(rings: &[Vec<Pt>], z0: f64, z1: f64, op_id: u32) -> Result
     for (a, hole_ids) in classify(rings) {
         let holes: Vec<Vec<Pt>> = hole_ids.iter().map(|&h| rings[h].clone()).collect();
         let solid = if holes.len() <= 32 {
-            make_extrude_2d_with_holes(&rings[a], &holes, z0, z1, op_id)?
+            make_extrude_2d_with_known_holes(&rings[a], &holes, z0, z1, op_id)?
         } else {
             // many holes: extrude the outline, then cut the holes in batches
             let mut m = make_extrude_2d_with_holes(&rings[a], &[], z0, z1, op_id)?;

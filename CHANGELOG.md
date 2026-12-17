@@ -17,6 +17,8 @@
 - `--render` PNGs draw a crease line on every mesh edge sharper than 30.5 deg (flat-shaded meshes:
   22 deg as before), so the 31.4 deg miters of a twice-chamfered box show at every corner instead
   of hiding under the 35 deg auto-smooth angle (upstream #788).
+- `extrude2d(holes=)` checks its holes first (upstream #775): a hole that touches or leaves the outline,
+  or holes that overlap, touch or nest, get an error naming the hole, not wrong `--strict` advice.
 
 ## 0.7.0 — 2026-12-16
 

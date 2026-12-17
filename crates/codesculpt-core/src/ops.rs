@@ -7,7 +7,7 @@ use crate::boolean::{
     boolean_op, check_self_intersections, BoolOp, CollapseIndex, OverlapCheck, SELF_INTERSECTION_BUDGET,
 };
 use crate::curves::{
-    make_extrude_2d_with_holes, poly_area_2d, segs_properly_intersect,
+    make_extrude_2d_with_known_holes, poly_area_2d, segs_properly_intersect,
     triangulate_polygon_with_holes_2d,
 };
 use crate::invariants::MeshInvariants;
@@ -1292,7 +1292,7 @@ fn try_bevel_vertical_prism(
     let mut res = if holes.is_empty() {
         make_extrude_2d(&rounded, z0, z1, op_id).ok()?
     } else {
-        make_extrude_2d_with_holes(&rounded, &holes, z0, z1, op_id).ok()?
+        make_extrude_2d_with_known_holes(&rounded, &holes, z0, z1, op_id).ok()?
     };
     // Preserve exact analytic cylinders on both newly filleted corners (segs >= 3) and inherited
     // vertical cylindrical walls/bores from the source mesh.
@@ -3505,7 +3505,7 @@ pub fn shell_solid(
         let mut cavity = if inner_holes.is_empty() {
             make_extrude_2d(&inner_outer, z_floor, z_top_ext, op_id)?
         } else {
-            make_extrude_2d_with_holes(&inner_outer, &inner_holes, z_floor, z_top_ext, op_id)?
+            make_extrude_2d_with_known_holes(&inner_outer, &inner_holes, z_floor, z_top_ext, op_id)?
         };
         // Offset vertical analytic cylinders (outer curved walls, vertical corner fillets, and
         // through-hole bosses) inward by `thickness`. Snap polygon-mitered arc vertices onto the
