@@ -101,7 +101,7 @@ fn alpha_keyword_replaces_the_tuple_alpha_so_only_it_is_checked() {
 
 #[test]
 fn a_loop_warns_once_per_line() {
-    let (_, w) = warnings("parts = [box(0.2,0.2,0.2, at=(i,0,0)) | color(200, 0, 0) for i in range(5)]\nx = union(parts)");
+    let (_, w) = warnings("_parts = [box(0.2,0.2,0.2, at=(i,0,0)) | color(200, 0, 0) for i in range(5)]\nx = union(_parts)");
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(w[0].starts_with("line 1") && w[0].contains("color: rgb=(200, 0, 0) clamped to (1, 0, 0)"), "{w:?}");
 }
