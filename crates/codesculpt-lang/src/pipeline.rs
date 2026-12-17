@@ -635,6 +635,55 @@ pub(crate) fn warn_if_clamped(scene: &mut Scene, op: &str, param: &str, requeste
     }
 }
 
+/// Float noise a material value may carry and still count as in range (silent), e.g. `1.0000001`.
+const RANGE_NOISE: f32 = 1e-6;
+
+/// A material number (`metallic=3`, `ior=5`) outside `lo..=hi` that the caller clamps: the warning
+/// to give, or `None` when it is in range. `hi = INFINITY` is a lower bound only.
+fn number_clamp_warning(op: &str, param: &str, v: f32, lo: f32, hi: f32) -> Option<String> {
+    if !(v < lo - RANGE_NOISE || v > hi + RANGE_NOISE) {
+        return None;
+    }
+    let range = if hi.is_finite() { format!("{lo}..={hi}") } else { format!("{lo}..") };
+    Some(format!("{op}: {param}={v} clamped to {} (supported range {range})", v.clamp(lo, hi)))
+}
+
+/// A colour (`color=`, `emissive=`, vcolor `low=`) with a channel outside 0..1 that the caller
+/// clamps: the warning to give, or `None` when every channel is in range. `given` holds the
+/// channels as written (3 or 4); `over_hint` names the usual cause of a channel above 1.
+fn colour_clamp_warning(op: &str, param: &str, given: &[f32], kind: &str, over_hint: &str) -> Option<String> {
+    let over = given.iter().any(|&c| c > 1.0 + RANGE_NOISE);
+    if !over && !given.iter().any(|&c| c < -RANGE_NOISE) {
+        return None;
+    }
+    let list = |clamp: bool| {
+        given
+            .iter()
+            .map(|&c| if clamp { c.clamp(0.0, 1.0) } else { c }.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let hint = if over { format!("; {over_hint}") } else { String::new() };
+    Some(format!(
+        "{op}: {param}=({}) clamped to ({}) ({kind} channels are 0..1{hint})",
+        list(false),
+        list(true)
+    ))
+}
+
+/// The warning for a colour argument outside 0..1: 0-255 values are the usual cause.
+fn rgba_clamp_warning(op: &str, param: &str, given: &[f32]) -> Option<String> {
+    colour_clamp_warning(op, param, given, "colour", "divide 0-255 values by 255")
+}
+
+/// How many channels a colour argument was written with (3 or 4).
+fn channels_given(v: &Val) -> usize {
+    match v {
+        Val::List(items) => items.len().min(4),
+        _ => 4,
+    }
+}
+
 /// Maximum number of positional arguments each function accepts.
 fn max_call_positional(name: &str) -> Option<usize> {
     Some(match name {
@@ -3635,6 +3684,23 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Push a located clamp warning once: a loop or macro repeating the same call warns one time.
+    fn warn_clamped_once(&mut self, line: usize, msg: Option<String>) {
+        if let Some(msg) = msg {
+            let msg = self.locate_warning(line, msg);
+            if !self.scene.eval_warnings.contains(&msg) {
+                self.scene.push_warning(msg);
+            }
+        }
+    }
+
+    /// A colour argument whose channels are clamped to 0..1 later on: read it, warning if one is out.
+    fn checked_colour_arg(&mut self, v: &Val, ctx: &str, line: usize, op: &str, param: &str) -> Result<[f32; 4], String> {
+        let rgba = v.as_rgba(ctx)?;
+        self.warn_clamped_once(line, rgba_clamp_warning(op, param, &rgba[..channels_given(v)]));
+        Ok(rgba)
+    }
+
     fn apply_pipe_op(
         &mut self,
         mesh: Arc<PolyMesh>,
@@ -4153,15 +4219,24 @@ impl<'a> Parser<'a> {
             }
             "mat" | "material" => {
                 let mname = kw.get("name").or_else(|| pos.first()).map(|v| v.as_str(&ctx)).transpose()?.unwrap_or("mat").to_string();
-                let mut rgba = if let Some(cv) = kw.get("color").or_else(|| pos.get(1)) {
+                let colour_arg = kw.get("color").or_else(|| pos.get(1));
+                let mut rgba = if let Some(cv) = colour_arg {
                     cv.as_rgba(&ctx)?
                 } else {
                     [0.78, 0.80, 0.84, 1.0]
                 };
                 let metallic = kw.get("metallic").or_else(|| kw.get("m")).or_else(|| pos.get(2)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0) as f32;
                 let roughness = kw.get("roughness").or_else(|| kw.get("r")).or_else(|| pos.get(3)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.5) as f32;
-                if let Some(av) = kw.get("alpha").or_else(|| kw.get("opacity")).or_else(|| kw.get("a")).or_else(|| pos.get(4)) {
+                let alpha_arg = kw.get("alpha").or_else(|| kw.get("opacity")).or_else(|| kw.get("a")).or_else(|| pos.get(4));
+                // the colour as written; alpha= replaces its 4th channel, so that one is not checked
+                let colour_warn = colour_arg.and_then(|cv| {
+                    let n = channels_given(cv).min(if alpha_arg.is_some() { 3 } else { 4 });
+                    rgba_clamp_warning(op_name, "color", &rgba[..n])
+                });
+                let mut alpha_warn = None;
+                if let Some(av) = alpha_arg {
                     rgba[3] = av.as_num(&ctx)? as f32;
+                    alpha_warn = number_clamp_warning(op_name, "alpha", rgba[3], 0.0, 1.0);
                 }
                 rgba = [
                     rgba[0].clamp(0.0, 1.0),
@@ -4169,13 +4244,18 @@ impl<'a> Parser<'a> {
                     rgba[2].clamp(0.0, 1.0),
                     rgba[3].clamp(0.0, 1.0),
                 ];
+                let mut emissive_warn = None;
                 let emissive = if let Some(ev) = kw.get("emissive") {
                     let v = ev.as_vec3(&ctx)?;
-                    [
-                        (v.x as f32).clamp(0.0, 1.0),
-                        (v.y as f32).clamp(0.0, 1.0),
-                        (v.z as f32).clamp(0.0, 1.0),
-                    ]
+                    let given = [v.x as f32, v.y as f32, v.z as f32];
+                    emissive_warn = colour_clamp_warning(
+                        op_name,
+                        "emissive",
+                        &given,
+                        "emissive",
+                        "divide 0-255 values by 255, or set brightness with emissive_strength=",
+                    );
+                    given.map(|c| c.clamp(0.0, 1.0))
                 } else {
                     [0.0, 0.0, 0.0]
                 };
@@ -4200,6 +4280,18 @@ impl<'a> Parser<'a> {
                     .transpose()?
                     .unwrap_or(false);
                 let tag_filter = kw.get("faces").or_else(|| kw.get("tag")).map(|v| v.as_str(&ctx)).transpose()?;
+                for msg in [
+                    colour_warn,
+                    number_clamp_warning(op_name, "metallic", metallic, 0.0, 1.0),
+                    number_clamp_warning(op_name, "roughness", roughness, 0.0, 1.0),
+                    alpha_warn,
+                    emissive_warn,
+                    number_clamp_warning(op_name, "emissive_strength", emissive_strength, 0.0, f32::INFINITY),
+                    number_clamp_warning(op_name, "transmission", transmission, 0.0, 1.0),
+                    number_clamp_warning(op_name, "ior", ior, 1.0, 3.0),
+                ] {
+                    self.warn_clamped_once(line, msg);
+                }
                 let mat = codesculpt_core::Material {
                     name: mname,
                     color: rgba,
@@ -4229,17 +4321,24 @@ impl<'a> Parser<'a> {
                 Ok(mesh)
             }
             "color" => {
-                let mut rgba = if pos.len() == 1 {
-                    pos[0].as_rgba(&ctx)?
+                let (mut rgba, given) = if pos.len() == 1 {
+                    (pos[0].as_rgba(&ctx)?, channels_given(&pos[0]))
                 } else {
                     let r = pos.first().ok_or(format!("{ctx}: missing r"))?.as_num(&ctx)? as f32;
                     let g = pos.get(1).ok_or(format!("{ctx}: missing g"))?.as_num(&ctx)? as f32;
                     let b = pos.get(2).ok_or(format!("{ctx}: missing b"))?.as_num(&ctx)? as f32;
                     let a = pos.get(3).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(1.0) as f32;
-                    [r, g, b, a]
+                    ([r, g, b, a], pos.len().min(4))
                 };
-                if let Some(av) = kw.get("alpha").or_else(|| kw.get("opacity")).or_else(|| kw.get("a")) {
+                let alpha_arg = kw.get("alpha").or_else(|| kw.get("opacity")).or_else(|| kw.get("a"));
+                // the colour as written; alpha= replaces its 4th channel, so that one is not checked
+                let n = given.min(if alpha_arg.is_some() { 3 } else { 4 });
+                let colour_warn = rgba_clamp_warning("color", if n == 4 { "rgba" } else { "rgb" }, &rgba[..n]);
+                self.warn_clamped_once(line, colour_warn);
+                if let Some(av) = alpha_arg {
                     rgba[3] = av.as_num(&ctx)? as f32;
+                    let alpha_warn = number_clamp_warning("color", "alpha", rgba[3], 0.0, 1.0);
+                    self.warn_clamped_once(line, alpha_warn);
                 }
                 rgba = [
                     rgba[0].clamp(0.0, 1.0),
@@ -4391,13 +4490,13 @@ impl<'a> Parser<'a> {
             "vcolor" | "bake_color" => {
                 let mut params = codesculpt_core::ops::VColorParams::default();
                 if let Some(cv) = kw.get("color").or_else(|| pos.first()) {
-                    params.color = Some(cv.as_rgba(&ctx)?);
+                    params.color = Some(self.checked_colour_arg(cv, &ctx, line, op_name, "color")?);
                 }
                 if let Some(lv) = kw.get("low") {
-                    params.low = Some(lv.as_rgba(&ctx)?);
+                    params.low = Some(self.checked_colour_arg(lv, &ctx, line, op_name, "low")?);
                 }
                 if let Some(hv) = kw.get("high") {
-                    params.high = Some(hv.as_rgba(&ctx)?);
+                    params.high = Some(self.checked_colour_arg(hv, &ctx, line, op_name, "high")?);
                 }
                 if params.low.is_some() != params.high.is_some() {
                     return Err(format!("{ctx}: gradient requires both low= and high= colors"));
@@ -4415,7 +4514,7 @@ impl<'a> Parser<'a> {
                     params.sun = Some(sv.as_vec3(&ctx)?);
                 }
                 if let Some(shv) = kw.get("shadow") {
-                    params.shadow = Some(shv.as_rgba(&ctx)?);
+                    params.shadow = Some(self.checked_colour_arg(shv, &ctx, line, op_name, "shadow")?);
                 }
                 if let Some(av) = kw.get("ambient") {
                     params.ambient = av.as_num(&ctx)? as f32;
