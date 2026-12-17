@@ -2,28 +2,7 @@
 
 ## Unreleased
 
-### Added
-
-- `--scene` STEP export keeps `group("a/b")` paths as nested sub-assemblies (one `PRODUCT` per
-  group; upstream #789); scenes without groups write the same file as before.
-
-### Fixed
-
-- Exports are the same bytes on every run: `displace()` numbered its new vertices and `repair()`
-  filled holes in hash-map order (a fresh seed per process), so STEP, OBJ, 3MF and `--draw` SVG
-  files of textured parts (knob, pen cup), and any export of a repaired mesh, changed every run.
-- A list of meshes assigned to a name (`posts = [...]`) is no longer dropped from the scene without
-  a word: a `WARN` gives the line, the name and the fix (upstream #774, #777).
-- `mat()`, `color()` and `vcolor()` / `bake_color()` still clamp out-of-range values but now warn
-  for each one, with its line (upstream #776): `mat: color=(255, 128, 0) clamped to (1, 1, 0)
-  (colour channels are 0..1; divide 0-255 values by 255)`.
-- `--render` PNGs draw a crease line on every mesh edge sharper than 30.5 deg (flat-shaded meshes:
-  22 deg as before), so the 31.4 deg miters of a twice-chamfered box show at every corner instead
-  of hiding under the 35 deg auto-smooth angle (upstream #788).
-- `extrude2d(holes=)` checks its holes first (upstream #775): a hole that touches or leaves the outline,
-  or holes that overlap, touch or nest, get an error naming the hole, not wrong `--strict` advice.
-
-## 0.7.0 — 2026-12-16
+## 0.7.0 — 2026-12-17
 
 ### Upgrade notes
 
@@ -49,9 +28,20 @@
   it).
 - Removed files: `assets/readme_benchmarks.png`, `assets/readme_quad_views.png`, `assets/launch/`,
   `docs/showcase.html` and `bench/build_launch_assets.py`.
+- New `WARN` lines (exit code unchanged, also under `--strict`): a mesh list assigned to a name
+  (`posts = [...]`) is not a part and is not exported; `mat()`, `color()` and `vcolor()` warn for
+  each value they clamp.
+- `extrude2d(holes=)` stops with an error naming the hole when a hole touches or leaves the outline
+  or holes overlap, touch or nest (a nested hole used to build a wrong solid).
+- `--scene` STEP export nests `group()` paths as sub-assemblies; a scene with one grouped part is
+  now an assembly.
+- `--render` PNGs draw crease lines on edges sharper than 30.5 deg (was the 35 deg auto-smooth
+  angle); a few models gain short lines.
 
 ### Added
 
+- `--scene` STEP export keeps `group("a/b")` paths as nested sub-assemblies (one `PRODUCT` per
+  group; upstream #789); scenes without groups write the same file as before.
 - Print plates. `arrange(printer="a1")` (or `bed=(w, d)`, `gap=5`, `parts=`, `plate=`, `rotate=`,
   `tower=`) packs every object (a part, a `group()`, an instance) onto printer beds: bottom-left
   MaxRects on footprints, largest first, an object may turn 90 deg about z but keeps its face down, a new
@@ -181,6 +171,20 @@
 
 ### Fixed
 
+- Exports are the same bytes on every run: `displace()` numbered its new vertices and `repair()`
+  filled holes in hash-map order (a fresh seed per process), so STEP, OBJ, 3MF and `--draw` SVG
+  files of textured parts (knob, pen cup), and any export of a repaired mesh, changed every run.
+- A list of meshes assigned to a name (`posts = [...]`) is no longer dropped from the scene without
+  a word: a `WARN` gives the line, the name and the fix (upstream #774, #777).
+- `mat()`, `color()` and `vcolor()` / `bake_color()` still clamp out-of-range values but now warn
+  for each one, with its line (upstream #776): `mat: color=(255, 128, 0) clamped to (1, 1, 0)
+  (colour channels are 0..1; divide 0-255 values by 255)`.
+- `--render` PNGs draw a crease line on every mesh edge sharper than 30.5 deg (flat-shaded meshes:
+  22 deg as before), so the 31.4 deg miters of a twice-chamfered box show at every corner instead
+  of hiding under the 35 deg auto-smooth angle (upstream #788).
+- `extrude2d(holes=)` checks its holes first (upstream #775): a hole that touches or leaves the outline,
+  or holes that overlap, touch or nest, get an error naming the hole, not wrong `--strict` advice.
+- `unwrap()`'s UV choice sums edge angles in a fixed order, so it cannot flip between runs.
 - `sweep(profile, path, closed=true)` on a path that does not lie in a plane no longer pinches at
   the seam. Parallel transport round a closed knot comes back turned about the tangent (153 deg on
   the gallery trefoil), and all of that turn fell in the closing segment. The turn is now spread
