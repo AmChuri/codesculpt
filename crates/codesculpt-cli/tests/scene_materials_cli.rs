@@ -274,3 +274,72 @@ fn test_native_cli_multipart_scene_ergonomics_and_spec() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `(parent, child)` names of the STEP `NEXT_ASSEMBLY_USAGE_OCCURRENCE` links, in file order.
+fn step_assembly_links(step: &str) -> Vec<(String, String)> {
+    let mut names = std::collections::HashMap::from([("#7".to_string(), "codesculpt_scene".to_string())]);
+    let mut links = Vec::new();
+    for line in step.lines() {
+        let Some((_, args)) = line.split_once("=NEXT_ASSEMBLY_USAGE_OCCURRENCE(") else {
+            continue;
+        };
+        let fields: Vec<&str> = args.split(',').collect();
+        let child = fields[0].trim_matches('\'').to_string();
+        links.push((names[fields[3]].clone(), child.clone()));
+        names.insert(fields[4].to_string(), child);
+    }
+    links
+}
+
+#[test]
+fn test_cli_scene_step_keeps_group_paths_as_nested_assemblies() {
+    let script = r#"
+units("mm")
+body = box(100, 100, 100) | group("asm/main")
+lid = box(100, 100, 20) | on(body) | group("asm/main")
+_pin = cyl(5, 15, segs=16)
+inst(_pin, at=[(-30, -30, 120), (30, 30, 120)], group="asm/fasteners", name="pin")
+"#;
+    let dir = std::env::temp_dir().join(format!("codesculpt_cli_step_groups_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let export = |script: &str, file: &str| {
+        let out = dir.join(file);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_codesculpt"))
+            .args(["eval", "--strict", "--scene", "--out", out.to_str().unwrap()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn codesculpt");
+        child.stdin.as_mut().unwrap().write_all(script.as_bytes()).unwrap();
+        let res = child.wait_with_output().unwrap();
+        assert!(res.status.success(), "stderr={}", String::from_utf8_lossy(&res.stderr));
+        std::fs::read_to_string(out).unwrap()
+    };
+    let link = |p: &str, c: &str| (p.to_string(), c.to_string());
+
+    let grouped = export(script, "grouped.step");
+    assert_eq!(
+        step_assembly_links(&grouped),
+        [
+            link("codesculpt_scene", "asm"),
+            link("asm", "main"),
+            link("main", "body"),
+            link("main", "lid"),
+            link("asm", "fasteners"),
+            link("fasteners", "pin_0"),
+            link("fasteners", "pin_1"),
+        ]
+    );
+    assert!(grouped.contains("=SHAPE_REPRESENTATION('fasteners',"));
+
+    // Without group paths every part stays directly under the root, and the geometry is the same.
+    let flat = export(&script.replace(" | group(\"asm/main\")", "").replace(", group=\"asm/fasteners\"", ""), "flat.step");
+    assert_eq!(
+        step_assembly_links(&flat),
+        ["body", "lid", "pin_0", "pin_1"].map(|c| link("codesculpt_scene", c))
+    );
+    let solids = |s: &str| s[..s.find("AXIS2_PLACEMENT_3D('world'").unwrap()].to_string();
+    assert_eq!(solids(&grouped), solids(&flat));
+    let _ = std::fs::remove_dir_all(&dir);
+}

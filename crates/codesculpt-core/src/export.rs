@@ -1941,23 +1941,121 @@ fn emit_step_presentation_styles(
     }
 }
 
+/// Identity-placed node of a STEP assembly tree: its placement, shape representation and
+/// `PRODUCT_DEFINITION` ids (the root scene is `#7`).
+#[derive(Clone, Copy)]
+struct StepAssemblyNode {
+    ax: usize,
+    rep: usize,
+    pd: usize,
+}
+
+/// Shared origin `CARTESIAN_POINT` and +Z / +X `DIRECTION` ids for identity placements.
+struct StepIdentityFrame {
+    origin: usize,
+    dir_z: usize,
+    dir_x: usize,
+}
+
+/// Emit one assembly component under `parent` at the identity placement: `PRODUCT` ..
+/// `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`. With `solid_ids` it is a part
+/// (`ADVANCED_BREP_SHAPE_REPRESENTATION`); without, a sub-assembly (`SHAPE_REPRESENTATION`).
+/// Returns the new `PRODUCT` id and the node children attach to.
+fn append_step_component(
+    s: &mut String,
+    alloc: &mut impl FnMut() -> usize,
+    name: &str,
+    solid_ids: &[usize],
+    parent: StepAssemblyNode,
+    frame: &StepIdentityFrame,
+) -> (usize, StepAssemblyNode) {
+    let esc = step_escape_str(name);
+    let p_id = alloc();
+    let pdf_id = alloc();
+    let pd_id = alloc();
+    let pds_id = alloc();
+    let p_ax = alloc();
+    let p_rep = alloc();
+    let p_sdr = alloc();
+    let idt_id = alloc();
+    let srr_id = alloc();
+    let nauo_id = alloc();
+    let npds_id = alloc();
+    let cdsr_id = alloc();
+    let StepIdentityFrame { origin, dir_z, dir_x } = *frame;
+    s.push_str(&format!("#{p_id}=PRODUCT('{esc}','{esc}','',(#3));\n"));
+    s.push_str(&format!("#{pdf_id}=PRODUCT_DEFINITION_FORMATION('','',#{p_id});\n"));
+    s.push_str(&format!("#{pd_id}=PRODUCT_DEFINITION('design','',#{pdf_id},#6);\n"));
+    s.push_str(&format!("#{pds_id}=PRODUCT_DEFINITION_SHAPE('','',#{pd_id});\n"));
+    s.push_str(&format!("#{p_ax}=AXIS2_PLACEMENT_3D('{esc}',#{origin},#{dir_z},#{dir_x});\n"));
+    if solid_ids.is_empty() {
+        s.push_str(&format!("#{p_rep}=SHAPE_REPRESENTATION('{esc}',(#{p_ax}),#13);\n"));
+    } else {
+        let mut rep_items: Vec<String> = solid_ids.iter().map(|id| format!("#{id}")).collect();
+        rep_items.push(format!("#{p_ax}"));
+        s.push_str(&format!(
+            "#{p_rep}=ADVANCED_BREP_SHAPE_REPRESENTATION('{esc}',({}),#13);\n",
+            rep_items.join(",")
+        ));
+    }
+    s.push_str(&format!("#{p_sdr}=SHAPE_DEFINITION_REPRESENTATION(#{pds_id},#{p_rep});\n"));
+    s.push_str(&format!(
+        "#{idt_id}=ITEM_DEFINED_TRANSFORMATION('','',#{},#{p_ax});\n",
+        parent.ax
+    ));
+    s.push_str(&format!(
+        "#{srr_id}=(REPRESENTATION_RELATIONSHIP('','',#{p_rep},#{})REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{idt_id})SHAPE_REPRESENTATION_RELATIONSHIP());\n",
+        parent.rep
+    ));
+    s.push_str(&format!(
+        "#{nauo_id}=NEXT_ASSEMBLY_USAGE_OCCURRENCE('{esc}','{esc}','',#{},#{pd_id},$);\n",
+        parent.pd
+    ));
+    s.push_str(&format!("#{npds_id}=PRODUCT_DEFINITION_SHAPE('','',#{nauo_id});\n"));
+    s.push_str(&format!("#{cdsr_id}=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{srr_id},#{npds_id});\n"));
+    (p_id, StepAssemblyNode { ax: p_ax, rep: p_rep, pd: pd_id })
+}
+
+/// Slash-path `group()` segments, trimmed with empty segments dropped (as in `.glb` export).
+fn step_group_segments(group: Option<&str>) -> Vec<&str> {
+    group
+        .map(|g| g.split('/').map(str::trim).filter(|seg| !seg.is_empty()).collect())
+        .unwrap_or_default()
+}
+
 /// Export a multi-solid analytic B-Rep STEP (AP214) scene declaring `unit`.
 ///
 /// Single-part exports emit one `ADVANCED_BREP_SHAPE_REPRESENTATION`; multi-part scenes emit a
 /// true AP214 assembly hierarchy (`PRODUCT` + `NEXT_ASSEMBLY_USAGE_OCCURRENCE` per part). Any
 /// part/face `mat(...)` colors are preserved via `COLOUR_RGB` / `STYLED_ITEM`.
 pub fn write_scene_step_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit) -> Result<Vec<u8>, String> {
-    let non_empty: Vec<(&str, &PolyMesh)> = parts
+    let ungrouped: Vec<(&str, Option<&str>, &PolyMesh)> = parts.iter().map(|&(name, mesh)| (name, None, mesh)).collect();
+    write_scene_step_bytes_with_groups(&ungrouped, unit)
+}
+
+/// Export a STEP (AP214) scene like [`write_scene_step_bytes_with_unit`], where each part may
+/// carry a slash-separated `group()` path such as `"asm/main"`. Every path segment becomes a
+/// nested sub-assembly (its own `PRODUCT` at the identity placement) shared by all parts with
+/// that path prefix; parts without a group sit directly under the root `codesculpt_scene`.
+/// Part geometry stays in world coordinates, so placements are unchanged. Without any group the
+/// output is the same as [`write_scene_step_bytes_with_unit`].
+pub fn write_scene_step_bytes_with_groups(
+    parts: &[(&str, Option<&str>, &PolyMesh)],
+    unit: Unit,
+) -> Result<Vec<u8>, String> {
+    let non_empty: Vec<(&str, Vec<&str>, &PolyMesh)> = parts
         .iter()
-        .copied()
-        .filter(|(_, m)| !m.verts.is_empty() && !m.faces.is_empty())
+        .filter(|(_, _, m)| !m.verts.is_empty() && !m.faces.is_empty())
+        .map(|&(name, group, mesh)| (name, step_group_segments(group), mesh))
         .collect();
     if non_empty.is_empty() {
         return Err("cannot export empty scene to STEP".into());
     }
-    let est_v: usize = non_empty.iter().map(|(_, m)| m.verts.len()).sum();
-    let est_f: usize = non_empty.iter().map(|(_, m)| m.faces.len()).sum();
-    let is_assembly = non_empty.len() > 1;
+    let est_v: usize = non_empty.iter().map(|(_, _, m)| m.verts.len()).sum();
+    let est_f: usize = non_empty.iter().map(|(_, _, m)| m.faces.len()).sum();
+    // A grouped part is an assembly component even when it is the only part.
+    let has_groups = non_empty.iter().any(|(_, segs, _)| !segs.is_empty());
+    let is_assembly = non_empty.len() > 1 || has_groups;
     let rep_name = if is_assembly { "codesculpt_scene" } else { "codesculpt_part" };
     let generator = crate::GENERATOR;
     let mut s = String::with_capacity(est_v * 120 + est_f * 480 + 2048);
@@ -1988,12 +2086,12 @@ pub fn write_scene_step_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit)
     ));
 
     let mut next_id = 20usize;
-    let mut emitted: Vec<(&str, Vec<crate::step_brep::StepSolidInfo>, &PolyMesh)> =
+    let mut emitted: Vec<(&str, &[&str], Vec<crate::step_brep::StepSolidInfo>, &PolyMesh)> =
         Vec::with_capacity(non_empty.len());
-    for &(name, mesh) in &non_empty {
+    for (name, segs, mesh) in &non_empty {
         let infos = append_step_solids(mesh, name, &mut s, &mut next_id)?;
         if !infos.is_empty() {
-            emitted.push((name, infos, mesh));
+            emitted.push((name, segs, infos, mesh));
         }
     }
     if emitted.is_empty() {
@@ -2006,12 +2104,12 @@ pub fn write_scene_step_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit)
         id
     };
 
-    if emitted.len() == 1 {
+    if emitted.len() == 1 && !has_groups {
         let rep_id = alloc();
         let sdr_id = alloc();
         let prpc_id = alloc();
         let item_refs: Vec<String> = emitted[0]
-            .1
+            .2
             .iter()
             .map(|info| format!("#{}", info.msb_id))
             .collect();
@@ -2042,53 +2140,32 @@ pub fn write_scene_step_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit)
             "#{root_sdr}=SHAPE_DEFINITION_REPRESENTATION(#8,#{root_rep});\n"
         ));
 
+        let frame = StepIdentityFrame { origin: orig_cp, dir_z, dir_x };
+        let root = StepAssemblyNode { ax: root_ax, rep: root_rep, pd: 7 };
+        // `group()` sub-assemblies by cumulative path ("asm", "asm/main"), made on first use.
+        let mut group_nodes: std::collections::HashMap<String, StepAssemblyNode> = std::collections::HashMap::new();
         let mut all_prod_ids = vec![4usize];
-        for (part_name, infos, _) in &emitted {
-            let esc = step_escape_str(part_name);
-            let p_id = alloc();
-            let pdf_id = alloc();
-            let pd_id = alloc();
-            let pds_id = alloc();
-            let p_ax = alloc();
-            let p_rep = alloc();
-            let p_sdr = alloc();
-            let idt_id = alloc();
-            let srr_id = alloc();
-            let nauo_id = alloc();
-            let npds_id = alloc();
-            let cdsr_id = alloc();
+        for (part_name, segs, infos, _) in &emitted {
+            let mut parent = root;
+            let mut path = String::new();
+            for seg in segs.iter() {
+                if !path.is_empty() {
+                    path.push('/');
+                }
+                path.push_str(seg);
+                parent = match group_nodes.get(&path) {
+                    Some(&node) => node,
+                    None => {
+                        let (p_id, node) = append_step_component(&mut s, &mut alloc, seg, &[], parent, &frame);
+                        all_prod_ids.push(p_id);
+                        group_nodes.insert(path.clone(), node);
+                        node
+                    }
+                };
+            }
+            let solid_ids: Vec<usize> = infos.iter().map(|info| info.msb_id).collect();
+            let (p_id, _) = append_step_component(&mut s, &mut alloc, part_name, &solid_ids, parent, &frame);
             all_prod_ids.push(p_id);
-            s.push_str(&format!("#{p_id}=PRODUCT('{esc}','{esc}','',(#3));\n"));
-            s.push_str(&format!("#{pdf_id}=PRODUCT_DEFINITION_FORMATION('','',#{p_id});\n"));
-            s.push_str(&format!("#{pd_id}=PRODUCT_DEFINITION('design','',#{pdf_id},#6);\n"));
-            s.push_str(&format!("#{pds_id}=PRODUCT_DEFINITION_SHAPE('','',#{pd_id});\n"));
-            s.push_str(&format!(
-                "#{p_ax}=AXIS2_PLACEMENT_3D('{esc}',#{orig_cp},#{dir_z},#{dir_x});\n"
-            ));
-            let mut rep_items: Vec<String> = infos.iter().map(|info| format!("#{}", info.msb_id)).collect();
-            rep_items.push(format!("#{p_ax}"));
-            s.push_str(&format!(
-                "#{p_rep}=ADVANCED_BREP_SHAPE_REPRESENTATION('{esc}',({}),#13);\n",
-                rep_items.join(",")
-            ));
-            s.push_str(&format!(
-                "#{p_sdr}=SHAPE_DEFINITION_REPRESENTATION(#{pds_id},#{p_rep});\n"
-            ));
-            s.push_str(&format!(
-                "#{idt_id}=ITEM_DEFINED_TRANSFORMATION('','',#{root_ax},#{p_ax});\n"
-            ));
-            s.push_str(&format!(
-                "#{srr_id}=(REPRESENTATION_RELATIONSHIP('','',#{p_rep},#{root_rep})REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{idt_id})SHAPE_REPRESENTATION_RELATIONSHIP());\n"
-            ));
-            s.push_str(&format!(
-                "#{nauo_id}=NEXT_ASSEMBLY_USAGE_OCCURRENCE('{esc}','{esc}','',#7,#{pd_id},$);\n"
-            ));
-            s.push_str(&format!(
-                "#{npds_id}=PRODUCT_DEFINITION_SHAPE('','',#{nauo_id});\n"
-            ));
-            s.push_str(&format!(
-                "#{cdsr_id}=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{srr_id},#{npds_id});\n"
-            ));
         }
         let prpc_id = alloc();
         let prod_list: Vec<String> = all_prod_ids.iter().map(|id| format!("#{id}")).collect();
@@ -2100,7 +2177,7 @@ pub fn write_scene_step_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit)
 
     let style_inputs: Vec<(crate::step_brep::StepSolidInfo, &PolyMesh)> = emitted
         .into_iter()
-        .flat_map(|(_, infos, mesh)| infos.into_iter().map(move |info| (info, mesh)))
+        .flat_map(|(_, _, infos, mesh)| infos.into_iter().map(move |info| (info, mesh)))
         .collect();
     emit_step_presentation_styles(&style_inputs, &mut s, &mut next_id);
 

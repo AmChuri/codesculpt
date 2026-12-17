@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `--scene` STEP export keeps `group("a/b")` paths as nested sub-assemblies (one `PRODUCT` per
+  group); scenes without groups write the same file as before.
+
 ### Fixed
 
 - A list of meshes assigned to a name (`posts = [...]`) is no longer dropped from the scene without

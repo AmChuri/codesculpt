@@ -259,6 +259,23 @@ flange = box(2.0, 1.0, 0.25) | cut(cyl(0.25, 1.0, segs=32))
         expected_bbox_size=(50.8, 25.4, 6.35),
         forbid_bspline=True,
     ),
+    SuiteCase(
+        name="grouped_assembly",
+        script="""units("mm")
+body = box(100, 100, 100) | group("asm/main")
+lid = box(100, 100, 20) | on(body) | group("asm/main")
+_pin = cyl(5, 15, segs=16)
+inst(_pin, at=[(-30, -30, 120), (30, 30, 120)], group="asm/fasteners", name="pin")
+""",
+        # Nested group() sub-assemblies at identity placements: parts keep their world positions
+        # (box/cyl are centred, so z runs from -50 to the pin tops at 127.5).
+        expected_surfaces={"Plane": 16},
+        expected_volume=100**3 + 100 * 100 * 20 + 2 * math.pi * 5**2 * 15,
+        volume_rel_tol=1e-4,
+        expected_bbox_size=(100.0, 100.0, 177.5),
+        forbid_bspline=True,
+        scene=True,
+    ),
 ]
 
 
