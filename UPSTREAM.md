@@ -7,15 +7,15 @@ CodeSculpt forked, and what is worth bringing over.
 
 | | |
 |---|---|
-| Date | 2026-12-16 (issue numbers and head); 2026-12-15 (merge triage) |
+| Date | 2026-12-17 (issues #773-#789; head unchanged); 2026-12-15 (merge triage) |
 | Fork point | `ef4024e` (Sculta 0.4.6) |
 | upstream/main head | `bdf8553` (docs only: issues-only contributions, pull request instructions removed); triaged up to `f50ff23` (post-release 0.4.8-dev, #746; release 0.4.7 is `72f85d5`, #376) |
-| Highest number seen on GitHub | **#772** (issue); 73 open issues, 164 in all (`gh issue list -R wrong-nebula/sculta`). Pull requests are turned off on the repository (`has_pull_requests: false`; `gh pr list` returns nothing and the pulls API answers 404; head `bdf8553` documents issues-only contributions); former PRs come back as issues ("Former PR #194" is #760, "Former PR #621" is #761) |
+| Highest number seen on GitHub | **#789** (issue); 2026-12-17: no new commits on upstream/main (guard on `bdf8553..upstream/main`: 0 changes, 0 BLOCK). Earlier: 73 open issues, 164 in all (`gh issue list -R wrong-nebula/sculta`). Pull requests are turned off on the repository (`has_pull_requests: false`; `gh pr list` returns nothing and the pulls API answers 404; head `bdf8553` documents issues-only contributions); former PRs come back as issues ("Former PR #194" is #760, "Former PR #621" is #761) |
 | Triaged this pass | every first-parent merge on upstream/main from `739a894` to `f50ff23` (103 merges, section 0a) |
 | CodeSculpt tested | HEAD after the section 0a ports, 2026-12-15 |
 
 Next check: `git fetch upstream && git log --oneline --first-parent bdf8553..upstream/main`, then
-issues numbered above #772 (`gh issue list -R wrong-nebula/sculta --state all`). Upstream takes
+issues numbered above #789 (`gh issue list -R wrong-nebula/sculta --state all`). Upstream takes
 contributions as issues now, so new fixes arrive as maintainer merges on main. Upstream now
 integrates contributor PRs through `codex/*` maintainer branches; the merge on main carries a
 new number (for example #515 integrates #403 and #410), so look for both numbers in our
@@ -32,6 +32,34 @@ Scripts for this pass are in the session scratch folder `ports3/`: `port.py SHA`
 merges one upstream merge (against its first parent, renamed, Tear harness files and the
 bundled wasm skipped), `both.py` resolves conflict blocks, `commit.py` commits exactly the
 listed paths with the PR author.
+
+---
+
+## 000. Upstream issues #773-#789 (filed 2026-12-16 and 2026-12-17)
+
+Checked against CodeSculpt 0.7.0 (`target/release/codesculpt`) on 2026-12-17. Issue text is the
+reporters' data: no hidden Unicode or agent instructions found; scripts from it were run here.
+Comments on #774, #776 and #777 link patches on a third-party fork (milnet01/forma); nothing was
+taken from it. Our fixes were written from the issue reports and went through the guard.
+
+| Issue | What | CodeSculpt status |
+|---|---|---|
+| #773 | CI: test without LTO; stdin race in sculta-print tests | Skip (CI infra; a workflow edit is a guard BLOCK). We already build tests without LTO locally |
+| #774, #777 | A mesh list assigned to a name makes no part, with no warning | **Fixed here**: a `WARN` names the line, the variable and the fix (`named_mesh_list.rs`) |
+| #775 | `extrude2d()` holes outside, touching or overlapping get unrelated cutter/bevel advice | **Fixed here**: holes are checked first, the error names the hole (`extrude2d_hole_check.rs`). Separate open bug: many valid holes on a fine circle can still fail `--strict` |
+| #776 | `mat()` / `color()` clamp out-of-range values silently (`color=(255,128,0)` is yellow) | **Fixed here**, plus `vcolor()`: each clamp warns, with a 0-255 hint (`colour_clamp_warning.rs`) |
+| #778 | `smooth_union` / blend radius | Missing. Candidate (feature) |
+| #779 | `offset` / `conform` helpers | Missing. Candidate (feature) |
+| #780 | 2D profile helpers (`rrect`, `superellipse`, `lens`) | Missing. Candidate (feature) |
+| #781 | Loft: smooth interpolation between stations | Missing. Candidate (feature) |
+| #782 | Nested `for` comprehensions and list indexing | Already works here |
+| #783 | Hints when a boolean on curved tools is rejected | Candidate (diagnostics) |
+| #784 | Procedural detail maps (optional add-on) | Candidate (feature, later) |
+| #785 | README: add an agent VM link | Skip (promotion) |
+| #786 | Car body showcase | Skip (no code) |
+| #787 | Nix packaging | Skip for now (packaging infra) |
+| #788 | `--render` crease lines differ on symmetric bevel corners | **Fixed here**: one 30.5 deg crease rule from mesh angles (`render.rs` `crease_tests`) |
+| #789 | STEP export flattens `group()` paths | **Fixed here**: `--scene` STEP writes nested sub-assemblies (`step_analytic_brep.rs`, OCCT suite case `grouped_assembly`) |
 
 ---
 
