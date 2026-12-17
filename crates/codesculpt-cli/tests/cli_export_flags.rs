@@ -115,3 +115,20 @@ fn instance_only_scene_exports_bambu_3mf_without_scene_flag() {
     let objects = codesculpt_core::import_3mf::read_3mf_parts(&bytes, codesculpt_core::Unit::Millimeter).expect("3mf");
     assert_eq!(objects.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["rock_0", "rock_1", "rock_2"]);
 }
+
+#[test]
+fn out_svg_without_scene_writes_the_draw_blueprint() {
+    // `--out x.svg` without --scene used to fail with an unsupported-extension error
+    let script = "units(\"mm\")\na = box(10, 10, 2)\nb = cyl(3, 8)\n";
+    let dir = std::env::temp_dir();
+    let out = dir.join(format!("codesculpt_cli_out_svg_{}.svg", std::process::id()));
+    let draw = dir.join(format!("codesculpt_cli_draw_svg_{}.svg", std::process::id()));
+    let (code, err) = run_codesculpt(&["eval", "--out", out.to_str().unwrap(), "-"], script);
+    assert_eq!(code, 0, "{err}");
+    let (code, err) = run_codesculpt(&["eval", "--draw", draw.to_str().unwrap(), "-"], script);
+    assert_eq!(code, 0, "{err}");
+    let (a, b) = (std::fs::read(&out).expect("--out svg"), std::fs::read(&draw).expect("--draw svg"));
+    let _ = (std::fs::remove_file(&out), std::fs::remove_file(&draw));
+    assert!(a.starts_with(b"<svg"), "an SVG blueprint");
+    assert_eq!(a, b, "--out x.svg writes the same blueprint as --draw");
+}

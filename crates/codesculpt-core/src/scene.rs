@@ -1940,6 +1940,11 @@ impl Scene {
             std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
             return Ok(written());
         }
+        if path.to_string_lossy().to_lowercase().ends_with(".svg") {
+            // the engineering blueprint, as `--draw`, MCP export and the npm CLI write it
+            self.export_blueprint_svg(path, part_opt)?;
+            return Ok(written());
+        }
         if let Some(p) = part_opt.or_else(|| self.last_part_name()) {
             let entry = self
                 .parts
