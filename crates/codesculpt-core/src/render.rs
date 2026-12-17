@@ -953,6 +953,31 @@ struct RenderTri {
     double_sided: bool,
 }
 
+/// Dihedral angle above which an edge of a smooth-shaded mesh is drawn as a crease line.
+///
+/// Codesculpt's coarsest default curve tessellations (12-segment circles, 3-segment
+/// quarter-round fillets) turn exactly 30 deg per facet, so the threshold sits half a degree
+/// above that: those curved surfaces stay free of facet lines, while real creases just past
+/// 30 deg count, such as the 31.4 deg miters where two 45 deg chamfers meet at a chamfered
+/// corner (upstream #788) or the 31 deg flanks of a 118 deg drill-point notch.
+const CREASE_ANGLE_DEG: f64 = 30.5;
+
+/// Crease threshold of a flat-shaded mesh (`flat()`): every facet break the shading shows.
+const FLAT_CREASE_ANGLE_DEG: f64 = 22.0;
+
+/// The one object-space rule for the preview's crease lines: an edge is a crease when it is
+/// open or non-manifold, or when the normals of its two faces differ by more than this angle.
+/// It never depends on the view, so geometrically identical corners draw the same lines from
+/// every camera. It is [`CREASE_ANGLE_DEG`] even where the auto-smooth angle (35 deg by
+/// default, or a larger `smooth()`) blends the shading across the edge; a mesh smoothed at a
+/// smaller angle uses that angle (not below [`FLAT_CREASE_ANGLE_DEG`]), and a flat one 22 deg.
+fn crease_angle_deg(mesh: &PolyMesh) -> f64 {
+    let shading_break = mesh
+        .smooth_angle_deg
+        .map_or(FLAT_CREASE_ANGLE_DEG, |a| a.clamp(FLAT_CREASE_ANGLE_DEG, 89.0));
+    shading_break.min(CREASE_ANGLE_DEG)
+}
+
 /// View-independent render data extracted once per mesh (or once per sectioned view).
 struct PreparedMesh {
     tris: Vec<RenderTri>,
@@ -1071,10 +1096,9 @@ fn prepare_mesh_with_opacity(mesh: &PolyMesh, force_opaque: bool) -> PreparedMes
         }
     }
 
-    // Collect crisp feature edges (respecting smooth_angle_deg so smooth curved surfaces stay clean)
+    // Collect crisp feature edges from object-space dihedral angles (see `crease_angle_deg`)
     edge_runs.sort_unstable_by_key(|&(k, _)| k);
-    let edge_angle_deg = mesh.smooth_angle_deg.map(|a| a.clamp(22.0, 89.0)).unwrap_or(22.0);
-    let cos_thresh = edge_angle_deg.to_radians().cos();
+    let cos_thresh = crease_angle_deg(mesh).to_radians().cos();
     let mut feature_edges: Vec<(usize, usize)> = Vec::new();
     let mut ei = 0usize;
     while ei < edge_runs.len() {
@@ -3286,5 +3310,187 @@ mod render_mode_tests {
         let a = render_view_png_bytes_with_mode(&mesh, 256, "front", RenderMode::Scale).unwrap();
         let b = render_view_png_bytes_with_mode(&mesh, 256, "front", RenderMode::Scale).unwrap();
         assert_eq!(a, b);
+    }
+}
+
+#[cfg(test)]
+mod crease_tests {
+    use super::*;
+    use crate::ops::bevel_edges;
+    use crate::primitives::{make_box, make_cylinder, make_sphere};
+    use crate::selector::EdgeSelector;
+
+    /// Upstream #788: the vertical edges chamfered 24, then the top rim chamfered 12, so the
+    /// top band's faces meet at 31.4 deg miters at all four corners.
+    fn chamfered_block() -> PolyMesh {
+        let block = make_box(200.0, 140.0, 200.0, 0);
+        let block = bevel_edges(&block, &EdgeSelector::Vertical, 24.0, 1, 1).unwrap();
+        bevel_edges(&block, &EdgeSelector::TopRim, 12.0, 1, 2).unwrap()
+    }
+
+    type EdgeKey = [[i64; 3]; 2];
+
+    /// An edge as its two endpoint positions (on a 0.001 grid), mirrored by `sx`, `sy`.
+    fn edge_key(mesh: &PolyMesh, (a, b): (usize, usize), sx: f64, sy: f64) -> EdgeKey {
+        let q = |p: Vec3| {
+            [(p.x * sx * 1e3).round() as i64, (p.y * sy * 1e3).round() as i64, (p.z * 1e3).round() as i64]
+        };
+        let (pa, pb) = (q(mesh.verts[a]), q(mesh.verts[b]));
+        if pa <= pb { [pa, pb] } else { [pb, pa] }
+    }
+
+    fn crease_keys(mesh: &PolyMesh, sx: f64, sy: f64) -> Vec<EdgeKey> {
+        let mut keys: Vec<EdgeKey> =
+            prepare_mesh(mesh).feature_edges.iter().map(|&e| edge_key(mesh, e, sx, sy)).collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    /// Dihedral angle in degrees between the two faces on each manifold edge.
+    fn dihedrals(mesh: &PolyMesh) -> Vec<((usize, usize), f64)> {
+        let mut faces: std::collections::BTreeMap<(usize, usize), Vec<usize>> = Default::default();
+        for (fi, f) in mesh.faces.iter().enumerate() {
+            for i in 0..f.verts.len() {
+                let (u, v) = (f.verts[i], f.verts[(i + 1) % f.verts.len()]);
+                faces.entry((u.min(v), u.max(v))).or_default().push(fi);
+            }
+        }
+        faces
+            .into_iter()
+            .filter(|(_, fs)| fs.len() == 2)
+            .map(|(e, fs)| {
+                let cos = mesh.face_normal(fs[0]).dot(mesh.face_normal(fs[1]));
+                (e, cos.clamp(-1.0, 1.0).acos().to_degrees())
+            })
+            .collect()
+    }
+
+    fn is_horizontal(mesh: &PolyMesh, (a, b): (usize, usize)) -> bool {
+        (mesh.verts[a].z - mesh.verts[b].z).abs() < 1e-9
+    }
+
+    #[test]
+    fn chamfer_miters_are_creases_at_every_corner() {
+        let mesh = chamfered_block();
+        let creases = prepare_mesh(&mesh).feature_edges;
+        let miters: Vec<(usize, usize)> = dihedrals(&mesh)
+            .into_iter()
+            .filter(|&(_, deg)| (31.0..32.0).contains(&deg))
+            .map(|(e, _)| e)
+            .collect();
+        assert_eq!(miters.len(), 8, "two 31.4 deg miters per top corner");
+        for e in &miters {
+            assert!(creases.contains(e), "miter {e:?} is not drawn");
+        }
+        // The crease set is decided in object space, so it has the mesh's mirror symmetry...
+        let keys = crease_keys(&mesh, 1.0, 1.0);
+        assert_eq!(keys, crease_keys(&mesh, -1.0, 1.0), "not symmetric in x");
+        assert_eq!(keys, crease_keys(&mesh, 1.0, -1.0), "not symmetric in y");
+        // ...and every corner gets the same lines.
+        let per_corner = |sx: f64, sy: f64| {
+            creases
+                .iter()
+                .filter(|&&(a, b)| {
+                    let m = (mesh.verts[a] + mesh.verts[b]) * 0.5;
+                    m.x * sx > 60.0 && m.y * sy > 30.0
+                })
+                .count()
+        };
+        let counts = [per_corner(1.0, 1.0), per_corner(-1.0, 1.0), per_corner(1.0, -1.0), per_corner(-1.0, -1.0)];
+        assert!(counts.iter().all(|&c| c == counts[0] && c >= 2), "creases per corner {counts:?}");
+    }
+
+    /// Bounding box of the drawn (z-buffered) pixels as (x0, y0, x1, y1), inclusive.
+    fn covered_bounds(fb: &Framebuffer) -> (usize, usize, usize, usize) {
+        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+        for (i, &z) in fb.zbuf.iter().enumerate() {
+            if z < 2.0 {
+                let (x, y) = (i % fb.w, i / fb.w);
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            }
+        }
+        (x0, y0, x1, y1)
+    }
+
+    /// A wire-mode line pixel: blue-tinted, unlike the neutral clay (whose cavity shading only
+    /// darkens it).
+    fn is_line_px(fb: &Framebuffer, x: usize, y: usize) -> bool {
+        let i = (y * fb.w + x) * 3;
+        let (r, b) = (fb.rgb[i] as i32, fb.rgb[i + 2] as i32);
+        r < 160 && b > r + 6
+    }
+
+    /// Wire-mode line pixels at least 4 px inside the part, counted per quadrant around the
+    /// centre of the part's screen bounds.
+    fn interior_line_pixels_per_quadrant() -> [usize; 4] {
+        RENDER_POOL.with(|pool| {
+            let fb = pool.borrow();
+            let (x0, y0, x1, y1) = covered_bounds(&fb);
+            let (cx2, cy2) = (x0 + x1, y0 + y1);
+            let mut quads = [0usize; 4];
+            for y in 4..fb.h - 4 {
+                for x in 4..fb.w - 4 {
+                    let inside = (0..9).all(|dy| (0..9).all(|dx| fb.zbuf[(y + dy - 4) * fb.w + x + dx - 4] < 2.0));
+                    if inside && is_line_px(&fb, x, y) && 2 * x != cx2 && 2 * y != cy2 {
+                        quads[usize::from(2 * x > cx2) + 2 * usize::from(2 * y > cy2)] += 1;
+                    }
+                }
+            }
+            quads
+        })
+    }
+
+    #[test]
+    fn chamfered_corners_render_alike_in_mirrored_views() {
+        let mesh = chamfered_block();
+        let close = |a: usize, b: usize| a.abs_diff(b) <= 2 + a.max(b) / 20;
+        // Seen from the top, the four corners are mirror images of each other.
+        render_view_png_bytes_with_mode(&mesh, 384, "top", RenderMode::Wire).unwrap();
+        let q = interior_line_pixels_per_quadrant();
+        assert!(q.iter().all(|&n| n > 40 && close(n, q[0])), "top view quadrants {q:?}");
+        // Every miter is drawn: a line pixel next to the middle of each one. The top view maps
+        // the part's x/y extents linearly onto its screen bounds (y pointing down).
+        let (bmin, bmax) = (mesh.aabb().min, mesh.aabb().max);
+        RENDER_POOL.with(|pool| {
+            let fb = pool.borrow();
+            let (x0, y0, x1, y1) = covered_bounds(&fb);
+            for ((a, b), deg) in dihedrals(&mesh) {
+                if !(31.0..32.0).contains(&deg) {
+                    continue;
+                }
+                let m = (mesh.verts[a] + mesh.verts[b]) * 0.5;
+                let sx = x0 as f64 + (m.x - bmin.x) / (bmax.x - bmin.x) * (x1 - x0) as f64;
+                let sy = y0 as f64 + (bmax.y - m.y) / (bmax.y - bmin.y) * (y1 - y0) as f64;
+                let (sx, sy) = (sx.round() as usize, sy.round() as usize);
+                let found = (sy - 1..=sy + 1).any(|y| (sx - 1..=sx + 1).any(|x| is_line_px(&fb, x, y)));
+                assert!(found, "no line at the middle of miter {:?} (screen {sx}, {sy})", (m.x, m.y));
+            }
+        });
+        // From the front, the left and right corners are.
+        render_view_png_bytes_with_mode(&mesh, 384, "front", RenderMode::Wire).unwrap();
+        let q = interior_line_pixels_per_quadrant();
+        let (left, right) = (q[0] + q[2], q[1] + q[3]);
+        assert!(left > 20 && close(left, right), "front view halves {q:?}");
+    }
+
+    #[test]
+    fn smooth_curves_draw_no_facet_lines() {
+        // 32 and 12 segments (12 turns exactly 30 deg per facet): only the two rims are creases.
+        for segs in [32, 12] {
+            let cyl = make_cylinder(10.0, 20.0, segs, 0);
+            let creases = prepare_mesh(&cyl).feature_edges;
+            assert_eq!(creases.len(), 2 * segs, "{segs}-segment cylinder creases");
+            assert!(creases.iter().all(|&e| is_horizontal(&cyl, e)), "{segs}-segment cylinder side has lines");
+        }
+        // Three-segment rounded corners turn 30 deg per facet too.
+        let rounded = bevel_edges(&make_box(40.0, 30.0, 20.0, 0), &EdgeSelector::Vertical, 5.0, 3, 1).unwrap();
+        let creases = prepare_mesh(&rounded).feature_edges;
+        assert!(!creases.is_empty() && creases.iter().all(|&e| is_horizontal(&rounded, e)), "rounded corners have lines");
+        assert!(prepare_mesh(&make_sphere(10.0, 24, 16, 0)).feature_edges.is_empty(), "sphere has lines");
+        // A flat-shaded 12-gon is faceted on purpose and keeps its facet lines.
+        let mut prism = make_cylinder(10.0, 20.0, 12, 0);
+        prism.smooth_angle_deg = None;
+        let creases = prepare_mesh(&prism).feature_edges;
+        assert_eq!(creases.iter().filter(|&&e| !is_horizontal(&prism, e)).count(), 12, "flat prism facet lines");
     }
 }
