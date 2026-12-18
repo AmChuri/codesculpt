@@ -7,15 +7,15 @@ CodeSculpt forked, and what is worth bringing over.
 
 | | |
 |---|---|
-| Date | 2026-12-17 (issues #773-#789; head unchanged); 2026-12-15 (merge triage) |
+| Date | 2026-12-18 (issues #790-#791; head unchanged); 2026-12-15 (merge triage) |
 | Fork point | `ef4024e` (Sculta 0.4.6) |
 | upstream/main head | `bdf8553` (docs only: issues-only contributions, pull request instructions removed); triaged up to `f50ff23` (post-release 0.4.8-dev, #746; release 0.4.7 is `72f85d5`, #376) |
-| Highest number seen on GitHub | **#789** (issue); 2026-12-17: no new commits on upstream/main (guard on `bdf8553..upstream/main`: 0 changes, 0 BLOCK). Earlier: 73 open issues, 164 in all (`gh issue list -R wrong-nebula/sculta`). Pull requests are turned off on the repository (`has_pull_requests: false`; `gh pr list` returns nothing and the pulls API answers 404; head `bdf8553` documents issues-only contributions); former PRs come back as issues ("Former PR #194" is #760, "Former PR #621" is #761) |
+| Highest number seen on GitHub | **#791** (issue); 2026-12-18 and 2026-12-17: no new commits on upstream/main (guard on `bdf8553..upstream/main`: 0 changes, 0 BLOCK). Earlier: 73 open issues, 164 in all (`gh issue list -R wrong-nebula/sculta`). Pull requests are turned off on the repository (`has_pull_requests: false`; `gh pr list` returns nothing and the pulls API answers 404; head `bdf8553` documents issues-only contributions); former PRs come back as issues ("Former PR #194" is #760, "Former PR #621" is #761) |
 | Triaged this pass | every first-parent merge on upstream/main from `739a894` to `f50ff23` (103 merges, section 0a) |
 | CodeSculpt tested | HEAD after the section 0a ports, 2026-12-15 |
 
 Next check: `git fetch upstream && git log --oneline --first-parent bdf8553..upstream/main`, then
-issues numbered above #789 (`gh issue list -R wrong-nebula/sculta --state all`). Upstream takes
+issues numbered above #791 (`gh issue list -R wrong-nebula/sculta --state all`). Upstream takes
 contributions as issues now, so new fixes arrive as maintainer merges on main. Upstream now
 integrates contributor PRs through `codex/*` maintainer branches; the merge on main carries a
 new number (for example #515 integrates #403 and #410), so look for both numbers in our
@@ -32,6 +32,17 @@ Scripts for this pass are in the session scratch folder `ports3/`: `port.py SHA`
 merges one upstream merge (against its first parent, renamed, Tear harness files and the
 bundled wasm skipped), `both.py` resolves conflict blocks, `commit.py` commits exactly the
 listed paths with the PR author.
+
+---
+
+## 0000. Upstream issues #790-#791 (filed 2026-12-17)
+
+Checked on 2026-12-18. No hidden Unicode or agent instructions in the issue text.
+
+| Issue | What | CodeSculpt status |
+|---|---|---|
+| #790 | `SKILL.md` at the repository root makes skill installers copy the whole repository | **Done here**: `skills/codesculpt/SKILL.md`, an exact copy of the root file (test `skill_folder.rs`); the guard treats `skills/**` as agent-facing |
+| #791 | A third-party web app asks to use the Sculta name | Skip (a question for upstream) |
 
 ---
 

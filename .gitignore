@@ -30,5 +30,8 @@ caulker/
 # Banner renders: rebuilt by `python3 assets/brand/build.py` (the finished banners are in assets/)
 assets/brand/renders/*.studio.png
 
+# Launch media from `python3 assets/brand/make_demo.py`: the MP4, Product Hunt stills and work files
+/launch/
+
 # Docs site build output: `python3 site/build.py` (deployed by .github/workflows/pages.yml)
 site/_site/

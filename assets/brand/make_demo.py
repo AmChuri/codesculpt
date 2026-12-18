@@ -27,8 +27,8 @@ Usage:
   CODESCULPT_GALLERY_ROOT=/path/to/checkout ...      # gallery still from another tree's gallery.json + renders
 Needs: codesculpt (CODESCULPT_BIN, else PATH, else ~/.local/bin), OrcaSlicer, Google Chrome (CHROME),
 node 22+, ffmpeg (FFMPEG, PATH, or the imageio-ffmpeg package), tiktoken (here or TIKTOKEN_PYTHON).
-Work files (renders, frames, the MP4, the stills) go to CODESCULPT_DEMO_DIR, default
-~/Library/Caches/codesculpt-tools/demo on macOS and ~/.cache/codesculpt-demo elsewhere.
+The MP4 and the stills go to launch/ in the repository (git-ignored; CODESCULPT_DEMO_DIR moves it),
+the work files (renders, frames, data) to launch/work/.
 Bambu Studio is never run: slicing uses OrcaSlicer.
 """
 from __future__ import annotations
@@ -52,8 +52,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 DEMO = HERE / "demo"
-WORK = Path(os.environ.get("CODESCULPT_DEMO_DIR") or (
-    Path.home() / "Library/Caches/codesculpt-tools/demo" if sys.platform == "darwin" else Path.home() / ".cache/codesculpt-demo"))
+# Finished launch media (the MP4, the Product Hunt stills) in OUT, everything else in OUT/work.
+# Both are git-ignored (`/launch/`); only ../demo.gif and demo/checks.json are committed.
+OUT = Path(os.environ.get("CODESCULPT_DEMO_DIR") or ROOT / "launch")
+WORK = OUT / "work"
 
 SITE = "https://amchuri.github.io/codesculpt"
 REPO = "https://github.com/AmChuri/codesculpt"
@@ -612,7 +614,7 @@ def do_encode(keep_frames: bool) -> None:
              "-loop", "0", gif])
     if r.returncode:
         sys.exit(f"gif encode failed:\n{r.stderr}")
-    mp4 = WORK / "codesculpt-demo.mp4"
+    mp4 = OUT / "codesculpt-demo.mp4"
     m = CUTS["mp4"]
     r = run([ff, "-y", "-v", "error", "-framerate", m["fps"], "-i", WORK / "frames/mp4/%04d.png", "-c:v", "libx264",
              "-preset", "slow", "-crf", "18", "-tune", "animation", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", mp4])
@@ -626,7 +628,7 @@ def do_encode(keep_frames: bool) -> None:
 
 # ---------------------------------------------------------------------------------------- ph
 def do_ph() -> None:
-    ph = WORK / "ph"
+    ph = OUT / "ph"
     ph.mkdir(parents=True, exist_ok=True)
     c = CUTS["mp4"]
     hook_t = c.get("intro", 0) + c["scene"] - c["fade_out"] - 0.05   # end of scene 1: script, output and model

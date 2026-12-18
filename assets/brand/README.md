@@ -169,6 +169,7 @@ python3 assets/brand/make_demo.py                 # renders, checks, data, frame
 python3 assets/brand/make_demo.py --only frames   # one step: renders|checks|data|frames|encode|ph
 ```
 
-Renders, frames, the MP4 and the stills go to `CODESCULPT_DEMO_DIR` (default
-`~/Library/Caches/codesculpt-tools/demo` on macOS); only `../demo.gif` and `demo/checks.json` are
+The MP4 and the Product Hunt stills go to `launch/` at the top of the repository
+(`launch/codesculpt-demo.mp4`, `launch/ph/`), the renders, frames and data to `launch/work/`. The folder
+is git-ignored (`CODESCULPT_DEMO_DIR` moves it); only `../demo.gif` and `demo/checks.json` are
 committed. Preview a frame by opening `demo.html?data=<file URL of demo.data.js>&cut=mp4&t=4.5`.
