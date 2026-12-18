@@ -212,6 +212,8 @@ Other MCP clients (Claude Desktop, Cursor, Windsurf, Codex) take the same comman
 No native install? Use `"command": "npx", "args": ["-y", "-p", "codesculpt", "codesculpt-mcp"]`.
 For Claude Code, also install the skill so it knows the language:
 `mkdir -p ~/.claude/skills/codesculpt && curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/SKILL.md -o ~/.claude/skills/codesculpt/SKILL.md`.
+Skill installers that look in a repository's `skills/` folder (`npx skills add`, `mise skills add`) find it in
+[`skills/codesculpt/`](https://github.com/AmChuri/codesculpt/tree/main/skills/codesculpt) and fetch only that one file, not the whole repository.
 Or let your agent do all of this: [`docs/agent-setup.md`](docs/agent-setup.md).
 
 ### Optional helpers

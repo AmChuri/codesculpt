@@ -75,7 +75,7 @@ PATH_RULES = [
 
 # Text that AI agents read as instructions: any change here needs a human read-through.
 AGENT_FACING = [
-    "SKILL.md", "AGENTS.md", "CLAUDE.md", "llms.txt", "llms-full.txt", ".cursorrules", ".cursor/**",
+    "SKILL.md", "skills/**", "AGENTS.md", "CLAUDE.md", "llms.txt", "llms-full.txt", ".cursorrules", ".cursor/**",
     "docs/agent-setup.md", "docs/how-to/connect-ai-agents.md", "grammar/**",
     "crates/codesculpt-lang/src/lib.rs",      # spec text given to LLMs (codesculpt spec, MCP inspect)
     "crates/codesculpt-mcp/src/main.rs",      # MCP tool descriptions and schemas

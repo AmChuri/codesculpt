@@ -42,6 +42,9 @@ text (`SKILL.md`, `llms.txt`, `AGENTS.md`, `docs/agent-setup.md`, the language s
 descriptions) as instructions. So nothing from upstream Sculta or from an outside pull request is merged
 without passing `scripts/upstream_guard.py` and a human read of everything it flags.
 
+`skills/codesculpt/SKILL.md` is a copy of the root `SKILL.md` for skill installers. Edit the root file,
+then run `cp SKILL.md skills/codesculpt/SKILL.md`; a test fails while the two differ.
+
 **Never merged without a recorded maintainer review (the guard reports BLOCK):**
 - CI and repo automation (`.github/`), build scripts (`build.rs`), cargo config, toolchain pins, Dockerfiles,
   shell or install scripts, git hooks, filters and submodules, our own `scripts/`.
