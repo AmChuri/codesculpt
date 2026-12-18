@@ -24,10 +24,19 @@ Rebuild: <code>python3 assets/brand/build.py</code> (with <code>tiktoken</code>)
 <p align="center"><img src="https://raw.githubusercontent.com/AmChuri/codesculpt/main/assets/demo.gif" width="800" alt="Demo, about 14 seconds, looping: an agent asks for a knurled knob for a 6 mm D-shaft, a two-colour key tag that says ADA, and a box with a slip-fit lid. For each, a short CodeSculpt-Pipe script is typed, the path-traced studio render of that script turns, and the real codesculpt --terse output appears: OK with the run time, one line per part, and PRINT a1/pla: ok; the key tag also lists its two Bambu filament slots. It ends on the CodeSculpt logo, the pitch (code-first 3D modelling for LLM agents and makers: model, view, render and print), the install lines and the links."></p>
 <p align="center"><sub>Real scripts, real <code>codesculpt</code> 0.7.0 output and studio renders (<a href="https://github.com/AmChuri/codesculpt/blob/main/assets/brand/make_demo.py">make_demo.py</a>). Try it in your browser: <a href="https://amchuri.github.io/codesculpt/playground.html">live playground</a>.</sub></p>
 
-**Code-first 3D modelling for LLM agents and makers: model, view, render and print.** Describe an
-object in a few lines of `CodeSculpt-Pipe` and get a watertight model, a one-file 3D viewer, a
-studio render, GLB/STEP for other tools, and print-ready files with a multi-colour Bambu Studio /
-OrcaSlicer project, all from one command. One Rust binary, no Blender, no GPU.
+**Code-first 3D modelling for LLM agents and makers: model, view, render and print.**
+
+AI agents write code well, but they can't use a mouse. Blender can be scripted, but it is a 950 MB
+app made for people, and its `bpy` scripts are long and slow to run. CodeSculpt is a 4.6 MB binary
+made for agents. Describe an object in a few lines of `CodeSculpt-Pipe` and get a watertight model,
+a one-file 3D viewer, a studio render, GLB/STEP for other tools, and a print-checked multi-colour
+Bambu Studio / OrcaSlicer project, all from one command. No Blender, no GPU.
+
+On the same [7 print tasks](https://github.com/AmChuri/codesculpt/blob/main/bench/results/three_way_2026-12-15.md)
+as Blender 5.2, CodeSculpt needs **14× fewer script tokens** (505 against 7,158; each `bpy`
+script includes the helper block it needs), runs **about 100× faster** (a median 10 ms per task
+against 966 ms, process start included) and is **200× smaller** to install. All 7 parts pass
+their checks and slice in OrcaSlicer.
 
 CodeSculpt is a fork of [Sculta](https://github.com/wrong-nebula/sculta) (GPL-3.0-or-later) by
 wrong-nebula. Sculta built the fast, strict manifold kernel and the pipe language; CodeSculpt
@@ -35,6 +44,10 @@ adds the maker toolkit on top. See [NOTICE.md](NOTICE.md) and [CHANGELOG.md](CHA
 
 ## Why
 
+- **Made for agents, not a mouse.** Everything is text in and text out: a short script goes in,
+  and one line per part comes back. An agent can model, check and fix a part without a screen.
+- **Small and fast.** One 4.6 MB binary that runs a median print task in 10 ms with 48 MB of
+  memory. Blender needs a 950 MB install, 966 ms and 262 MB for the same tasks.
 - **Short scripts, cheap tokens.** A name tag with a magnet pocket is 4 lines. Recipes
   (`pot`, `lidbox`, `tray`, `plaque`, `peg`, `dovetail`, `snap_hook` ...) replace pages of
   boolean code, so an agent writes less and gets it right first time.
@@ -376,6 +389,19 @@ Start from the [**Documentation Hub (`docs/README.md`)**](docs/README.md) or jum
 ---
 
 ## Benchmarks
+
+The maker benchmark: 7 print tasks with reference scripts, checked geometry and OrcaSlicer
+slicing, measured 2026-12-15 on one Apple-silicon Mac
+([results](https://github.com/AmChuri/codesculpt/blob/main/bench/results/three_way_2026-12-15.md)).
+
+| | CodeSculpt 0.6.0 | Sculta 0.4.6 | Blender 5.2 `bpy` |
+|---|---|---|---|
+| Tasks passed | 7/7 | 6/7 | 7/7 |
+| Script tokens, 7 tasks | 505 | 865 | 7,158 (6,186 of them a helper block) |
+| Median time per task | 10 ms | 12 ms | 966 ms |
+| Peak memory | 48 MB | 96 MB | 262 MB |
+| Install size | 4.6 MB | 3.4 MB | 950 MB |
+| Multi-colour projects with every part on its own slot | 3/3 | 0/3 | n/a |
 
 The kernel speed and token numbers in [`docs/EXTENDED_BENCHMARK_REPORT.md`](docs/EXTENDED_BENCHMARK_REPORT.md)
 and [`docs/VERIFICATION_REPORT.md`](docs/VERIFICATION_REPORT.md) were measured upstream on Sculta

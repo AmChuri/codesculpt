@@ -696,6 +696,19 @@ def canonical_caption(st: dict, blob: str) -> str:
             f'<a href="{blob}{esc(src)}" rel="noopener">results</a>). ')
 
 
+def ratio(r: float) -> str:
+    """14.2 -> 14×, 101.7 -> 100×, 208 -> 200×: the rounded factor the story quotes."""
+    return f"{r:.0f}×" if r < 20 else f"{round(r, -1) if r < 150 else round(r, -2):.0f}×"
+
+
+def story_parts(st: dict) -> dict:
+    """The headline against Blender, from the same benchmark numbers as the tiles."""
+    cs, bl = st["arms"]["codesculpt"], st["arms"]["blender"]
+    return {"story_tokens": ratio(bl["tokens"] / cs["tokens"]), "story_speed": ratio(bl["task_ms"] / cs["task_ms"]),
+            "story_size": ratio(bl["install_mb"] / cs["install_mb"]), "story_mb": f'{cs["install_mb"]:.1f} MB',
+            "story_blender_mb": f'{bl["install_mb"]:.0f} MB', "story_blender_version": bl["version"].split()[1]}
+
+
 def landing_parts(data: dict, version: str) -> dict:
     st = data["stats"]
     blob = f"{GH}/blob/main/"
@@ -766,7 +779,7 @@ def landing_parts(data: dict, version: str) -> dict:
     return {
         "stat_tiles": "\n".join(tiles), "token_bars": bars, "stats_caption": caption, "cards": "\n".join(cards),
         "hero_code": hero_code, "checks_link": f"{blob}assets/brand/renders/checks.json",
-        "bench_date": esc(st["date"]), "wordmark_big": wordmark("wm-hero"),
+        "bench_date": esc(st["date"]), "wordmark_big": wordmark("wm-hero"), **story_parts(st),
     }
 
 
@@ -1293,11 +1306,13 @@ def build(out: Path) -> dict:
     page("compare.html", "compare.html", "", "compare", "CodeSculpt compared with Sculta and Blender",
          "The same print tasks in CodeSculpt, Sculta and Blender bpy: scripts, tokens, time, slicing and colour, "
          "print checks of real test parts, and what CodeSculpt adds to Sculta. Every number links to its source.",
-         cp, "compare.css")
+         dict(cp, **story_parts(data["stats"])), "compare.css")
+    sp = story_parts(data["stats"])
     page("index.html", "index.html", "", "home", "CodeSculpt: code-first 3D modelling for LLM agents and makers",
-         "Code-first 3D modelling for LLM agents and makers: model, view, render and print. Short scripts in; watertight "
-         "models out, with an offline 3D viewer, studio renders, GLB, STEP and STL files, and print-checked multi-colour "
-         "projects. One small Rust binary, CLI, MCP server and WebAssembly.",
+         f"A {sp['story_mb']} 3D modeller made for AI agents. A few lines of code become a watertight model, an offline 3D "
+         "viewer, studio renders, GLB, STEP and STL files, and a print-checked multi-colour project. "
+         f"{sp['story_tokens']} fewer tokens and {sp['story_speed']} faster than Blender bpy on a 7-task print benchmark. "
+         "CLI, MCP server and WebAssembly.",
          dict(landing_parts(data, version), gallery_count=gp["gallery_count"], gallery_n_print=gp["n_print"],
               gallery_n_model=gp["n_model"], agents_strip=agents_strip("")))
     page("playground.html", "playground.html", "", "playground", "CodeSculpt playground",
