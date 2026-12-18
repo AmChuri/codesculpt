@@ -216,18 +216,23 @@ def bench_stats() -> dict:
         "plate100": {"new_ms": p100["new"]["ms"], "base_ms": p100["base"]["ms"], "speedup": speed},
         "sources": {"three_way": tw_src, "csg": csg_src, "canonical": can_src},
         "tiles": [
+            {"value": ratio(bl["tokens"] / cs["tokens"]), "label": "fewer tokens",
+             "sub": f"{approx}{cs['tokens']} vs Blender bpy {approx}{fmt_int(bl['tokens'])}", "color": "gold", "src": tw_src},
+            {"value": ratio(bl["task_ms"] / cs["task_ms"]), "label": "faster",
+             "sub": f"{cs['task_ms']:.0f} ms vs {fmt_int(bl['task_ms'])} ms per task", "color": "teal", "src": tw_src},
+            {"value": ratio(bl["install_mb"] / cs["install_mb"]), "label": "smaller",
+             "sub": f"{cs['install_mb']:.1f} MB vs Blender {fmt_int(bl['install_mb'])} MB", "color": "magenta", "src": tw_src},
             {"value": f"{cs['passed']}/{cs['tasks']}", "label": "maker tasks pass",
              "sub": f"all {cs['sliced']} slice in OrcaSlicer", "color": "orange", "src": tw_src},
-            {"value": f"{approx}{cs['tokens']}", "label": f"tokens, {cs['tasks']} tasks",
-             "sub": f"Blender bpy {approx}{fmt_int(bl['tokens'])}", "color": "gold", "src": tw_src},
-            {"value": f"{cs['task_ms']:.0f} ms", "label": "per task",
-             "sub": f"Blender {bl['version'].split()[1]}: {fmt_int(bl['task_ms'])} ms", "color": "teal", "src": tw_src},
-            {"value": f"{cs['install_mb']:.1f} MB", "label": "CLI binary",
-             "sub": f"no GPU · Blender {fmt_int(bl['install_mb'])} MB", "color": "magenta", "src": tw_src},
             {"value": f"{speed:.0f}×", "label": "faster booleans",
              "sub": f"100 holes, vs Sculta {sc['version'].split()[1]}", "color": "sky", "src": csg_src},
         ],
     }
+
+
+def ratio(r: float) -> str:
+    """The rounded factor the README and the website quote: 14.2 -> 14×, 101.7 -> 100×, 208 -> 200×."""
+    return f"{r:.0f}×" if r < 20 else f"{round(r, -1) if r < 150 else round(r, -2):.0f}×"
 
 
 def bench_scripts(task_var: str = "NAME_TAG") -> dict:

@@ -732,7 +732,7 @@ def landing_parts(data: dict, version: str) -> dict:
         f'<span class="num">{approx}{n:,}</span></div>' for w, n, note, c in rows)
     host = bench_host(data)
     cs = arms["codesculpt"]
-    caption = (f'Measured {esc(st["date"])} with {esc(data["version"])}' + (f" on {esc(host)}" if host else "") + ". "
+    caption = (f'Measured {esc(st["date"])} with {esc(cs["version"])}' + (f" on {esc(host)}" if host else "") + ". "
                f'Maker benchmark: {cs["tasks"]} print tasks with reference scripts, checked geometry and OrcaSlicer slicing'
                + (f', {cs["colour_ok"]}/{cs["colour_tasks"]} multi-colour <code>.bambu.3mf</code> projects with every part on its own filament slot'
                   if cs.get("colour_tasks") else "")

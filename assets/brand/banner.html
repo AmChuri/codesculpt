@@ -116,7 +116,8 @@ pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
 #card .wordmark { height: 52px; margin-left: -3px; }
 #card .tagline { font-size: 34px; margin-top: 18px; line-height: 1.15; }
 #card .sub { font-size: 19px; margin-top: 10px; }
-#card .mini { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: auto; }
+#card .minihd { margin: auto 0 8px; font: 600 15px/1.2 var(--cs-font-mono); color: var(--cs-ink-3); }
+#card .mini { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 #card .mini .tile { padding: 10px 12px 10px 20px; border-radius: 12px; }
 #card .mini .tile::before { width: 6px; }
 #card .mini .v { font-size: 29px; }
@@ -146,7 +147,7 @@ pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
       <img class="wordmark wm-dark" src="logo/wordmark-dark.svg" alt="CodeSculpt">
       <img class="wordmark wm-light" src="logo/wordmark-light.svg" alt="CodeSculpt">
       <p class="tagline">Code-first 3D modelling for <b>LLM agents</b> and <b>makers</b>: model, view, render and print</p>
-      <p class="sub">Short scripts in; watertight, print-ready parts out, with a slicer project, 3D viewer and studio photo.</p>
+      <p class="sub" id="sub"></p>
     </div>
     <div class="hd-right">
       <div class="ifaces" id="ifaces"></div>
@@ -171,8 +172,9 @@ pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
     <img class="wordmark wm-dark" src="logo/wordmark-dark.svg" alt="CodeSculpt">
     <img class="wordmark wm-light" src="logo/wordmark-light.svg" alt="CodeSculpt">
     <p class="tagline">Code-first 3D modelling for <b>LLM&nbsp;agents</b> and <b>makers</b>:<br>model, view, render and print</p>
-    <p class="sub">Short scripts in, watertight print-ready parts out.</p>
+    <p class="sub" id="sub2"></p>
     <p class="url">github.com/AmChuri/codesculpt</p>
+    <p class="minihd" id="minihd"></p>
     <div class="mini" id="mini"></div>
     <div class="ifaces" id="ifaces2"></div>
   </div>
@@ -202,7 +204,12 @@ $("facts").textContent = `GPL-3.0-or-later · v${D.version.split(" ").pop()}`;
 // stat tiles (values computed by build.py from bench/results)
 const tile = (t, full) => `<div class="tile c-${t.color}"><div class="row"><span class="v">${esc(t.value)}</span>${full ? `<span class="l">${esc(t.label)}</span>` : ""}</div><div class="s">${esc(full ? t.sub : t.label)}</div></div>`;
 $("tiles").innerHTML = D.stats.tiles.map((t) => tile(t, true)).join("");
-$("mini").innerHTML = [D.stats.tiles[1], D.stats.tiles[2], D.stats.tiles[0]].map((t) => tile(t, false)).join("");
+$("mini").innerHTML = D.stats.tiles.slice(0, 3).map((t) => tile(t, false)).join("");
+// the story: a small binary made for agents, measured against Blender on the same print tasks
+const mb = `${cs.install_mb.toFixed(1)} MB`, bl = D.stats.arms.blender;
+$("sub").textContent = `A ${mb} binary made for agents, not a mouse. Short scripts in; watertight, print-ready parts out.`;
+$("sub2").textContent = `A ${mb} binary made for agents, not a mouse.`;
+$("minihd").textContent = `vs Blender ${bl.version.split(" ")[1]}, same ${cs.tasks} print tasks`;
 
 // CodeSculpt-Pipe syntax colouring
 function highlight(line) {
