@@ -5,28 +5,28 @@
 class Codesculpt < Formula
   desc "Code-first 3D modelling for LLM agents and makers: model, view, render, print"
   homepage "https://github.com/AmChuri/codesculpt"
-  version "0.6.0"
+  version "0.7.0"
   license "GPL-3.0-or-later"
 
   on_macos do
     on_arm do
-      url "https://github.com/AmChuri/codesculpt/releases/download/v0.6.0/codesculpt-macos-aarch64.tar.gz"
-      sha256 "94f10d5856426391883ff6a6d85e3078b3b7916e9f568b3aecc339e26bd29885"
+      url "https://github.com/AmChuri/codesculpt/releases/download/v0.7.0/codesculpt-macos-aarch64.tar.gz"
+      sha256 "a3bb3c681d30a987c25403b42e6a623ec25a136649f2a893ea68e7509a16c30c"
     end
     on_intel do
-      url "https://github.com/AmChuri/codesculpt/releases/download/v0.6.0/codesculpt-macos-x86_64.tar.gz"
-      sha256 "b8143c588578b027437f1aab5875bd0ceec4b8930344dc6c5bf01ef2dd49812b"
+      url "https://github.com/AmChuri/codesculpt/releases/download/v0.7.0/codesculpt-macos-x86_64.tar.gz"
+      sha256 "6077592f754a58a9687f1f78494459d292673f36447fd7e6b674c794046aa622"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/AmChuri/codesculpt/releases/download/v0.6.0/codesculpt-linux-aarch64-musl.tar.gz"
-      sha256 "86d7147df6a4f904e6c8d09e25d9b4215b3bf753fa649adfba9dc0df02a3d36d"
+      url "https://github.com/AmChuri/codesculpt/releases/download/v0.7.0/codesculpt-linux-aarch64-musl.tar.gz"
+      sha256 "a492563cb5b33666d42d39fa07ffba1c65792b8eb7b8abe6e38237a95ef7e41e"
     end
     on_intel do
-      url "https://github.com/AmChuri/codesculpt/releases/download/v0.6.0/codesculpt-linux-x86_64-musl.tar.gz"
-      sha256 "0459ad956e68474cf6b7fd61f9ffe414547f0a8c0afb1be42d7bda6bebb3038b"
+      url "https://github.com/AmChuri/codesculpt/releases/download/v0.7.0/codesculpt-linux-x86_64-musl.tar.gz"
+      sha256 "db61db686d27dff199a9adfc3285bd347647fc5149e07c74a4d2e2642a7bfeec"
     end
   end
 
