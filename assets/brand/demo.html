@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=960">
 <title>CodeSculpt Demo</title>
 <!-- Frames of the README demo GIF, the launch MP4 and the Product Hunt stills. make_demo.py writes
-     demo.data.js (real script text, real command output, token counts, studio-render frame paths)
-     and shoots this page in headless Chrome, one frame at a time.
+     demo.data.js (real script text, the real MCP tool call and result, real command output, token
+     counts, studio-render frame paths, G-code toolpaths) and shoots this page in headless Chrome,
+     one frame at a time.
      URL options: ?data=URL-of-demo.data.js  &cut=gif|mp4  &t=SECONDS  &layout=stage|gallery|print|thumb
      &still=1 (the first scene shows its high-sample still instead of a turntable frame)
      The stage is laid out at 960 CSS px wide and zoomed to the window width, so 960x540 (GIF),
@@ -27,20 +28,25 @@ body { color: var(--cs-ink); font-family: var(--cs-font-body); -webkit-font-smoo
 }
 .view > * { position: relative; z-index: 1; }
 
-/* ------------------------------------------------------------------ stage (GIF, MP4, hook still) */
+/* ------------------------------------------------------------------ stage (GIF, MP4, stills 1 and 4) */
 #stage { padding: 18px 26px 20px; }
 .hd { display: flex; align-items: center; height: 24px; }
 .hd img { height: 21px; display: block; }
 .hd .ver { margin-left: 12px; font: 500 11.5px/1 var(--cs-font-mono); color: var(--cs-ink-3); }
-.steps { margin-left: auto; display: flex; gap: 6px; align-items: center; }
-.steps span { width: 18px; height: 5px; border-radius: 3px; background: var(--cs-line-strong); }
-.steps span.on { background: var(--cs-accent); }
+.steps { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.steps span { display: inline-flex; align-items: center; gap: 7px; font: 600 12.5px/1 var(--cs-font-mono); color: var(--cs-ink-3); padding: 6px 10px 6px 7px; border-radius: 8px; border: 1px solid var(--cs-line); white-space: nowrap; }
+.steps span i { font-style: normal; display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--cs-line-strong); color: var(--cs-bg); font-size: 11px; }
+.steps span.done { color: var(--cs-ink-2); }
+.steps span.done i { background: var(--cs-ok); }
+.steps span.on { color: var(--cs-accent-ink); border-color: color-mix(in srgb, var(--cs-orange) 55%, transparent); background: color-mix(in srgb, var(--cs-orange) 12%, transparent); }
+.steps span.on i { background: var(--cs-accent); }
 .scene { position: absolute; left: 26px; right: 26px; top: 54px; bottom: 20px; display: grid; grid-template-rows: 42px 1fr; row-gap: 12px; }
 .ask { display: flex; align-items: center; gap: 12px; padding: 0 16px 0 8px; background: var(--cs-bg-raised); border: 1px solid var(--cs-line); border-radius: 12px; box-shadow: var(--cs-shadow); min-width: 0; }
-.ask .who { font: 700 11px/1 var(--cs-font-mono); letter-spacing: var(--cs-tracking-caps); text-transform: uppercase; color: var(--cs-accent-ink); background: color-mix(in srgb, var(--cs-orange) 15%, transparent); padding: 7px 9px; border-radius: 7px; white-space: nowrap; }
-.ask .txt { font: 500 17px/1.2 var(--cs-font-body); color: var(--cs-ink); white-space: nowrap; }
+.who { font: 700 11px/1 var(--cs-font-mono); letter-spacing: var(--cs-tracking-caps); text-transform: uppercase; color: var(--cs-accent-ink); background: color-mix(in srgb, var(--cs-orange) 15%, transparent); padding: 7px 9px; border-radius: 7px; white-space: nowrap; }
+.ask .txt { font: 500 18px/1.2 var(--cs-font-body); color: var(--cs-ink); white-space: nowrap; }
 .caret { display: inline-block; width: 2px; height: 1.15em; background: var(--cs-accent); vertical-align: -0.2em; margin-left: 1px; }
-.main { display: grid; grid-template-columns: 1fr 368px; column-gap: 18px; min-height: 0; }
+.main { display: none; grid-template-columns: 1fr 340px; column-gap: 18px; min-height: 0; }
+.main.on { display: grid; }
 .left { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
 .panel { background: var(--cs-bg-raised); border: 1px solid var(--cs-line); border-radius: 12px; box-shadow: var(--cs-shadow); overflow: hidden; }
 .tabbar { display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 30px; border-bottom: 1px solid var(--cs-line); }
@@ -49,49 +55,92 @@ body { color: var(--cs-ink); font-family: var(--cs-font-body); -webkit-font-smoo
 .tabbar .file { font: 600 12.5px/1 var(--cs-font-mono); color: var(--cs-ink); }
 .tabbar .meta { margin-left: auto; font: 500 12px/1 var(--cs-font-mono); color: var(--cs-ink-3); }
 pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
+/* real output is shown as typed: no programming ligatures ("->" stays two characters) */
+pre, .args, .install, .tile span, .slot span, .badge, .chip, .lyr { font-variant-ligatures: none; }
 .src { padding: 9px 12px 10px; font-size: 15px; line-height: 1.5; counter-reset: ln; }
 .src .ln { display: block; height: 1.5em; }
 .src .ln::before { counter-increment: ln; content: counter(ln); display: inline-block; width: 1.3em; margin-right: .75em; text-align: right; color: var(--cs-ink-3); opacity: .5; }
 .src .ln.blank::before { content: ""; counter-increment: none; }
 .t-fn { color: var(--cs-syn-fn); } .t-str { color: var(--cs-syn-str); } .t-num { color: var(--cs-syn-num); }
 .t-op { color: var(--cs-syn-pipe); font-weight: 700; } .t-com { color: var(--cs-syn-com); font-style: italic; }
-.t-name { color: var(--cs-syn-name); font-weight: 500; } .t-p { color: var(--cs-ink-3); }
-.term { flex: 1; min-height: 0; padding: 10px 14px; background: var(--cs-bg-sunken); border: 1px solid var(--cs-line); border-radius: 12px; font-size: 13px; line-height: 1.5; color: var(--cs-ink-2); overflow: hidden; }
+.t-name { color: var(--cs-syn-name); font-weight: 500; } .t-p { color: var(--cs-ink-3); } .t-kw { color: var(--cs-syn-kw); }
+.term { flex: 1; min-height: 0; padding: 10px 14px; background: var(--cs-bg-sunken); border: 1px solid var(--cs-line); border-radius: 12px; font-size: 13.5px; line-height: 1.5; color: var(--cs-ink-2); overflow: hidden; }
 .term .pr { color: var(--cs-syn-prompt); font-weight: 700; }
 .term .cmd { color: var(--cs-ink); }
-.term .ok { color: var(--cs-ok); font-weight: 700; }
+.ok { color: var(--cs-ok); font-weight: 700; }
+.term .hi { color: var(--cs-ink); }
+.prl { background: var(--cs-ok-bg); border-radius: 4px; padding: 1px 5px; margin-left: -5px; }
+#cterm { font-size: 14.5px; }
 .term .note { color: var(--cs-ink-3); }
-.term .sw { display: inline-block; width: .8em; height: .8em; border-radius: 2px; vertical-align: -0.05em; margin: 0 .2em 0 0; border: 1px solid rgba(255,255,255,.25); }
-.term .dim { color: var(--cs-ink-3); }
+.sw { display: inline-block; width: .8em; height: .8em; border-radius: 2px; vertical-align: -0.05em; margin: 0 .25em 0 0; border: 1px solid rgba(255,255,255,.25); }
+.term .dim, .dim { color: var(--cs-ink-3); }
 .card { position: relative; background: var(--cs-bg-sunken); border: 1px solid var(--cs-line); border-radius: 14px; overflow: hidden; box-shadow: var(--cs-shadow); }
 .card .wait { position: absolute; inset: 0; display: grid; place-items: center; font: 500 12.5px/1 var(--cs-font-mono); color: var(--cs-ink-3); }
-/* the dark studio backdrop (--bg dark); stageAt() sets the photo's own backdrop profile behind it, placed where
+/* the dark studio backdrop (--bg dark); photoAt() sets the photo's own backdrop profile behind it, placed where
    the photo sits in each frame, so its faded edges melt in: the model sits on the dark page, no light card */
 .photo { position: absolute; inset: 0; background: #29292B; overflow: hidden; }
 .photo img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: 50% 50%;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 3%, #000 97%, transparent), linear-gradient(180deg, transparent, #000 3%, #000 97%, transparent);
   -webkit-mask-composite: source-in; mask-composite: intersect; }
 .chip { position: absolute; left: 10px; top: 10px; font: 500 11px/1 var(--cs-font-mono); color: var(--cs-ink-2); background: rgba(14, 15, 18, .72); border-radius: 6px; padding: 5px 7px; }
-.badges { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
-.badge { display: inline-flex; align-items: center; gap: 6px; font: 600 12px/1 var(--cs-font-mono); padding: 7px 9px; border-radius: 7px; white-space: nowrap; background: rgba(14, 15, 18, .86); color: var(--cs-ink); }
+.badges { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.badge { display: inline-flex; align-items: center; gap: 7px; font: 600 13.5px/1 var(--cs-font-mono); padding: 8px 10px; border-radius: 8px; white-space: nowrap; background: rgba(14, 15, 18, .88); color: var(--cs-ink); }
 .badge.ok { color: var(--cs-ok); }
-.badge.ok::before { content: ""; width: 9px; height: 5px; border-left: 2.5px solid currentColor; border-bottom: 2.5px solid currentColor; transform: translateY(-2px) rotate(-45deg); }
-.badge .sw { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.badge.ok::before { content: ""; width: 10px; height: 5px; border-left: 2.5px solid currentColor; border-bottom: 2.5px solid currentColor; transform: translateY(-2px) rotate(-45deg); }
+.badge .sw { width: 11px; height: 11px; border-radius: 3px; margin: 0; }
+
+/* design scene: the agent's MCP tool call and its result */
+.call .tabbar { gap: 8px; }
+.via { font: 700 10.5px/1 var(--cs-font-mono); letter-spacing: var(--cs-tracking-caps); text-transform: uppercase; color: var(--cs-bg); background: var(--cs-teal); padding: 5px 7px; border-radius: 6px; }
+.call .who { padding: 5px 7px; font-size: 10.5px; }
+.call .tool { font: 600 13px/1 var(--cs-font-mono); color: var(--cs-ink); }
+.call .tool b { color: var(--cs-syn-fn); }
+.args { display: grid; grid-template-columns: auto 1fr; column-gap: 14px; padding: 8px 14px 9px; font: 500 14px/1.42 var(--cs-font-mono); }
+.args .k { color: var(--cs-ink-3); text-align: right; }
+.args .v { min-width: 0; white-space: pre; color: var(--cs-ink); }
+.args .code { border-left: 2px solid var(--cs-line-strong); padding-left: 10px; margin-bottom: 3px; }
+.args .code .ln { display: block; height: 1.42em; }
+.args .hidden { visibility: hidden; }
+.result { flex: 1; display: flex; flex-direction: column; font-size: 13px; line-height: 1.45; }
+.result .rh { display: flex; align-items: center; gap: 8px; font: 700 10.5px/1 var(--cs-font-mono); letter-spacing: var(--cs-tracking-caps); text-transform: uppercase; color: var(--cs-ink-3); margin-bottom: 5px; }
+.result .rh .st { margin-left: auto; letter-spacing: 0; text-transform: none; font-weight: 600; }
+
+/* slice scene */
+#m-slice .left .term { flex: none; }
+.tp { position: relative; flex: 1; min-height: 0; border-radius: 12px; overflow: hidden; background: #101216; border: 1px solid var(--cs-line); }
+.tp canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tp .chip { top: auto; bottom: 10px; background: rgba(14, 15, 18, .8); }
+.tp .lyr { position: absolute; right: 10px; bottom: 10px; font: 600 12.5px/1 var(--cs-font-mono); color: var(--cs-ink); background: rgba(14, 15, 18, .8); border-radius: 6px; padding: 6px 8px; }
+.stats { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tile { background: var(--cs-bg-raised); border: 1px solid var(--cs-line); border-radius: 12px; padding: 13px 14px 12px; }
+.tile b { display: block; font: 700 31px/1 var(--cs-font-display); letter-spacing: var(--cs-tracking-display); color: var(--cs-ink); white-space: nowrap; }
+.tile span { display: block; margin-top: 7px; font: 500 12px/1.2 var(--cs-font-mono); color: var(--cs-ink-3); white-space: nowrap; }
+.tile.hl b { color: var(--cs-accent-ink); }
+.tile.pend { opacity: .4; }
+.tile.pend b { visibility: hidden; }
+.slot { display: flex; align-items: center; gap: 11px; padding: 10px 12px; background: var(--cs-bg-raised); border: 1px solid var(--cs-line); border-radius: 12px; }
+.slot .sw { width: 26px; height: 26px; border-radius: 7px; border: 1px solid rgba(255,255,255,.2); flex: none; margin: 0; }
+.slot div { min-width: 0; flex: 1; }
+.slot b { display: block; font: 600 14.5px/1.2 var(--cs-font-body); }
+.slot span { display: block; font: 500 11.5px/1.3 var(--cs-font-mono); color: var(--cs-ink-3); margin-top: 2px; white-space: nowrap; }
+.slot em { font: 700 20px/1 var(--cs-font-display); font-style: normal; color: var(--cs-ink); white-space: nowrap; }
 
 /* end card */
 .end { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 40px; }
-.end .wm { height: 58px; }
-.end .tag { font: 500 27px/1.25 var(--cs-font-display); letter-spacing: var(--cs-tracking-display); margin: 18px 0 0; }
+.end .wm { height: 52px; }
+.end .tag { font: 500 26px/1.28 var(--cs-font-display); letter-spacing: var(--cs-tracking-display); margin: 20px 0 0; }
 .end .tag b { color: var(--cs-accent-ink); font-weight: 700; }
-.end .tag span { color: var(--cs-ink-2); }
-.thumbs { display: flex; gap: 12px; margin-top: 22px; }
-.thumbs div { width: 104px; height: 104px; border-radius: 12px; overflow: hidden; background: #29292A; border: 1px solid var(--cs-line); }
-.thumbs img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.install { margin-top: 22px; font: 500 13.5px/1 var(--cs-font-mono); color: var(--cs-ink); background: var(--cs-bg-sunken); border: 1px solid var(--cs-line-strong); border-radius: 10px; padding: 12px 16px; white-space: nowrap; }
+.end .nums { margin: 12px 0 0; font: 500 13px/1.4 var(--cs-font-body); color: var(--cs-ink-3); }
+.end .nums b { color: var(--cs-ink-2); font-weight: 600; }
+.setup { margin-top: 22px; display: grid; grid-template-columns: auto auto; column-gap: 12px; row-gap: 9px; align-items: center; justify-content: center; }
+.setup .lbl { white-space: nowrap; font: 700 11px/1 var(--cs-font-mono); letter-spacing: var(--cs-tracking-caps); text-transform: uppercase; color: var(--cs-ink-3); text-align: right; }
+.setup .lbl i { font-style: normal; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--cs-accent); color: var(--cs-on-accent); margin-right: 7px; font-size: 11px; letter-spacing: 0; }
+.install { font: 500 13.5px/1 var(--cs-font-mono); color: var(--cs-ink); background: var(--cs-bg-sunken); border: 1px solid var(--cs-line-strong); border-radius: 10px; padding: 11px 15px; white-space: nowrap; text-align: left; }
 .install .pr { color: var(--cs-syn-prompt); font-weight: 700; margin-right: 8px; }
-.alt { margin-top: 10px; font: 500 12.5px/1 var(--cs-font-mono); color: var(--cs-ink-3); }
+.alt { font: 500 12.5px/1 var(--cs-font-mono); color: var(--cs-ink-3); text-align: left; padding-left: 4px; }
 .alt code { font: inherit; color: var(--cs-ink-2); }
-.urls { margin-top: 20px; display: flex; gap: 14px; align-items: center; font: 600 16px/1 var(--cs-font-mono); }
+.urls { margin-top: 22px; display: flex; gap: 14px; align-items: center; font: 600 16px/1 var(--cs-font-mono); }
 .urls a { color: var(--cs-accent-ink); text-decoration: none; }
 .urls i { width: 4px; height: 4px; border-radius: 50%; background: var(--cs-ink-3); }
 
@@ -112,22 +161,18 @@ pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
 .gf { margin-top: 12px; display: flex; gap: 14px; font: 500 12px/1 var(--cs-font-mono); color: var(--cs-ink-3); }
 .gf a { color: var(--cs-accent-ink); text-decoration: none; margin-left: auto; }
 
-/* ------------------------------------------------------------------ print still */
+/* ------------------------------------------------------------------ multi-colour still */
 #print { padding: 22px 28px; }
-.pgrid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; margin-top: 14px; }
+.pgrid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; margin-top: 16px; }
 .pcol { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-#print .src { font-size: 13px; }
-.pcard { position: relative; height: 212px; border-radius: 12px; overflow: hidden; background: #29292A; border: 1px solid var(--cs-line); }
+.pcard { position: relative; height: 214px; border-radius: 12px; overflow: hidden; background: #29292A; border: 1px solid var(--cs-line); }
 .pcard img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.gcode { position: relative; height: 176px; border-radius: 12px; overflow: hidden; background: #101216; border: 1px solid var(--cs-line); }
-.gcode canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.gcode .chip { top: auto; bottom: 10px; color: var(--cs-ink-2); background: rgba(14, 15, 18, .8); }
-.pterm { flex: 1; padding: 10px 14px; font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.slots { display: flex; gap: 10px; }
-.slot { flex: 1; display: flex; align-items: center; gap: 9px; padding: 9px 10px; background: var(--cs-bg-raised); border: 1px solid var(--cs-line); border-radius: 10px; }
-.slot .sw { width: 24px; height: 24px; border-radius: 6px; border: 1px solid rgba(255,255,255,.2); flex: none; }
-.slot b { display: block; font: 600 13px/1.2 var(--cs-font-body); }
-.slot span { display: block; font: 500 11px/1.3 var(--cs-font-mono); color: var(--cs-ink-3); margin-top: 2px; white-space: nowrap; }
+#print .slots { display: flex; flex-direction: column; gap: 8px; }
+#print .result { flex: none; }
+#print .result pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tabbar .tool, .tabbar .meta { white-space: nowrap; }
+#print .pnote { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; }
+#print .pnote { flex: none; padding: 9px 12px; line-height: 1.5; }
 
 /* ------------------------------------------------------------------ thumbnail */
 #thumb { width: 240px; height: 240px; }
@@ -138,23 +183,44 @@ pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
 <main id="stage" class="view" aria-label="CodeSculpt demo">
   <header class="hd"><img src="logo/wordmark-dark.svg" alt="CodeSculpt"><span class="ver" id="ver"></span><div class="steps" id="steps"></div></header>
   <section class="scene" id="scene">
-    <div class="ask"><span class="who">agent</span><span class="txt" id="ask"></span></div>
-    <div class="main">
+    <div class="ask"><span class="who">you</span><span class="txt" id="ask"></span></div>
+
+    <div class="main" id="m-mcp">
       <div class="left">
-        <div class="panel"><div class="tabbar"><span class="lights"><span></span><span></span><span></span></span><span class="file" id="file"></span><span class="meta" id="meta"></span></div><pre class="src" id="src"></pre></div>
-        <pre class="term" id="term"></pre>
+        <div class="panel call"><div class="tabbar"><span class="who">your agent</span><span class="via">MCP</span><span class="tool" id="mtool"></span><span class="meta" id="mmeta"></span></div>
+          <div class="args" id="margs"></div></div>
+        <div class="term result"><div class="rh"><span>tool result</span><span class="st" id="mstate"></span></div><pre id="mout"></pre></div>
       </div>
-      <div class="card" id="card"><div class="wait" id="wait">waiting for a script</div>
-        <div class="photo" id="photo"><img id="img" alt=""><span class="chip">studio render · codesculpt</span><div class="badges" id="badges"></div></div>
+      <div class="card"><div class="wait">waiting for the tool call</div>
+        <div class="photo"><img alt=""><span class="chip">studio render · codesculpt</span><div class="badges"></div></div></div>
+    </div>
+
+    <div class="main" id="m-cli">
+      <div class="left">
+        <div class="panel"><div class="tabbar"><span class="lights"><span></span><span></span><span></span></span><span class="file" id="cfile"></span><span class="meta" id="cmeta"></span></div><pre class="src" id="csrc"></pre></div>
+        <pre class="term" id="cterm"></pre>
       </div>
+      <div class="card"><div class="wait">waiting for a script</div>
+        <div class="photo"><img alt=""><span class="chip">studio render · codesculpt</span><div class="badges"></div></div></div>
+    </div>
+
+    <div class="main" id="m-slice">
+      <div class="left">
+        <pre class="term" id="sterm" style="white-space: pre-wrap; overflow-wrap: anywhere;"></pre>
+        <div class="tp"><canvas id="sgc"></canvas><span class="lyr" id="slyr"></span><span class="chip" id="schip"></span></div>
+      </div>
+      <div class="stats"><div class="tiles" id="stiles"></div><div class="stats" id="sslots"></div></div>
     </div>
   </section>
   <section class="end" id="end">
     <img class="wm" src="logo/wordmark-dark.svg" alt="CodeSculpt">
-    <p class="tag">Code-first 3D modelling for <b>LLM agents</b> and <b>makers</b>:<br><span>model, view, render and print</span></p>
-    <div class="thumbs" id="thumbs"></div>
-    <div class="install"><span class="pr">$</span><span id="install"></span></div>
-    <div class="alt" id="alt"></div>
+    <p class="tag" id="pitch"></p>
+    <p class="nums" id="nums"></p>
+    <div class="setup">
+      <span class="lbl"><i>1</i>install</span><div class="install"><span class="pr">$</span><span id="install"></span></div>
+      <span></span><div class="alt" id="alt"></div>
+      <span class="lbl"><i>2</i>add MCP</span><div class="install"><span class="pr">$</span><span id="mcpsetup"></span></div>
+    </div>
     <div class="urls"><a id="site"></a><i></i><a id="repo"></a></div>
   </section>
 </main>
@@ -169,13 +235,14 @@ pre { margin: 0; font-family: var(--cs-font-mono); white-space: pre; }
   <header class="gh"><div><h1 id="ptitle"></h1><p id="psub"></p></div><img src="logo/wordmark-dark.svg" alt="CodeSculpt"></header>
   <section class="pgrid">
     <div class="pcol">
-      <div class="panel"><div class="tabbar"><span class="lights"><span></span><span></span><span></span></span><span class="file" id="pfile"></span><span class="meta" id="pmeta"></span></div><pre class="src" id="psrc"></pre></div>
-      <pre class="term pterm" id="pterm"></pre>
+      <div class="panel call"><div class="tabbar"><span class="who">your agent</span><span class="via">MCP</span><span class="tool" id="ptool"></span><span class="meta" id="pmeta"></span></div>
+        <div class="args" id="pargs"></div></div>
+      <div class="term result"><div class="rh"><span>tool result</span></div><pre id="pout"></pre></div>
     </div>
     <div class="pcol">
       <div class="pcard"><img id="pimg" alt=""><span class="chip">studio render · codesculpt</span></div>
-      <div class="gcode"><canvas id="gc"></canvas><span class="chip" id="gchip"></span></div>
-      <div class="slots" id="slots"></div>
+      <div class="slots" id="pslots"></div>
+      <pre class="term pnote" id="pnote"></pre>
     </div>
   </section>
 </main>
@@ -191,14 +258,16 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+const prog = (u, [a, b]) => clamp((u - a) / (b - a), 0, 1);
 
 // zoom the 960-wide layout to the window; the stage is as tall as the window allows
+let ZOOM = 1;
 function fit() {
   const v = document.querySelector(`#${LAYOUT}`);
   if (LAYOUT === "thumb") return;
-  const z = innerWidth / 960;
-  v.style.zoom = z;
-  v.style.height = `${innerHeight / z}px`;
+  ZOOM = innerWidth / 960;
+  v.style.zoom = ZOOM;
+  v.style.height = `${innerHeight / ZOOM}px`;
 }
 fit();
 
@@ -214,18 +283,18 @@ function highlight(line) {
   }
   return out + esc(line.slice(last));
 }
+const swatches = (s) => s.replace(/#([0-9A-Fa-f]{6})\b/g, (_, h) => `<span class="sw" style="background:#${h}"></span>#${h}`);
 
-// one terminal line of real output -> html (part lines end at " at=", marked with …)
+// one line of real output -> html. Nothing is changed; part lines are cut at " at=" (marked …).
 function outHtml(l) {
-  if (l.startsWith("OK ")) return `<span class="ok">OK</span>${esc(l.slice(2))}`;
-  if (l.startsWith("PRINT ")) return esc(l.replace(/: ok$/, ": ")) + `<span class="ok">ok</span>`;
-  if (l.startsWith("NOTE: bambu slots:")) {
-    return `<span class="note">NOTE: bambu slots:</span>` + esc(l.slice(18)).replace(/#([0-9A-F]{6})/g, (_, h) => `<span class="sw" style="background:#${h}"></span>#${h}`);
-  }
+  if (l.startsWith("OK ")) return `<span class="ok">OK</span><span class="hi">${esc(l.slice(2))}</span>`;
+  if (l.startsWith("PRINT ")) return `<span class="prl"><span class="hi">${esc(l.replace(/: ok$/, ": "))}</span>` + (l.endsWith(": ok") ? `<span class="ok">ok</span>` : "") + `</span>`;
+  if (l.startsWith("NOTE: bambu slots:")) return `<span class="note">NOTE: bambu slots:</span>` + swatches(esc(l.slice(18)));
   if (l.startsWith("- ")) {
     const i = l.indexOf(" at=");
     return i > 0 ? esc(l.slice(0, i)) + ` <span class="dim">…</span>` : esc(l);
   }
+  if (l.startsWith("print ")) return `<span class="hi">${swatches(esc(l))}</span>`;
   return esc(l);
 }
 
@@ -238,6 +307,7 @@ const frame2 = () => new Promise((r) => requestAnimationFrame(() => requestAnima
 
 let D = null, CUT = null;
 const PHOTO = 0.86;   // the studio frames parts tightly: draw the photo a little smaller than its card
+const LIFT = 0.07;    // and a little above its centre, clear of the badges
 // the dark studio backdrop down the edges of a render (image height fraction -> colour), averaged over the
 // renders' left and right edges; drawn behind the photo at the photo's own scale and shift
 const BACKDROP = [[0, "#17181C"], [0.05, "#1B1B1F"], [0.11, "#212124"], [0.17, "#252628"], [0.23, "#29292B"],
@@ -249,95 +319,200 @@ function preload(url) {
   return cache.get(url);
 }
 
+// ------------------------------------------------------------------ pieces shared by the stage and the stills
+function argsHtml(s, codeShown, codeLine, otherShown) {
+  // the tool call's arguments as the agent sends them: the script in `code`, then the rest as JSON values
+  const rows = [`<span class="k">code</span><div class="v code">${s.lines.map((l, i) => {
+    if (i >= codeShown.length) return `<span class="ln"> </span>`;
+    return `<span class="ln">${highlight(codeShown[i])}${i === codeLine ? `<span class="caret"></span>` : ""}</span>`;
+  }).join("")}</div>`];
+  Object.entries(s.args).forEach(([k, v], i) => {
+    const hid = i >= otherShown ? " hidden" : "";
+    rows.push(`<span class="k${hid}">${esc(k)}</span><span class="v${hid}">${esc(JSON.stringify(v))}</span>`);
+  });
+  return rows.join("");
+}
+function slotsHtml(st) {
+  return st.slots.map((x) => `<div class="slot"><span class="sw" style="background:${x.hex}"></span><div><b>Slot ${x.slot} · ${esc(x.parts.join(", "))}</b><span>${x.hex} · ${esc(x.type)}</span></div><em>${x.grams} g</em></div>`).join("");
+}
+function tilesHtml(st, n) {
+  const t = [[st.time, "print time", "hl"], [`${st.grams} g`, `${st.slots.length} filaments`, ""],
+    [st.colour_changes, "colour changes", ""], [st.layers, "layers", ""]];
+  // before the slicer answers, each tile shows only its label
+  return t.map(([v, l, c], i) => `<div class="tile ${c}${i < n ? "" : " pend"}"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("");
+}
+
+// toolpaths from the sliced file, top view, drawn up to layer `upto` (index into layers)
+function drawToolpaths(cv, s, upto) {
+  const tp = s.toolpaths, W = Math.round(cv.clientWidth * ZOOM), H = Math.round(cv.clientHeight * ZOOM);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const g = cv.getContext("2d"), b = tp.bounds, pad = 0.1;
+  g.clearRect(0, 0, W, H);
+  if (upto < 0) return;
+  const sc = Math.min(W * (1 - 2 * pad) / (b[2] - b[0]), H * (1 - 2 * pad - 0.1) / (b[3] - b[1]));
+  const ox = (W - sc * (b[2] - b[0])) / 2, oy = (H - sc * (b[3] - b[1])) / 2 + 0.05 * H;
+  const zTop = tp.layers[Math.min(upto, tp.layers.length - 1)];
+  g.lineCap = "round"; g.lineJoin = "round";
+  for (const p of tp.paths) { // bottom layer first, so the top layers show
+    if (p.f === "Prime tower" || p.z > zTop + 1e-6) continue;
+    g.strokeStyle = tp.colors[p.t] || "#888";
+    g.lineWidth = Math.max(1, 0.26 * sc);   // thinner than the 0.42 mm lines, so the toolpaths show
+    g.globalAlpha = p.z === zTop && upto < tp.layers.length - 1 ? 1 : 0.55 + 0.45 * (p.z / tp.zmax);
+    g.beginPath();
+    for (let i = 0; i < p.xy.length; i += 2) {
+      const x = ox + (p.xy[i] - b[0]) * sc, y = H - (oy + (p.xy[i + 1] - b[1]) * sc);
+      i ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+}
+
 // ------------------------------------------------------------------ stage timeline
 function timeline() {
-  const c = CUT, n = D.scenes.length;
-  return { total: n * c.scene + c.end, n };
+  let t = 0;
+  const starts = D.scenes.map((s) => { const a = t; t += CUT.scenes[s.id].dur; return a; });
+  return { starts, scenes: t, total: t + CUT.end, n: D.scenes.length };
+}
+function steps(k, end) {
+  $("steps").innerHTML = D.scenes.map((s, i) => `<span class="${i === k ? "on" : i < k || end ? "done" : ""}"><i>${i < k || end ? "✓" : i + 1}</i>${esc(s.step)}</span>`).join("");
 }
 // cut options: start (the loop begins this far in, so a GIF's first frame is a finished scene),
 // intro (seconds of end card before the first scene, for a video poster frame), end_hold (no fade at the end)
 function stageAt(t) {
-  const c = CUT, { total, n } = timeline();
-  const steps = (k) => { $("steps").innerHTML = Array.from({ length: n + 1 }, (_, i) => `<span class="${i === k ? "on" : ""}"></span>`).join(""); };
+  const c = CUT, T = timeline();
   if (c.intro && t < c.intro) { // title card: the end card, already in place, fading out into scene 1
-    steps(-1);
+    steps(-1, false);
     $("scene").style.opacity = 0;
     $("end").style.display = "flex";
     $("end").style.opacity = 1 - ease((t - (c.intro - c.fade_out)) / c.fade_out);
-    return null;
+    return [];
   }
-  const last = c.end_hold && t - (c.intro || 0) >= total - 1e-3;
-  t = last ? total - 1e-3 : t - (c.intro || 0) + (c.start || 0);
-  t = ((t % total) + total) % total;
-  const k = Math.floor(t / c.scene);
-  steps(Math.min(k, n));
-  if (k >= n) { // end card
-    const u = t - n * c.scene;
+  const last = c.end_hold && t - (c.intro || 0) >= T.total - 1e-3;
+  t = last ? T.total - 1e-3 : t - (c.intro || 0) + (c.start || 0);
+  t = ((t % T.total) + T.total) % T.total;
+  let k = T.starts.findIndex((a, i) => t < a + c.scenes[D.scenes[i].id].dur);
+  if (k < 0) k = T.n;
+  if (k >= T.n) { // end card
+    steps(T.n, true);
+    const u = t - T.scenes;
     $("scene").style.opacity = 0;
     $("end").style.opacity = ease(u / c.fade_in) * (c.end_hold ? 1 : 1 - ease((u - (c.end - c.fade_out)) / c.fade_out));
     $("end").style.display = "flex";
-    return null;
+    return [];
   }
+  steps(k, false);
   $("end").style.display = "none";
-  const s = D.scenes[k], u = t - k * c.scene;
-  $("scene").style.opacity = ease(u / c.fade_in) * (1 - ease((u - (c.scene - c.fade_out)) / c.fade_out));
+  const s = D.scenes[k], ct = c.scenes[s.id], u = t - T.starts[k];
+  $("scene").style.opacity = ease(u / c.fade_in) * (1 - ease((u - (ct.dur - c.fade_out)) / c.fade_out));
   const caretOn = Math.floor(t / 0.45) % 2 === 0;
+  for (const m of ["mcp", "cli", "slice"]) $(`m-${m}`).classList.toggle("on", m === s.kind);
 
-  // request
-  const ra = clamp((u - c.req[0]) / (c.req[1] - c.req[0]), 0, 1);
-  const rn = Math.round(ra * s.ask.length);
-  $("ask").innerHTML = esc(s.ask.slice(0, rn)) + (u < c.code[0] && (ra < 1 || caretOn) ? `<span class="caret"></span>` : "");
+  // the request
+  const ra = prog(u, ct.req);
+  $("ask").innerHTML = esc(s.ask.slice(0, Math.round(ra * s.ask.length))) +
+    (u < (ct.call ?? ct.code?.[0] ?? ct.cmd[0]) && (ra < 1 || caretOn) ? `<span class="caret"></span>` : "");
+  if (s.kind === "mcp") return mcpAt(s, ct, u, k, caretOn);
+  if (s.kind === "cli") return cliAt(s, ct, u, k, caretOn);
+  return sliceAt(s, ct, u);
+}
 
-  // script, typed
-  $("file").textContent = s.file;
-  $("meta").textContent = `${s.lines.length} lines · ${s.tokens} tokens`;
+function typed(s, ct, u) {
   const text = s.lines.join("\n");
-  const ca = clamp((u - c.code[0]) / (c.code[1] - c.code[0]), 0, 1);
-  const cn = Math.round(ca * text.length);
-  const typing = u >= c.code[0] && u < c.cmd[0];
-  const shown = text.slice(0, cn).split("\n");
-  $("src").innerHTML = s.lines.map((_, i) => {
-    if (i >= shown.length) return `<span class="ln blank"> </span>`;
-    const caret = typing && i === shown.length - 1 && (ca < 1 || caretOn) ? `<span class="caret"></span>` : "";
-    return `<span class="ln">${highlight(shown[i])}${caret}</span>`;
-  }).join("");
-
-  // command, then output lines
-  const term = [];
-  if (u >= c.cmd[0]) {
-    const cmd = s.cmd_lines.join("\n");
-    const ma = clamp((u - c.cmd[0]) / (c.cmd[1] - c.cmd[0]), 0, 1);
-    const typed = cmd.slice(0, Math.round(ma * cmd.length)).split("\n");
-    typed.forEach((l, i) => term.push((i === 0 ? `<span class="pr">$</span> ` : "") + `<span class="cmd">${esc(i === 0 ? l.replace(/^\$ /, "") : l)}</span>`));
-    s.out.forEach((l, i) => { if (u >= c.line0 + i * c.line_dt) term.push(outHtml(l)); });
-  }
-  $("term").innerHTML = term.join("\n");
-
-  // the model: studio render frames, turntable (one frame per 1/15 s)
-  const m = u - c.model;
-  $("photo").style.opacity = ease(m / 0.22);
-  $("wait").style.opacity = u >= c.cmd[0] ? 0 : 1;
+  const ca = prog(u, ct.code);
+  return { shown: text.slice(0, Math.round(ca * text.length)).split("\n"), done: ca >= 1, typing: u >= ct.code[0] && ca < 1 };
+}
+function outLines(s, ct, u) {
+  return s.out.filter((_, i) => u >= ct.line0 + i * ct.line_dt);
+}
+function photoAt(main, s, ct, u, k) {
+  const photo = main.querySelector(".photo"), img = photo.querySelector("img");
+  const m = u - ct.model;
+  photo.style.opacity = ease(m / 0.22);
+  main.querySelector(".wait").style.opacity = m >= 0 ? 0 : 1;
   const fi = clamp(Math.floor(Math.max(0, m) * D.turn_fps), 0, s.frames.length - 1);
   // ?still=1 (hook still): the first scene shows its own high-sample render, no turntable
-  const f = Q.get("still") && k === 0 ? { src: D.still, s: 1, du: 0, dv: 0 } : s.frames[fi];
-  const img = $("img");
+  const still = Q.get("still") && k === 0;
+  const f = still ? { src: D.still, s: 1, du: 0, dv: 0 } : s.frames[fi];
   if (img.dataset.src !== f.src) { img.src = f.src; img.dataset.src = f.src; }
   // scale and shift from make_demo.py hold the studio camera still over the turn
-  const sc = f === s.frames[fi] ? PHOTO : 0.94;
-  img.style.transform = `translate(${(sc * f.du * 50).toFixed(3)}%, ${(-sc * f.dv * 50).toFixed(3)}%) scale(${(sc * f.s).toFixed(4)})`;
-  $("photo").style.background = backdrop(sc * f.s, -sc * f.dv * 0.5);
-  const allIn = u >= c.line0 + (s.out.length - 1) * c.line_dt;
-  $("badges").innerHTML = allIn ? s.badges.map((b) => `<span class="badge ${b.kind}">${b.sw ? b.sw.map((h) => `<span class="sw" style="background:${h}"></span>`).join("") : ""}${esc(b.text)}</span>`).join("") : "";
-  return img;
+  const sc = still ? 0.94 : PHOTO;
+  img.style.transform = `translate(${(sc * f.du * 50).toFixed(3)}%, ${(-sc * f.dv * 50 - LIFT * 100).toFixed(3)}%) scale(${(sc * f.s).toFixed(4)})`;
+  photo.style.background = backdrop(sc * f.s, -sc * f.dv * 0.5 - LIFT);
+  const allIn = u >= ct.line0 + (s.out.length - 1) * ct.line_dt;
+  photo.querySelector(".badges").innerHTML = allIn ? s.badges.map((b) => `<span class="badge ${b.kind}">${b.sw ? b.sw.map((h) => `<span class="sw" style="background:${h}"></span>`).join("") : ""}${esc(b.text)}</span>`).join("") : "";
+  return [img];
+}
+
+function mcpAt(s, ct, u, k, caretOn) {
+  const main = $("m-mcp");
+  main.querySelector(".call").style.opacity = ease((u - ct.call) / 0.2);
+  $("mtool").innerHTML = `${esc(s.server)} › <b>${esc(s.tool)}</b>`;
+  $("mmeta").textContent = `${s.lines.length} lines · ${s.tokens} tokens`;
+  const ty = typed(s, ct, u);
+  const nArgs = Object.keys(s.args).length;
+  const other = Math.floor(prog(u, ct.args) * nArgs + 1e-6);
+  $("margs").innerHTML = argsHtml(s, u >= ct.code[0] ? ty.shown : [], ty.typing && (caretOn || !ty.done) ? ty.shown.length - 1 : -1, other);
+  const lines = outLines(s, ct, u);
+  const sent = u >= ct.args[1];
+  $("mstate").innerHTML = !sent ? "" : lines.length < s.out.length ? `<span class="dim">running…</span>` : `<span class="${s.is_error ? "" : "ok"}">isError: ${s.is_error}</span>`;
+  $("mout").innerHTML = lines.map(outHtml).join("\n");
+  main.querySelector(".result").style.opacity = sent ? 1 : 0.35;
+  return photoAt(main, s, ct, u, k);
+}
+
+function cliAt(s, ct, u, k, caretOn) {
+  const main = $("m-cli");
+  $("cfile").textContent = s.file;
+  $("cmeta").textContent = `${s.lines.length} lines · ${s.tokens} tokens`;
+  const ty = typed(s, ct, u);
+  const shown = u >= ct.code[0] ? ty.shown : [];
+  $("csrc").innerHTML = s.lines.map((_, i) => {
+    if (i >= shown.length) return `<span class="ln blank"> </span>`;
+    const caret = ty.typing && i === shown.length - 1 && (caretOn || !ty.done) ? `<span class="caret"></span>` : "";
+    return `<span class="ln">${highlight(shown[i])}${caret}</span>`;
+  }).join("");
+  $("cterm").innerHTML = termHtml(s, ct, u);
+  return photoAt(main, s, ct, u, k);
+}
+function termHtml(s, ct, u) {
+  const term = [];
+  if (u >= ct.cmd[0]) {
+    const cmd = s.cmd_lines.join("\n");
+    const typedCmd = cmd.slice(0, Math.round(prog(u, ct.cmd) * cmd.length)).split("\n");
+    typedCmd.forEach((l, i) => term.push((i === 0 ? `<span class="pr">$</span> ` : "") + `<span class="cmd">${esc(l)}</span>`));
+    outLines(s, ct, u).forEach((l) => term.push(outHtml(l)));
+  }
+  return term.join("\n");
+}
+
+function sliceAt(s, ct, u) {
+  $("sterm").innerHTML = termHtml(s, ct, u);
+  const L = s.toolpaths.layers.length;
+  const bp = prog(u, ct.build);
+  const upto = u < ct.build[0] ? -1 : Math.min(L - 1, Math.floor(bp * L));
+  drawToolpaths($("sgc"), s, upto);
+  $("slyr").style.opacity = upto < 0 ? 0 : 1;
+  $("slyr").textContent = upto < 0 ? "" : `layer ${upto + 1}/${L} · z ${s.toolpaths.layers[upto].toFixed(2)} mm`;
+  $("schip").textContent = upto < 0 ? (u >= ct.cmd[1] ? "slicing in OrcaSlicer…" : "") : s.gcode_label;
+  $("schip").style.opacity = u >= ct.cmd[1] ? 1 : 0;
+  const n = u < ct.stats ? 0 : Math.floor((u - ct.stats) / ct.stat_dt) + 1;
+  $("stiles").innerHTML = tilesHtml(s.stats, n);
+  $("sslots").innerHTML = slotsHtml(s.stats);
+  $("sslots").style.opacity = n > 4 ? 1 : 0;
+  return [];
 }
 
 function initStage() {
   $("ver").textContent = D.version.replace(/^codesculpt /, "v");
+  $("pitch").innerHTML = D.pitch.join("<br>");
+  const B = D.bench;
+  $("nums").innerHTML = `<b>${B.binary_mb} MB</b> binary · <b>${B.tokens}</b> fewer script tokens, about <b>${B.faster}</b> faster and <b>${B.smaller}</b> smaller than Blender ${B.blender} bpy on ${B.tasks} print tasks (measured with ${B.measured_with})`;
   $("install").textContent = D.install;
   $("alt").innerHTML = D.install_alt.map((a) => `or <code>${esc(a)}</code>`).join("&nbsp;&nbsp;·&nbsp;&nbsp;");
+  $("mcpsetup").textContent = D.mcp_setup;
   $("site").textContent = D.site.replace(/^https:\/\//, "");
   $("repo").textContent = D.repo.replace(/^https:\/\//, "");
-  $("thumbs").innerHTML = D.scenes.map((s) => `<div><img src="${s.thumb}" alt=""></div>`).join("");
 }
 
 // ------------------------------------------------------------------ gallery still
@@ -349,53 +524,30 @@ function initGallery() {
   $("gfoot").innerHTML = `<span>Renders: codesculpt --out x.studio.png · scripts: examples/gallery/</span><a>${esc(G.url.replace(/^https:\/\//, ""))}</a>`;
 }
 
-// ------------------------------------------------------------------ print still
+// ------------------------------------------------------------------ multi-colour still
 function initPrint() {
-  const P = D.print, s = D.scenes.find((x) => x.id === P.scene);
-  $("ptitle").innerHTML = `One script, <b>${P.slots.length} filaments</b>, print-ready`;
-  $("psub").textContent = `The .bambu.3mf puts each colour on its own filament slot; OrcaSlicer slices it headless.`;
-  $("pimg").src = P.still;
-  $("pfile").textContent = s.file;
+  const s = D.scenes.find((x) => x.kind === "mcp"), sl = D.scenes.find((x) => x.kind === "slice");
+  const out = s.args.out.find((f) => f.endsWith(".bambu.3mf"));
+  $("ptitle").innerHTML = `One MCP call, <b>${sl.stats.slots.length} filaments</b>, ready to slice`;
+  $("psub").textContent = `The agent's ${s.tool} call checks the key tag for an A1 and writes ${out}, each colour on its own filament slot.`;
+  $("pimg").src = D.print_still;
+  $("ptool").innerHTML = `${esc(s.server)} › <b>${esc(s.tool)}</b>`;
   $("pmeta").textContent = `${s.lines.length} lines · ${s.tokens} tokens`;
-  $("psrc").innerHTML = s.lines.map((l) => `<span class="ln">${highlight(l)}</span>`).join("");
-  const t = [];
-  t.push(`<span class="pr">$</span> <span class="cmd">${esc(s.cmd)}</span>`);
-  s.out.forEach((l) => t.push(outHtml(l)));
-  t.push(`<span class="pr">$</span> <span class="cmd">${esc(P.slice_cmd)}</span>`);
-  P.slice_out.forEach((l) => t.push(esc(l)));
-  $("pterm").innerHTML = t.join("\n");
-  $("slots").innerHTML = P.slots.map((x) => `<div class="slot"><span class="sw" style="background:${x.hex}"></span><div><b>Slot ${x.slot} · ${esc(x.part)}</b><span>${x.hex} · ${x.grams} g PLA</span></div></div>`).join("");
-  $("gchip").textContent = P.gcode_label;
-  drawGcode();
-}
-function drawGcode() {
-  const P = D.print, cv = $("gc"), r = cv.getBoundingClientRect(), z = parseFloat(document.querySelector("#print").style.zoom) || 1;
-  const W = Math.round(r.width * z), H = Math.round(r.height * z);
-  cv.width = W; cv.height = H;
-  const g = cv.getContext("2d"), b = P.toolpaths.bounds, pad = 0.12;
-  const sc = Math.min(W * (1 - 2 * pad) / (b[2] - b[0]), H * (1 - 2 * pad - 0.12) / (b[3] - b[1]));
-  const ox = (W - sc * (b[2] - b[0])) / 2, oy = (H - sc * (b[3] - b[1])) / 2 + 0.06 * H;
-  g.lineCap = "round"; g.lineJoin = "round";
-  for (const p of P.toolpaths.paths.filter((q) => q.f !== "Prime tower")) { // bottom layer first, so the top layers show
-    g.strokeStyle = P.toolpaths.colors[p.t] || "#888";
-    g.lineWidth = Math.max(1, 0.45 * sc);
-    g.globalAlpha = 0.55 + 0.45 * (p.z / P.toolpaths.zmax);
-    g.beginPath();
-    for (let i = 0; i < p.xy.length; i += 2) {
-      const x = ox + (p.xy[i] - b[0]) * sc, y = H - (oy + (p.xy[i + 1] - b[1]) * sc);
-      i ? g.lineTo(x, y) : g.moveTo(x, y);
-    }
-    g.stroke();
-  }
+  $("pargs").innerHTML = argsHtml(s, s.lines, -1, 99);
+  $("pout").innerHTML = s.out.map(outHtml).join("\n");
+  $("pslots").innerHTML = slotsHtml(sl.stats);
+  $("pnote").innerHTML = `<span class="pr">$</span> <span class="cmd">${esc(sl.cmd)}</span>\n${outHtml(sl.out[0])}`;
 }
 
 // ------------------------------------------------------------------ entry points for make_demo.py
 window.demoSet = async (t) => {
-  const img = stageAt(t);
-  if (img) await decoded(img);
+  const imgs = stageAt(t);
+  await Promise.all(imgs.map(decoded));
   await frame2();
   return true;
 };
+// any box in the visible layout whose text overflows (the photo is cropped on purpose)
+window.demoOverflow = () => JSON.stringify([...document.querySelectorAll(`#${LAYOUT} *`)].filter((e) => e.offsetParent && !e.closest(".photo") && e.tagName !== "CANVAS" && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1) && getComputedStyle(e).overflow !== "visible").map((e) => e.id || e.className || e.tagName));
 window.demoReady = (async () => {
   await document.fonts.ready;
   if (LAYOUT === "thumb") { await frame2(); return true; }
@@ -404,7 +556,8 @@ window.demoReady = (async () => {
   CUT = D.cuts[Q.get("cut") || "gif"];
   if (LAYOUT === "stage") {
     initStage();
-    await Promise.all(D.scenes.flatMap((s) => [...s.frames.map((f) => preload(f.src)), preload(s.thumb)]));
+    await Promise.all(D.scenes.flatMap((s) => (s.frames || []).map((f) => preload(f.src))));
+    if (Q.get("still")) await preload(D.still);
     await window.demoSet(parseFloat(Q.get("t") || "0"));
   } else if (LAYOUT === "gallery") {
     initGallery();
@@ -415,9 +568,7 @@ window.demoReady = (async () => {
   }
   await document.fonts.ready;
   await frame2();
-  // debug: report any box whose text overflows (the photo is cropped on purpose)
-  const bad = [...document.querySelectorAll(`#${LAYOUT} *`)].filter((e) => e.offsetParent && e.id !== "photo" && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1) && getComputedStyle(e).overflow !== "visible").map((e) => e.id || e.className || e.tagName);
-  document.documentElement.dataset.overflow = JSON.stringify(bad);
+  document.documentElement.dataset.overflow = window.demoOverflow();
   return true;
 })();
 window.demoReady.catch((e) => { document.body.dataset.error = String(e); console.error(e); });
