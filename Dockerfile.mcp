@@ -1,0 +1,25 @@
+# Remote MCP server: `codesculpt-mcp --http`, MCP Streamable HTTP on /mcp (docs/how-to/remote-mcp.md).
+# A static musl binary in an empty (scratch) image: no shell, no package manager, runs as a
+# non-root user and needs no writable path, so it runs with a read-only root filesystem.
+#   docker build -f Dockerfile.mcp -t codesculpt-mcp .
+#   docker run --rm -p 8787:8787 --read-only --cap-drop ALL --security-opt no-new-privileges codesculpt-mcp
+FROM rust:1.83-alpine AS builder
+RUN apk add --no-cache musl-dev
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+COPY grammar ./grammar
+# the two built-in files every session can load() (flower.png, mandala.svg)
+COPY examples/playground ./examples/playground
+RUN RUSTFLAGS="--remap-path-prefix=/root=/home -C target-feature=+crt-static" \
+    cargo build --locked --profile static-release -p codesculpt-mcp
+
+FROM scratch
+COPY --from=builder /src/target/static-release/codesculpt-mcp /codesculpt-mcp
+USER 65532:65532
+# one short line per healthy part: fewer tokens in every eval answer (set 0 for full lines)
+ENV CODESCULPT_TERSE=1
+EXPOSE 8787
+# HOST only: the port is $PORT when the platform sets one (Render, Railway), else 8787.
+# Options come from CODESCULPT_MCP_* variables, e.g. CODESCULPT_MCP_TOKEN, CODESCULPT_MCP_PUBLIC_URL.
+ENTRYPOINT ["/codesculpt-mcp", "--http", "0.0.0.0"]

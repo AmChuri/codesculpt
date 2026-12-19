@@ -279,6 +279,8 @@ Add CodeSculpt's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1
 }
 ```
 
+**Hosted, nothing to install:** `codesculpt-mcp --http` serves the same tools over MCP Streamable HTTP from one URL, for claude.ai and ChatGPT connectors, Cursor and Claude Code (`claude mcp add --transport http codesculpt https://<host>/mcp`). Each session keeps its own scene in memory, exports come back as download links, and a token, rate and time limits keep it cheap to run; [`Dockerfile.mcp`](Dockerfile.mcp) builds a small non-root image. See [How to run CodeSculpt as a remote MCP server](docs/how-to/remote-mcp.md).
+
 Or invoke directly from any shell-capable agent:
 ```bash
 codesculpt spec                                                # ~830-token language reference

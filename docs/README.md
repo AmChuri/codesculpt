@@ -44,6 +44,7 @@ flowchart LR
 | Connect Claude Code, Cursor, Codex, ChatGPT VM, or a local LLM | [How to connect AI agents (MCP, CLI, GBNF, and Sandboxes)](how-to/connect-ai-agents.md) |
 | Embed `codesculpt` in Node.js, Cloudflare Workers, Edge, or browsers | [How to embed codesculpt in JS, Edge, and Browsers](how-to/embed-wasm-js.md) |
 | Deploy to AWS, Cloudflare, Docker, `boat.dev`, or air-gapped VMs | [How to deploy CodeSculpt (HTTP, Docker, Cloud, and Sandboxes)](how-to/deploy-http-server.md) |
+| Host the MCP tools at one URL for claude.ai, ChatGPT and Cursor (remote MCP, Docker, Fly.io, Render, Railway, Cloudflare Containers) | [How to run CodeSculpt as a remote MCP server](how-to/remote-mcp.md) |
 | Model in millimeters/inches or clean up existing meshes | [How to work with units and process existing meshes](how-to/units-and-mesh-processing.md) |
 | Export a multi-colour project for Bambu Studio, OrcaSlicer, PrusaSlicer or Cura, check that a model will print (`eval --print`), slice it headless (`codesculpt slice`), share an offline 3D viewer, render a studio photo, or repair a broken STL | [How to print and share your models](how-to/print-and-share.md) |
 | Look up CLI flags, exit codes, and native vs WASM parity | [Reference: CLI (native and npm codesculpt)](reference/cli.md) |
