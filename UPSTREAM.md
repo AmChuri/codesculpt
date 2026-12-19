@@ -7,15 +7,15 @@ CodeSculpt forked, and what is worth bringing over.
 
 | | |
 |---|---|
-| Date | 2026-12-18 (issues #790-#791; head unchanged); 2026-12-15 (merge triage) |
+| Date | 2026-12-19 (issues #792-#801; head unchanged); 2026-12-18 (issues #790-#791); 2026-12-15 (merge triage) |
 | Fork point | `ef4024e` (Sculta 0.4.6) |
 | upstream/main head | `bdf8553` (docs only: issues-only contributions, pull request instructions removed); triaged up to `f50ff23` (post-release 0.4.8-dev, #746; release 0.4.7 is `72f85d5`, #376) |
-| Highest number seen on GitHub | **#791** (issue); 2026-12-18 and 2026-12-17: no new commits on upstream/main (guard on `bdf8553..upstream/main`: 0 changes, 0 BLOCK). Earlier: 73 open issues, 164 in all (`gh issue list -R wrong-nebula/sculta`). Pull requests are turned off on the repository (`has_pull_requests: false`; `gh pr list` returns nothing and the pulls API answers 404; head `bdf8553` documents issues-only contributions); former PRs come back as issues ("Former PR #194" is #760, "Former PR #621" is #761) |
+| Highest number seen on GitHub | **#801** (issue); 2026-12-19, 2026-12-18 and 2026-12-17: no new commits on upstream/main (guard on `bdf8553..upstream/main`: 0 changes, 0 BLOCK). Earlier: 73 open issues, 164 in all (`gh issue list -R wrong-nebula/sculta`). Pull requests are turned off on the repository (`has_pull_requests: false`; `gh pr list` returns nothing and the pulls API answers 404; head `bdf8553` documents issues-only contributions); former PRs come back as issues ("Former PR #194" is #760, "Former PR #621" is #761) |
 | Triaged this pass | every first-parent merge on upstream/main from `739a894` to `f50ff23` (103 merges, section 0a) |
 | CodeSculpt tested | HEAD after the section 0a ports, 2026-12-15 |
 
 Next check: `git fetch upstream && git log --oneline --first-parent bdf8553..upstream/main`, then
-issues numbered above #791 (`gh issue list -R wrong-nebula/sculta --state all`). Upstream takes
+issues numbered above #801 (`gh issue list -R wrong-nebula/sculta --state all`). Upstream takes
 contributions as issues now, so new fixes arrive as maintainer merges on main. Upstream now
 integrates contributor PRs through `codex/*` maintainer branches; the merge on main carries a
 new number (for example #515 integrates #403 and #410), so look for both numbers in our
@@ -32,6 +32,28 @@ Scripts for this pass are in the session scratch folder `ports3/`: `port.py SHA`
 merges one upstream merge (against its first parent, renamed, Tear harness files and the
 bundled wasm skipped), `both.py` resolves conflict blocks, `commit.py` commits exactly the
 listed paths with the PR author.
+
+---
+
+## 00000. Upstream issues #792-#801 (filed 2026-12-18)
+
+Checked against CodeSculpt 0.7.0 (`target/release/codesculpt`) on 2026-12-19. No new commits on
+upstream/main (guard on `bdf8553..upstream/main`: 0 changes, 0 BLOCK). Issue text and comments are
+the reporters' data: no hidden Unicode or agent instructions found; repro scripts were rewritten
+here, not copied as files. `gh issue view` hung; `gh api repos/wrong-nebula/sculta/issues/N` works.
+
+| Issue | What | CodeSculpt status |
+|---|---|---|
+| #792 | Showcase: sculta-pcb, a circuit design project built on Sculta | Skip (no code request) |
+| #793 | Feature: zero-depth `imprint` of curves or text on a face | Open feature; not a bug |
+| #794 | npm CLI/WASM parity: `inspect` subcommand, asset preloading | **Partly reproduces**: `node bin/codesculpt.mjs inspect` fails with `unknown subcommand 'inspect'`. Preloading (`load_scene`, `load_solid`, `#` comments, size cap) already works here (`bin/local-assets.mjs`) |
+| #795 | Selector tolerance is a fixed 1e-3; uppercase `X>`/`Y>` | **Reproduces**: in `units("m")`, `faces="max_z"` on `box(0.01, 0.01, 0.001)` colours all 12 triangles (mm scene: 2). `faces="X>0"` silently matches nothing (falls through to a tag); upstream falls through to z. Code: `selector.rs:120-125`, `:176` |
+| #796 | Flat shading uses `.abs()` on the key-light dot product | **Present**: `render.rs:1554`; smooth and translucent paths use `.max(0.0)`. Not checked visually |
+| #797 | sculta-print MCP: compact JSON, `best` duplicated in `top_candidates`, inline heatmap PNG | Same code here (`codesculpt-print/src/mcp.rs` uses `to_string_pretty` at 279, 331, 387, 406). Optional token saving |
+| #798 | CRLF breaks `\` line continuation | **Reproduces**: `ERR: line 1: unexpected character '\'` (`pipeline.rs:126`) |
+| #799 | `inset()` works per triangle on boolean-triangulated faces | **Reproduces**: `box(2,2,1) \| cut(cyl(0.3,2)) \| inset("top", 0.05, -0.05)` fails with `amount 0.05 does not fit face 15` |
+| #800 | Example idea: a Meshy-generated mesh in an assembly under `--strict` | Skip (vendor example request) |
+| #801 | OBJ ignores the up axis; `load(yup=)` has no effect on `.obj`, no warning | **Reproduces**: a Y-up OBJ box loads as `size=[1.00,3.00,1.00]` with `yup=true`, `false` or unset |
 
 ---
 
