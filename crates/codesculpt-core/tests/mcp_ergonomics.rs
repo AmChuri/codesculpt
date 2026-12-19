@@ -446,3 +446,49 @@ fn volume_diffs_use_the_part_scale() {
     let diff = scene.observe(0.0, Some(&prev)).diff;
     assert_eq!(diff, "part: vol +0.000 -> 6000000.000 | F +1");
 }
+
+/// Centre pixel of a flat-shaded 40 x 40 x 0.2 plate seen through an orthographic camera at
+/// `elevation_deg` above (positive) or below (negative) the plate, looking at its centre. The
+/// plate is large and the view tight, so the screen-space cavity pass (which darkens steep
+/// depth steps between neighbouring pixels) leaves the sampled pixel alone.
+fn plate_centre_pixel(elevation_deg: f64) -> [u8; 3] {
+    use codesculpt_core::primitives::make_box;
+    use codesculpt_core::render::{render_camera_png_bytes, Camera};
+
+    let mut plate = make_box(40.0, 40.0, 0.2, 1);
+    plate.smooth_angle_deg = None;
+    let e = elevation_deg.to_radians();
+    let camera = Camera {
+        eye: [0.0, -100.0 * e.cos(), 100.0 * e.sin()],
+        target: [0.0; 3],
+        up: [0.0, 0.0, 1.0],
+        width: 128,
+        height: 128,
+        ortho_height: Some(1.0),
+        fov_y_degrees: None,
+    };
+    let png = render_camera_png_bytes(&plate, &camera).expect("camera render");
+    let (w, h, rgb) = decode_png_rgb(&png);
+    let i = ((h / 2) * w + w / 2) as usize * 3;
+    [rgb[i], rgb[i + 1], rgb[i + 2]]
+}
+
+/// Upstream issue #796: flat shading took `abs()` of the key-light term, so a face turned away
+/// from the key was lit by it, and the further away it turned the brighter it got. Gouraud and
+/// translucent shading clamp at zero; flat shading now does too.
+#[test]
+fn flat_shading_gives_no_key_light_to_a_face_turned_away_from_it() {
+    // Seen from above, the top face turns toward the key light (and the fill) as the camera
+    // climbs from 10 to 25 degrees, so the sampled pixel brightens: the key light is visible here.
+    let (low, high) = (plate_centre_pixel(10.0), plate_centre_pixel(25.0));
+    assert!(high[0] > low[0] + 4, "top face should brighten toward the key: {low:?} -> {high:?}");
+
+    // Seen from below, the bottom face is turned away from both the key and the fill light at
+    // both angles, so it gets only the ambient light and looks the same. With `abs()` the
+    // 10-degree view (turned further from the key) was the brighter one.
+    let (low, high) = (plate_centre_pixel(-10.0), plate_centre_pixel(-25.0));
+    for c in 0..3 {
+        assert!(low[c].abs_diff(high[c]) <= 1, "bottom face lit by the key: {low:?} vs {high:?}");
+    }
+    assert!(low[2] > low[0] && low[0] < 80, "sampled pixel is the dark clay bottom face: {low:?}");
+}
