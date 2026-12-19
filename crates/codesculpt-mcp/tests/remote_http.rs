@@ -209,7 +209,7 @@ fn session_flow_eval_export_download_delete() {
     assert_eq!(tools[1]["annotations"]["readOnlyHint"], true);
 
     // eval a box and export it as .stl in the same call: small, so embedded
-    let (err, text, extra) = call(port, &sid, "eval", json!({ "code": "units(\"mm\")\nb = box(20, 10, 4)", "out": ["/home/me/b.stl"] }));
+    let (err, text, extra) = call(port, &sid, "eval", json!({ "code": "units(\"mm\")\nb = box(20, 10, 4)", "out": ["/srv/out/b.stl"] }));
     assert!(!err, "{text}");
     assert!(text.contains("- b: V=8 F=6 WT=ok"), "{text}");
     assert!(text.contains("OK exported 'b.stl' V=8 F=6 WT=ok NM=0"), "{text}");
