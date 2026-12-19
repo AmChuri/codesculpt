@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
  * codesculpt CLI — cross-platform pure-WASM headless 3D polyhedral modeling engine.
- * Supports: eval, render, draw, spec, mcp, version, --help
+ * Supports: eval, lint, render, draw, inspect, spec, mcp, version, --help
  */
 
 import { readFileSync, realpathSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { dirname, extname, isAbsolute, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, resolve } from "node:path";
 import { loadCodeSculpt } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
 import { checkOverwrite } from "./overwrite-guard.mjs";
@@ -16,6 +16,8 @@ const VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
 ).version;
 
+const INSPECT_USAGE = "codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] FILE.(glb|3mf|obj|stl)";
+
 function printHelp() {
   process.stdout.write(
     `codesculpt ${VERSION} (WASM) — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\n` +
@@ -24,6 +26,7 @@ function printHelp() {
       `  codesculpt lint [--unit UNIT] [--strict|--no-strict] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  codesculpt render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n` +
       `  codesculpt draw [--scene] --out blueprint.svg [file|-]\n` +
+      `  ${INSPECT_USAGE}\n` +
       `  codesculpt spec [--dialect pipe|compact] [--topic maker|deform|curves|uv|remesh|scene] [--gbnf]\n` +
       `  codesculpt mcp\n` +
       `  codesculpt version | --version | -V\n\n` +
@@ -44,6 +47,7 @@ function printHelp() {
       `  --json                Emit machine-readable JSON observation to stdout\n\n` +
       `EXAMPLES:\n` +
       `  codesculpt eval --scene --out scene.glb --render preview.png scene.sculpt\n` +
+      `  codesculpt inspect --unit mm part.stl\n` +
       `  codesculpt spec --topic deform   # also: curves, uv, remesh, scene\n\n` +
       `EXIT CODES:\n` +
       `  0  Success\n` +
@@ -126,6 +130,76 @@ async function preloadScriptAssets(session, src, inFile) {
   return unread;
 }
 
+/**
+ * `codesculpt inspect`: a mesh file's invariants and features, as the native CLI prints them.
+ * The file is read here (at most MAX_ASSET_BYTES) and handed to the WASM engine by its file name.
+ */
+async function runInspect(args) {
+  if (args.some((a) => a === "--help" || a === "-h")) {
+    process.stdout.write(`USAGE:\n  ${INSPECT_USAGE}\n\nRun 'codesculpt --help' for every subcommand.\n`);
+    return;
+  }
+  let unit = "m";
+  let asJson = false;
+  let full = false;
+  let yup = null;
+  let file = null;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--unit" || a === "-u") {
+      unit = requireVal(args, i++, a, "value (m|cm|mm|um|in|ft)");
+    } else if (a === "--json") {
+      asJson = true;
+    } else if (a === "--full") {
+      full = true;
+    } else if (a === "--yup") {
+      yup = true;
+    } else if (a === "--no-yup") {
+      yup = false;
+    } else if (a.startsWith("-")) {
+      usageErr(`unknown flag '${a}' for 'codesculpt inspect'. Run 'codesculpt inspect --help'.`);
+    } else if (file === null) {
+      file = a;
+    } else {
+      usageErr(`unexpected extra argument '${a}' for 'codesculpt inspect'`);
+    }
+  }
+  if (file === null) usageErr("'codesculpt inspect' requires a mesh file (.glb, .3mf, .obj, or .stl)");
+
+  const engine = await loadCodeSculpt();
+  const session = engine.createSession();
+  try {
+    try {
+      session.setUnit(unit);
+    } catch (err) {
+      usageErr(err instanceof Error ? err.message : String(err));
+    }
+    let report;
+    try {
+      let bytes;
+      try {
+        bytes = await readAssetFile(file);
+      } catch (err) {
+        // the size and not-a-file errors already name the path
+        const why = readFailure(err, "");
+        throw new Error(why.includes(file) ? why : `cannot read '${file}': ${why}`);
+      }
+      const key = basename(file);
+      session.insertAsset(key, bytes);
+      report = session.inspectAsset(key, { yup, full });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (asJson) process.stdout.write(JSON.stringify({ ok: false, error: msg }) + "\n");
+      else process.stderr.write(`ERR: ${msg}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    process.stdout.write((asJson ? JSON.stringify(report) : report.text) + "\n");
+  } finally {
+    session.free();
+  }
+}
+
 async function readStdin() {
   const chunks = [];
   for await (const chunk of process.stdin) {
@@ -149,6 +223,11 @@ async function main() {
 
   if (cmd === "mcp") {
     await import("./codesculpt-mcp.mjs");
+    return;
+  }
+
+  if (cmd === "inspect") {
+    await runInspect(args.slice(1));
     return;
   }
 

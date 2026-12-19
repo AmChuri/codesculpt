@@ -19,7 +19,7 @@ You are a coding agent with a shell, and the person is in this chat. CodeSculpt 
 
 Ask these four questions together (some chat UIs cap multi-question prompts at four):
 
-1. **Install mode:** Zero-install npm WASM (`npx -y codesculpt`, works immediately with Node 18+), Homebrew (`brew install AmChuri/codesculpt/codesculpt`, macOS/Linux, builds the native `codesculpt` and `codesculpt-mcp`), or a native Rust build from source? The native builds support local filesystem `load()` and `codesculpt inspect`.
+1. **Install mode:** Zero-install npm WASM (`npx -y codesculpt`, works immediately with Node 18+), Homebrew (`brew install AmChuri/codesculpt/codesculpt`, macOS/Linux, builds the native `codesculpt` and `codesculpt-mcp`), or a native Rust build from source? npm and the native builds both read the files a script names (`load("x.stl")`) and run `codesculpt inspect`; `slice`, `eval --print`, `view` and `from-blender` are native only.
 2. **Integration:** MCP server (`codesculpt-mcp`), shell CLI (`codesculpt`), or both?
 3. **Client configuration** (if using MCP or Agent Skills): Which client should be configured — Claude Code, Cursor, Codex, Antigravity, or print the config snippet only without editing files?
 4. **Default model unit:** `mm` (recommended for 3D printing and mechanical CAD) or `m` (default for glTF / web / game engines)?

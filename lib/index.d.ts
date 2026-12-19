@@ -121,6 +121,8 @@ export interface CodeSculptMeshFeatures {
   wall_thickness: CodeSculptWallThickness | null;
   planes: CodeSculptPlanarRegion[];
   cylinders: CodeSculptCylindricalFeature[];
+  /** Set when the plane and cylinder search was left out on a mesh over 300,000 faces. */
+  skipped?: string;
 }
 
 export interface CodeSculptFeaturesResult {
@@ -128,6 +130,22 @@ export interface CodeSculptFeaturesResult {
   unit: CodeSculptUnit | string;
   text: string;
   features: CodeSculptMeshFeatures;
+}
+
+/** Report of `session.inspectAsset(...)`, the same fields as native `codesculpt inspect --json`. */
+export interface CodeSculptFileInspection {
+  ok: boolean;
+  elapsed_ms: number;
+  /** File name without extension. */
+  part: string;
+  unit: CodeSculptUnit | string;
+  invariants: CodeSculptInvariants;
+  features: CodeSculptMeshFeatures;
+  text: string;
+  /** Slicer plates read from a multi-plate `.3mf` (laid left to right). */
+  plates?: number;
+  /** One entry per node of a multi-node `.glb`. */
+  parts?: { name: string; invariants: CodeSculptInvariants }[];
 }
 
 export interface CodeSculptObservation {
@@ -251,6 +269,12 @@ export class CodeSculptSession {
   invariants(part?: string): CodeSculptInvariants;
   /** Compile (lazily cached) geometric features (planes, bores/bosses, symmetry, wall thickness). */
   features(part?: string): CodeSculptFeaturesResult;
+  /**
+   * Inspect a mesh file attached with `insertAsset(name, bytes)` (`.glb`, `.3mf`, `.obj`, `.stl`) in the
+   * session unit, like native `codesculpt inspect --json`. `yup` overrides the GLB axis guess; `full`
+   * searches planes and cylinders on meshes over 300,000 faces too.
+   */
+  inspectAsset(name: string, opts?: { yup?: boolean | null; full?: boolean }): CodeSculptFileInspection;
   /** Release this session's memory from the WASM heap. */
   free(): void;
 }
