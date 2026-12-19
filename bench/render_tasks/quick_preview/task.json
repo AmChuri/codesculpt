@@ -1,0 +1,16 @@
+{
+  "letter": "b",
+  "title": "Quick preview: gallery mug, fast raster PNG 512x512, iso view",
+  "source": "examples/gallery/product/mug.sculpt",
+  "model": "studio_still/codesculpt.sculpt",
+  "params": {"SIZE": 512},
+  "codesculpt": [
+    {"name": "raster", "label": "raster preview", "status": "ready", "vs": ["workbench", "eevee"],
+     "cmd": ["eval", "--scene", "--render", "{out}", "--view", "iso", "--size", "{SIZE}", "{script}"],
+     "out": "out.png"}
+  ],
+  "blender": [
+    {"name": "workbench", "label": "Workbench (GPU)", "params": {"ENGINE": "BLENDER_WORKBENCH"}, "out": "out.png"},
+    {"name": "eevee", "label": "EEVEE 16 samples (GPU)", "params": {"ENGINE": "BLENDER_EEVEE"}, "out": "out.png"}
+  ]
+}

@@ -1,0 +1,11 @@
+# PENDING (phase 2): the photo texture needs mat(map=, rough_map=, bump_map=, tile=) with box
+# projection from branch photo-textures, and the camera / key light need camera() and light()
+# from branch scene-lights-camera. The parts below already match blender.py (mm here, metres there).
+units("mm")
+floor = box(400, 300, 4, at=(0, 0, -2)) | mat("floor", color=(0.6, 0.6, 0.6), roughness=0.8)
+crate = box(70, 70, 70, at=(-40, 0, 35)) | mat("brick", color=(1, 1, 1))
+column = cyl(28, 110, segs=64, z0=0) | move(50, 20, 0) | mat("brick", color=(1, 1, 1))
+# crate + column: map="brick.png", rough_map="brick_rough.png", bump_map="brick_bump.png",
+# box projection, one texture tile per 40 mm
+# camera: 50 mm lens at (250, -330, 200) looking at (5, 5, 45); key: area 200 mm, 5 W at
+# (250, -150, 300) aimed at the origin; world grey 0.12

@@ -1,0 +1,11 @@
+# PENDING (phase 2): the camera and the key / fill / rim lights need camera() and light() from
+# branch scene-lights-camera. The parts below already match blender.py (mm here, metres there).
+units("mm")
+stage = box(320, 220, 12, at=(0, 0, -6)) | mat("stage", color=(0.55, 0.52, 0.48), roughness=0.6)
+ball = sphere(32, segs=64, at=(-70, 25, 32)) | mat("chrome", color=(0.9, 0.9, 0.92), metallic=1, roughness=0.12)
+block = box(56, 56, 56, at=(25, -20, 28)) | fillet(6) | mat("red", color=(0.75, 0.08, 0.06), roughness=0.35)
+vase = cyl(22, 90, segs=64, z0=0) | move(85, 45, 0) | mat("ceramic", color=(0.92, 0.9, 0.86), roughness=0.2)
+ring = torus(28, 8, segs=64, rings=24) | move(-10, -70, 8) | mat("gold", color=(1.0, 0.77, 0.34), metallic=1, roughness=0.25)
+# camera: 50 mm lens at (260, -380, 210) looking at (10, 0, 35)
+# key: area 250 mm, 9 W at (350, -300, 450); fill: area 400 mm, 2.5 W at (-450, -350, 200);
+# rim: area 150 mm, 7 W at (-100, 450, 350); all aimed at the origin; world dark grey 0.03

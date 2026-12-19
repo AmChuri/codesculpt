@@ -1,0 +1,14 @@
+{
+  "letter": "c",
+  "title": "Lit scene: 5 parts, 50 mm camera, key / fill / rim area lights, 900x700 at 64 spp",
+  "params": {"W": 900, "H": 700, "SPP": 64, "DENOISE": true},
+  "codesculpt": [
+    {"name": "studio", "label": "studio path tracer", "status": "pending", "vs": "cycles",
+     "needs": "camera() and light() with key / fill / rim (branch scene-lights-camera)",
+     "cmd": ["eval", "--scene", "--render", "{out}", "--spp", "{SPP}", "--size", "{W}", "{script}"],
+     "out": "out.studio.png"}
+  ],
+  "blender": [
+    {"name": "cycles", "label": "Cycles CPU + OIDN", "out": "out.png"}
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "letter": "d",
+  "title": "HDRI-lit still: gallery mug lit by a synthetic equirect .hdr, 900x700 at 64 spp",
+  "source": "examples/gallery/product/mug.sculpt",
+  "model": "studio_still/codesculpt.sculpt",
+  "assets": ["hdri"],
+  "params": {"W": 900, "H": 700, "SPP": 64, "DENOISE": true},
+  "codesculpt": [
+    {"name": "studio", "label": "studio path tracer", "status": "pending", "vs": "cycles",
+     "needs": "world(hdri=...) environment lighting (branch scene-lights-camera)",
+     "cmd": ["eval", "--scene", "--render", "{out}", "--spp", "{SPP}", "--size", "{W}", "{script}"],
+     "out": "out.studio.png"}
+  ],
+  "blender": [
+    {"name": "cycles", "label": "Cycles CPU + OIDN", "out": "out.png"}
+  ]
+}

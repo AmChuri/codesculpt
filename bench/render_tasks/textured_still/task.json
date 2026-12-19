@@ -1,0 +1,15 @@
+{
+  "letter": "e",
+  "title": "Textured still: box-projected photo texture (colour, roughness, bump), 900x700 at 64 spp",
+  "assets": ["textures"],
+  "params": {"W": 900, "H": 700, "SPP": 64, "DENOISE": true},
+  "codesculpt": [
+    {"name": "studio", "label": "studio path tracer", "status": "pending", "vs": "cycles",
+     "needs": "mat(map=, rough_map=, bump_map=, tile=) box projection (branch photo-textures) and camera() / light() (branch scene-lights-camera)",
+     "cmd": ["eval", "--scene", "--render", "{out}", "--spp", "{SPP}", "--size", "{W}", "{script}"],
+     "out": "out.studio.png"}
+  ],
+  "blender": [
+    {"name": "cycles", "label": "Cycles CPU + OIDN", "out": "out.png"}
+  ]
+}

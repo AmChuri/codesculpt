@@ -24,6 +24,7 @@ Independent geometric verification, LLM benchmark harnesses, and archived evalua
 | `llm_three_way.py` | LLM loop for the same three arms (OpenRouter): Pass@1 / Pass@3, prompt / completion / tool-result tokens, turns, cost. Defaults to an offline fake model. |
 | `csg_bench.py` | CSG wall-time benchmark over `bench/csg/*.sculpt` (multi-hole plates, sequential milling cuts, boss unions, an agent-style bracket); median of `--reps` runs, every part checked for `WT=ok NM=0 B=0`, optional `--baseline <codesculpt binary>` comparison of time and per-part genus/volume. |
 | `csg_parity.py` | Result parity of two `codesculpt` binaries over every script corpus in the repository (`bench/csg`, `tests/e2e/fixtures`, `examples`, the stress matrices): status, WT/NM/B, genus, volume and bbox per part, plus `.glb` determinism. |
+| `render_bench.py` | Offline render benchmark, CodeSculpt vs Blender (Cycles CPU, EEVEE, Workbench) on the tasks in `render_tasks/` (studio still, quick preview, lit scene, HDRI still, textured still, turntable GIF): wall time incl. process start (median after a warm-up, runs interleaved, waits for a quiet machine), CPU time, peak RSS, output size, o200k script tokens (bpy helper blocks reported separately) and a labelled contact sheet of every output. Standard library + optional `tiktoken` only (`render_images.py` reads / writes PNG, GIF, Y4M and HDR). Results in `results/render_<date>.{json,md}` and `results/render_<date>_contact.png`. |
 
 Run scripts directly from the repository root (e.g. `python3 bench/gate_verify.py`).
 
