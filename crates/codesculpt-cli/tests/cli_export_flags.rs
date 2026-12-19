@@ -1,4 +1,4 @@
-//! `--pivot` / `--smooth` export defaults on `codesculpt eval`.
+//! `--pivot` / `--smooth` / `--obj-up` export defaults on `codesculpt eval`.
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -53,12 +53,42 @@ fn pivot_flag_sets_the_default_and_scripts_can_override_it() {
 }
 
 #[test]
+fn obj_up_flag_writes_y_up_obj_and_scripts_can_override_it() {
+    let out = std::env::temp_dir().join(format!("codesculpt_cli_flags_objup_{}.obj", std::process::id()));
+    let out_s = out.to_str().unwrap();
+    let max_on = |text: &str, axis: usize| {
+        text.lines()
+            .filter_map(|l| l.strip_prefix("v "))
+            .map(|l| l.split_whitespace().nth(axis).unwrap().parse::<f64>().unwrap())
+            .fold(f64::MIN, f64::max)
+    };
+    for (flags, script, header, tall_axis) in [
+        (&["--obj-up", "y"][..], "p = box(1, 1, 3, z0=0)\n", "# up: Y", 1),
+        (&["--obj-up", "Y", "--scene"][..], "p = box(1, 1, 3, z0=0)\n", "# up: Y", 1),
+        (&[][..], "p = box(1, 1, 3, z0=0)\n", "# up: Z", 2),
+        (&["--obj-up", "y"][..], "obj_up(\"z\")\np = box(1, 1, 3, z0=0)\n", "# up: Z", 2),
+    ] {
+        let mut args = vec!["eval"];
+        args.extend_from_slice(flags);
+        args.extend_from_slice(&["--out", out_s, "-"]);
+        let (code, err) = run_codesculpt(&args, script);
+        assert_eq!(code, 0, "{args:?}: {err}");
+        let text = std::fs::read_to_string(&out).expect("test setup");
+        let _ = std::fs::remove_file(&out);
+        assert_eq!(text.lines().nth(1), Some(header), "{args:?} {script:?}");
+        assert_eq!(max_on(&text, tall_axis), 3.0, "{args:?}: the 3-high side is on the file's up axis");
+    }
+}
+
+#[test]
 fn invalid_export_flag_values_exit_2() {
     for args in [
         &["eval", "--pivot", "sideways", "-"][..],
         &["eval", "--pivot"][..],
         &["eval", "--smooth", "-5", "-"][..],
         &["eval", "--smooth", "soft", "-"][..],
+        &["eval", "--obj-up", "x", "-"][..],
+        &["eval", "--obj-up"][..],
     ] {
         let (code, err) = run_codesculpt(args, "a = box(1, 1, 1)\n");
         assert_eq!(code, 2, "{args:?} should be a usage error: {err}");

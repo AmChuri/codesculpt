@@ -149,8 +149,8 @@ fn export_settings_roll_back_with_the_scene() {
     let mut s = Scene::new();
     eval_script(&mut s, Dialect::Pipe, "a = box(1, 1, 1)\n").unwrap();
     s.checkpoint("before");
-    eval_script(&mut s, Dialect::Pipe, "pivot(\"base\")\nsmooth(30)\n").unwrap();
-    assert_eq!(s.export_settings, ExportSettings { pivot: Pivot::Base, smooth_deg: Some(30.0) });
+    eval_script(&mut s, Dialect::Pipe, "pivot(\"base\")\nsmooth(30)\nobj_up(\"y\")\n").unwrap();
+    assert_eq!(s.export_settings, ExportSettings { pivot: Pivot::Base, smooth_deg: Some(30.0), obj_yup: true });
     s.rollback("before").unwrap();
     assert_eq!(s.export_settings, ExportSettings::default());
 }

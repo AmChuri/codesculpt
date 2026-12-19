@@ -569,6 +569,33 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   const sceneObjText = readFileSync(multiSceneObj, "utf-8");
   assert.ok(sceneObjText.includes("o base") && sceneObjText.includes("o steam"), "CLI --scene .obj exports all parts");
   assert.ok(statSync(multiSceneIsoPng).size > 500 && statSync(multiSceneSvg).size > 500);
+
+  // OBJ up axis (upstream #801): load(yup=true) stands a Y-up .obj on Z, obj_up("y") writes it back Y-up
+  const tallYup = join(tmp, "tall_yup.obj");
+  writeFileSync(
+    tallYup,
+    "v -0.5 0 -0.5\nv 0.5 0 -0.5\nv 0.5 0 0.5\nv -0.5 0 0.5\nv -0.5 3 -0.5\nv 0.5 3 -0.5\nv 0.5 3 0.5\nv -0.5 3 0.5\n" +
+      "f 1 2 3 4\nf 5 8 7 6\nf 1 5 6 2\nf 2 6 7 3\nf 3 7 8 4\nf 4 8 5 1\n"
+  );
+  const yupOut = join(tmp, "tall_again.obj");
+  const yupRun = execFileSync(process.execPath, [cli, "eval", "--out", yupOut], {
+    input: `obj_up("y")\na = load("${tallYup}") | move(5, 0, 0)\np = load("${tallYup}", yup=true)\n`,
+    encoding: "utf-8",
+  });
+  assert.ok(yupRun.includes("size=[1.00,3.00,1.00]"), `default OBJ load stays Z-up: ${yupRun}`);
+  assert.ok(yupRun.includes("size=[1.00,1.00,3.00]"), `load(yup=true) stands the OBJ on Z: ${yupRun}`);
+  assert.ok(!yupRun.includes("WARN"), yupRun);
+  const yupText = readFileSync(yupOut, "utf-8");
+  assert.equal(yupText.split("\n")[1], "# up: Y", "obj_up(\"y\") names the axis");
+  const objVerts = (t) => t.split("\n").filter((l) => l.startsWith("v ")).sort();
+  assert.deepEqual(objVerts(yupText), objVerts(readFileSync(tallYup, "utf-8")), "Y-up round trip keeps the file's vertices");
+  const cubeStl = join(tmp, "cube-yup.stl");
+  execFileSync(process.execPath, [cli, "eval", "--out", cubeStl], { input: "p = box(1, 1, 1)\n", encoding: "utf-8" });
+  const stlYupRun = execFileSync(process.execPath, [cli, "eval"], {
+    input: `p = load("${cubeStl}", yup=true)\n`,
+    encoding: "utf-8",
+  });
+  assert.ok(stlYupRun.includes("yup= has no effect on STL"), `yup= on .stl warns: ${stlYupRun}`);
   for (const p of [multiSceneGlb, multiScene3mf, multiSceneStl, multiSceneStep]) {
     execFileSync(process.execPath, [cli, "eval", "--scene", "--out", p], {
       input: multiCode,

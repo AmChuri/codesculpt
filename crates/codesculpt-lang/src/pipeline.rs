@@ -738,6 +738,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "pivot" => 2,
         "smooth" => 3,
         "flat" => 1,
+        "obj_up" => 1,
         _ => return None,
     })
 }
@@ -801,7 +802,7 @@ const CALL_NAMES: &[&str] = &[
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "trace", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "spline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
-    "arrange", "copies", "print",
+    "arrange", "copies", "print", "obj_up",
 ];
 
 const PIPE_OP_NAMES: &[&str] = &[
@@ -954,6 +955,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "pivot" => &["mode", "at"],
         "smooth" => &["angle", "weighted"],
         "flat" => &[],
+        "obj_up" => &["axis"],
         _ => return None,
     })
 }
@@ -1241,6 +1243,15 @@ impl<'a> Parser<'a> {
             self.scene.push_note(note);
         }
         Ok(Some(read.parts))
+    }
+
+    /// `yup=` turns `.glb` and `.obj` imports; say so when it is given for a format that ignores it.
+    fn warn_yup_ignored(&mut self, call: &str, path: &str, yup: Option<bool>) {
+        if let (Some(yup), Some(format)) = (yup, codesculpt_core::import::yup_ignored_format(path)) {
+            self.scene.push_warning(format!(
+                "{call}(\"{path}\", yup={yup}): yup= has no effect on {format} files, which are read as written (Z-up); it applies to .glb and .obj"
+            ));
+        }
     }
 
     fn map_scene_err(&mut self, ctx: &str, err: codesculpt_core::SceneError) -> String {
@@ -2873,6 +2884,20 @@ impl<'a> Parser<'a> {
                 }
                 return Ok(Val::Bool(true));
             }
+            // Up axis of `.obj` exports: `obj_up("y")` for Blender / three.js, `obj_up("z")` (default) as modelled.
+            "obj_up" => {
+                let axis = pos
+                    .first()
+                    .or_else(|| kw.get("axis"))
+                    .ok_or(format!("{ctx}: missing axis (\"y\" or \"z\")"))?
+                    .as_str(&ctx)?;
+                self.scene.export_settings.obj_yup = match axis.to_ascii_lowercase().as_str() {
+                    "y" => true,
+                    "z" => false,
+                    other => return Err(format!("{ctx}: unknown OBJ up axis '{other}' (expected \"y\" or \"z\")")),
+                };
+                return Ok(Val::Bool(true));
+            }
             "group" => {
                 let path = pos
                     .first()
@@ -3441,6 +3466,7 @@ impl<'a> Parser<'a> {
                     Some(parts) => parts.into_iter().map(|(n, m)| (n, String::new(), m)).collect(),
                     None => self.scene.load_glb_parts_with_groups(path, yup).map_err(|e| format!("{ctx}: {e}"))?,
                 };
+                self.warn_yup_ignored(name, path, yup);
                 if name == "load_solid" {
                     let parts = parts.into_iter().map(|(part, _, mesh)| (part, mesh)).collect();
                     codesculpt_core::import::union_glb_parts(parts).map_err(|e| format!("{ctx}: {e}"))?
@@ -3565,7 +3591,7 @@ impl<'a> Parser<'a> {
                     .or_else(|| pos.get(1))
                     .map(|v| v.as_bool(&ctx))
                     .transpose()?;
-                match self.load_3mf_plates(path_or_key, kw.get("plate"), &ctx)? {
+                let mesh = match self.load_3mf_plates(path_or_key, kw.get("plate"), &ctx)? {
                     // every object of the build (or of one plate) in one mesh
                     Some(parts) => {
                         let mut it = parts.into_iter().map(|(_, m)| m);
@@ -3576,7 +3602,9 @@ impl<'a> Parser<'a> {
                         mesh
                     }
                     None => self.scene.load_asset_mesh_with_opts(path_or_key, yup).map_err(|e| format!("{ctx}: {e}"))?,
-                }
+                };
+                self.warn_yup_ignored(name, path_or_key, yup);
+                mesh
             }
             _ => {
                 // Some names are both a call and a pipe op (group, anchor): list each once.

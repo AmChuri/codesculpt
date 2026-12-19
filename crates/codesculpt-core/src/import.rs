@@ -41,11 +41,24 @@ fn weld_key_q(v: Vec3, quant: f64) -> (i64, i64, i64) {
 }
 
 /// Import a Wavefront `.obj` mesh from bytes (supports `v`, `f`, `v/vt/vn`, negative indices, n-gons).
+/// The file is read as Z-up unless its header says `# up: Y` (see [`read_obj_bytes_with_opts`]).
 pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
+    read_obj_bytes_with_opts(bytes, None)
+}
+
+/// Import a Wavefront `.obj` mesh from bytes with an optional explicit `yup` axis override.
+///
+/// OBJ has no axis field. `yup = Some(true)` reads a Y-up file (Blender's default OBJ export,
+/// three.js, Maya) into CodeSculpt's Z-up with the same `(x, y, z) -> (x, -z, y)` turn as `.glb`;
+/// `Some(false)` reads the coordinates as written. With `None`, a `# up: Y` or `# up: Z` comment
+/// in the file's leading comment block (CodeSculpt writes one) decides, and a file without one is
+/// read as Z-up, as before.
+pub fn read_obj_bytes_with_opts(bytes: &[u8], yup: Option<bool>) -> Result<PolyMesh, String> {
     if bytes.len() > MAX_IMPORT_BYTES {
         return Err(format!("OBJ exceeds max size ({MAX_IMPORT_BYTES} bytes)"));
     }
     let text = std::str::from_utf8(bytes).map_err(|e| format!("OBJ invalid UTF-8: {e}"))?;
+    let convert_yup = yup.or_else(|| obj_header_yup(text)).unwrap_or(false);
     let mut raw_verts: Vec<Vec3> = Vec::new();
     let mut raw_bb = Aabb::empty();
     let mut raw_faces: Vec<SmallVec<[usize; 4]>> = Vec::new();
@@ -74,7 +87,8 @@ pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
             if !x.is_finite() || !y.is_finite() || !z.is_finite() {
                 return Err("OBJ contains non-finite vertex coordinate".into());
             }
-            let p = Vec3::new(x, y, z);
+            // `+ 0.0` keeps a zero coordinate from turning into -0
+            let p = if convert_yup { Vec3::new(x, -z + 0.0, y) } else { Vec3::new(x, y, z) };
             raw_bb.include(p);
             raw_verts.push(p);
         } else if tag == "f" {
@@ -137,6 +151,41 @@ pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
 
 fn obj_line(line: &str) -> &str {
     line.split('#').next().unwrap_or("").trim_end()
+}
+
+/// The up axis an OBJ's leading comment block declares: `# up: Y` -> `Some(true)`, `# up: Z` ->
+/// `Some(false)` (case and spacing ignored), `None` when the header names no axis. Only comment
+/// and blank lines before the first record are read.
+fn obj_header_yup(text: &str) -> Option<bool> {
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let comment = line.strip_prefix('#')?.trim_start();
+        let Some((key, value)) = comment.split_once(':') else { continue };
+        if key.trim().eq_ignore_ascii_case("up") {
+            match value.trim() {
+                v if v.eq_ignore_ascii_case("y") => return Some(true),
+                v if v.eq_ignore_ascii_case("z") => return Some(false),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// The format named in a warning when `yup=` is given for a file whose import ignores it:
+/// `.stl` and `.3mf` are Z-up by convention and a `.blend` keeps Blender's own (Z-up) axes.
+/// `None` for `.glb` and `.obj` (and asset keys without an extension, read as `.glb`).
+pub fn yup_ignored_format(path_or_key: &str) -> Option<&'static str> {
+    let ext = Path::new(path_or_key).extension().and_then(|e| e.to_str())?;
+    match ext.to_ascii_lowercase().as_str() {
+        "stl" => Some("STL"),
+        "3mf" => Some("3MF"),
+        "blend" => Some(".blend"),
+        _ => None,
+    }
 }
 
 /// Import a binary or ASCII `.stl` mesh from bytes with automatic vertex welding.
@@ -1172,13 +1221,13 @@ pub fn union_glb_parts(parts: Vec<(String, PolyMesh)>) -> Result<PolyMesh, Strin
 }
 
 /// Import mesh bytes by format extension (`glb`, `3mf`, `obj`, `stl`) with optional `yup` override
-/// for `.glb`. `.glb` and `.3mf` positions come back in metres (both formats carry a unit);
-/// `.obj`/`.stl` carry none and are returned as written.
+/// for `.glb` and `.obj` (`.3mf` and `.stl` are Z-up and ignore it). `.glb` and `.3mf` positions
+/// come back in metres (both formats carry a unit); `.obj`/`.stl` carry none and keep their numbers.
 pub fn import_mesh_bytes_with_opts(bytes: &[u8], ext: &str, yup: Option<bool>) -> Result<PolyMesh, String> {
     match ext.trim_start_matches('.').to_lowercase().as_str() {
         "glb" => read_glb_bytes_with_opts(bytes, yup),
         "3mf" => crate::import_3mf::read_3mf_mesh(bytes, crate::units::Unit::Meter),
-        "obj" => read_obj_bytes(bytes),
+        "obj" => read_obj_bytes_with_opts(bytes, yup),
         "stl" => read_stl_bytes(bytes),
         // STEP export is in core, STEP import is only in the opt-in codesculpt-cad: name the way there.
         ext @ ("step" | "stp") => Err(format!(
@@ -1193,7 +1242,8 @@ pub fn import_mesh_bytes(bytes: &[u8], ext: &str) -> Result<PolyMesh, String> {
     import_mesh_bytes_with_opts(bytes, ext, None)
 }
 
-/// Import mesh file from disk by extension (`.glb`, `.3mf`, `.obj`, `.stl`) with optional `yup` override for `.glb`.
+/// Import mesh file from disk by extension (`.glb`, `.3mf`, `.obj`, `.stl`) with optional `yup` override
+/// for `.glb` and `.obj`.
 pub fn import_mesh_with_opts(path: &Path, yup: Option<bool>) -> Result<PolyMesh, String> {
     let ext = path
         .extension()

@@ -6,15 +6,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::export::{
-    export_mesh_bytes_with_unit, export_mesh_with_unit, write_named_glb_bytes, write_scene_glb_bytes_with_options,
+    export_mesh_bytes_with_unit, export_mesh_with_unit, write_named_glb_bytes, write_obj_bytes_yup,
+    write_scene_glb_bytes_with_options,
 };
 use crate::instancing::{GlbSceneOptions, SceneExportNode, Trs};
 use crate::math::Vec3;
 use crate::mesh::{Pivot, PolyMesh, DEFAULT_SMOOTH_ANGLE_DEG};
 use crate::units::Unit;
 
-/// Scene-wide glTF export defaults, set from scripts (`pivot("base")`, `smooth(50)`) or the
-/// CLI (`--pivot base`, `--smooth 50`). The defaults leave the writers' output as it is.
+/// Scene-wide export defaults, set from scripts (`pivot("base")`, `smooth(50)`, `obj_up("y")`) or
+/// the CLI (`--pivot base`, `--smooth 50`, `--obj-up y`). The defaults leave the writers' output as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ExportSettings {
     /// Pivot for parts that did not set their own with `| pivot(...)`.
@@ -22,6 +23,9 @@ pub struct ExportSettings {
     /// Auto-smooth angle in degrees for parts still on the built-in default; `Some(0.0)` makes
     /// them flat. `None` keeps the built-in default.
     pub smooth_deg: Option<f64>,
+    /// Write `.obj` files Y-up (`(x, y, z) -> (x, z, -y)`, header `# up: Y`) for tools that read
+    /// OBJ as Y-up (Blender, three.js). Off: Z-up as modelled (`# up: Z`).
+    pub obj_yup: bool,
 }
 
 /// Options for the glTF 2.0 writers.
@@ -213,11 +217,13 @@ pub fn write_glb_bytes_opts_named(mesh: &PolyMesh, opts: &GlbOptions, name: &str
 pub fn export_mesh_bytes_opts(mesh: &PolyMesh, ext: &str, opts: &GlbOptions) -> Result<Vec<u8>, String> {
     match ext.trim_start_matches('.').to_lowercase().as_str() {
         "glb" => write_glb_bytes_opts(mesh, opts),
+        "obj" => write_obj_bytes_yup(mesh, opts.settings.obj_yup),
         _ => export_mesh_bytes_with_unit(mesh, ext, opts.unit),
     }
 }
 
-/// Export by extension to `path`; `.glb` and `.blend` honour `opts.settings` (pivot, smoothing).
+/// Export by extension to `path`; `.glb` and `.blend` honour `opts.settings` (pivot, smoothing),
+/// `.obj` its up axis.
 pub fn export_mesh_with_options(mesh: &PolyMesh, path: &Path, opts: &GlbOptions) -> Result<(), String> {
     export_mesh_with_options_named(mesh, path, opts, "codesculpt_mesh")
 }
@@ -230,6 +236,8 @@ pub fn export_mesh_with_options_named(mesh: &PolyMesh, path: &Path, opts: &GlbOp
             let bytes = write_glb_bytes_opts_named(mesh, opts, name)?;
             std::fs::write(path, bytes).map_err(|e| format!("create {}: {e}", path.display()))
         }
+        "obj" => std::fs::write(path, write_obj_bytes_yup(mesh, opts.settings.obj_yup)?)
+            .map_err(|e| format!("create {}: {e}", path.display())),
         #[cfg(not(target_arch = "wasm32"))]
         "blend" => crate::export::write_blend_from_glb_bytes(&write_glb_bytes_opts_named(mesh, opts, name)?, path),
         _ => export_mesh_with_unit(mesh, path, opts.unit),

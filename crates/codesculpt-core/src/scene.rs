@@ -402,7 +402,7 @@ impl Scene {
     }
 
     /// Load a mesh from attached in-memory assets or (if `allow_fs_import`) from disk,
-    /// with an optional explicit `yup` override for `.glb` imports.
+    /// with an optional explicit `yup` override for `.glb` and `.obj` imports.
     pub fn load_asset_mesh_with_opts(&self, path_or_key: &str, yup: Option<bool>) -> Result<PolyMesh, String> {
         let ext = Path::new(path_or_key).extension().and_then(|s| s.to_str());
         if ext.is_some_and(|e| e.eq_ignore_ascii_case("3mf")) {
@@ -882,7 +882,8 @@ impl Scene {
                     .iter()
                     .map(|(n, m)| (n.as_str(), m.as_ref()))
                     .collect();
-                crate::export::write_scene_obj_bytes(&refs).map_err(SceneError::OpFailed)
+                crate::export::write_scene_obj_bytes_yup(&refs, self.export_settings.obj_yup)
+                    .map_err(SceneError::OpFailed)
             }
             "3mf" => {
                 let meshes = self.collect_scene_meshes()?;

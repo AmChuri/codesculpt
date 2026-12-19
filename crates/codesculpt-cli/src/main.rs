@@ -1,7 +1,7 @@
 //! codesculpt: Unix-composable headless 3D modeling CLI for AI agents.
 //!
 //! Usage:
-//!   codesculpt eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--out FILE] [--render PNG] [--mode section|wire|scale] [--draw SVG] [file|-]
+//!   codesculpt eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--out FILE] [--render PNG] [--mode section|wire|scale] [--draw SVG] [file|-]
 //!   codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] --out preview.png [file|-]
 //!   codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]
 //!   codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] <file.(glb|3mf|obj|stl)>
@@ -41,7 +41,7 @@ fn write_stdout_line(line: &str) -> bool {
 
 /// One usage line per subcommand: `codesculpt --help` lists them all, `codesculpt CMD --help` prints one.
 const USAGES: &[(&str, &str)] = &[
-    ("eval", "codesculpt eval [--scene] [--terse] [--out FILE]... [--render PNG] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--print [PRINTER[/MATERIAL]]] [--json] [--dialect pipe|compact] [file|-]"),
+    ("eval", "codesculpt eval [--scene] [--terse] [--out FILE]... [--render PNG] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--print [PRINTER[/MATERIAL]]] [--json] [--dialect pipe|compact] [file|-]"),
     ("lint", "codesculpt lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--min-wall LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]"),
     ("render", "codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] [--camera FILE] --out preview.png [file|-]"),
     ("view", view_cmd::USAGE),
@@ -86,7 +86,8 @@ const KEY_OPTIONS: &str = "KEY OPTIONS:\n\
   --print [P[/M]]       Append a one-line printability check of every part on the plate\n\
                         (default a1/pla; e.g. --print p1s/petg): `PRINT a1/pla: ok` or the issues\n\
   --pivot MODE          glTF node origin for every part: origin|center|base (default: origin)\n\
-  --smooth DEG          Default auto-smooth angle for parts that never call smooth()/flat() (0 = flat)";
+  --smooth DEG          Default auto-smooth angle for parts that never call smooth()/flat() (0 = flat)\n\
+  --obj-up y|z          Up axis of .obj exports: y for Blender/three.js, z as modelled (default: z)";
 
 const EXIT_CODES: &str = "EXIT CODES:\n\
   0  Success\n\
@@ -313,6 +314,9 @@ fn main() {
                 process::exit(2);
             };
             let path = PathBuf::from(&path_str);
+            if let (Some(_), Some(format)) = (yup, codesculpt_core::import::yup_ignored_format(&path_str)) {
+                eprintln!("WARN: --yup/--no-yup has no effect on {format} files, which are read as written (Z-up); it applies to .glb and .obj");
+            }
             let t0 = std::time::Instant::now();
             let mut scene = Scene::new();
             scene.unit = unit;
@@ -710,6 +714,17 @@ fn main() {
                     process::exit(2);
                 };
                 export_settings.smooth_deg = Some(deg.min(180.0));
+                i += 2;
+            }
+            "--obj-up" => {
+                export_settings.obj_yup = match args.get(i + 1).map(|v| v.to_ascii_lowercase()).as_deref() {
+                    Some("y") => true,
+                    Some("z") => false,
+                    _ => {
+                        eprintln!("ERR: --obj-up requires an axis: y (Blender, three.js) or z (as modelled)");
+                        process::exit(2);
+                    }
+                };
                 i += 2;
             }
             arg if arg == "--print" || arg.starts_with("--print=") => {

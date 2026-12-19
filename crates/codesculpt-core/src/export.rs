@@ -1219,11 +1219,36 @@ fn write_named_glb(
     w.flush().map_err(|e| e.to_string())
 }
 
+/// Export a mesh to Wavefront `.obj` bytes, Z-up as modelled (the header says `# up: Z`).
 pub fn write_obj_bytes(mesh: &PolyMesh) -> Result<Vec<u8>, String> {
+    write_obj_bytes_yup(mesh, false)
+}
+
+/// The `# up:` header line naming the axis an OBJ is written in (read back by `load()`).
+fn obj_up_line(yup: bool) -> &'static str {
+    if yup { "# up: Y" } else { "# up: Z" }
+}
+
+/// One `v` record, as modelled (Z-up) or turned Y-up with the glTF turn `(x, y, z) -> (x, z, -y)`
+/// (Blender's and three.js's OBJ convention).
+fn write_obj_vertex(out: &mut Vec<u8>, v: Vec3, yup: bool) -> Result<(), String> {
+    if yup {
+        // `+ 0.0` keeps a zero coordinate from printing as -0
+        writeln!(out, "v {} {} {}", v.x, v.z, -v.y + 0.0)
+    } else {
+        writeln!(out, "v {} {} {}", v.x, v.y, v.z)
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// Export a mesh to Wavefront `.obj` bytes; `yup` writes it Y-up (`# up: Y`), which Blender's and
+/// three.js's OBJ importers expect by default. `load(..., yup=true)` reads such a file back.
+pub fn write_obj_bytes_yup(mesh: &PolyMesh, yup: bool) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(mesh.verts.len() * 32 + mesh.faces.len() * 20);
     writeln!(out, "# Exported by {}", crate::GENERATOR).map_err(|e| e.to_string())?;
+    writeln!(out, "{}", obj_up_line(yup)).map_err(|e| e.to_string())?;
     for v in &mesh.verts {
-        writeln!(out, "v {} {} {}", v.x, v.y, v.z).map_err(|e| e.to_string())?;
+        write_obj_vertex(&mut out, *v, yup)?;
     }
     for face in &mesh.faces {
         write!(out, "f").map_err(|e| e.to_string())?;
@@ -1235,8 +1260,13 @@ pub fn write_obj_bytes(mesh: &PolyMesh) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Export a multi-object named scene to Wavefront `.obj` bytes with `o <name>` object groups.
+/// Export a multi-object named scene to Wavefront `.obj` bytes with `o <name>` object groups (Z-up).
 pub fn write_scene_obj_bytes(parts: &[(&str, &PolyMesh)]) -> Result<Vec<u8>, String> {
+    write_scene_obj_bytes_yup(parts, false)
+}
+
+/// [`write_scene_obj_bytes`], written Y-up when `yup` is set (see [`write_obj_bytes_yup`]).
+pub fn write_scene_obj_bytes_yup(parts: &[(&str, &PolyMesh)], yup: bool) -> Result<Vec<u8>, String> {
     if parts.is_empty() {
         return Err("cannot export empty scene to OBJ".into());
     }
@@ -1247,6 +1277,7 @@ pub fn write_scene_obj_bytes(parts: &[(&str, &PolyMesh)]) -> Result<Vec<u8>, Str
     }
     let mut out = Vec::with_capacity(total_v * 32 + total_f * 20 + parts.len() * 24);
     writeln!(out, "# Exported by {} (multi-object scene)", crate::GENERATOR).map_err(|e| e.to_string())?;
+    writeln!(out, "{}", obj_up_line(yup)).map_err(|e| e.to_string())?;
     let mut v_offset = 0usize;
     for &(name, mesh) in parts {
         if mesh.verts.is_empty() || mesh.faces.is_empty() {
@@ -1259,7 +1290,7 @@ pub fn write_scene_obj_bytes(parts: &[(&str, &PolyMesh)]) -> Result<Vec<u8>, Str
         writeln!(out, "o {}", if clean_name.is_empty() { "part" } else { &clean_name })
             .map_err(|e| e.to_string())?;
         for v in &mesh.verts {
-            writeln!(out, "v {} {} {}", v.x, v.y, v.z).map_err(|e| e.to_string())?;
+            write_obj_vertex(&mut out, *v, yup)?;
         }
         for face in &mesh.faces {
             write!(out, "f").map_err(|e| e.to_string())?;
