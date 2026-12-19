@@ -109,7 +109,13 @@ impl Tok {
 
 fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
     let mut out = Vec::new();
-    let chars: Vec<char> = src.chars().collect();
+    // Windows (CRLF) line endings read as plain `\n`, so a `\` continuation, a multi-line
+    // string and the line numbers in errors behave the same as in an LF file.
+    let chars: Vec<char> = if src.contains("\r\n") {
+        src.replace("\r\n", "\n").chars().collect()
+    } else {
+        src.chars().collect()
+    };
     let mut i = 0;
     let mut line = 1usize;
     let mut depth = 0i32;

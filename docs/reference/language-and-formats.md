@@ -21,11 +21,14 @@ Authoritative specification for CodeSculpt's two modeling dialects, semantic sel
 
 ## Line breaks
 
-A statement ends at the end of its line, except in three cases:
+A statement ends at the end of its line, except in four cases:
 
 - A line that starts with `|` carries on the pipe of the line above.
 - Inside `( )` and `[ ]`, line breaks are free.
 - A line that ends in an operator (`+ - * / // % < > <= >= == != = | and or not if else`) carries on to the next line.
+- A line that ends in `\` carries on to the next line.
+
+Scripts may use LF or Windows CRLF line endings; both read the same, including `\` continuations, strings that span lines, and the line numbers in errors.
 
 Any other line that starts with an operator is an error. `xs = [1, 2]` followed by `   + [3, 4]` would otherwise be a statement of its own whose value is thrown away, so the error names the line above and the fix: end it with the operator (`xs = [1, 2] +`), or wrap the whole expression in parentheses.
 
@@ -122,7 +125,9 @@ apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in ra
 | Selector kind | Built-in selectors |
 | --- | --- |
 | Edge selectors (`bevel`) | `vertical`, `horizontal`, `top_rim`, `bottom_rim`, `outer_rim`, `sharp`, `sharp:<deg>`, `boundary`, `all` |
-| Face selectors (`extrude`, `inset`, `mat`) | `top`, `bottom`, `front`, `back`, `left`, `right`, `sides`, `all` |
+| Face selectors (`extrude`, `inset`, `mat`) | `top`, `bottom`, `front`, `back`, `left`, `right`, `sides`, `all`, `max_z`, `min_z`, `max_x`, `min_x`, `max_y`, `min_y`, `x>N`, `x<N`, `y>N`, `y<N`, `z>N`, `z<N`, `tag:<name>` |
+
+`max_z` ... `min_y` pick the faces whose centre lies on that side of the part's bounding box, and `top_rim`, `bottom_rim` and `outer_rim` pick the edges lying in its top or bottom plane. The tolerance scales with the part: at most 0.001 model units (so millimetre models select as before), and no more than 0.1% of the part's size or 10% of its thickness along that axis, so a 1 mm plate modelled in metres (`box(0.01, 0.01, 0.001)`) selects only its top face. `x>N` ... `z<N` pick faces by the coordinate of their centre; the axis letter may be upper or lower case (`X>0` is `x>0`). Any other word is a face tag, matched case-sensitively.
 
 ## Progressive `spec_topic` domains
 

@@ -1450,3 +1450,86 @@ fn relief_band_keeps_both_cut_planes() {
         );
     }
 }
+
+/// Faces whose normal points along `dir` (the box face on that side).
+fn faces_facing(m: &PolyMesh, dir: Vec3) -> Vec<usize> {
+    (0..m.faces.len()).filter(|&fi| m.face_normal(fi).normalized().dot(dir) > 0.99).collect()
+}
+
+#[test]
+fn extreme_selectors_scale_with_sub_millimetre_parts() {
+    use codesculpt_core::primitives::make_box;
+    use codesculpt_core::selector::{EdgeSelector, FaceSelector};
+
+    // Upstream #795: `max_z` and the rim selectors used a fixed 1e-3 tolerance, so a 1 mm
+    // plate in a metre scene had every face "at the top" and every edge on the top rim.
+    let z_edges = |m: &PolyMesh, edges: &[(usize, usize)], z: f64| {
+        edges.iter().all(|&(u, v)| (m.verts[u].z - z).abs() < 1e-12 && (m.verts[v].z - z).abs() < 1e-12)
+    };
+    for (sx, sy, sz) in [(0.01, 0.01, 0.001), (0.5, 0.5, 0.001), (10.0, 10.0, 1.0), (0.002, 0.003, 0.0005)] {
+        let b = make_box(sx, sy, sz, 1);
+        let what = format!("box({sx}, {sy}, {sz})");
+        for (sel, dir) in [
+            (FaceSelector::MaxZ, Vec3::new(0.0, 0.0, 1.0)),
+            (FaceSelector::MinZ, Vec3::new(0.0, 0.0, -1.0)),
+            (FaceSelector::MaxX, Vec3::new(1.0, 0.0, 0.0)),
+            (FaceSelector::MinX, Vec3::new(-1.0, 0.0, 0.0)),
+            (FaceSelector::MaxY, Vec3::new(0.0, 1.0, 0.0)),
+            (FaceSelector::MinY, Vec3::new(0.0, -1.0, 0.0)),
+        ] {
+            assert_eq!(sel.select(&b), faces_facing(&b, dir), "{what}: {sel:?}");
+        }
+        let top = EdgeSelector::TopRim.select(&b);
+        let bottom = EdgeSelector::BottomRim.select(&b);
+        assert_eq!((top.len(), bottom.len()), (4, 4), "{what}: rims {top:?} {bottom:?}");
+        assert!(z_edges(&b, &top, 0.5 * sz) && z_edges(&b, &bottom, -0.5 * sz), "{what}");
+        assert_eq!(EdgeSelector::OuterRim.select(&b).len(), 8, "{what}");
+        // The same edges, selected through the faces they border.
+        assert_eq!(EdgeSelector::OnFaces(FaceSelector::MaxZ).select(&b), top, "{what}");
+    }
+
+    // The exact report: colour `max_z` of a 10 x 10 x 1 mm plate modelled in metres.
+    let mut plate = make_box(0.01, 0.01, 0.001, 1);
+    plate.assign_material(codesculpt_core::Material { name: "red".into(), ..Default::default() }, Some("max_z"));
+    let red: Vec<usize> = (0..plate.faces.len()).filter(|&fi| plate.faces[fi].mat_id != 0).collect();
+    assert_eq!(red, faces_facing(&plate, Vec3::new(0.0, 0.0, 1.0)));
+
+    // Millimetre parts keep the old 1e-3 slack: a top corner 0.5 um low is still on the rim.
+    let mut b = make_box(10.0, 10.0, 10.0, 1);
+    let corner = b.verts.iter().position(|v| v.z > 4.9).expect("a top corner");
+    b.verts[corner].z -= 5e-4;
+    assert_eq!(EdgeSelector::TopRim.select(&b).len(), 4);
+    assert_eq!(FaceSelector::MaxZ.select(&b), faces_facing(&b, Vec3::new(0.0, 0.0, 1.0)));
+}
+
+#[test]
+fn coordinate_selectors_accept_upper_case_axes() {
+    use codesculpt_core::primitives::make_box;
+    use codesculpt_core::selector::FaceSelector;
+
+    // Upstream #795: `X>0` fell through to a tag named "X>0" and silently matched nothing.
+    let b = make_box(10.0, 10.0, 10.0, 1);
+    for (lower, upper, dir) in [
+        ("x>0", "X>0", Vec3::new(1.0, 0.0, 0.0)),
+        ("x<0", "X<0", Vec3::new(-1.0, 0.0, 0.0)),
+        ("y>0", "Y>0", Vec3::new(0.0, 1.0, 0.0)),
+        ("y<0", "Y< 0", Vec3::new(0.0, -1.0, 0.0)),
+        ("z>4.5", "Z>4.5", Vec3::new(0.0, 0.0, 1.0)),
+        ("z<-4.5", "Z<-4.5", Vec3::new(0.0, 0.0, -1.0)),
+    ] {
+        let want = faces_facing(&b, dir);
+        assert_eq!(want.len(), 1, "{lower}");
+        for s in [lower, upper] {
+            let sel = FaceSelector::parse_simple(s).unwrap_or_else(|e| panic!("{s}: {e}"));
+            assert!(matches!(sel, FaceSelector::CoordGt { .. } | FaceSelector::CoordLt { .. }), "{s}: {sel:?}");
+            assert_eq!(sel.select(&b), want, "{s}");
+        }
+    }
+    assert!(FaceSelector::parse_simple("X>wide").is_err(), "a bad number is an error, not a tag");
+    // A selector built directly (or deserialised) with an upper-case axis filters that axis too.
+    let gt = FaceSelector::CoordGt { axis: 'Y', val: 0.0 };
+    assert_eq!(gt.select(&b), faces_facing(&b, Vec3::new(0.0, 1.0, 0.0)));
+    // Tags stay case-sensitive.
+    assert!(matches!(FaceSelector::parse_simple("Lid"), Ok(FaceSelector::Tag(t)) if t == "Lid"));
+    assert!(matches!(FaceSelector::parse_simple("tag:X>0"), Ok(FaceSelector::Tag(t)) if t == "X>0"));
+}

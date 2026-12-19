@@ -1550,8 +1550,10 @@ fn render_framebuffer_mode(
                         *vp,
                     );
                 } else {
+                    // Same lighting as the Gouraud branch: `flip` already turns a double-sided
+                    // back face toward the camera, so a face turned away from the key gets none.
                     let n = t.face_n * flip;
-                    let ndotk = n.dot(key_dir).abs();
+                    let ndotk = n.dot(key_dir).max(0.0);
                     let ndotf = n.dot(fill_dir).max(0.0);
                     let hemi = 0.5 + 0.5 * n.z;
                     let lum = (0.24 + 0.16 * hemi + 0.52 * ndotk + 0.18 * ndotf) as f32;

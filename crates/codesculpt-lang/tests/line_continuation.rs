@@ -117,3 +117,26 @@ fn parentheses_and_leading_pipes_still_continue() {
     assert_eq!(box_len("b = box(2, 1, 1)\n  | move(1, 0, 0)"), 2.0);
     assert_eq!(box_len("x = 1 + \\\n  2\nb = box(x, 1, 1)"), 3.0);
 }
+
+/// Upstream issue #798: a Windows (CRLF) script read `\` + `\r\n` as a stray `\`.
+#[test]
+fn crlf_line_endings_read_like_lf() {
+    let s = eval("units(\"mm\")\r\nb = box(10, 10, 4) \\\r\n  | bevel(\"vertical\", 1)\r\n")
+        .unwrap_or_else(|e| panic!("CRLF continuation: {e}"));
+    let lf = eval("units(\"mm\")\nb = box(10, 10, 4) \\\n  | bevel(\"vertical\", 1)\n").expect("LF continuation");
+    let (crlf_b, lf_b) = (s.get_part("b").expect("part b"), lf.get_part("b").expect("part b"));
+    assert_eq!(crlf_b.faces.len(), lf_b.faces.len(), "the bevel ran on the CRLF line too");
+    assert!(crlf_b.faces.len() > 6, "vertical edges were bevelled");
+
+    assert_eq!(box_len("x = 1 + \\\r\n  2\r\nb = box(x, 1, 1)\r\n"), 3.0);
+    assert_eq!(box_len("x = 7 - # comment\r\n\r\n  4\r\nb = box(x, 1, 1)\r\n"), 3.0);
+    assert_eq!(box_len("b = box(2, 1, 1)\r\n  | move(1, 0, 0)\r\n"), 2.0);
+    // A string written across a CRLF line break holds a plain "\n", as in an LF file.
+    assert_eq!(box_len("assert \"a\r\nb\" == \"a\\nb\"\r\nb = box(1, 1, 1)\r\n"), 1.0);
+    // Line numbers in errors count CRLF lines the same way.
+    let err = eval("x = 1\r\n# note\r\n\r\n  + 2\r\nb = box(1, 1, 1)\r\n").expect_err("leading '+'");
+    assert!(err.starts_with("line 4: a line cannot start with '+'"), "{err}");
+    assert!(err.contains("end line 1 with '+' (x = 1 +)"), "{err}");
+    let err = eval("a = box(1, 1, 1)\r\n\r\nb = box(1, 1, nope)\r\n").expect_err("unknown name");
+    assert!(err.starts_with("line 3:"), "{err}");
+}
