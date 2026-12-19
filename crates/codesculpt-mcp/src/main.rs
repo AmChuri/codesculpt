@@ -5,6 +5,11 @@
 //!   2. `inspect` — Return scene invariants/tags or a domain topic spec without mutating state
 //!   3. `tx`      — Copy-on-write snapshot control (`checkpoint`, `rollback`, `undo`, `reset`)
 //!   4. `export`  — Export `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via Blender bridge), or 4-view `.png`
+//!
+//! `--http [ADDR]` serves the same tools as a remote MCP server (Streamable HTTP, see `remote.rs`).
+
+mod http;
+mod remote;
 
 use codesculpt_core::invariants::DisplayVolume;
 use codesculpt_core::{Scene, SceneError};
@@ -45,14 +50,17 @@ struct ToolCallResult {
     is_error: bool,
     text: String,
     png_blocks: Vec<Vec<u8>>,
+    /// Extra MCP content blocks (remote mode: embedded export files).
+    resources: Vec<Value>,
 }
 
 impl ToolCallResult {
-    fn ok_with_pngs(text: impl Into<String>, png_blocks: Vec<Vec<u8>>) -> Self {
+    fn ok(ok: ToolOk) -> Self {
         Self {
             is_error: false,
-            text: text.into(),
-            png_blocks,
+            text: ok.text,
+            png_blocks: ok.png_blocks,
+            resources: ok.resources,
         }
     }
 
@@ -61,6 +69,47 @@ impl ToolCallResult {
             is_error: true,
             text: text.into(),
             png_blocks: Vec::new(),
+            resources: Vec::new(),
+        }
+    }
+}
+
+/// Where `eval(out=[...])` and `export` files go.
+enum Sink<'a> {
+    /// stdio: files are written to disk (inside `--root` when set).
+    Disk,
+    /// `--http`: files become download links (small ones also embedded) of one remote session.
+    Remote(&'a mut remote::Delivery),
+}
+
+impl Sink<'_> {
+    /// Check the requested paths before anything runs; remote paths become plain file names.
+    fn prepare(&self, paths: Vec<String>) -> Result<Vec<String>, String> {
+        match self {
+            Sink::Disk => check_out_paths(&paths).map(|()| paths),
+            Sink::Remote(_) => remote::file_names(paths),
+        }
+    }
+
+    fn export_one(
+        &mut self,
+        scene: &mut Scene,
+        p: &str,
+        part: Option<&str>,
+        is_scene: bool,
+        size: usize,
+        view: &str,
+    ) -> Result<(String, Option<Vec<u8>>), String> {
+        match self {
+            Sink::Disk => export_single_path(scene, p, part, is_scene, size, view),
+            Sink::Remote(delivery) => remote::export_one(scene, delivery, p, part, is_scene, size, view),
+        }
+    }
+
+    fn take_resources(&mut self) -> Vec<Value> {
+        match self {
+            Sink::Disk => Vec::new(),
+            Sink::Remote(delivery) => delivery.take_resources(),
         }
     }
 }
@@ -411,6 +460,7 @@ fn consumed_helper_export_note(scene: &Scene, is_scene: bool) -> Option<String> 
 struct ToolOk {
     text: String,
     png_blocks: Vec<Vec<u8>>,
+    resources: Vec<Value>,
 }
 
 impl ToolOk {
@@ -418,20 +468,18 @@ impl ToolOk {
         Self {
             text: text.into(),
             png_blocks: Vec::new(),
-        }
-    }
-
-    fn with_pngs(text: impl Into<String>, png_blocks: Vec<Vec<u8>>) -> Self {
-        Self {
-            text: text.into(),
-            png_blocks,
+            resources: Vec::new(),
         }
     }
 }
 
 fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResult {
-    match handle_tool_call_result(scene, name, args) {
-        Ok(ok) => ToolCallResult::ok_with_pngs(ok.text, ok.png_blocks),
+    handle_tool_call_in(scene, name, args, &mut Sink::Disk)
+}
+
+fn handle_tool_call_in(scene: &mut Scene, name: &str, args: &Value, sink: &mut Sink<'_>) -> ToolCallResult {
+    match handle_tool_call_result(scene, name, args, sink) {
+        Ok(ok) => ToolCallResult::ok(ok),
         Err(msg) => ToolCallResult::err(msg),
     }
 }
@@ -441,12 +489,13 @@ fn export_paths(
     paths: &[String],
     options: ExportOptions<'_>,
     mut lines: Vec<String>,
+    sink: &mut Sink<'_>,
 ) -> Result<ToolOk, String> {
     let after_eval = !lines.is_empty();
     let ExportOptions { part, is_scene, size, view } = options;
     let mut pngs = Vec::new();
     for p in paths {
-        match export_single_path(scene, p, part, is_scene, size, view) {
+        match sink.export_one(scene, p, part, is_scene, size, view) {
             Ok((msg, maybe_png)) => {
                 lines.push(msg);
                 if let Some(bytes) = maybe_png {
@@ -471,7 +520,11 @@ fn export_paths(
     if let Some(note) = consumed_helper_export_note(scene, is_scene) {
         lines.push(note);
     }
-    Ok(ToolOk::with_pngs(lines.join("\n"), pngs))
+    Ok(ToolOk {
+        text: lines.join("\n"),
+        png_blocks: pngs,
+        resources: sink.take_resources(),
+    })
 }
 
 /// The argument names of each tool, as in `tools_schema()` (a test keeps the two equal).
@@ -500,7 +553,7 @@ fn check_known_arguments(name: &str, args: &Value) -> Result<(), String> {
     }
 }
 
-fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Result<ToolOk, String> {
+fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value, sink: &mut Sink<'_>) -> Result<ToolOk, String> {
     if !args.is_object() && !args.is_null() {
         return Err("ERR: tool arguments must be an object".into());
     }
@@ -511,8 +564,7 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                 .get("code")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "ERR: missing 'code' string".to_string())?;
-            let out_paths = collect_eval_out_paths(args)?;
-            check_out_paths(&out_paths)?;
+            let out_paths = sink.prepare(collect_eval_out_paths(args)?)?;
             let options = export_options(args, &out_paths)?;
             scene.strict_manifold = opt_bool(args, "strict")?.unwrap_or(true);
             let obs = eval_script(scene, Dialect::Pipe, code).map_err(|e| format!("ERR: {e}"))?;
@@ -535,7 +587,7 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             if out_paths.is_empty() {
                 return Ok(ToolOk::text(lines.join("\n")));
             }
-            export_paths(scene, &out_paths, options, lines)
+            export_paths(scene, &out_paths, options, lines, sink)
         }
         "inspect" => {
             let topic = opt_str(args, "topic")?;
@@ -593,14 +645,17 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                     .map(|_| format!("OK undo\n{}", scene.observe(0.0, None).text))
                     .map_err(|e| format!("ERR: {e}"))?,
                 "reset" => {
-                    // A fresh scene keeps the --root limit on load()/import().
+                    // A fresh scene keeps the --root limit on load()/import(), and a remote
+                    // session's limits and uploaded files.
                     let roots = scene.fs_import_roots().to_vec();
-                    let allow = scene.allow_fs_import;
-                    let terse = scene.terse;
-                    *scene = Scene::new();
-                    scene.set_fs_import_roots(roots);
-                    scene.allow_fs_import = allow;
-                    scene.terse = terse;
+                    let mut fresh = Scene::new();
+                    fresh.set_fs_import_roots(roots);
+                    fresh.allow_fs_import = scene.allow_fs_import;
+                    fresh.terse = scene.terse;
+                    fresh.max_faces_per_part = scene.max_faces_per_part;
+                    fresh.max_statements = scene.max_statements;
+                    fresh.assets = std::mem::take(&mut scene.assets);
+                    *scene = fresh;
                     "OK scene reset".into()
                 }
                 _ => {
@@ -612,10 +667,9 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             Ok(ToolOk::text(msg))
         }
         "export" => {
-            let paths = collect_export_paths(args)?;
-            check_out_paths(&paths)?;
+            let paths = sink.prepare(collect_export_paths(args)?)?;
             let options = export_options(args, &paths)?;
-            export_paths(scene, &paths, options, Vec::new())
+            export_paths(scene, &paths, options, Vec::new(), sink)
         }
         other => Err(format!(
             "ERR: unknown tool '{other}' (valid: eval, inspect, tx, export)"
@@ -635,6 +689,7 @@ fn tool_call_content(res: ToolCallResult) -> (Vec<Value>, bool) {
                 }));
             }
         }
+        content.extend(res.resources);
     }
     (content, res.is_error)
 }
@@ -756,6 +811,26 @@ fn frame_from_bytes(raw: Vec<u8>, too_long: bool) -> io::Result<Frame> {
 }
 
 fn main() {
+    // `--http [ADDR]` (or CODESCULPT_MCP_HTTP): the remote MCP server instead of stdio.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--http" || a.starts_with("--http=")) && args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{}", remote::HELP);
+        return;
+    }
+    match remote::Config::from_args(&args, |k| std::env::var(k).ok()) {
+        Ok(Some(cfg)) => {
+            if let Err(e) = remote::serve(cfg) {
+                eprintln!("ERR: {e}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("ERR: {e}");
+            std::process::exit(2);
+        }
+    }
     let log_path = parse_log_path_from(std::env::args().skip(1), std::env::var("CODESCULPT_MCP_LOG").ok());
     // A blank, bare or missing --root stops the server: dropping it would start with no limit.
     let roots = match parse_roots_from(std::env::args().skip(1), std::env::var("CODESCULPT_MCP_ROOT").ok()) {

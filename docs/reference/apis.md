@@ -25,6 +25,13 @@ Exact interface contracts verified against `AmChuri/codesculpt` `v0.7.0` (`crate
 
 Both servers reject unknown arguments and incorrect types before executing the tool. For example, `"scene": "true"` returns `ERR: 'scene' must be a boolean, got "true"`. Omit optional settings or pass `null` to use their defaults. For exports, choose either a named `part` or `scene: true`. A failed argument check leaves the scene and output files unchanged.
 
+## MCP over HTTP (`codesculpt-mcp --http`)
+
+- **Transport**: MCP Streamable HTTP on `/mcp` (`POST` JSON-RPC, answered as JSON or, for clients that accept only `text/event-stream`, one SSE event; `GET` 405; `DELETE` ends the session). Sessions via the `Mcp-Session-Id` header.
+- **Protocol versions**: `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` (an unknown requested version is answered with the newest).
+- **Tools**: the four tools above, same descriptions and handlers, plus `upload { name, data? }`. Paths are file names; files come back as download links (`GET /dl/<id>/<name>`, 15 min), small ones also as embedded resources, PNG previews inline. `load()` reads only uploaded files and the built-in `flower.png` and `mandala.svg`.
+- **Limits**: body 16 MiB, 30 s per call (then the session's scene is reset), 500,000 faces per session, 64 sessions with a 30 min idle TTL and LRU eviction, 600 requests per minute per IP, optional bearer token. All configurable; see [How to run CodeSculpt as a remote MCP server](../how-to/remote-mcp.md).
+
 ## JavaScript / TypeScript / Edge WASM API (`codesculpt`)
 
 Zero runtime dependencies and zero top-level `node:*` imports.
