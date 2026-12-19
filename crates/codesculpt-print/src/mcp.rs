@@ -21,7 +21,7 @@ pub fn tools_list_json() -> Value {
     json!([
         {
             "name": "print_check",
-            "description": "Audit 3D printability (9 DFM checks) on .sculpt/.stl/.obj/.glb or CodeSculpt-Pipe script; optional heatmap PNG.",
+            "description": "Audit 3D printability (9 DFM checks) on .sculpt/.stl/.obj/.glb or CodeSculpt-Pipe script; optional heatmap PNG (saved to heatmap_out, also returned inline).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -37,7 +37,7 @@ pub fn tools_list_json() -> Value {
         },
         {
             "name": "print_prep",
-            "description": "Auto-orient part for minimal overhangs/islands and bed stability; optional oriented mesh or heatmap PNG.",
+            "description": "Auto-orient part for minimal overhangs/islands and bed stability: best plus up to 5 runner-up top_candidates; optional oriented mesh or heatmap PNG (saved to heatmap_out, also returned inline).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -129,12 +129,37 @@ struct McpPrepOutput {
     rotated_from_input: bool,
     candidates_evaluated: usize,
     best: OrientCandidate,
+    /// The next-best candidates by score (lowest first), at most [`TOP_CANDIDATES`]; `best` is not repeated.
     top_candidates: Vec<OrientCandidate>,
     report: McpCheckOutput,
     #[serde(skip_serializing_if = "Option::is_none")]
     out: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     heatmap_out: Option<String>,
+}
+
+/// How many candidates besides `best` a `print_prep` reply lists.
+const TOP_CANDIDATES: usize = 5;
+
+/// The candidates after `best`, lowest score first (ties keep evaluation order), `best` left out.
+fn runner_up_candidates(candidates: Vec<OrientCandidate>, best: &OrientCandidate) -> Vec<OrientCandidate> {
+    let mut rest: Vec<OrientCandidate> = candidates.into_iter().filter(|c| c.index != best.index).collect();
+    rest.sort_by(|a, b| a.score.total_cmp(&b.score));
+    rest.truncate(TOP_CANDIDATES);
+    rest
+}
+
+/// A tool's compact JSON text, plus the heatmap PNG when `heatmap_out` was given.
+struct ToolReply {
+    text: String,
+    png: Option<Vec<u8>>,
+}
+
+impl ToolReply {
+    fn json<T: Serialize>(value: &T, png: Option<Vec<u8>>) -> std::result::Result<Self, String> {
+        let text = serde_json::to_string(value).map_err(|e| format!("json serialization failed: {e}"))?;
+        Ok(Self { text, png })
+    }
 }
 
 #[derive(Serialize)]
@@ -252,7 +277,7 @@ fn check_out_paths(roots: &[PathBuf], paths: &[Option<&String>]) -> std::result:
     Ok(())
 }
 
-fn handle_print_check(args: &Value, roots: &[PathBuf]) -> std::result::Result<String, String> {
+fn handle_print_check(args: &Value, roots: &[PathBuf]) -> std::result::Result<ToolReply, String> {
     let heatmap_out = opt_nonempty_str_arg(args, &["heatmap_out"], "heatmap_out")?.map(str::to_string);
     check_out_paths(roots, &[heatmap_out.as_ref()])?;
     let resolved = resolve_common(args, roots)?;
@@ -261,13 +286,15 @@ fn handle_print_check(args: &Value, roots: &[PathBuf]) -> std::result::Result<St
         .loaded_mm
         .audit(resolved.printer, resolved.material, &DfmOptions::default());
 
+    let mut png = None;
     if let Some(ref hm_path) = heatmap_out {
-        let png = resolved
+        let bytes = resolved
             .loaded_mm
             .render_heatmap_png(&report, 512)
             .map_err(|e| e.to_string())?;
-        std::fs::write(hm_path, &png)
+        std::fs::write(hm_path, &bytes)
             .map_err(|e| format!("failed writing heatmap '{hm_path}': {e}"))?;
+        png = Some(bytes);
     }
 
     let out = McpCheckOutput::from_report(
@@ -276,16 +303,16 @@ fn handle_print_check(args: &Value, roots: &[PathBuf]) -> std::result::Result<St
         resolved.unit_scale,
         heatmap_out,
     );
-    serde_json::to_string_pretty(&out).map_err(|e| format!("json serialization failed: {e}"))
+    ToolReply::json(&out, png)
 }
 
-fn handle_print_prep(args: &Value, roots: &[PathBuf]) -> std::result::Result<String, String> {
+fn handle_print_prep(args: &Value, roots: &[PathBuf]) -> std::result::Result<ToolReply, String> {
     let out_path = opt_nonempty_str_arg(args, &["out", "output", "out_path"], "out")?.map(str::to_string);
     let heatmap_out = opt_nonempty_str_arg(args, &["heatmap_out"], "heatmap_out")?.map(str::to_string);
     check_out_paths(roots, &[out_path.as_ref(), heatmap_out.as_ref()])?;
     let resolved = resolve_common(args, roots)?;
 
-    let (oriented, mut orient_res) = resolved
+    let (oriented, orient_res) = resolved
         .loaded_mm
         .auto_orient_mm(resolved.printer, resolved.material, &DfmOptions::default())
         .map_err(|e| e.to_string())?;
@@ -304,15 +331,17 @@ fn handle_print_prep(args: &Value, roots: &[PathBuf]) -> std::result::Result<Str
         std::fs::write(p, &bytes).map_err(|e| format!("failed writing '{path_str}': {e}"))?;
     }
 
+    let mut png = None;
     if let Some(ref hm_path) = heatmap_out {
-        let png = oriented
+        let bytes = oriented
             .render_heatmap_png(&orient_res.report, 512)
             .map_err(|e| e.to_string())?;
-        std::fs::write(hm_path, &png)
+        std::fs::write(hm_path, &bytes)
             .map_err(|e| format!("failed writing heatmap '{hm_path}': {e}"))?;
+        png = Some(bytes);
     }
 
-    let top_candidates: Vec<OrientCandidate> = orient_res.candidates.drain(..).take(5).collect();
+    let top_candidates = runner_up_candidates(orient_res.candidates, &orient_res.best);
     let report = McpCheckOutput::from_report(
         orient_res.report,
         oriented.part_count(),
@@ -328,10 +357,10 @@ fn handle_print_prep(args: &Value, roots: &[PathBuf]) -> std::result::Result<Str
         out: out_path,
         heatmap_out,
     };
-    serde_json::to_string_pretty(&out).map_err(|e| format!("json serialization failed: {e}"))
+    ToolReply::json(&out, png)
 }
 
-fn handle_print_export(args: &Value, roots: &[PathBuf]) -> std::result::Result<String, String> {
+fn handle_print_export(args: &Value, roots: &[PathBuf]) -> std::result::Result<ToolReply, String> {
     let out_path = opt_nonempty_str_arg(args, &["out", "output", "out_path"], "out")?
         .ok_or_else(|| "missing 'out' path".to_string())?
         .to_string();
@@ -384,10 +413,10 @@ fn handle_print_export(args: &Value, roots: &[PathBuf]) -> std::result::Result<S
         bbox_max_mm: bb.max.to_array(),
         size_mm: sz.to_array(),
     };
-    serde_json::to_string_pretty(&out).map_err(|e| format!("json serialization failed: {e}"))
+    ToolReply::json(&out, None)
 }
 
-fn handle_print_profiles(args: &Value) -> std::result::Result<String, String> {
+fn handle_print_profiles(args: &Value) -> std::result::Result<ToolReply, String> {
     let tech = match opt_str_arg(args, &["tech", "technology"])? {
         Some(t) => Some(parse_tech(t).map_err(|e| e.to_string())?),
         None => None,
@@ -403,14 +432,14 @@ fn handle_print_profiles(args: &Value) -> std::result::Result<String, String> {
         "materials": list_materials(tech),
         "heat_inserts": list_heat_inserts(),
     });
-    serde_json::to_string_pretty(&payload).map_err(|e| format!("json serialization failed: {e}"))
+    ToolReply::json(&payload, None)
 }
 
 fn handle_tool_call(
     name: &str,
     args: &Value,
     roots: &[PathBuf],
-) -> std::result::Result<String, String> {
+) -> std::result::Result<ToolReply, String> {
     if !args.is_object() {
         return Err("'arguments' must be an object".into());
     }
@@ -421,6 +450,20 @@ fn handle_tool_call(
         "print_profiles" => handle_print_profiles(args),
         other => Err(format!("unknown tool '{other}'")),
     }
+}
+
+/// MCP content blocks: the JSON text, then the heatmap as an inline PNG image block (as the
+/// core `codesculpt-mcp` server returns renders).
+fn tool_content(reply: ToolReply) -> Vec<Value> {
+    let mut content = vec![json!({ "type": "text", "text": reply.text })];
+    if let Some(png) = reply.png.filter(|b| !b.is_empty()) {
+        content.push(json!({
+            "type": "image",
+            "data": codesculpt_core::viewer::base64(&png),
+            "mimeType": "image/png"
+        }));
+    }
+    content
 }
 
 pub fn handle_jsonrpc_value(req: &Value) -> Option<Value> {
@@ -491,25 +534,26 @@ pub fn handle_jsonrpc_value_with_roots(req: &Value, roots: &[PathBuf]) -> Option
                 None | Some(Value::Null) => json!({}),
                 Some(v) => v.clone(),
             };
-            let (is_err, text) = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (is_err, reply) = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 handle_tool_call(name, &args, roots)
             })) {
-                Ok(Ok(text)) => (false, text),
-                Ok(Err(e)) => (true, format!("ERR: {e}")),
+                Ok(Ok(reply)) => (false, reply),
+                Ok(Err(e)) => (true, ToolReply { text: format!("ERR: {e}"), png: None }),
                 Err(payload) => {
                     let msg = payload
                         .downcast_ref::<&str>()
                         .copied()
                         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
                         .unwrap_or("internal panic");
-                    (true, format!("ERR: internal panic in tool '{name}': {msg}"))
+                    let text = format!("ERR: internal panic in tool '{name}': {msg}");
+                    (true, ToolReply { text, png: None })
                 }
             };
             json!({
                 "jsonrpc": "2.0",
                 "id": id,
                 "result": {
-                    "content": [{ "type": "text", "text": text }],
+                    "content": tool_content(reply),
                     "isError": is_err
                 }
             })

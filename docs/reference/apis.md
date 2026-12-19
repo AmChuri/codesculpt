@@ -84,6 +84,7 @@ Zero runtime dependencies and zero top-level `node:*` imports.
 - `session.exportSceneSvg(): string`: 1200 x 900 dimensioned SVG blueprint of all named parts.
 - `session.invariants(part?: string): CodeSculptInvariants`: returns structured invariants for the specified or last-modified part.
 - `session.features(part?: string): CodeSculptFeaturesResult`: compiled, cached CAD facts (planes, bores/bosses, symmetry, wall thickness).
+- `session.inspectAsset(name: string, opts?: { yup?: boolean | null; full?: boolean }): CodeSculptFileInspection`: the report of `codesculpt inspect --json` for a mesh file attached with `insertAsset` (`.glb`, `.3mf`, `.obj`, `.stl`), read in the session unit.
 - `session.free(): void`: releases the WASM-allocated session handle.
 - **Trap recovery:** If any WASM call throws `WebAssembly.RuntimeError` (e.g. out-of-memory), `CodeSculptEngine` automatically evicts itself from internal caches so subsequent calls instantiate a clean `WebAssembly.Instance`.
 

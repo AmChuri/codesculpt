@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, statSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, statSync, rmSync, symlinkSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { deflateSync } from "node:zlib";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadCodeSculpt, evalPipe, exportMesh, renderPng, drawSvg, getSpec, getSpecTopic } from "../lib/index.mjs";
+import { findLocalAssets, MAX_ASSET_BYTES } from "../bin/local-assets.mjs";
 import {
   loadCodeSculpt as loadEdgeCodeSculpt,
   evalPipe as evalEdgePipe,
@@ -810,6 +811,104 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   const varAsset = spawnSync(process.execPath, [cli, "eval", "-"], { cwd: assetDir, input: 'p = "blob.png"\nt = trace(p, 0, 1, width=5)\n', encoding: "utf-8" });
   assert.equal(varAsset.status, 1);
   assert.match(varAsset.stderr, /cannot read 'blob.png': the npm build reads a file only when the call names it as a quoted path/);
+  // load_scene / load_solid files are read too; a call in a `#` comment is not (upstream #794)
+  const sceneDir = join(tmp, "scene-assets");
+  mkdirSync(sceneDir, { recursive: true });
+  execFileSync(process.execPath, [cli, "eval", "--unit", "mm", "--scene", "--out", join(sceneDir, "two.glb"), "-"], {
+    input: "a = box(10, 10, 10)\nb = cyl(4, 12) | move(30, 0, 0)\n",
+  });
+  const sceneScript = 'units("mm")\n# g = load("ghost.stl")\ns = load_scene("two.glb")\nk = load_solid("two.glb") | move(0, 40, 0)\n';
+  assert.deepEqual([...findLocalAssets(sceneScript)], [["two.glb", "load_scene"]], "load_scene/load_solid found, comments skipped");
+  writeFileSync(join(sceneDir, "scene.sculpt"), sceneScript);
+  const sceneRun = spawnSync(process.execPath, [cli, "eval", "--json", join(sceneDir, "scene.sculpt")], { encoding: "utf-8" });
+  assert.equal(sceneRun.status, 0, sceneRun.stdout + sceneRun.stderr);
+  const sceneParts = JSON.parse(sceneRun.stdout).parts;
+  assert.deepEqual(Object.keys(sceneParts).sort(), ["a", "b", "k"], "load_scene parts a, b and load_solid k");
+  assert.ok(Math.abs(sceneParts.k.volume - (sceneParts.a.volume + sceneParts.b.volume)) < 1e-3, sceneRun.stdout);
+  // a file over the asset cap is refused from its size alone (a sparse file: nothing is read)
+  const bigStl = join(sceneDir, "big.stl");
+  writeFileSync(bigStl, "");
+  truncateSync(bigStl, MAX_ASSET_BYTES + 1);
+  const bigRun = spawnSync(process.execPath, [cli, "eval", "-"], { cwd: sceneDir, input: 'b = load("big.stl")\n', encoding: "utf-8" });
+  assert.equal(bigRun.status, 1, bigRun.stderr);
+  assert.match(bigRun.stderr, /cannot read 'big\.stl': .*big\.stl' is larger than \d+ MiB/);
+
+  // `codesculpt inspect FILE`: invariants and features of a mesh file, as the native CLI prints them (upstream #794)
+  const inspectRun = (...a) => spawnSync(process.execPath, [cli, "inspect", ...a], { encoding: "utf-8" });
+  const partStl = join(sceneDir, "part.stl");
+  execFileSync(process.execPath, [cli, "eval", "--unit", "mm", "--out", partStl, "-"], {
+    input: "p = box(40, 20, 6) | cut(cyl(3, 10, segs=48))\n",
+  });
+  const inspText = inspectRun("--unit", "mm", partStl);
+  assert.equal(inspText.status, 0, inspText.stderr);
+  assert.match(inspText.stdout, /^OK \[\d+\.\d\dms\]\n- part: V=\d+ F=208 WT=ok NM=0 B=0 g=1 vol=4630\.838 /);
+  assert.match(inspText.stdout, /\nfeatures\(part\): size=\[40\.000,20\.000,6\.000\]/);
+  assert.match(inspText.stdout, /bore axis=\+z r=3\.000 d=6\.000/);
+  const inspJson = JSON.parse(inspectRun("--json", "-u", "mm", partStl).stdout);
+  assert.equal(inspJson.ok, true);
+  assert.equal(inspJson.part, "part");
+  assert.equal(inspJson.unit, "mm");
+  assert.equal(inspJson.invariants.watertight, true);
+  assert.equal(inspJson.invariants.genus, 1);
+  assert.equal(inspJson.features.cylinders.length, 1);
+  assert.ok(inspJson.elapsed_ms > 0 && inspJson.text.startsWith(`OK [${inspJson.elapsed_ms.toFixed(2)}ms]\n`), inspJson.text);
+  // a multi-node .glb: one line per node, `parts` in JSON; .glb carries metres, read here in cm
+  const glbJson = JSON.parse(inspectRun("--json", "--unit", "cm", join(sceneDir, "two.glb")).stdout);
+  assert.deepEqual(glbJson.parts.map((p) => p.name), ["a", "b"]);
+  assert.deepEqual(glbJson.features.size.map((v) => Math.round(v * 1000) / 1000), [3.9, 1, 1.2]);
+  assert.match(glbJson.text, /\n {2}- a: V=8 F=12 WT=ok/);
+  // usage errors exit 2, file errors exit 1 (JSON on stdout with --json), --help prints the usage
+  for (const [args, msg] of [
+    [[], "'codesculpt inspect' requires a mesh file"],
+    [["--bogus", partStl], "unknown flag '--bogus' for 'codesculpt inspect'"],
+    [["--unit", "furlong", partStl], "unknown unit 'furlong'"],
+    [[partStl, partStl], "unexpected extra argument"],
+  ]) {
+    const r = inspectRun(...args);
+    assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
+    assert.ok(r.stderr.includes(msg), r.stderr);
+  }
+  const inspMissing = inspectRun(join(sceneDir, "nope.stl"));
+  assert.equal(inspMissing.status, 1);
+  assert.match(inspMissing.stderr, /^ERR: cannot read '.*nope\.stl': no such file/);
+  const inspMissingJson = inspectRun("--json", join(sceneDir, "nope.stl"));
+  assert.equal(inspMissingJson.status, 1);
+  assert.equal(JSON.parse(inspMissingJson.stdout).ok, false);
+  const inspBig = inspectRun(bigStl);
+  assert.equal(inspBig.status, 1);
+  assert.match(inspBig.stderr, /big\.stl' is larger than \d+ MiB/);
+  const inspHelp = inspectRun("--help");
+  assert.equal(inspHelp.status, 0);
+  assert.ok(inspHelp.stdout.includes("codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] FILE"));
+  assert.ok(execFileSync(process.execPath, [cli, "--help"], { encoding: "utf-8" }).includes("codesculpt inspect [--unit"));
+  // the same through the library: session.insertAsset + session.inspectAsset
+  const inspSession = (await loadCodeSculpt()).createSession();
+  inspSession.setUnit("mm");
+  inspSession.insertAsset("part.stl", readFileSync(partStl));
+  assert.equal(inspSession.inspectAsset("part.stl", { full: true }).invariants.faces, inspJson.invariants.faces);
+  inspSession.free();
+  // the same report as the native CLI, apart from the time (numbers to 1e-9: libm may differ in the last bit)
+  if (existsSync(nativeWeldCli)) {
+    const same = (a, b, at) => {
+      if (typeof a === "number" && typeof b === "number") {
+        assert.ok(Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a)), `${at}: native ${a}, WASM ${b}`);
+      } else if (a !== null && typeof a === "object") {
+        assert.deepEqual(Object.keys(b ?? {}), Object.keys(a), at);
+        for (const k of Object.keys(a)) same(a[k], b[k], `${at}.${k}`);
+      } else {
+        assert.equal(b, a, at);
+      }
+    };
+    for (const args of [["--unit", "mm", partStl], ["--unit", "cm", join(sceneDir, "two.glb")]]) {
+      const native = JSON.parse(execFileSync(nativeWeldCli, ["inspect", "--json", ...args], { encoding: "utf8" }));
+      const wasm = JSON.parse(inspectRun("--json", ...args).stdout);
+      for (const r of [native, wasm]) {
+        delete r.elapsed_ms;
+        r.text = r.text.replace(/^OK \[[\d.]+ms\]/, "OK");
+      }
+      same(native, wasm, `inspect ${args.join(" ")}`);
+    }
+  }
   // Never overwrite a slicer-saved .3mf (same rule and wording as the native overwrite_guard).
   const guardDir = join(tmp, "guard");
   mkdirSync(guardDir, { recursive: true });
@@ -855,7 +954,7 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   });
   assert.equal(instOnly.status, 0, instOnly.stderr);
   assert.ok(!instOnly.stderr.includes("only the last part"), instOnly.stderr);
-  console.log("PASS 3/5: CLI bin/codesculpt.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg, local files, slicer .3mf guard)");
+  console.log("PASS 3/5: CLI bin/codesculpt.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg, local files, inspect, slicer .3mf guard)");
 
   // 3. Test every recipe inside SKILL.md via npm WASM CLI + verify packaged docs/llms.txt links (#102, #103)
   const skillMd = readFileSync(join(ROOT, "SKILL.md"), "utf-8");

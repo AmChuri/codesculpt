@@ -984,6 +984,116 @@ pub unsafe extern "C" fn codesculpt_session_features(
     })
 }
 
+/// The `--json` report of native `codesculpt inspect` for the mesh file attached as `key`
+/// (crates/codesculpt-cli/src/main.rs; keep the two in step): the file read in the scene's
+/// unit as one mesh, a multi-node GLB welded node by node with one line per node, a 3MF with
+/// every plate laid out. `elapsed_ms` is 0 and the text starts `OK [0.00ms]`: wasm32 has no
+/// clock, so the caller times the call.
+fn inspect_asset(scene: &Scene, key: &str, yup: Option<bool>, full: bool) -> Result<serde_json::Value, String> {
+    let unit = scene.unit;
+    let path = std::path::Path::new(key);
+    let has_ext = |e: &str| path.extension().is_some_and(|x| x.eq_ignore_ascii_case(e));
+    let mut plates: Option<(usize, String)> = None;
+    let (mesh, parts) = if has_ext("3mf") {
+        let r = scene.load_3mf(key, None)?;
+        if r.plates > 1 {
+            let file = path.file_name().and_then(|n| n.to_str()).unwrap_or(key);
+            plates = Some((r.plates, codesculpt_core::import_3mf::plates_note(file, r.plates, r.plate_step, unit)));
+        }
+        let mut it = r.parts.into_iter().map(|(_, m)| m);
+        let mut mesh = it.next().ok_or("3MF has no mesh objects")?;
+        for m in it {
+            mesh.append_mesh(&m);
+        }
+        (mesh, Vec::new())
+    } else {
+        match has_ext("glb").then(|| scene.load_glb_parts(key, yup)) {
+            Some(Ok(parts)) if parts.len() > 1 => {
+                let mut mesh = parts[0].1.clone();
+                for (_, part) in &parts[1..] {
+                    mesh.append_mesh(part);
+                }
+                (mesh, parts)
+            }
+            _ => (scene.load_asset_mesh_with_opts(key, yup)?, Vec::new()),
+        }
+    };
+    let inv = MeshInvariants::compute(&mesh);
+    let part_invs: Vec<(String, MeshInvariants)> =
+        parts.iter().map(|(n, m)| (n.clone(), MeshInvariants::compute(m))).collect();
+    let limit = (!full).then_some(codesculpt_core::features::FEATURE_FACE_LIMIT);
+    let feats = codesculpt_core::features::extract_features_bounded(&mesh, limit);
+    let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("mesh");
+    let part_lines: String = part_invs
+        .iter()
+        .filter_map(|(n, i)| Some(format!("\n  {}", i.summary_line(n).lines().next()?)))
+        .collect();
+    let plate_line = plates.as_ref().map(|(_, n)| format!("\nNOTE: {n}")).unwrap_or_default();
+    let text = format!(
+        "OK [0.00ms]\n{}{part_lines}\n{}{plate_line}",
+        inv.summary_line(name),
+        feats.summary(name, unit)
+    );
+    let mut report = json!({
+        "ok": true,
+        "elapsed_ms": 0.0,
+        "part": name,
+        "unit": unit.symbol(),
+        "invariants": inv,
+        "features": feats,
+        "text": text,
+    });
+    if let Some((n, _)) = &plates {
+        report["plates"] = json!(n);
+    }
+    if !part_invs.is_empty() {
+        report["parts"] = part_invs
+            .iter()
+            .map(|(n, i)| json!({ "name": n, "invariants": i }))
+            .collect();
+    }
+    Ok(report)
+}
+
+/// Inspect a mesh file (`.glb`, `.3mf`, `.obj`, `.stl`) attached with
+/// [`codesculpt_session_insert_asset`], like native `codesculpt inspect --json`; see
+/// [`inspect_asset`]. `key` is the asset name: its extension picks the format and its stem
+/// names the part. `yup`: 0 = as the file says, 1 = `--yup`, 2 = `--no-yup`. `full != 0`
+/// searches planes and cylinders on meshes of any size (`--full`).
+///
+/// # Safety
+///
+/// When `key_len > 0`, `key_ptr` must be valid for reads of `key_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn codesculpt_session_inspect_asset(
+    id: u32,
+    key_ptr: *const u8,
+    key_len: usize,
+    yup: u32,
+    full: u32,
+) -> u32 {
+    // SAFETY: Caller upholds the `# Safety` contract for `key_ptr`/`key_len`.
+    let key = match unsafe { read_utf8(key_ptr, key_len) } {
+        Ok(s) => s,
+        Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    let yup = match yup {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    };
+    STATE.with(|st| {
+        let mut s = st.borrow_mut();
+        let Some(scene) = s.sessions.get(&id) else {
+            return s.set_err(format!("invalid session id {id}"));
+        };
+        match inspect_asset(scene, &key, yup, full != 0) {
+            Ok(report) => s.set_ok_str(report.to_string()),
+            Err(e) => s.set_err(e),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1004,6 +1114,54 @@ mod tests {
         assert_eq!(compound_format("png"), None);
         let o = studio_opts(120, "quad", 4);
         assert_eq!((o.width, o.height, o.spp, o.view.as_str()), (120, 93, 4, "iso"));
+    }
+
+    /// Two separate unit cubes as an ASCII STL.
+    fn two_cubes_stl() -> Vec<u8> {
+        let mut s = String::from("solid two\n");
+        for x0 in [0.0, 3.0] {
+            let v = |x: f64, y: f64, z: f64| format!("vertex {} {y} {z}\n", x0 + x);
+            // two triangles per face, outward winding
+            let quads = [
+                [(0., 0., 0.), (0., 1., 0.), (1., 1., 0.), (1., 0., 0.)],
+                [(0., 0., 1.), (1., 0., 1.), (1., 1., 1.), (0., 1., 1.)],
+                [(0., 0., 0.), (1., 0., 0.), (1., 0., 1.), (0., 0., 1.)],
+                [(0., 1., 0.), (0., 1., 1.), (1., 1., 1.), (1., 1., 0.)],
+                [(0., 0., 0.), (0., 0., 1.), (0., 1., 1.), (0., 1., 0.)],
+                [(1., 0., 0.), (1., 1., 0.), (1., 1., 1.), (1., 0., 1.)],
+            ];
+            for q in quads {
+                for t in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
+                    s.push_str("facet normal 0 0 0\nouter loop\n");
+                    for (x, y, z) in t {
+                        s.push_str(&v(x, y, z));
+                    }
+                    s.push_str("endloop\nendfacet\n");
+                }
+            }
+        }
+        s.push_str("endsolid two\n");
+        s.into_bytes()
+    }
+
+    #[test]
+    fn inspect_asset_reports_like_native_inspect() {
+        let mut scene = Scene::new();
+        scene.allow_fs_import = false;
+        scene.unit = codesculpt_core::Unit::Millimeter;
+        scene.insert_asset("two.stl", two_cubes_stl());
+        let r = inspect_asset(&scene, "two.stl", None, false).unwrap();
+        assert_eq!(r["ok"], true);
+        assert_eq!(r["part"], "two");
+        assert_eq!(r["unit"], "mm");
+        assert_eq!(r["invariants"]["watertight"], true);
+        assert!((r["invariants"]["volume"].as_f64().unwrap() - 2.0).abs() < 1e-9, "{r}");
+        let text = r["text"].as_str().unwrap();
+        assert!(text.starts_with("OK [0.00ms]\n"), "{text}");
+        assert!(r.get("plates").is_none() && r.get("parts").is_none(), "{r}");
+        // an asset that was never attached is an error, not a file read
+        let err = inspect_asset(&scene, "missing.stl", None, false).unwrap_err();
+        assert!(err.contains("sandboxed"), "{err}");
     }
 
     #[test]

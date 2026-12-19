@@ -62,6 +62,15 @@ fn assert_png_valid(bytes: &[u8]) {
     assert!(bytes.windows(4).any(|w| w == b"IEND"));
 }
 
+/// The MCP reply carries `png` twice: as the file written to `heatmap_out` and as an inline image block.
+fn assert_inline_png(resp: &Value, png: &[u8]) {
+    let content = resp["result"]["content"].as_array().expect("content blocks");
+    assert_eq!(content.len(), 2, "text block then image block");
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["mimeType"], "image/png");
+    assert_eq!(content[1]["data"], codesculpt_core::viewer::base64(png), "inline PNG matches heatmap_out");
+}
+
 fn zip_entry_names(zip_bytes: &[u8]) -> Vec<String> {
     let eocd_pos = zip_bytes
         .windows(4)
@@ -471,7 +480,9 @@ fn test_mcp_stdio_all_4_tools_and_protocol_boundaries() {
         r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"print_profiles","arguments":{"tech":"sla"}}}"#,
     );
     assert_eq!(prof["result"]["isError"], false);
-    let prof_json: Value = serde_json::from_str(prof["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let prof_text = prof["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(!prof_text.contains('\n'), "compact JSON, not pretty-printed");
+    let prof_json: Value = serde_json::from_str(prof_text).unwrap();
     assert_eq!(prof_json["printers"].as_array().unwrap().len(), 3);
 
     // 7. print_check (inline script + failing file with heatmap_out)
@@ -498,6 +509,8 @@ fn test_mcp_stdio_all_4_tools_and_protocol_boundaries() {
         serde_json::from_str(inline_chk["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(inline_rep["printable"], true);
     assert!(inline_rep.get("face_severities").is_none());
+    // no heatmap_out: the text block alone
+    assert_eq!(inline_chk["result"]["content"].as_array().unwrap().len(), 1);
 
     let hm_mcp = dir.join("mcp_hm.png");
     let fail_chk = send_and_read(
@@ -518,10 +531,13 @@ fn test_mcp_stdio_all_4_tools_and_protocol_boundaries() {
         .to_string(),
     );
     assert_eq!(fail_chk["result"]["isError"], false);
-    let fail_rep: Value =
-        serde_json::from_str(fail_chk["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let fail_text = fail_chk["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(!fail_text.contains('\n'), "compact JSON, not pretty-printed");
+    let fail_rep: Value = serde_json::from_str(fail_text).unwrap();
     assert_eq!(fail_rep["printable"], false);
-    assert_png_valid(&std::fs::read(&hm_mcp).unwrap());
+    let hm_bytes = std::fs::read(&hm_mcp).unwrap();
+    assert_png_valid(&hm_bytes);
+    assert_inline_png(&fail_chk, &hm_bytes);
 
     // 8. print_prep (auto-orient + out .3mf + heatmap_out)
     let prep_out = dir.join("prep.3mf");
@@ -546,12 +562,23 @@ fn test_mcp_stdio_all_4_tools_and_protocol_boundaries() {
         .to_string(),
     );
     assert_eq!(prep["result"]["isError"], false);
-    let prep_json: Value =
-        serde_json::from_str(prep["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let prep_text = prep["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(!prep_text.contains('\n'), "compact JSON, not pretty-printed");
+    let prep_json: Value = serde_json::from_str(prep_text).unwrap();
     assert_eq!(prep_json["rotated_from_input"], true);
     assert_eq!(prep_json["report"]["printable"], true);
+    // top_candidates: the next best by score, without repeating `best`
+    let best_index = prep_json["best"]["index"].as_u64().unwrap();
+    let top = prep_json["top_candidates"].as_array().unwrap();
+    let evaluated = prep_json["candidates_evaluated"].as_u64().unwrap() as usize;
+    assert_eq!(top.len(), (evaluated - 1).min(5), "{prep_text}");
+    assert!(top.iter().all(|c| c["index"].as_u64() != Some(best_index)), "best repeated: {prep_text}");
+    let scores: Vec<f64> = std::iter::once(&prep_json["best"]).chain(top).map(|c| c["score"].as_f64().unwrap()).collect();
+    assert!(scores.windows(2).all(|w| w[0] <= w[1]), "best, then lowest score first: {scores:?}");
     assert_eq!(zip_entry_names(&std::fs::read(&prep_out).unwrap()).len(), 8);
-    assert_png_valid(&std::fs::read(&prep_hm).unwrap());
+    let prep_hm_bytes = std::fs::read(&prep_hm).unwrap();
+    assert_png_valid(&prep_hm_bytes);
+    assert_inline_png(&prep, &prep_hm_bytes);
 
     // 9. print_export (.3mf multi-part + orient: true, and .step)
     let exp_3mf = dir.join("exp.3mf");

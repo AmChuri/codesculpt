@@ -17,7 +17,7 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic SVG blueprint (`--out blueprint.svg` required; pass `--scene` for all parts). |
 | `spec` | Yes | Yes | Print the compiled `CodeSculpt-Pipe` or `CodeSculpt-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
 | `view` | Yes | No | Build one self-contained HTML 3D viewer page from `.sculpt`, `.glb`, `.3mf`, `.stl` and `.obj` files (see [`view`](#view)). |
-| `inspect` | Yes | No | Print the size, volume, watertightness and features of a `.glb`, `.3mf`, `.obj` or `.stl` file (see [`inspect`](#inspect)). |
+| `inspect` | Yes | Yes | Print the size, volume, watertightness and features of a `.glb`, `.3mf`, `.obj` or `.stl` file (see [`inspect`](#inspect)). |
 | `from-blender` | Yes | No | Convert a Blender `.blend` scene into a readable `.sculpt` script using a local Blender (see [`from-blender`](#from-blender)). |
 | `slice` | Yes | No | Slice a `.sculpt`, `.3mf` or `.stl` with an installed OrcaSlicer, Bambu Studio or PrusaSlicer, headless, and print the time, grams per filament slot, colour changes and layers (see [`slice`](#slice)). |
 | `mcp` | Separate binary (`codesculpt-mcp`) | Yes (`codesculpt mcp` / `codesculpt-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
@@ -96,12 +96,13 @@ The default `quad` shows front, right, top and isometric views. When a projected
 
 ### `inspect`
 
-- `codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] FILE.(glb|3mf|obj|stl)`
+- Both CLIs: `codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] FILE.(glb|3mf|obj|stl)`
 - Loads the file as one mesh in `--unit` (default `m`) and prints its invariants (vertices, faces, watertight, non-manifold and boundary edges, genus, volume, bounding box) and features (size, symmetry, wall thickness).
 - `.glb` and `.3mf` are converted from the unit they carry; `.obj` and `.stl` are read as `--unit`.
 - A `.3mf` is read with every build item placed by its transform. A multi-plate Bambu Studio or OrcaSlicer project is read plate by plate, each plate moved back onto the bed and the plates laid left to right (bed width + 20 mm apart), with a `NOTE:` line (`plates` in `--json`). In a script, `load("x.3mf", plate=N)` reads one plate.
 - Planes and cylinders are searched only on meshes up to 300,000 faces: on a bigger mesh (a scan, a full slicer plate) that search takes minutes, so it is skipped and a `NOTE:` line (`features.skipped` in `--json`) says so. Size, symmetry and wall thickness are still measured. `--full` searches anyway (a 4.85M-triangle plate: about 9 s bounded, 2.5 min with `--full`).
 - `--json` prints one JSON object (`ok`, `unit`, `invariants`, `features`, `text`).
+- The npm CLI prints the same report. It reads the file itself (up to 256 MiB; `.glb`, `.obj` and `.stl` up to 32 MiB, as native) and hands it to the WASM engine; its `elapsed_ms` counts the inspection, not the file read. A missing or unreadable file prints `ERR: cannot read 'FILE': ...` (exit `1`).
 
 ### `from-blender`
 
