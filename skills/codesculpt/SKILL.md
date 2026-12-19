@@ -151,7 +151,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - `displace("knurl"|"weave"|"ribs"|"dots"|"brick"|"tex.png", depth=, repeat=(u, v), map=cyl|xy|box, where=sides|top|bottom|all)` — surface texture (xy defaults to the top). `repair()` — fix an imported mesh.
   - `shell(t, open_top=true)` — hollow solid with wall thickness `t`.
   - `subsurf(levels=1, crease=false)` — Catmull-Clark subdivision (`crease=true` preserves sharp rims).
-  - `extrude(faces, d)` | `inset(faces, amt, depth=0)` — face selectors: `top`, `bottom`, `sides`, `all`.
+  - `extrude(faces, d)` | `inset(faces, amt, depth=0)` — face selectors: `top`, `bottom`, `sides`, `all`. `inset` treats a flat cap that a `cut` split into triangles as one face: one border along its edge and round its holes.
   - `mirror(x|y|z)` | `pattern_linear(n, step=(dx,dy,dz))` / `array(n, step=)` | `pattern_radial(n, r=, axis=z)` / `radial(n, r=, axis=z)` | `decimate(ratio=0.5, faces=)` (QEM LOD reduction preserving watertightness)
 - **Transforms & Relational Placement:**
   - `move(x, y, z)` | `rot(rx, ry, rz)` (degrees) | `scale(sx, sy, sz)`
