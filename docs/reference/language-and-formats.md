@@ -21,11 +21,14 @@ Authoritative specification for CodeSculpt's two modeling dialects, semantic sel
 
 ## Line breaks
 
-A statement ends at the end of its line, except in three cases:
+A statement ends at the end of its line, except in four cases:
 
 - A line that starts with `|` carries on the pipe of the line above.
 - Inside `( )` and `[ ]`, line breaks are free.
 - A line that ends in an operator (`+ - * / // % < > <= >= == != = | and or not if else`) carries on to the next line.
+- A line that ends in `\` carries on to the next line.
+
+Scripts may use LF or Windows CRLF line endings; both read the same, including `\` continuations, strings that span lines, and the line numbers in errors.
 
 Any other line that starts with an operator is an error. `xs = [1, 2]` followed by `   + [3, 4]` would otherwise be a statement of its own whose value is thrown away, so the error names the line above and the fix: end it with the operator (`xs = [1, 2] +`), or wrap the whole expression in parentheses.
 
