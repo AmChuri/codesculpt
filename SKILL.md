@@ -140,7 +140,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
 | `tube([(x,y,z), ...], r=0.08)` | Polyline pipe sweep |
 | `sheet([[(x,y,z), ...], ...], t=0.02)` | Thickened surface through a grid of points (cloth, canopy, curved panel) |
 | `text3d("TEXT", height=, depth=, font=)` | Built-in rounded outline font (`\n` for lines, capital H = `height`); `font="x.ttf"` any TrueType, `font="pixel"` block font (capitals only) |
-| `load("path.glb\|obj\|stl\|3mf", plate=)` | Import an existing `.glb`, `.obj`, `.stl` or `.3mf` mesh (or uploaded asset key in `codesculpt-server`); `plate=N` reads one plate of a slicer project |
+| `load("path.glb\|obj\|stl\|3mf", yup=, plate=)` | Import an existing `.glb`, `.obj`, `.stl` or `.3mf` mesh (or uploaded asset key in `codesculpt-server`); `plate=N` reads one plate of a slicer project; `yup=true` stands a Y-up `.obj` from Blender or three.js on Z (`obj_up("y")` writes `.obj` Y-up for them) |
 | `outline("file.svg", z0, z1, scale=1, width=, height=, center=true, tol=)` | Extrude the filled shapes of an SVG (`path` incl. curves/arcs, `polygon`, `rect`, `circle`, `ellipse`, `transform=`); holes from winding or nesting; overlapping shapes are unioned; y flipped so it reads as drawn. `width=`/`height=` fit the drawing; `tol` = curve flattening (default 0.02 mm). Good for traced outlines and shaped text (any script) exported as SVG |
 
 ### Operations & Selectors
