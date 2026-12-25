@@ -824,3 +824,66 @@ pub fn make_sweep_advanced(
     m.ensure_outward_winding();
     Ok(m)
 }
+
+/// Ellipse outline with semi-axes `rx` (along X) and `ry` (along Y), `segs` points counter-clockwise
+/// from `(rx, 0)`.
+pub fn make_ellipse_2d(rx: f64, ry: f64, segs: usize) -> Result<Vec<(f64, f64)>, String> {
+    if !rx.is_finite() || rx <= 1e-9 || !ry.is_finite() || ry <= 1e-9 {
+        return Err(format!("ellipse: rx and ry must be finite and > 0 (got rx={rx}, ry={ry})"));
+    }
+    let n = segs.clamp(6, 256);
+    Ok((0..n)
+        .map(|i| {
+            let (s, c) = (std::f64::consts::TAU * i as f64 / n as f64).sin_cos();
+            (rx * c, ry * s)
+        })
+        .collect())
+}
+
+/// Superellipse outline `(|x|/a)^n + (|y|/b)^n = 1`, `segs` points counter-clockwise from `(a, 0)`:
+/// `n = 2` is an ellipse, larger `n` a squarer "squircle", `n < 2` a pinched star-like diamond.
+/// From upstream Sculta (#780).
+pub fn make_superellipse_2d(a: f64, b: f64, exp_n: f64, segs: usize) -> Result<Vec<(f64, f64)>, String> {
+    if !a.is_finite() || a <= 1e-9 || !b.is_finite() || b <= 1e-9 {
+        return Err(format!("superellipse: semi-axes a and b must be finite and > 0 (got a={a}, b={b})"));
+    }
+    if !exp_n.is_finite() || exp_n <= 0.1 || exp_n > 64.0 {
+        return Err(format!("superellipse: exponent n must be above 0.1 and at most 64 (got {exp_n})"));
+    }
+    let n = segs.clamp(8, 256);
+    let p = 2.0 / exp_n;
+    Ok((0..n)
+        .map(|i| {
+            let (s, c) = (std::f64::consts::TAU * i as f64 / n as f64).sin_cos();
+            (a * c.signum() * c.abs().powf(p), b * s.signum() * s.abs().powf(p))
+        })
+        .collect())
+}
+
+/// Lens (almond / vesica) outline `a` long along X and `b` wide along Y, from two circular arcs
+/// meeting in points at `(±a/2, 0)`; `segs` points in all, counter-clockwise. `b` may not exceed `a`
+/// (`b == a` is a circle). From upstream Sculta (#780).
+pub fn make_lens_2d(a: f64, b: f64, segs: usize) -> Result<Vec<(f64, f64)>, String> {
+    if !a.is_finite() || a <= 1e-9 || !b.is_finite() || b <= 1e-9 {
+        return Err(format!("lens: length a and width b must be finite and > 0 (got a={a}, b={b})"));
+    }
+    if b > a * (1.0 + 1e-9) {
+        return Err(format!("lens: width b ({b}) may not exceed length a ({a}); swap them and turn the shape 90 degrees"));
+    }
+    let (hl, hw) = (a * 0.5, b.min(a) * 0.5);
+    let half = (segs / 2).clamp(4, 128);
+    // Arc through (-hl, 0), (0, hw), (hl, 0): radius r, centre (0, hw - r).
+    let r = (hl * hl + hw * hw) / (2.0 * hw);
+    let cy = hw - r;
+    let theta = (hl / r).clamp(-1.0, 1.0).asin();
+    let mut pts = Vec::with_capacity(half * 2);
+    for i in 0..half {
+        let ang = -theta + 2.0 * theta * (i as f64 / half as f64);
+        pts.push((r * ang.sin(), -(r * ang.cos() + cy)));
+    }
+    for i in 0..half {
+        let ang = theta - 2.0 * theta * (i as f64 / half as f64);
+        pts.push((r * ang.sin(), r * ang.cos() + cy));
+    }
+    Ok(pts)
+}

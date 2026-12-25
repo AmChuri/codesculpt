@@ -1,0 +1,1787 @@
+{
+  "date": "2026-12-25",
+  "run_id": "2026-12-25",
+  "host": {
+    "os": "Darwin 27.3.0 arm64",
+    "logical_cpus": 8,
+    "python": "3.14.1",
+    "macos": "27.3",
+    "model": "MacBookAir10,1",
+    "cpu": "Apple M1",
+    "performance_cores": "4",
+    "efficiency_cores": "4",
+    "memory_gb": 8.0,
+    "power": "AC power"
+  },
+  "token_method": "tiktoken o200k_base",
+  "repeat": 5,
+  "warmup": 1,
+  "max_load": 8.0,
+  "max_other_cpu": 200.0,
+  "idle_timeout_s": 30.0,
+  "load_timeout_s": 120.0,
+  "sets": {},
+  "load_avg_start": [
+    24.67,
+    26.47,
+    33.05
+  ],
+  "codesculpt": {
+    "exe": "./target/release/codesculpt",
+    "version": "codesculpt 0.7.0",
+    "git": {
+      "sha": "2ca04bc8e357",
+      "dirty": true,
+      "branch": "render-bench",
+      "dirty_files": [
+        "bench/README.md"
+      ]
+    },
+    "build_note": "default release profile (opt-level 3, thin LTO, codegen-units 1, strip), CARGO_TARGET_DIR=target in this worktree",
+    "binary_bytes": 5760592
+  },
+  "blender": {
+    "exe": "/Applications/Blender.app/Contents/MacOS/Blender",
+    "version": "Blender 5.2.0 LTS",
+    "version_short": "5.2.0",
+    "hash": "fbe6228777e7"
+  },
+  "ffmpeg": {
+    "exe": "~/Library/Caches/codesculpt-tools/pylib/imageio_ffmpeg/binaries/ffmpeg-macos-aarch64-v9.0",
+    "version": "ffmpeg version 9.0"
+  },
+  "tasks": [
+    {
+      "id": "studio_still",
+      "letter": "a",
+      "title": "Studio still: gallery mug, path traced 900x700 at 64 spp"
+    },
+    {
+      "id": "quick_preview",
+      "letter": "b",
+      "title": "Quick preview: gallery mug, fast raster PNG 512x512, iso view"
+    },
+    {
+      "id": "lit_scene",
+      "letter": "c",
+      "title": "Lit scene: 5 parts, 50 mm camera, key / fill / rim area lights, 900x700 at 64 spp"
+    },
+    {
+      "id": "hdri_still",
+      "letter": "d",
+      "title": "HDRI-lit still: gallery mug lit by a synthetic equirect .hdr, 900x700 at 64 spp"
+    },
+    {
+      "id": "textured_still",
+      "letter": "e",
+      "title": "Textured still: box-projected photo texture (colour, roughness, bump), 900x700 at 64 spp"
+    },
+    {
+      "id": "turntable",
+      "letter": "f",
+      "title": "Turntable: gallery mug, 48 frames at 480x373, 24 fps, to an animated GIF"
+    }
+  ],
+  "notes": [
+    "Render quality differs: look at the contact sheet before reading the times. Cycles is a far more capable renderer (light tree, full Principled BSDF, OpenImageDenoise, AgX colour management, many more features); the CodeSculpt studio renderer is a small CPU path tracer (Lambert + GGX, next-event estimation with multiple importance sampling for script lights and HDRI maps, an edge-aware a-trous denoiser below 256 spp, ACES-fitted tone map). At 16 spp the CodeSculpt studio GIF is visibly grainier than Cycles 16 spp + OIDN.",
+    "Same samples per pixel is not the same noise: the two path tracers sample lights and BSDFs differently and denoise differently, so 64 spp on each side does not give equal noise or an equal image. Cycles runs with adaptive sampling off (fixed spp like CodeSculpt) and max bounces 4 (CodeSculpt's depth); Cycles' own defaults (adaptive sampling, 12 bounces) would change its time.",
+    "Denoiser: both sides have one, so the matched rows have it on (CodeSculpt's built-in filter, Cycles OIDN on the CPU). The extra `Cycles CPU, no denoiser` row shows Cycles without OIDN.",
+    "Threads: the CodeSculpt studio path tracer uses every logical core (min(available_parallelism, 32)); its raster preview is single-threaded. Cycles uses `render.threads` AUTO (see blender_settings in the JSON). Workbench and EEVEE render on the GPU through Metal: Blender has no CPU raster path, so the preview and raster-turntable rows are CPU (CodeSculpt) against GPU (Blender). The CPU s / cores-used columns show what each process really used.",
+    "Wall time includes process start on both sides (Blender 1-1.5 s, see Context) and, for Blender, the glTF import of the mesh. CodeSculpt's a/b times include evaluating the model script (boolean, fillet, revolve, sweep); Blender imports the GLB that CodeSculpt exported from the same script, so both render the same triangles and Blender does no modelling here (modelling in bpy is task g, the three_way suite).",
+    "Tokens: CodeSculpt's a/b script is the whole model (the render is two CLI flags); Blender's script imports the mesh and sets up the render. `helper` = the blender.py blocks between `# helper:` and `# end helper` (auto-framing camera, studio floor and lights) that CodeSculpt does by itself; they are counted in the script tokens too. The harness header (paths, size, spp, engine constants and timing hooks) is not counted, like three_way's OUT_PATH.",
+    "Studio still, HDRI still and turntable: CodeSculpt frames the shot itself; Blender's helper uses the same camera direction and 28 degree vertical field of view with an 8% margin (camera_fit_coords), or ortho along the raster preview's iso direction. Blender's studio is a floor plane, a light grey world and a soft sun, matched by eye to CodeSculpt's built-in studio, not identical.",
+    "Lit scene and textured still: both sides set the same camera (position, aim point, 30 degree vertical field of view) and the same area lights (position, aim, size, watts; CodeSculpt's light units are Blender's: an area light of P W gives P / (pi d^2) W/m^2 facing it). Colours are the same values (CodeSculpt takes sRGB, bpy takes linear; the bpy scripts hold the converted numbers). The world colour is the same; CodeSculpt's `backdrop=false` drops its floor so the stage / floor parts are the only ground on both sides.",
+    "Photo texture: the same three generated pictures (colour, roughness, height) box-projected with one repeat per 40 mm. Relief strength is not comparable one to one (CodeSculpt `bump=1` default vs a Blender Bump node at 2 mm), and the box-projection blend differs (Blender `projection_blend` 0.2).",
+    "HDRI still: both sides light the mug with the same generated .hdr in the same orientation (checked by the sun's shadow direction). CodeSculpt's default `backdrop=true` shows a plain backdrop behind the floor; Blender shows the map itself behind its floor plane.",
+    "Tone mapping differs: CodeSculpt uses an ACES-fitted curve, Blender 5.2 AgX (its default view transform), so the same scene reads with different contrast and saturation.",
+    "Quick preview: Workbench is the Blender path compared, because it is what CodeSculpt's `--render x.png` is: a z-buffer raster with fixed studio lighting, flat material colours and an outline, no shadows or bounce light, and Blender's fastest engine. EEVEE (16 samples) is shown for reference; it adds shadows and reflections.",
+    "Turntable: CodeSculpt writes the GIF itself (`--render x.gif` raster, `x.studio.gif` path traced at 16 spp), its frames evaluated and drawn on every core. Because the script sets a camera, CodeSculpt circles the camera round the mug while Blender turns the mug in front of a fixed camera: the same 48 views of the model, but the light moves relative to the model differently. The Blender turntable renders PNG frames (persistent data on for Cycles) and ffmpeg turns them into the GIF; the ffmpeg step is included in the wall time and shown in the Render step column. GIF palettes differ (CodeSculpt's own quantiser vs ffmpeg palettegen), so file sizes are not a quality measure.",
+    "Noise: the numbers in brackets are the run-to-run spread (standard deviation / mean of the timed runs). The machine was shared with other jobs (load and other processes' CPU per run are in the JSON and the full table), so wall times can move by tens of percent between runs; CPU seconds are steadier under load than wall time for CPU-bound rows, which is why the summary also gives the CPU-time ratio (it means little for the GPU rows, Workbench / EEVEE).",
+    "Script tokens are o200k_base counts from tiktoken when it imports, otherwise bytes/4 (the header says which). Task g (modelling + export) is the three_way suite's numbers from its own run, on its own date and power state; it was not re-run here."
+  ],
+  "results": [
+    {
+      "task": "studio_still",
+      "letter": "a",
+      "arm": "codesculpt",
+      "variant": "studio",
+      "label": "studio path tracer",
+      "vs": [
+        "cycles",
+        "cycles_raw"
+      ],
+      "script_tokens": 284,
+      "helper_tokens": 0,
+      "command": "codesculpt eval --scene --render out.studio.png --spp 64 --size 900 codesculpt.sculpt",
+      "command_tokens": 24,
+      "total_tokens": 308,
+      "status": "ok",
+      "warmup_ms": [
+        54813.6
+      ],
+      "load_gate": {
+        "gate": "timed out",
+        "load_1m": 95.97,
+        "waited_s": 120
+      },
+      "runs": [
+        {
+          "wall_ms": 17255.1,
+          "cpu_s": 84.05,
+          "rss_mb": 147.2,
+          "load_1m": 105.64,
+          "other_cpu_pct": 692.2,
+          "idle_wait_s": 30.2,
+          "exit": 0,
+          "eval_ms": 26.21
+        },
+        {
+          "wall_ms": 18443.0,
+          "cpu_s": 81.11,
+          "rss_mb": 148.1,
+          "load_1m": 32.84,
+          "other_cpu_pct": 241.1,
+          "idle_wait_s": 30.1,
+          "exit": 0,
+          "eval_ms": 23.16
+        },
+        {
+          "wall_ms": 14272.4,
+          "cpu_s": 81.33,
+          "rss_mb": 150.3,
+          "load_1m": 32.42,
+          "other_cpu_pct": 162.3,
+          "idle_wait_s": 30.2,
+          "exit": 0,
+          "eval_ms": 28.37
+        },
+        {
+          "wall_ms": 33914.3,
+          "cpu_s": 87.71,
+          "rss_mb": 147.1,
+          "load_1m": 130.33,
+          "other_cpu_pct": 441.4,
+          "idle_wait_s": 37.1,
+          "exit": 0,
+          "eval_ms": 41.87
+        },
+        {
+          "wall_ms": 21196.6,
+          "cpu_s": 82.91,
+          "rss_mb": 150.1,
+          "load_1m": 129.66,
+          "other_cpu_pct": 195.3,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 24.8
+        }
+      ],
+      "output": {
+        "bytes": 556337,
+        "size": "900x700"
+      },
+      "wall_ms_median": 18443.0,
+      "wall_ms_min": 14272.4,
+      "wall_ms_max": 33914.3,
+      "wall_cv": 0.363,
+      "cpu_s_median": 82.91,
+      "peak_rss_mb": 150.3,
+      "load_1m_max": 130.33,
+      "other_cpu_pct_max": 692.2,
+      "cores_used": 4.5,
+      "eval_ms_median": 26.2,
+      "output_file": "studio_still__codesculpt__studio.studio.png"
+    },
+    {
+      "task": "studio_still",
+      "letter": "a",
+      "arm": "blender",
+      "variant": "cycles",
+      "label": "Cycles CPU + OIDN",
+      "vs": null,
+      "script_tokens": 672,
+      "helper_tokens": 509,
+      "command": "blender -b --factory-startup -P blender.py",
+      "command_tokens": 12,
+      "total_tokens": 684,
+      "status": "ok",
+      "blender_settings": {
+        "engine": "CYCLES",
+        "threads": 8,
+        "threads_mode": "AUTO",
+        "device": "CPU",
+        "view_transform": "AgX"
+      },
+      "warmup_ms": [
+        68561.6
+      ],
+      "load_gate": {
+        "gate": "timed out",
+        "load_1m": 95.97,
+        "waited_s": 120
+      },
+      "runs": [
+        {
+          "wall_ms": 56070.8,
+          "cpu_s": 122.32,
+          "rss_mb": 801.7,
+          "load_1m": 77.44,
+          "other_cpu_pct": 151.0,
+          "idle_wait_s": 20.1,
+          "exit": 0,
+          "render_ms": 53163.3,
+          "script_ms": 53406.2,
+          "import_ms": 30.0
+        },
+        {
+          "wall_ms": 25365.5,
+          "cpu_s": 115.54,
+          "rss_mb": 1119.7,
+          "load_1m": 48.8,
+          "other_cpu_pct": 122.3,
+          "idle_wait_s": 10.0,
+          "exit": 0,
+          "render_ms": 23940.9,
+          "script_ms": 24072.2,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 21057.9,
+          "cpu_s": 113.46,
+          "rss_mb": 1211.7,
+          "load_1m": 29.58,
+          "other_cpu_pct": 133.4,
+          "idle_wait_s": 10.0,
+          "exit": 0,
+          "render_ms": 19007.8,
+          "script_ms": 19174.8,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 41500.7,
+          "cpu_s": 120.56,
+          "rss_mb": 981.3,
+          "load_1m": 56.41,
+          "other_cpu_pct": 696.6,
+          "idle_wait_s": 30.2,
+          "exit": 0,
+          "render_ms": 37923.0,
+          "script_ms": 38239.3,
+          "import_ms": 60.0
+        },
+        {
+          "wall_ms": 43685.9,
+          "cpu_s": 123.92,
+          "rss_mb": 756.3,
+          "load_1m": 114.59,
+          "other_cpu_pct": 604.6,
+          "idle_wait_s": 30.2,
+          "exit": 0,
+          "render_ms": 40469.5,
+          "script_ms": 40775.9,
+          "import_ms": 40.0
+        }
+      ],
+      "output": {
+        "bytes": 554703,
+        "size": "900x700"
+      },
+      "wall_ms_median": 41500.7,
+      "wall_ms_min": 21057.9,
+      "wall_ms_max": 56070.8,
+      "wall_cv": 0.381,
+      "cpu_s_median": 120.56,
+      "peak_rss_mb": 1211.7,
+      "load_1m_max": 114.59,
+      "other_cpu_pct_max": 696.6,
+      "cores_used": 2.91,
+      "render_ms_median": 37923.0,
+      "script_ms_median": 38239.3,
+      "import_ms_median": 30.0,
+      "output_file": "studio_still__blender__cycles.png"
+    },
+    {
+      "task": "studio_still",
+      "letter": "a",
+      "arm": "blender",
+      "variant": "cycles_raw",
+      "label": "Cycles CPU, no denoiser",
+      "vs": null,
+      "script_tokens": 672,
+      "helper_tokens": 509,
+      "command": "blender -b --factory-startup -P blender.py",
+      "command_tokens": 12,
+      "total_tokens": 684,
+      "status": "ok",
+      "blender_settings": {
+        "engine": "CYCLES",
+        "threads": 8,
+        "threads_mode": "AUTO",
+        "device": "CPU",
+        "view_transform": "AgX"
+      },
+      "warmup_ms": [
+        56681.2
+      ],
+      "load_gate": {
+        "gate": "timed out",
+        "load_1m": 95.97,
+        "waited_s": 120
+      },
+      "runs": [
+        {
+          "wall_ms": 33914.5,
+          "cpu_s": 118.46,
+          "rss_mb": 267.9,
+          "load_1m": 89.71,
+          "other_cpu_pct": 487.7,
+          "idle_wait_s": 30.2,
+          "exit": 0,
+          "render_ms": 29971.8,
+          "script_ms": 30385.3,
+          "import_ms": 70.0
+        },
+        {
+          "wall_ms": 22203.8,
+          "cpu_s": 112.06,
+          "rss_mb": 303.1,
+          "load_1m": 57.65,
+          "other_cpu_pct": 224.8,
+          "idle_wait_s": 30.1,
+          "exit": 0,
+          "render_ms": 19860.4,
+          "script_ms": 20048.2,
+          "import_ms": 20.0
+        },
+        {
+          "wall_ms": 27023.2,
+          "cpu_s": 106.43,
+          "rss_mb": 279.4,
+          "load_1m": 35.01,
+          "other_cpu_pct": 186.8,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 25487.5,
+          "script_ms": 25611.3,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 19862.4,
+          "cpu_s": 109.71,
+          "rss_mb": 302.6,
+          "load_1m": 59.04,
+          "other_cpu_pct": 499.8,
+          "idle_wait_s": 30.2,
+          "exit": 0,
+          "render_ms": 17468.5,
+          "script_ms": 17649.9,
+          "import_ms": 20.0
+        },
+        {
+          "wall_ms": 28005.2,
+          "cpu_s": 114.25,
+          "rss_mb": 269.4,
+          "load_1m": 163.81,
+          "other_cpu_pct": 381.5,
+          "idle_wait_s": 30.1,
+          "exit": 0,
+          "render_ms": 24967.0,
+          "script_ms": 25243.9,
+          "import_ms": 50.0
+        }
+      ],
+      "output": {
+        "bytes": 758627,
+        "size": "900x700"
+      },
+      "wall_ms_median": 27023.2,
+      "wall_ms_min": 19862.4,
+      "wall_ms_max": 33914.5,
+      "wall_cv": 0.209,
+      "cpu_s_median": 112.06,
+      "peak_rss_mb": 303.1,
+      "load_1m_max": 163.81,
+      "other_cpu_pct_max": 499.8,
+      "cores_used": 4.15,
+      "render_ms_median": 24967.0,
+      "script_ms_median": 25243.9,
+      "import_ms_median": 20.0,
+      "output_file": "studio_still__blender__cycles_raw.png"
+    },
+    {
+      "task": "quick_preview",
+      "letter": "b",
+      "arm": "codesculpt",
+      "variant": "raster",
+      "label": "raster preview",
+      "vs": [
+        "workbench",
+        "eevee"
+      ],
+      "script_tokens": 284,
+      "helper_tokens": 0,
+      "command": "codesculpt eval --scene --render out.png --view iso --size 512 codesculpt.sculpt",
+      "command_tokens": 20,
+      "total_tokens": 304,
+      "status": "ok",
+      "warmup_ms": [
+        78.4
+      ],
+      "load_gate": {
+        "gate": "timed out",
+        "load_1m": 36.76,
+        "waited_s": 120
+      },
+      "runs": [
+        {
+          "wall_ms": 26.6,
+          "cpu_s": 0.02,
+          "rss_mb": 11.7,
+          "load_1m": 34.14,
+          "other_cpu_pct": 41.8,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 14.3
+        },
+        {
+          "wall_ms": 24.9,
+          "cpu_s": 0.02,
+          "rss_mb": 11.7,
+          "load_1m": 31.8,
+          "other_cpu_pct": 78.5,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 12.77
+        },
+        {
+          "wall_ms": 24.1,
+          "cpu_s": 0.02,
+          "rss_mb": 11.7,
+          "load_1m": 31.8,
+          "other_cpu_pct": 62.5,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 12.68
+        },
+        {
+          "wall_ms": 26.4,
+          "cpu_s": 0.02,
+          "rss_mb": 11.7,
+          "load_1m": 29.34,
+          "other_cpu_pct": 42.1,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 13.61
+        },
+        {
+          "wall_ms": 21.7,
+          "cpu_s": 0.02,
+          "rss_mb": 11.6,
+          "load_1m": 29.34,
+          "other_cpu_pct": 51.8,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 11.51
+        }
+      ],
+      "output": {
+        "bytes": 64369,
+        "size": "512x512"
+      },
+      "wall_ms_median": 24.9,
+      "wall_ms_min": 21.7,
+      "wall_ms_max": 26.6,
+      "wall_cv": 0.081,
+      "cpu_s_median": 0.02,
+      "peak_rss_mb": 11.7,
+      "load_1m_max": 34.14,
+      "other_cpu_pct_max": 78.5,
+      "cores_used": 0.8,
+      "eval_ms_median": 12.8,
+      "output_file": "quick_preview__codesculpt__raster.png"
+    },
+    {
+      "task": "quick_preview",
+      "letter": "b",
+      "arm": "blender",
+      "variant": "workbench",
+      "label": "Workbench (GPU)",
+      "vs": null,
+      "script_tokens": 459,
+      "helper_tokens": 165,
+      "command": "blender -b --factory-startup -P blender.py",
+      "command_tokens": 12,
+      "total_tokens": 471,
+      "status": "ok",
+      "blender_settings": {
+        "engine": "BLENDER_WORKBENCH",
+        "threads": 8,
+        "threads_mode": "AUTO",
+        "device": "CPU",
+        "view_transform": "AgX"
+      },
+      "warmup_ms": [
+        2526.5
+      ],
+      "load_gate": {
+        "gate": "timed out",
+        "load_1m": 36.76,
+        "waited_s": 120
+      },
+      "runs": [
+        {
+          "wall_ms": 1107.4,
+          "cpu_s": 1.0,
+          "rss_mb": 362.6,
+          "load_1m": 34.14,
+          "other_cpu_pct": 76.8,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 171.6,
+          "script_ms": 257.5,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 1167.6,
+          "cpu_s": 1.06,
+          "rss_mb": 362.1,
+          "load_1m": 31.8,
+          "other_cpu_pct": 143.1,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 172.1,
+          "script_ms": 263.3,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 1105.2,
+          "cpu_s": 1.02,
+          "rss_mb": 362.1,
+          "load_1m": 31.8,
+          "other_cpu_pct": 41.5,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 174.4,
+          "script_ms": 261.3,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 1120.2,
+          "cpu_s": 1.0,
+          "rss_mb": 362.5,
+          "load_1m": 29.34,
+          "other_cpu_pct": 72.1,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 167.8,
+          "script_ms": 255.2,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 1128.5,
+          "cpu_s": 1.03,
+          "rss_mb": 362.3,
+          "load_1m": 29.34,
+          "other_cpu_pct": 51.8,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 165.3,
+          "script_ms": 252.1,
+          "import_ms": 10.0
+        }
+      ],
+      "output": {
+        "bytes": 225254,
+        "size": "512x512"
+      },
+      "wall_ms_median": 1120.2,
+      "wall_ms_min": 1105.2,
+      "wall_ms_max": 1167.6,
+      "wall_cv": 0.022,
+      "cpu_s_median": 1.02,
+      "peak_rss_mb": 362.6,
+      "load_1m_max": 34.14,
+      "other_cpu_pct_max": 143.1,
+      "cores_used": 0.91,
+      "render_ms_median": 171.6,
+      "script_ms_median": 257.5,
+      "import_ms_median": 10.0,
+      "output_file": "quick_preview__blender__workbench.png"
+    },
+    {
+      "task": "quick_preview",
+      "letter": "b",
+      "arm": "blender",
+      "variant": "eevee",
+      "label": "EEVEE 16 samples (GPU)",
+      "vs": null,
+      "script_tokens": 459,
+      "helper_tokens": 165,
+      "command": "blender -b --factory-startup -P blender.py",
+      "command_tokens": 12,
+      "total_tokens": 471,
+      "status": "ok",
+      "blender_settings": {
+        "engine": "BLENDER_EEVEE",
+        "threads": 8,
+        "threads_mode": "AUTO",
+        "device": "CPU",
+        "view_transform": "AgX"
+      },
+      "warmup_ms": [
+        1648.7
+      ],
+      "load_gate": {
+        "gate": "timed out",
+        "load_1m": 36.76,
+        "waited_s": 120
+      },
+      "runs": [
+        {
+          "wall_ms": 1976.1,
+          "cpu_s": 1.24,
+          "rss_mb": 375.2,
+          "load_1m": 34.14,
+          "other_cpu_pct": 43.4,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 460.8,
+          "script_ms": 549.1,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 1675.9,
+          "cpu_s": 1.21,
+          "rss_mb": 374.5,
+          "load_1m": 34.14,
+          "other_cpu_pct": 146.4,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 529.8,
+          "script_ms": 633.0,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 1469.3,
+          "cpu_s": 1.22,
+          "rss_mb": 372.8,
+          "load_1m": 31.8,
+          "other_cpu_pct": 78.5,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 517.2,
+          "script_ms": 602.6,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 1502.5,
+          "cpu_s": 1.22,
+          "rss_mb": 374.5,
+          "load_1m": 29.34,
+          "other_cpu_pct": 61.1,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 498.3,
+          "script_ms": 584.3,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 1382.1,
+          "cpu_s": 1.18,
+          "rss_mb": 375.9,
+          "load_1m": 29.34,
+          "other_cpu_pct": 60.5,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 450.2,
+          "script_ms": 535.7,
+          "import_ms": 10.0
+        }
+      ],
+      "output": {
+        "bytes": 241638,
+        "size": "512x512"
+      },
+      "wall_ms_median": 1502.5,
+      "wall_ms_min": 1382.1,
+      "wall_ms_max": 1976.1,
+      "wall_cv": 0.147,
+      "cpu_s_median": 1.22,
+      "peak_rss_mb": 375.9,
+      "load_1m_max": 34.14,
+      "other_cpu_pct_max": 146.4,
+      "cores_used": 0.81,
+      "render_ms_median": 498.3,
+      "script_ms_median": 584.3,
+      "import_ms_median": 10.0,
+      "output_file": "quick_preview__blender__eevee.png"
+    },
+    {
+      "task": "lit_scene",
+      "letter": "c",
+      "arm": "codesculpt",
+      "variant": "studio",
+      "label": "studio path tracer",
+      "vs": "cycles",
+      "script_tokens": 491,
+      "helper_tokens": 0,
+      "command": "codesculpt eval --scene --render out.studio.png --spp 64 --size 900 codesculpt.sculpt",
+      "command_tokens": 24,
+      "total_tokens": 515,
+      "status": "ok",
+      "warmup_ms": [
+        7934.5
+      ],
+      "load_gate": {
+        "gate": "timed out",
+        "load_1m": 12.33,
+        "waited_s": 120
+      },
+      "runs": [
+        {
+          "wall_ms": 12957.2,
+          "cpu_s": 58.85,
+          "rss_mb": 149.5,
+          "load_1m": 12.62,
+          "other_cpu_pct": 62.2,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 11.47
+        },
+        {
+          "wall_ms": 8313.1,
+          "cpu_s": 56.55,
+          "rss_mb": 148.9,
+          "load_1m": 17.34,
+          "other_cpu_pct": 112.8,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 11.05
+        },
+        {
+          "wall_ms": 12090.7,
+          "cpu_s": 59.94,
+          "rss_mb": 149.3,
+          "load_1m": 16.13,
+          "other_cpu_pct": 102.6,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 4.4
+        },
+        {
+          "wall_ms": 11987.1,
+          "cpu_s": 60.85,
+          "rss_mb": 148.7,
+          "load_1m": 15.22,
+          "other_cpu_pct": 97.6,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 11.13
+        },
+        {
+          "wall_ms": 9401.5,
+          "cpu_s": 59.4,
+          "rss_mb": 148.9,
+          "load_1m": 17.73,
+          "other_cpu_pct": 126.2,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 4.75
+        }
+      ],
+      "output": {
+        "bytes": 419639,
+        "size": "900x700"
+      },
+      "wall_ms_median": 11987.1,
+      "wall_ms_min": 8313.1,
+      "wall_ms_max": 12957.2,
+      "wall_cv": 0.181,
+      "cpu_s_median": 59.4,
+      "peak_rss_mb": 149.5,
+      "load_1m_max": 17.73,
+      "other_cpu_pct_max": 126.2,
+      "cores_used": 4.96,
+      "eval_ms_median": 11.1,
+      "output_file": "lit_scene__codesculpt__studio.studio.png"
+    },
+    {
+      "task": "lit_scene",
+      "letter": "c",
+      "arm": "blender",
+      "variant": "cycles",
+      "label": "Cycles CPU + OIDN",
+      "vs": null,
+      "script_tokens": 1075,
+      "helper_tokens": 0,
+      "command": "blender -b --factory-startup -P blender.py",
+      "command_tokens": 12,
+      "total_tokens": 1087,
+      "status": "ok",
+      "blender_settings": {
+        "engine": "CYCLES",
+        "threads": 8,
+        "threads_mode": "AUTO",
+        "device": "CPU",
+        "view_transform": "AgX"
+      },
+      "warmup_ms": [
+        11195.2
+      ],
+      "load_gate": {
+        "gate": "timed out",
+        "load_1m": 12.33,
+        "waited_s": 120
+      },
+      "runs": [
+        {
+          "wall_ms": 10670.7,
+          "cpu_s": 57.11,
+          "rss_mb": 1294.1,
+          "load_1m": 18.75,
+          "other_cpu_pct": 136.6,
+          "idle_wait_s": 10.1,
+          "exit": 0,
+          "render_ms": 9050.5,
+          "script_ms": 9189.5,
+          "import_ms": null
+        },
+        {
+          "wall_ms": 10152.9,
+          "cpu_s": 58.23,
+          "rss_mb": 1264.9,
+          "load_1m": 17.64,
+          "other_cpu_pct": 119.4,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 9126.8,
+          "script_ms": 9222.4,
+          "import_ms": null
+        },
+        {
+          "wall_ms": 12243.6,
+          "cpu_s": 59.76,
+          "rss_mb": 1268.3,
+          "load_1m": 15.53,
+          "other_cpu_pct": 177.0,
+          "idle_wait_s": 10.1,
+          "exit": 0,
+          "render_ms": 10347.9,
+          "script_ms": 10463.4,
+          "import_ms": null
+        },
+        {
+          "wall_ms": 10643.3,
+          "cpu_s": 60.81,
+          "rss_mb": 1268.0,
+          "load_1m": 16.27,
+          "other_cpu_pct": 115.6,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 9522.0,
+          "script_ms": 9622.8,
+          "import_ms": null
+        },
+        {
+          "wall_ms": 11342.2,
+          "cpu_s": 61.21,
+          "rss_mb": 1283.8,
+          "load_1m": 19.02,
+          "other_cpu_pct": 106.9,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 9755.7,
+          "script_ms": 9867.3,
+          "import_ms": null
+        }
+      ],
+      "output": {
+        "bytes": 500892,
+        "size": "900x700"
+      },
+      "wall_ms_median": 10670.7,
+      "wall_ms_min": 10152.9,
+      "wall_ms_max": 12243.6,
+      "wall_cv": 0.073,
+      "cpu_s_median": 59.76,
+      "peak_rss_mb": 1294.1,
+      "load_1m_max": 19.02,
+      "other_cpu_pct_max": 177.0,
+      "cores_used": 5.6,
+      "render_ms_median": 9522.0,
+      "script_ms_median": 9622.8,
+      "output_file": "lit_scene__blender__cycles.png"
+    },
+    {
+      "task": "hdri_still",
+      "letter": "d",
+      "arm": "codesculpt",
+      "variant": "studio",
+      "label": "studio path tracer",
+      "vs": "cycles",
+      "script_tokens": 312,
+      "helper_tokens": 0,
+      "command": "codesculpt eval --scene --render out.studio.png --spp 64 --size 900 codesculpt.sculpt",
+      "command_tokens": 24,
+      "total_tokens": 336,
+      "status": "ok",
+      "warmup_ms": [
+        11633.4
+      ],
+      "load_gate": {
+        "gate": "ok",
+        "load_1m": 7.09,
+        "waited_s": 90
+      },
+      "runs": [
+        {
+          "wall_ms": 12682.5,
+          "cpu_s": 88.01,
+          "rss_mb": 163.1,
+          "load_1m": 9.47,
+          "other_cpu_pct": 113.2,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 24.07
+        },
+        {
+          "wall_ms": 16440.9,
+          "cpu_s": 94.62,
+          "rss_mb": 155.8,
+          "load_1m": 36.8,
+          "other_cpu_pct": 128.8,
+          "idle_wait_s": 20.1,
+          "exit": 0,
+          "eval_ms": 34.89
+        },
+        {
+          "wall_ms": 12891.3,
+          "cpu_s": 90.57,
+          "rss_mb": 163.2,
+          "load_1m": 29.82,
+          "other_cpu_pct": 123.3,
+          "idle_wait_s": 10.1,
+          "exit": 0,
+          "eval_ms": 23.71
+        },
+        {
+          "wall_ms": 12841.1,
+          "cpu_s": 86.27,
+          "rss_mb": 159.1,
+          "load_1m": 16.17,
+          "other_cpu_pct": 318.7,
+          "idle_wait_s": 30.2,
+          "exit": 0,
+          "eval_ms": 42.11
+        },
+        {
+          "wall_ms": 37358.1,
+          "cpu_s": 100.2,
+          "rss_mb": 155.3,
+          "load_1m": 15.98,
+          "other_cpu_pct": 181.6,
+          "idle_wait_s": 20.1,
+          "exit": 0,
+          "eval_ms": 30.71
+        }
+      ],
+      "output": {
+        "bytes": 428929,
+        "size": "900x700"
+      },
+      "wall_ms_median": 12891.3,
+      "wall_ms_min": 12682.5,
+      "wall_ms_max": 37358.1,
+      "wall_cv": 0.58,
+      "cpu_s_median": 90.57,
+      "peak_rss_mb": 163.2,
+      "load_1m_max": 36.8,
+      "other_cpu_pct_max": 318.7,
+      "cores_used": 7.03,
+      "eval_ms_median": 30.7,
+      "output_file": "hdri_still__codesculpt__studio.studio.png"
+    },
+    {
+      "task": "hdri_still",
+      "letter": "d",
+      "arm": "blender",
+      "variant": "cycles",
+      "label": "Cycles CPU + OIDN",
+      "vs": null,
+      "script_tokens": 605,
+      "helper_tokens": 369,
+      "command": "blender -b --factory-startup -P blender.py",
+      "command_tokens": 12,
+      "total_tokens": 617,
+      "status": "ok",
+      "blender_settings": {
+        "engine": "CYCLES",
+        "threads": 8,
+        "threads_mode": "AUTO",
+        "device": "CPU",
+        "view_transform": "AgX"
+      },
+      "warmup_ms": [
+        21882.6
+      ],
+      "load_gate": {
+        "gate": "ok",
+        "load_1m": 7.09,
+        "waited_s": 90
+      },
+      "runs": [
+        {
+          "wall_ms": 21885.5,
+          "cpu_s": 146.92,
+          "rss_mb": 1442.7,
+          "load_1m": 10.46,
+          "other_cpu_pct": 106.1,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 20800.5,
+          "script_ms": 20947.7,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 39154.0,
+          "cpu_s": 159.56,
+          "rss_mb": 1010.4,
+          "load_1m": 12.8,
+          "other_cpu_pct": 106.2,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 37846.3,
+          "script_ms": 37995.0,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 23664.1,
+          "cpu_s": 150.98,
+          "rss_mb": 1241.4,
+          "load_1m": 25.38,
+          "other_cpu_pct": 131.0,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 21869.2,
+          "script_ms": 22059.8,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 22951.7,
+          "cpu_s": 151.85,
+          "rss_mb": 1273.0,
+          "load_1m": 26.22,
+          "other_cpu_pct": 198.1,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 21802.8,
+          "script_ms": 21952.0,
+          "import_ms": 10.0
+        },
+        {
+          "wall_ms": 45408.4,
+          "cpu_s": 161.24,
+          "rss_mb": 977.2,
+          "load_1m": 25.97,
+          "other_cpu_pct": 200.0,
+          "idle_wait_s": 30.1,
+          "exit": 0,
+          "render_ms": 42796.5,
+          "script_ms": 43058.1,
+          "import_ms": 20.0
+        }
+      ],
+      "output": {
+        "bytes": 558522,
+        "size": "900x700"
+      },
+      "wall_ms_median": 23664.1,
+      "wall_ms_min": 21885.5,
+      "wall_ms_max": 45408.4,
+      "wall_cv": 0.356,
+      "cpu_s_median": 151.85,
+      "peak_rss_mb": 1442.7,
+      "load_1m_max": 26.22,
+      "other_cpu_pct_max": 200.0,
+      "cores_used": 6.42,
+      "render_ms_median": 21869.2,
+      "script_ms_median": 22059.8,
+      "import_ms_median": 10.0,
+      "output_file": "hdri_still__blender__cycles.png"
+    },
+    {
+      "task": "textured_still",
+      "letter": "e",
+      "arm": "codesculpt",
+      "variant": "studio",
+      "label": "studio path tracer",
+      "vs": "cycles",
+      "script_tokens": 277,
+      "helper_tokens": 0,
+      "command": "codesculpt eval --scene --render out.studio.png --spp 64 --size 900 codesculpt.sculpt",
+      "command_tokens": 24,
+      "total_tokens": 301,
+      "status": "ok",
+      "warmup_ms": [
+        10110.6
+      ],
+      "load_gate": {
+        "gate": "timed out",
+        "load_1m": 18.1,
+        "waited_s": 120
+      },
+      "runs": [
+        {
+          "wall_ms": 18667.4,
+          "cpu_s": 42.16,
+          "rss_mb": 145.3,
+          "load_1m": 30.28,
+          "other_cpu_pct": 404.3,
+          "idle_wait_s": 30.1,
+          "exit": 0,
+          "eval_ms": 44.99
+        },
+        {
+          "wall_ms": 7140.8,
+          "cpu_s": 38.95,
+          "rss_mb": 147.0,
+          "load_1m": 43.52,
+          "other_cpu_pct": 135.8,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 20.09
+        },
+        {
+          "wall_ms": 6643.8,
+          "cpu_s": 37.12,
+          "rss_mb": 147.0,
+          "load_1m": 36.09,
+          "other_cpu_pct": 139.4,
+          "idle_wait_s": 10.0,
+          "exit": 0,
+          "eval_ms": 9.47
+        },
+        {
+          "wall_ms": 7093.8,
+          "cpu_s": 39.12,
+          "rss_mb": 145.9,
+          "load_1m": 22.39,
+          "other_cpu_pct": 52.7,
+          "idle_wait_s": 10.0,
+          "exit": 0,
+          "eval_ms": 16.49
+        },
+        {
+          "wall_ms": 6093.0,
+          "cpu_s": 36.82,
+          "rss_mb": 147.2,
+          "load_1m": 19.49,
+          "other_cpu_pct": 79.8,
+          "idle_wait_s": 10.1,
+          "exit": 0,
+          "eval_ms": 16.05
+        }
+      ],
+      "output": {
+        "bytes": 542069,
+        "size": "900x700"
+      },
+      "wall_ms_median": 7093.8,
+      "wall_ms_min": 6093.0,
+      "wall_ms_max": 18667.4,
+      "wall_cv": 0.586,
+      "cpu_s_median": 38.95,
+      "peak_rss_mb": 147.2,
+      "load_1m_max": 43.52,
+      "other_cpu_pct_max": 404.3,
+      "cores_used": 5.49,
+      "eval_ms_median": 16.5,
+      "output_file": "textured_still__codesculpt__studio.studio.png"
+    },
+    {
+      "task": "textured_still",
+      "letter": "e",
+      "arm": "blender",
+      "variant": "cycles",
+      "label": "Cycles CPU + OIDN",
+      "vs": null,
+      "script_tokens": 948,
+      "helper_tokens": 0,
+      "command": "blender -b --factory-startup -P blender.py",
+      "command_tokens": 12,
+      "total_tokens": 960,
+      "status": "ok",
+      "blender_settings": {
+        "engine": "CYCLES",
+        "threads": 8,
+        "threads_mode": "AUTO",
+        "device": "CPU",
+        "view_transform": "AgX"
+      },
+      "warmup_ms": [
+        15362.7
+      ],
+      "load_gate": {
+        "gate": "timed out",
+        "load_1m": 18.1,
+        "waited_s": 120
+      },
+      "runs": [
+        {
+          "wall_ms": 17861.5,
+          "cpu_s": 65.74,
+          "rss_mb": 1221.8,
+          "load_1m": 68.94,
+          "other_cpu_pct": 684.1,
+          "idle_wait_s": 30.3,
+          "exit": 0,
+          "render_ms": 15190.0,
+          "script_ms": 15343.6,
+          "import_ms": null
+        },
+        {
+          "wall_ms": 15730.9,
+          "cpu_s": 69.23,
+          "rss_mb": 1248.9,
+          "load_1m": 50.57,
+          "other_cpu_pct": 300.8,
+          "idle_wait_s": 30.1,
+          "exit": 0,
+          "render_ms": 13533.0,
+          "script_ms": 13699.5,
+          "import_ms": null
+        },
+        {
+          "wall_ms": 16376.7,
+          "cpu_s": 70.02,
+          "rss_mb": 1284.6,
+          "load_1m": 32.11,
+          "other_cpu_pct": 101.9,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 14181.7,
+          "script_ms": 14319.2,
+          "import_ms": null
+        },
+        {
+          "wall_ms": 13299.9,
+          "cpu_s": 67.83,
+          "rss_mb": 1231.9,
+          "load_1m": 24.2,
+          "other_cpu_pct": 109.3,
+          "idle_wait_s": 10.0,
+          "exit": 0,
+          "render_ms": 11935.6,
+          "script_ms": 12060.7,
+          "import_ms": null
+        },
+        {
+          "wall_ms": 14389.4,
+          "cpu_s": 68.29,
+          "rss_mb": 1246.5,
+          "load_1m": 19.13,
+          "other_cpu_pct": 32.6,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 12483.7,
+          "script_ms": 12751.8,
+          "import_ms": null
+        }
+      ],
+      "output": {
+        "bytes": 651745,
+        "size": "900x700"
+      },
+      "wall_ms_median": 15730.9,
+      "wall_ms_min": 13299.9,
+      "wall_ms_max": 17861.5,
+      "wall_cv": 0.114,
+      "cpu_s_median": 68.29,
+      "peak_rss_mb": 1284.6,
+      "load_1m_max": 68.94,
+      "other_cpu_pct_max": 684.1,
+      "cores_used": 4.34,
+      "render_ms_median": 13533.0,
+      "script_ms_median": 13699.5,
+      "output_file": "textured_still__blender__cycles.png"
+    },
+    {
+      "task": "turntable",
+      "letter": "f",
+      "arm": "codesculpt",
+      "variant": "raster_gif",
+      "label": "raster GIF",
+      "vs": "workbench",
+      "script_tokens": 345,
+      "helper_tokens": 0,
+      "command": "codesculpt eval --scene --render out.gif codesculpt.sculpt",
+      "command_tokens": 13,
+      "total_tokens": 358,
+      "status": "ok",
+      "warmup_ms": [
+        154.8
+      ],
+      "load_gate": {
+        "gate": "ok",
+        "load_1m": 7.6,
+        "waited_s": 75
+      },
+      "runs": [
+        {
+          "wall_ms": 137.9,
+          "cpu_s": 0.6,
+          "rss_mb": 162.1,
+          "load_1m": 13.28,
+          "other_cpu_pct": 150.0,
+          "idle_wait_s": 10.1,
+          "exit": 0,
+          "eval_ms": 25.75
+        },
+        {
+          "wall_ms": 123.2,
+          "cpu_s": 0.57,
+          "rss_mb": 163.8,
+          "load_1m": 66.35,
+          "other_cpu_pct": 185.6,
+          "idle_wait_s": 30.1,
+          "exit": 0,
+          "eval_ms": 19.77
+        },
+        {
+          "wall_ms": 105.8,
+          "cpu_s": 0.57,
+          "rss_mb": 165.1,
+          "load_1m": 66.35,
+          "other_cpu_pct": 170.3,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 11.01
+        },
+        {
+          "wall_ms": 138.4,
+          "cpu_s": 0.58,
+          "rss_mb": 161.6,
+          "load_1m": 28.72,
+          "other_cpu_pct": 186.7,
+          "idle_wait_s": 30.2,
+          "exit": 0,
+          "eval_ms": 24.85
+        },
+        {
+          "wall_ms": 112.3,
+          "cpu_s": 0.57,
+          "rss_mb": 163.2,
+          "load_1m": 28.72,
+          "other_cpu_pct": 173.2,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 11.09
+        }
+      ],
+      "output": {
+        "bytes": 160378,
+        "size": "480x373",
+        "frames": 48
+      },
+      "wall_ms_median": 123.2,
+      "wall_ms_min": 105.8,
+      "wall_ms_max": 138.4,
+      "wall_cv": 0.119,
+      "cpu_s_median": 0.57,
+      "peak_rss_mb": 165.1,
+      "load_1m_max": 66.35,
+      "other_cpu_pct_max": 186.7,
+      "cores_used": 4.63,
+      "eval_ms_median": 19.8,
+      "output_file": "turntable__codesculpt__raster_gif.gif"
+    },
+    {
+      "task": "turntable",
+      "letter": "f",
+      "arm": "codesculpt",
+      "variant": "studio_gif",
+      "label": "studio GIF, 16 spp",
+      "vs": "cycles",
+      "script_tokens": 345,
+      "helper_tokens": 0,
+      "command": "codesculpt eval --scene --render out.studio.gif --spp 16 codesculpt.sculpt",
+      "command_tokens": 20,
+      "total_tokens": 365,
+      "status": "ok",
+      "warmup_ms": [
+        45281.3
+      ],
+      "load_gate": {
+        "gate": "ok",
+        "load_1m": 7.6,
+        "waited_s": 75
+      },
+      "runs": [
+        {
+          "wall_ms": 50820.4,
+          "cpu_s": 265.34,
+          "rss_mb": 337.2,
+          "load_1m": 13.28,
+          "other_cpu_pct": 138.2,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 11.71
+        },
+        {
+          "wall_ms": 124224.7,
+          "cpu_s": 305.91,
+          "rss_mb": 213.9,
+          "load_1m": 30.6,
+          "other_cpu_pct": 458.0,
+          "idle_wait_s": 30.1,
+          "exit": 0,
+          "eval_ms": 31.22
+        },
+        {
+          "wall_ms": 59471.4,
+          "cpu_s": 269.35,
+          "rss_mb": 423.7,
+          "load_1m": 66.35,
+          "other_cpu_pct": 134.5,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 11.07
+        },
+        {
+          "wall_ms": 64695.8,
+          "cpu_s": 277.94,
+          "rss_mb": 304.7,
+          "load_1m": 37.86,
+          "other_cpu_pct": 175.1,
+          "idle_wait_s": 30.1,
+          "exit": 0,
+          "eval_ms": 19.01
+        },
+        {
+          "wall_ms": 52281.3,
+          "cpu_s": 264.38,
+          "rss_mb": 460.3,
+          "load_1m": 28.72,
+          "other_cpu_pct": 155.5,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "eval_ms": 11.36
+        }
+      ],
+      "output": {
+        "bytes": 3023325,
+        "size": "480x373",
+        "frames": 48
+      },
+      "wall_ms_median": 59471.4,
+      "wall_ms_min": 50820.4,
+      "wall_ms_max": 124224.7,
+      "wall_cv": 0.436,
+      "cpu_s_median": 269.35,
+      "peak_rss_mb": 460.3,
+      "load_1m_max": 66.35,
+      "other_cpu_pct_max": 458.0,
+      "cores_used": 4.53,
+      "eval_ms_median": 11.7,
+      "output_file": "turntable__codesculpt__studio_gif.studio.gif"
+    },
+    {
+      "task": "turntable",
+      "letter": "f",
+      "arm": "blender",
+      "variant": "workbench",
+      "label": "Workbench (GPU) + ffmpeg GIF",
+      "vs": null,
+      "script_tokens": 950,
+      "helper_tokens": 520,
+      "command": "blender -b --factory-startup -P blender.py\nffmpeg -framerate 24 -i f_%04d.png -vf \"split[a][b];[a]palettegen[p];[b][p]paletteuse\" out.gif",
+      "command_tokens": 52,
+      "total_tokens": 1002,
+      "status": "ok",
+      "blender_settings": {
+        "engine": "BLENDER_WORKBENCH",
+        "threads": 8,
+        "threads_mode": "AUTO",
+        "device": "CPU",
+        "view_transform": "AgX"
+      },
+      "warmup_ms": [
+        3443.4
+      ],
+      "load_gate": {
+        "gate": "ok",
+        "load_1m": 7.6,
+        "waited_s": 75
+      },
+      "runs": [
+        {
+          "wall_ms": 3385.9,
+          "cpu_s": 3.27,
+          "rss_mb": 370.4,
+          "load_1m": 17.13,
+          "other_cpu_pct": 80.1,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 1270.4,
+          "script_ms": 1433.6,
+          "import_ms": 10.0,
+          "blender_ms": 3074.6,
+          "ffmpeg_ms": 311.3
+        },
+        {
+          "wall_ms": 6686.9,
+          "cpu_s": 4.34,
+          "rss_mb": 327.8,
+          "load_1m": 38.93,
+          "other_cpu_pct": 268.7,
+          "idle_wait_s": 30.2,
+          "exit": 0,
+          "render_ms": 2617.2,
+          "script_ms": 2900.9,
+          "import_ms": 40.0,
+          "blender_ms": 5776.5,
+          "ffmpeg_ms": 910.4
+        },
+        {
+          "wall_ms": 6181.7,
+          "cpu_s": 3.21,
+          "rss_mb": 333.0,
+          "load_1m": 34.0,
+          "other_cpu_pct": 107.1,
+          "idle_wait_s": 30.1,
+          "exit": 0,
+          "render_ms": 1364.0,
+          "script_ms": 1538.5,
+          "import_ms": 20.0,
+          "blender_ms": 5892.8,
+          "ffmpeg_ms": 288.9
+        },
+        {
+          "wall_ms": 7414.4,
+          "cpu_s": 3.75,
+          "rss_mb": 329.5,
+          "load_1m": 64.22,
+          "other_cpu_pct": 196.0,
+          "idle_wait_s": 30.1,
+          "exit": 0,
+          "render_ms": 1802.2,
+          "script_ms": 2011.6,
+          "import_ms": 20.0,
+          "blender_ms": 7029.9,
+          "ffmpeg_ms": 384.5
+        },
+        {
+          "wall_ms": 4097.1,
+          "cpu_s": 3.05,
+          "rss_mb": 353.6,
+          "load_1m": 18.9,
+          "other_cpu_pct": 343.7,
+          "idle_wait_s": 30.1,
+          "exit": 0,
+          "render_ms": 1820.0,
+          "script_ms": 1983.4,
+          "import_ms": 20.0,
+          "blender_ms": 3788.2,
+          "ffmpeg_ms": 308.9
+        }
+      ],
+      "output": {
+        "bytes": 401081,
+        "size": "480x373",
+        "frames": 48,
+        "png_frames": 48,
+        "png_frames_bytes": 7348081
+      },
+      "wall_ms_median": 6181.7,
+      "wall_ms_min": 3385.9,
+      "wall_ms_max": 7414.4,
+      "wall_cv": 0.311,
+      "cpu_s_median": 3.27,
+      "peak_rss_mb": 370.4,
+      "load_1m_max": 64.22,
+      "other_cpu_pct_max": 343.7,
+      "cores_used": 0.53,
+      "render_ms_median": 1802.2,
+      "script_ms_median": 1983.4,
+      "import_ms_median": 20.0,
+      "blender_ms_median": 5776.5,
+      "ffmpeg_ms_median": 311.3,
+      "output_file": "turntable__blender__workbench.gif"
+    },
+    {
+      "task": "turntable",
+      "letter": "f",
+      "arm": "blender",
+      "variant": "cycles",
+      "label": "Cycles CPU 16 spp + OIDN + ffmpeg GIF",
+      "vs": null,
+      "script_tokens": 950,
+      "helper_tokens": 520,
+      "command": "blender -b --factory-startup -P blender.py\nffmpeg -framerate 24 -i f_%04d.png -vf \"split[a][b];[a]palettegen[p];[b][p]paletteuse\" out.gif",
+      "command_tokens": 52,
+      "total_tokens": 1002,
+      "status": "ok",
+      "blender_settings": {
+        "engine": "CYCLES",
+        "threads": 8,
+        "threads_mode": "AUTO",
+        "device": "CPU",
+        "view_transform": "AgX"
+      },
+      "warmup_ms": [
+        72704.3
+      ],
+      "load_gate": {
+        "gate": "ok",
+        "load_1m": 7.6,
+        "waited_s": 75
+      },
+      "runs": [
+        {
+          "wall_ms": 77420.0,
+          "cpu_s": 376.02,
+          "rss_mb": 599.0,
+          "load_1m": 14.86,
+          "other_cpu_pct": 85.0,
+          "idle_wait_s": 10.0,
+          "exit": 0,
+          "render_ms": 75788.0,
+          "script_ms": 75917.2,
+          "import_ms": 10.0,
+          "blender_ms": 77069.8,
+          "ffmpeg_ms": 350.3
+        },
+        {
+          "wall_ms": 109092.9,
+          "cpu_s": 397.31,
+          "rss_mb": 600.1,
+          "load_1m": 17.08,
+          "other_cpu_pct": 190.8,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 106431.2,
+          "script_ms": 106603.1,
+          "import_ms": 20.0,
+          "blender_ms": 108737.4,
+          "ffmpeg_ms": 355.5
+        },
+        {
+          "wall_ms": 80084.2,
+          "cpu_s": 358.85,
+          "rss_mb": 670.1,
+          "load_1m": 31.52,
+          "other_cpu_pct": 108.6,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 78605.0,
+          "script_ms": 78702.5,
+          "import_ms": 10.0,
+          "blender_ms": 79750.9,
+          "ffmpeg_ms": 333.3
+        },
+        {
+          "wall_ms": 109876.9,
+          "cpu_s": 388.15,
+          "rss_mb": 575.8,
+          "load_1m": 20.93,
+          "other_cpu_pct": 141.4,
+          "idle_wait_s": 0.0,
+          "exit": 0,
+          "render_ms": 107579.0,
+          "script_ms": 107748.2,
+          "import_ms": 20.0,
+          "blender_ms": 109461.9,
+          "ffmpeg_ms": 415.1
+        },
+        {
+          "wall_ms": 148988.3,
+          "cpu_s": 397.8,
+          "rss_mb": 601.0,
+          "load_1m": 24.75,
+          "other_cpu_pct": 371.7,
+          "idle_wait_s": 30.2,
+          "exit": 0,
+          "render_ms": 144686.0,
+          "script_ms": 144855.2,
+          "import_ms": 10.0,
+          "blender_ms": 147337.0,
+          "ffmpeg_ms": 1651.3
+        }
+      ],
+      "output": {
+        "bytes": 1035644,
+        "size": "480x373",
+        "frames": 48,
+        "png_frames": 48,
+        "png_frames_bytes": 7973514
+      },
+      "wall_ms_median": 109092.9,
+      "wall_ms_min": 77420.0,
+      "wall_ms_max": 148988.3,
+      "wall_cv": 0.276,
+      "cpu_s_median": 388.15,
+      "peak_rss_mb": 670.1,
+      "load_1m_max": 31.52,
+      "other_cpu_pct_max": 371.7,
+      "cores_used": 3.56,
+      "render_ms_median": 106431.2,
+      "script_ms_median": 106603.1,
+      "import_ms_median": 10.0,
+      "blender_ms_median": 108737.4,
+      "ffmpeg_ms_median": 355.5,
+      "output_file": "turntable__blender__cycles.gif"
+    }
+  ],
+  "startup": {
+    "codesculpt": {
+      "first_ms": 19.6,
+      "warm_ms_median": 9.9
+    },
+    "blender": {
+      "first_ms": 3200.9,
+      "warm_ms_median": 1495.7
+    }
+  },
+  "startup_gate": {
+    "gate": "timed out",
+    "load_1m": 86.33,
+    "waited_s": 120
+  },
+  "model_eval": {
+    "wall_ms_median": 27.3,
+    "eval_ms_median": 19.5
+  },
+  "three_way": {
+    "file": "bench/results/three_way_2026-12-15.json",
+    "date": "2026-12-15",
+    "host": "Darwin 25.5.0 arm64",
+    "power": "battery",
+    "repeat": 3,
+    "arms": {
+      "codesculpt": {
+        "version": "codesculpt 0.6.0",
+        "passed": "7/7",
+        "median_task_wall_ms": 9.5,
+        "max_rss_mb": 47.6,
+        "script_tokens": 505,
+        "helper_tokens": 0,
+        "warm_start_ms": 4.3
+      },
+      "blender": {
+        "version": "Blender 5.2.0 LTS",
+        "passed": "7/7",
+        "median_task_wall_ms": 965.7,
+        "max_rss_mb": 261.8,
+        "script_tokens": 7158,
+        "helper_tokens": 6186,
+        "warm_start_ms": 899.7
+      }
+    }
+  },
+  "load_avg_end": [
+    72.54,
+    54.69,
+    45.37
+  ],
+  "contact_sheet": "bench/results/render_2026-12-25_contact.png"
+}

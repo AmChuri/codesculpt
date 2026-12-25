@@ -1,5 +1,5 @@
 //! Geometry calls ported from upstream Sculta 0.5 (kept out of `pipeline.rs` so the parser stays
-//! small): `ellipsoid()`, `capsule()`, `merge()`, `| box_uv()`, `| offset()`, `conform()` and the
+//! small): `ellipsoid()`, `capsule()`, `merge()`, `| offset()`, `conform()` and the
 //! data readers `heightfield()`, `load_csv()` and `load_json()`.
 
 use crate::pipeline::{warn_if_clamped, whole_count, Val};
@@ -10,7 +10,7 @@ use std::collections::HashMap;
 /// Calls this module evaluates (listed with the built-in names for suggestions and part names).
 pub(crate) const CALLS: &[&str] = &["ellipsoid", "capsule", "merge", "conform", "heightfield", "load_csv", "load_json"];
 /// Pipe ops this module evaluates.
-pub(crate) const PIPE_OPS: &[&str] = &["merge", "box_uv", "offset"];
+pub(crate) const PIPE_OPS: &[&str] = &["merge", "offset"];
 
 /// Keywords of `ellipsoid()`.
 pub(crate) const ELLIPSOID_KW: &[&str] = &["rx", "ry", "rz", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"];
@@ -18,8 +18,6 @@ pub(crate) const ELLIPSOID_KW: &[&str] = &["rx", "ry", "rz", "segs", "segments",
 pub(crate) const CAPSULE_KW: &[&str] = &["r", "radius", "h", "height", "len", "length", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"];
 /// Keywords of `merge()`.
 pub(crate) const MERGE_KW: &[&str] = &["parts", "rot", "rotate", "at", "center", "z0"];
-/// Keywords of `| box_uv()`.
-pub(crate) const BOX_UV_KW: &[&str] = &["scale", "s"];
 /// Keywords of `| offset()`.
 pub(crate) const OFFSET_KW: &[&str] = &["d", "dist", "distance"];
 /// Keywords of `conform()`.
@@ -109,13 +107,6 @@ pub(crate) fn merge_parts(first: Option<&Val>, pos: &[Val], kw: &HashMap<String,
         out.append_mesh(&m);
     }
     Ok(out)
-}
-
-/// `| box_uv(scale=1)`: world-scale box UVs (`scale` UV units per model unit).
-pub(crate) fn pipe_box_uv(mut mesh: PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<PolyMesh, String> {
-    let scale = num(pos, kw, 0, &["scale", "s"], Some(1.0), ctx)?;
-    codesculpt_core::uv::box_uv_project(&mut mesh, scale).map_err(|e| format!("{ctx}: {e}"))?;
-    Ok(mesh)
 }
 
 /// `| offset(d)`: grow (d > 0) or shrink (d < 0) the part by `d` on every side.

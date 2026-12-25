@@ -30,7 +30,7 @@ fn glb_json(glb: &[u8]) -> serde_json::Value {
 }
 
 #[test]
-fn box_uv_projects_world_scale_uvs_with_z_up_walls() {
+fn box_uv_projects_world_scale_uvs_with_z_up_walls_and_has_a_functional_form() {
     let mut s = strict_scene();
     run(&mut s, "wall = box(4, 0.5, 2) | box_uv(scale=0.25)");
     let wall = s.get_part("wall").unwrap();
@@ -50,7 +50,7 @@ fn box_uv_projects_world_scale_uvs_with_z_up_walls() {
     let b: Vec<_> = s.get_part("wall2").unwrap().faces.iter().map(|f| f.uvs.clone()).collect();
     assert_eq!(a, b);
     let e = err("w = box(1, 1, 1) | box_uv(scale=0)");
-    assert!(e.contains("scale must be finite and > 0") && e.contains("usage: part | box_uv("), "{e}");
+    assert!(e.contains("scale must be a number above 0") && e.contains("usage: box_uv(scale=1"), "{e}");
 }
 
 #[test]

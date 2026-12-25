@@ -96,6 +96,18 @@
   measured bore corrections, and a `fit` command for the bore of a shaft with a named clearance
   (default `slip`, 0.25 mm per side, the same presets as `fit()` and `expect()`).
 
+- Render benchmark against Blender 5.2 (`bench/render_bench.py`, results in
+  `bench/results/render_2026-12-25.md` with a contact sheet): studio, lit, HDRI, textured stills,
+  quick previews and turntable GIFs, matched camera, lights, samples and denoising.
+
+- Language features from upstream Sculta 0.5: comprehension filters (`[e for x in xs if c]`),
+  chained comparisons, list and string slicing, `exp`/`log`/`sign`/`hypot`/`linspace`,
+  `deform("shear")`, `hull()`, `ellipse`/`superellipse`/`lens` outlines, `nurbs_surface()`, helical
+  gears (`gear(..., helix=)`), bevel and fillet profile `shape=`, `chord_tol()` (round parts get
+  enough segments for a chord error you choose), function values (`(p, n) -> expr`) for
+  `uv(fn=)` and `vcolor(fn=)`, and `box_uv()` grain and atlas UVs. Example:
+  `examples/maker/gear-stand.sculpt`.
+
 ### Fixed
 
 - codesculpt-print never writes over a `.3mf` that a slicer saved or another program wrote

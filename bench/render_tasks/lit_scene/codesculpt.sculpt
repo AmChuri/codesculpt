@@ -1,0 +1,12 @@
+units("mm")
+# lit product scene: five parts, a 30 degree camera and a key / fill / rim area-light rig
+stage = box(320, 220, 12, at=(0, 0, -6)) | mat("stage", color=(0.55, 0.52, 0.48), roughness=0.6)
+ball = sphere(32, segs=64, at=(-70, 25, 32)) | mat("chrome", color=(0.9, 0.9, 0.92), metallic=1, roughness=0.12)
+block = box(56, 56, 56, at=(25, -20, 28)) | fillet(6) | mat("red", color=(0.75, 0.08, 0.06), roughness=0.35)
+vase = cyl(22, 90, segs=64, z0=0) | move(85, 45, 0) | mat("ceramic", color=(0.92, 0.9, 0.86), roughness=0.2)
+ring = torus(28, 8, segs=64, rings=24) | move(-10, -70, 8) | mat("gold", color=(1.0, 0.77, 0.34), metallic=1, roughness=0.25)
+camera((260, -380, 210), (10, 0, 35), fov=30)
+light("area", at=(350, -300, 450), look=(0, 0, 0), power=9, size=250, color=(1, 0.978, 0.945), name="key")
+light("area", at=(-450, -350, 200), look=(0, 0, 0), power=2.5, size=400, color=(0.931, 0.955, 1), name="fill")
+light("area", at=(-100, 450, 350), look=(0, 0, 0), power=7, size=150, name="rim")
+world(color=(0.19, 0.19, 0.19), backdrop=false)
