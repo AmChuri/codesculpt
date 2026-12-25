@@ -14,7 +14,7 @@ fn run(src: &str) -> (Scene, String) {
 
 /// The project's text (the 3MF entries are stored uncompressed).
 fn project(s: &Scene) -> String {
-    String::from_utf8_lossy(&s.export_bambu_3mf_bytes(true, None).unwrap()).into_owned()
+    String::from_utf8_lossy(&s.export_bambu_3mf_bytes(true, None).expect("bambu export")).into_owned()
 }
 
 const SIGN: &str = "sign = plaque(80, 40, t=3) | union(text3d(\"HI\", height=20, depth=5) | move(0, 0, 2.99))\n";

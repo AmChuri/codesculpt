@@ -50,7 +50,7 @@ fn pieces_fit_the_bed_and_add_back_up_to_the_part() {
 /// Smallest width across each dowel hole of a piece: the hole's diameter (a teardrop's point and
 /// the hole's depth are both longer).
 fn hole_widths(s: &Scene, name: &str) -> Vec<f64> {
-    let m = s.get_part(name).unwrap();
+    let m = s.get_part(name).expect("part");
     let mut pts: Vec<Vec3> = Vec::new();
     for f in m.faces.iter().filter(|f| f.tags.iter().any(|t| t.as_str() == "dowel")) {
         pts.extend(f.verts.iter().map(|&i| m.verts[i]));

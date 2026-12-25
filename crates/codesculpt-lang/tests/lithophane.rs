@@ -31,7 +31,7 @@ fn run(s: &mut Scene, src: &str) -> String {
 
 /// Panel thickness (y extent of the relief side) at the samples whose x is in `xr`.
 fn thickness(s: &Scene, name: &str, xr: std::ops::Range<f64>) -> (f64, f64) {
-    let m = s.get_part(name).unwrap();
+    let m = s.get_part(name).expect("part");
     let front = m.aabb().min.y;
     let ys: Vec<f64> = m.verts.iter().filter(|v| xr.contains(&v.x) && v.y > front + 1e-6).map(|v| v.y - front).collect();
     assert!(!ys.is_empty(), "no relief samples in {xr:?}");

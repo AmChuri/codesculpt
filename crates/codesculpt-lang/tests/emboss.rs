@@ -21,7 +21,7 @@ fn vol(s: &Scene, n: &str) -> f64 {
 
 /// Vertices of `name` that `keep` selects (the letters).
 fn letter_verts(s: &Scene, name: &str, keep: impl Fn(Vec3) -> bool) -> Vec<Vec3> {
-    let v: Vec<Vec3> = s.get_part(name).unwrap().verts.iter().copied().filter(|&p| keep(p)).collect();
+    let v: Vec<Vec3> = s.get_part(name).expect("part").verts.iter().copied().filter(|&p| keep(p)).collect();
     assert!(v.len() > 10, "no letter vertices on {name}");
     v
 }

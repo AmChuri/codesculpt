@@ -2799,7 +2799,7 @@ impl<'a> Parser<'a> {
             "split_for_bed" => {
                 let first = arg_names.pos.first().and_then(|o| o.as_deref());
                 let (out, gone, added) = crate::fab_ops::eval_split_for_bed(self.scene, &pos, &kw, first, &ctx)?;
-                if !added.iter().any(|n| *n == gone) {
+                if !added.contains(&gone) {
                     self.vars.remove(&gone);
                 }
                 // the pieces are named parts; every name reads its (arranged) mesh

@@ -80,6 +80,9 @@ impl On {
     }
 }
 
+/// Where a text point `(u, v)` lands on the part: the surface point and the outward direction.
+type Place<'a> = Box<dyn Fn(f64, f64) -> Option<(Vec3, Vec3)> + 'a>;
+
 /// Options in model units (`mm` = model units per millimetre).
 #[derive(Clone, Copy, Debug)]
 pub struct EmbossOpts {
@@ -297,7 +300,7 @@ pub fn emboss(part: &PolyMesh, rings: &[Vec<Pt>], o: &EmbossOpts, op_id: u32) ->
     let pad = 0.05 * diag + o.depth.abs() + embed;
     let size = format!("text {}x{} mm", num((uhi - ulo) / o.mm), num((vhi - vlo) / o.mm));
     // per-vertex placement: the surface point under (u, v) and the outward direction there
-    let place: Box<dyn Fn(f64, f64) -> Option<(Vec3, Vec3)>>;
+    let place: Place<'_>;
     let note;
     // the longest edge that still bends smoothly
     let edge;
