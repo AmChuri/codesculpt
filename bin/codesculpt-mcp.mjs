@@ -14,7 +14,16 @@ import { createInterface } from "node:readline";
 import { loadCodeSculpt } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
 import { checkOverwrite } from "./overwrite-guard.mjs";
-import { expandAssetSet, explainAssetError, findAssetSets, findLocalAssets, readAssetFile, readFailure } from "./local-assets.mjs";
+import {
+  expandAssetSet,
+  explainAssetError,
+  findAssetSets,
+  findLocalAssets,
+  gltfBufferPaths,
+  gltfSiblingKey,
+  readAssetFile,
+  readFailure,
+} from "./local-assets.mjs";
 
 const VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
@@ -77,7 +86,7 @@ function buildToolsSchema(specPipe) {
     },
     {
       name: "export",
-      description: "Export .glb/.step/.3mf/.stl/.obj/.svg/.html/.bambu.3mf/.blend/.png/.studio.png (PNGs return inline).",
+      description: "Export .glb/.step/.3mf/.stl/.obj/.ply/.off/.amf/.x3d/.dae/.usda/.usdz/.svg/.html/.bambu.3mf/.blend/.png/.studio.png (PNGs return inline).",
       inputSchema: {
         type: "object",
         properties: {
@@ -411,10 +420,24 @@ async function preloadLocalAssets(session, code) {
   const unread = new Map();
   for (const [key, call] of findLocalAssets(code)) {
     assertInsideRoots(key, `${call}() path`);
+    let bytes;
     try {
-      session.insertAsset(key, await readAssetFile(key));
+      bytes = await readAssetFile(key);
+      session.insertAsset(key, bytes);
     } catch (err) {
       unread.set(key, readFailure(err, isAbsolute(key) ? "" : `'${process.cwd()}'`));
+      continue;
+    }
+    // a .gltf's buffer files: below its folder, and inside --root too
+    if (!/\.gltf$/i.test(key)) continue;
+    for (const rel of gltfBufferPaths(bytes)) {
+      const sib = gltfSiblingKey(key, rel);
+      assertInsideRoots(sib, "glTF buffer");
+      try {
+        session.insertAsset(sib, await readAssetFile(sib));
+      } catch (err) {
+        unread.set(sib, readFailure(err, isAbsolute(sib) ? "" : `'${process.cwd()}'`));
+      }
     }
   }
   // mat(maps="tex/oak"): the folder and every file of the set stay inside --root
