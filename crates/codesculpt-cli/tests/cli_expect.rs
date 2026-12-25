@@ -29,7 +29,7 @@ fn text(b: &[u8]) -> String {
 fn tmp_dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("codesculpt_cli_expect_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
+    std::fs::create_dir_all(&d).expect("temp dir");
     d
 }
 
@@ -65,7 +65,7 @@ fn strict_expect_exits_4_and_writes_nothing() {
     let src = script("expect(lid, fits=base, clearance=\"slip\")\nexpect(base, on_bed=true)\n");
     let o = run(&d, &["eval", "--terse", "--scene", "--strict-expect", "--out", "box.stl"], &src);
     assert_eq!(o.status.code(), Some(4), "{}", text(&o.stdout));
-    let err = text(&o.stderr) + &text(&o.stdout);
+    let err = format!("{}{}", text(&o.stderr), text(&o.stdout));
     assert!(err.contains("expect: 1 of 2 checks failed (strict: script rolled back)"), "{err}");
     assert!(err.contains(FAIL_LINE), "{err}");
     assert!(!d.join("box.stl").exists(), "nothing is written");
@@ -116,14 +116,14 @@ fn unknown_key_is_a_script_error() {
     let d = tmp_dir("unknown");
     let o = run(&d, &["eval"], &script("expect(lid, fit=base)\n"));
     assert_eq!(o.status.code(), Some(1));
-    let err = text(&o.stderr) + &text(&o.stdout);
+    let err = format!("{}{}", text(&o.stderr), text(&o.stdout));
     assert!(err.contains("expect(): unknown keyword argument 'fit' — did you mean 'fits'? (valid: size, min_size,"), "{err}");
 }
 
 #[test]
 fn help_lists_strict_expect_and_exit_4() {
     let o = run(Path::new("."), &["help"], "");
-    let help = text(&o.stdout) + &text(&o.stderr);
+    let help = format!("{}{}", text(&o.stdout), text(&o.stderr));
     assert!(help.contains("--strict-expect"), "{help}");
     assert!(help.contains("4  An expect() check failed with --strict-expect"), "{help}");
 }

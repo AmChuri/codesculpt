@@ -304,7 +304,7 @@ fn gallery_with_expects() -> Vec<(String, String)> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/gallery/");
     let mut out = Vec::new();
     for f in ["gadgets/earbud-case", "mechanical/bracket-assembly", "toys/spinning-top", "workshop/hex-bit-holder"] {
-        let src = std::fs::read_to_string(format!("{root}{f}.sculpt")).unwrap();
+        let src = std::fs::read_to_string(format!("{root}{f}.sculpt")).expect("gallery script");
         assert!(src.contains("expect("), "{f} documents its intent with expect()");
         out.push((f.to_string(), src));
     }

@@ -148,7 +148,7 @@ impl Want {
     }
     fn describe(self, dec: usize) -> String {
         match self {
-            Want::About(v, t) if t == 0.0 => fmt(v, dec),
+            Want::About(v, 0.0) => fmt(v, dec),
             Want::About(v, t) => format!("{}±{}", fmt(v, dec), fmt(t, dec)),
             Want::Range(lo, hi) if hi.is_infinite() => format!(">= {}", fmt(lo, dec)),
             Want::Range(lo, hi) => format!("{}..{}", fmt(lo, dec), fmt(hi, dec)),
@@ -234,9 +234,12 @@ impl<'a> Part<'a> {
     }
 }
 
+/// A part and the variable name it was passed as.
+type PartRef<'a> = (&'a Arc<PolyMesh>, Option<&'a str>);
+
 /// Inputs of one `expect(...)` call.
 pub(crate) struct ExpectCall<'a> {
-    pub part: Option<(&'a Arc<PolyMesh>, Option<&'a str>)>,
+    pub part: Option<PartRef<'a>>,
     pub kw: &'a HashMap<String, Val>,
     pub kw_names: &'a HashMap<String, String>,
     pub line: usize,
@@ -299,7 +302,7 @@ fn vec3(v: &Val, key: &str, ctx: &str) -> Result<[f64; 3], String> {
     }
 }
 
-fn other_part<'a>(call: &ExpectCall<'a>, key: &str, ctx: &str) -> Result<Option<(&'a Arc<PolyMesh>, Option<&'a str>)>, String> {
+fn other_part<'a>(call: &ExpectCall<'a>, key: &str, ctx: &str) -> Result<Option<PartRef<'a>>, String> {
     match call.kw.get(key) {
         None => Ok(None),
         Some(Val::Mesh(m)) => Ok(Some((m, call.kw_names.get(key).map(String::as_str)))),
@@ -702,7 +705,7 @@ fn diameter_list(bores: &[f64], dec: usize) -> String {
     if groups.is_empty() {
         return String::new();
     }
-    groups.sort_by(|a, b| b.1.cmp(&a.1));
+    groups.sort_by_key(|g| std::cmp::Reverse(g.1));
     let shown: Vec<String> = groups.iter().take(4).map(|(d, n)| format!("d{d} x{n}")).collect();
     format!(" ({})", shown.join(", "))
 }
@@ -895,7 +898,7 @@ fn check_fit(
     let lo = ab.min.to_array()[axis].max(bb.min.to_array()[axis]);
     let hi = ab.max.to_array()[axis].min(bb.max.to_array()[axis]);
     let head = format!("{} fits {other_name}", p.label);
-    if !(hi > lo) {
+    if hi.partial_cmp(&lo) != Some(std::cmp::Ordering::Greater) {
         return (
             false,
             format!(
