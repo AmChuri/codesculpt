@@ -9,6 +9,9 @@ use crate::mesh::{edge_key, PolyMesh};
 use smallvec::{smallvec, SmallVec};
 use std::collections::HashMap;
 
+mod samplers;
+pub use samplers::{taper_positions, wave_heights, WaveMotion};
+
 /// Subdivide edges longer than `max_edge_len` via midpoint triangle splitting (preserving watertightness).
 pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u32) -> PolyMesh {
     let steps = steps.clamp(1, 24);
