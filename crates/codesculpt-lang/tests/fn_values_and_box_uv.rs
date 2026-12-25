@@ -12,7 +12,7 @@ fn run(src: &str) -> Result<(Scene, Observation), String> {
 }
 
 fn part(s: &Scene, name: &str) -> PolyMesh {
-    s.get_part(name).unwrap().as_ref().clone()
+    s.get_part(name).expect("part exists").as_ref().clone()
 }
 
 fn close(a: f32, b: f64) -> bool {

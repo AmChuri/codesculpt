@@ -12,7 +12,7 @@ fn run(src: &str) -> Result<(Scene, Observation), String> {
 }
 
 fn solid(s: &Scene, name: &str) -> MeshInvariants {
-    let inv = MeshInvariants::compute(s.get_part(name).unwrap());
+    let inv = MeshInvariants::compute(s.get_part(name).expect("part exists"));
     assert!(inv.is_valid_solid(), "{name}: {inv:?}");
     inv
 }
