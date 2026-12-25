@@ -7,6 +7,10 @@
 - `inset()` on several flat faces that touch (for example a top cap that a boolean split into
   triangles, a `pipe` top or a `text3d` cap) now borders the whole flat region once, instead of
   each face. A selection that used to make one pit per face now makes one groove.
+- `bevel("all")` and `bevel("horizontal")` skip edges between coplanar faces (triangulation
+  edges of a flat cap), so a plate with a hole gets fewer, cleaner bevels (upstream #838).
+- OBJ export writes per-corner normals (`vn`, faces as `v//vn`) that follow `smooth()`/`flat()`
+  (upstream #897).
 - Face selectors `max_z`, `min_x`, ... and the rim edge selectors use a tolerance scaled to the
   part. Parts under about 1.1 mm (or thinner than 0.011 mm along the tested axis) select only the
   faces at the extreme; larger parts select exactly as before.
@@ -51,6 +55,20 @@
 
 ### Fixed
 
+- Cutting a sphere from a cylinder of the same radius on its axis no longer fails strict mode
+  with "self-intersecting surface" (upstream #802).
+- `bend()` (and other deforms) on a part with several shells no longer turns an outer shell
+  inside out (wrong volume) under strict mode (upstream #819).
+- `.glb` with translucent vertex colours gets a BLEND material, so viewers show the alpha
+  (upstream #803).
+- OBJ files with old Mac (CR-only) line ends load (upstream #845).
+- `top_rim` on a part with a hole warns that it skipped the hole rim and names `horizontal`
+  (upstream #839).
+- The export NOTE for a scene of instances names the omitted parts, and `inspect`/`export` accept
+  lint instance names such as `s_0` (upstream #808, #809).
+- Hardening: STEP colour lookup no longer takes exponential time on a crafted file (upstream
+  #906); NURBS degree and STEP knot multiplicities are bounded before allocating (upstream #682);
+  the npm library reads wasm32 pointers above 2 GiB correctly (upstream #816).
 - MCP `export` of a `.studio.png` ran the quick preview renderer; it now runs the path tracer.
 - The repair hints for `cboreHole(...)` and `cskHole(...)` never showed (the name was lowercased
   before matching).

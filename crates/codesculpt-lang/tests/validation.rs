@@ -866,3 +866,90 @@ fn box_errors_state_the_exclusive_dimension_minimum() {
         assert!(err.contains("sx=") && err.contains("sy=") && err.contains("sz="), "{err}");
     }
 }
+
+#[test]
+fn issue_838_839_pipe_bevel_all_and_top_rim_hole_warning() {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let obs = eval_script(
+        &mut s,
+        Dialect::Pipe,
+        r#"
+plate = extrude2d([(0,0),(4,0),(4,3),(0,3)], 0, 0.6, holes=[[(1,1),(1,2),(3,2),(3,1)]])
+a = plate | bevel(all, 0.02)
+b = plate | bevel(sharp, 0.02)
+c = plate | bevel(top_rim, 0.02)
+d = plate | bevel(horizontal, 0.02)
+"#,
+    )
+    .expect("eval holed plate bevels");
+    let va = obs.parts["a"].volume;
+    let vb = obs.parts["b"].volume;
+    assert!((va - vb).abs() < 1e-6, "bevel(all) vol={va} must match bevel(sharp) vol={vb}");
+    assert!(
+        obs.warnings
+            .iter()
+            .any(|w| w.contains("top_rim skipped 1 hole rim") && w.contains("horizontal also takes hole rims")),
+        "expected skipped-hole warning, got: {:?}",
+        obs.warnings
+    );
+    let vc = obs.parts["c"].volume;
+    let vd = obs.parts["d"].volume;
+    assert!(vd < vc, "horizontal bevels both outer and hole rims");
+}
+
+#[test]
+fn issue_819_bend_multi_shell_arrays_stay_outward_under_strict() {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    eval_script(
+        &mut s,
+        Dialect::Pipe,
+        r#"
+plates = box(1, 1, 0.2) | array(2, step=(0, 0, 2)) | deform("bend", axis=x, angle=90)
+fins = box(0.02, 0.3, 0.6) | array(8, step=(0.3, 0, 0)) | deform("bend", axis=z, angle=90)
+hollow = box(4, 4, 4) | cut(box(2, 2, 2)) | deform("bend", axis=x, angle=30)
+"#,
+    )
+    .expect("strict multi-shell bend");
+
+    let plates = s.get_part("plates").unwrap();
+    let p_inv = codesculpt_core::invariants::MeshInvariants::compute(plates);
+    assert!(p_inv.watertight && p_inv.non_manifold_edges == 0 && p_inv.boundary_edges == 0);
+    assert!(p_inv.volume > 0.55 && p_inv.volume < 0.70, "plates vol={}", p_inv.volume);
+
+    let fins = s.get_part("fins").unwrap();
+    let f_inv = codesculpt_core::invariants::MeshInvariants::compute(fins);
+    assert!(f_inv.watertight && f_inv.non_manifold_edges == 0 && f_inv.boundary_edges == 0);
+    assert!(f_inv.volume > 0.04 && f_inv.volume < 0.06, "fins vol={}", f_inv.volume);
+
+    let hollow = s.get_part("hollow").unwrap();
+    let h_inv = codesculpt_core::invariants::MeshInvariants::compute(hollow);
+    assert!(h_inv.watertight && h_inv.volume > 50.0 && h_inv.volume < 62.0, "hollow vol={}", h_inv.volume);
+}
+
+#[test]
+fn issue_802_equal_radius_sphere_cut_on_cylinder_axis_passes_strict() {
+    let cases = [
+        "a = cyl(0.5, 1) | move(0, -0.5, 0.25) | cut(sphere(0.5) | rot(0, 90, 0) | move(0, -0.5, 0))",
+        "a = cyl(0.5, 1) | rot(0, 90, 0) | move(0, 1.0, -0.5) | cut(sphere(0.5) | rot(90, 0, 0) | move(0.25, 1.0, -0.5))",
+        "a = cyl(0.5, 1) | move(0, -0.5, 0.25) | cut(sphere(0.5) | rot(90, 0, 0) | move(0, -0.5, 0))",
+        "a = cyl(0.5, 1) | move(0, -0.5, 0.25) | cut(sphere(0.5) | move(0, -0.5, 0))",
+    ];
+    for code in cases {
+        let mut s = Scene::new();
+        s.strict_manifold = true;
+        eval_script(&mut s, Dialect::Pipe, code).unwrap_or_else(|e| panic!("{code} failed: {e}"));
+        let mesh = s.get_part("a").unwrap();
+        let inv = codesculpt_core::invariants::MeshInvariants::compute(mesh);
+        assert!(
+            inv.watertight && inv.non_manifold_edges == 0 && inv.boundary_edges == 0,
+            "{code}: {inv:?}"
+        );
+        assert!(
+            (inv.volume - 0.345).abs() < 0.01,
+            "{code}: unexpected vol={}",
+            inv.volume
+        );
+    }
+}

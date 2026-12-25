@@ -178,8 +178,9 @@ fn fillet_tries_every_edge_first_only_where_that_can_round() {
     let d = s.get_invariants("d").unwrap();
     assert!(d.watertight && (d.volume - 10618.983).abs() < 0.01, "{d:?}");
     // a sphere has no rims: the every-edge attempt, now made last, still says how little room there is
+    // (0.1891 since bevel(all) skips edges between near-coplanar faces, upstream #838; was 0.1561)
     let w = eval_script(&mut s, Dialect::Pipe, "units(\"mm\")\ns = sphere(10) | fillet(1)").unwrap().warnings.join("\n");
-    assert!(w.contains("left unchanged") && w.contains("room for only 0.1561"), "{w}");
+    assert!(w.contains("left unchanged") && w.contains("room for only 0.1891"), "{w}");
 }
 
 #[test]

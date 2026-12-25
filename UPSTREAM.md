@@ -7,7 +7,7 @@ CodeSculpt forked, and what is worth bringing over.
 
 | | |
 |---|---|
-| Date | 2026-12-25 (Sculta 0.4.8 + 0.5.0: 86 commits to `1c43ab1`, issues #802-#929; nothing ported yet); 2026-12-19 (issues #792-#801); 2026-12-18 (issues #790-#791); 2026-12-15 (merge triage) |
+| Date | 2026-12-25 (Sculta 0.4.8 + 0.5.0: 86 commits to `1c43ab1`, issues #802-#929; hardening + bug fixes ported, speed series in progress); 2026-12-19 (issues #792-#801); 2026-12-18 (issues #790-#791); 2026-12-15 (merge triage) |
 | Fork point | `ef4024e` (Sculta 0.4.6) |
 | upstream/main head | `bdf8553` (docs only: issues-only contributions, pull request instructions removed); triaged up to `f50ff23` (post-release 0.4.8-dev, #746; release 0.4.7 is `72f85d5`, #376) |
 | Highest number seen on GitHub | **#929** (issue; 2026-12-25); 2026-12-19, 2026-12-18 and 2026-12-17: no new commits on upstream/main (guard on `bdf8553..upstream/main`: 0 changes, 0 BLOCK). Earlier: 73 open issues, 164 in all (`gh issue list -R wrong-nebula/sculta`). Pull requests are turned off on the repository (`has_pull_requests: false`; `gh pr list` returns nothing and the pulls API answers 404; head `bdf8553` documents issues-only contributions); former PRs come back as issues ("Former PR #194" is #760, "Former PR #621" is #761) |
@@ -45,24 +45,29 @@ listed paths with the PR author.
 Upstream released v0.4.8 and v0.5.0: 86 commits `bdf8553..1c43ab1` (tags `v0.4.8`, `v0.5.0`).
 Guard on the range: 22 BLOCK, 14 REVIEW, 50 clean commits (BLOCK rules: npm-bin 12, binary 12,
 new-crate 10, ci 9, shell-script 4, tooling 3, blob 3, build-script 1). The BLOCK commits mix kernel
-work with CI/npm/packaging/new crates; nothing is ported yet. Issue text #802-#929: no hidden
+work with CI/npm/packaging/new crates. Hardening and bug fixes ported 2026-12-25 (merge `2fb81b5`, see
+"Ported" below); the speed series is in progress on `port-050-speed`. Issue text #802-#929: no hidden
 Unicode or agent instructions found. Repros run on CodeSculpt 0.7.0+ (`target/release/codesculpt`,
 main after the #794-#801 ports).
 
 | Issue | CodeSculpt status | Upstream fix |
 |---|---|---|
-| #802 equal-radius sphere cut on a cylinder axis: self-intersecting | **Reproduces** (both scripts) | in `6b8e12a` (BLOCK commit; take the core part) |
-| #803 GLB ignores vcolor alpha | **Reproduces** (no material, alpha ignored) | `43c66b8` (clean; also has #795/#796, done here) |
+| #802 equal-radius sphere cut on a cylinder axis: self-intersecting | **Ported** `be253fb` (core part of `6b8e12a`; its bin/sculta*.mjs BLOCK not taken). Now OK, V=553, vol 0.345 | `6b8e12a` |
+| #803 GLB ignores vcolor alpha | **Ported** `d096ce5`: material `vcolor_blend`, alphaMode BLEND | `43c66b8` (#795/#796/#798/#825 parts not taken) |
 | #805 cut(box) on remesh() output | Does not reproduce (all heights OK) | |
-| #819 bend inverts shells of multi-part meshes under strict | **Reproduces** (vol 0.397 and 0.029) | in `6b8e12a` (BLOCK commit) |
-| #821 sculta.cc distributes a crypto-miner under the Sculta name | Not code. Suggest an "official downloads" note + SECURITY.md here | `9c1fc5c` (REVIEW) |
-| #838 bevel("all") on a plate with a hole bevels triangulation edges | **Reproduces** (80 vs 48 verts) | `683ac8d` (clean) |
-| #839 top_rim skips hole rims silently | **Reproduces** (no note) | `683ac8d` (clean) |
-| #845 OBJ with CR-only line ends: no valid faces | **Reproduces** | `683ac8d` (clean) |
-| #897 OBJ export has no normals (vn) | **Reproduces** | `d8e0ede`, `0a6134b` (clean) |
-| #906 STEP colour walk: exponential CPU on a crafted file | **Present** (`codesculpt-cad/src/step_import.rs` `find_color_recursive`, no memo; codesculpt-cad is not in the release archives) | `d6f60a5` (clean) |
+| #819 bend inverts shells of multi-part meshes under strict | **Ported** `be253fb`: vol 1.386 and 0.049, no inverted shell | `6b8e12a` |
+| #821 sculta.cc distributes a crypto-miner under the Sculta name | **Done here** `31e20b5`: SECURITY.md "Official downloads" + README note (own text) | `9c1fc5c` (REVIEW, not taken) |
+| #838 bevel("all") on a plate with a hole bevels triangulation edges | **Ported** `13bc18d`: bevel(24) on V=48 F=64 | `683ac8d` |
+| #839 top_rim skips hole rims silently | **Ported** `13bc18d`: WARN names the skipped hole rim and `horizontal` (we have no `between()`) | `683ac8d` |
+| #845 OBJ with CR-only line ends: no valid faces | **Ported** `13bc18d`: OK, V=3 F=1 | `683ac8d` |
+| #897 OBJ export has no normals (vn) | **Ported** `bdbbf37`, `99f5e78`: `vn` per corner, follows smooth()/flat(), turned under obj_up("y"); no `vt` | `0a6134b`, `d8e0ede` |
+| #906 STEP colour walk: exponential CPU on a crafted file | **Ported** `d4d807d` (colour memo only, plus a fix: a shared SURFACE_STYLE_USAGE chain kept its colour; #866/#867/#874/#878 need STEP work we lack) | `d6f60a5` |
 | #917 octagon slot adds material | Does not reproduce (no cylinder fast path here) | |
-| #928 union phantom volume (upstream regression in 0.4.8) | Does not reproduce (116544.6, correct). Re-test after any boolean perf port | open upstream |
+| #928 union phantom volume (upstream regression in 0.4.8) | Does not reproduce (116544.6, correct; re-checked after the fixes port). Re-test after the speed port | open upstream |
+
+Also ported in the same merge: `d5d2d23` (#682 NURBS degree and STEP knot sums bounded before
+allocation) as `965a776`; `b5822a0` (#816 unsigned wasm32 pointers, `>>> 0` in lib/edge.mjs only) as
+`851ec8d`; #808/#809 (instance names in the export NOTE, inspect/export of `s_0`) with `be253fb`.
 
 ---
 

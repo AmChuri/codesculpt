@@ -4,8 +4,8 @@
 
 use super::store::{human_bytes, human_duration, lock};
 use super::Server;
-use codesculpt_core::export::{export_mesh_bytes_with_unit, write_obj_bytes_yup};
-use codesculpt_core::export_opts::write_glb_bytes_opts_named;
+use codesculpt_core::export::export_mesh_bytes_with_unit;
+use codesculpt_core::export_opts::{write_glb_bytes_opts_named, write_obj_bytes_with_settings};
 use codesculpt_core::invariants::DisplayVolume;
 use codesculpt_core::{GlbOptions, MeshInvariants, PolyMesh, Scene};
 use serde_json::{json, Value};
@@ -125,7 +125,7 @@ fn ext_of(name: &str) -> String {
 fn mesh_bytes(mesh: &PolyMesh, ext: &str, opts: &GlbOptions, node_name: &str) -> Result<Vec<u8>, String> {
     match ext {
         "glb" => write_glb_bytes_opts_named(mesh, opts, node_name),
-        "obj" => write_obj_bytes_yup(mesh, opts.settings.obj_yup),
+        "obj" => write_obj_bytes_with_settings(mesh, &opts.settings),
         "blend" => Err(BLEND_REMOTE.into()),
         _ => export_mesh_bytes_with_unit(mesh, ext, opts.unit),
     }

@@ -213,17 +213,34 @@ pub fn write_glb_bytes_opts_named(mesh: &PolyMesh, opts: &GlbOptions, name: &str
     add_glb_provenance(&glb, opts.unit, &[])
 }
 
-/// Export by extension string into memory bytes; `.glb` honours `opts.settings` (pivot, smoothing).
+/// Export a mesh to Wavefront `.obj` bytes with `settings`' up axis and its default smoothing
+/// (`smooth(angle)` / `flat()` statements; a part's own `smooth()`/`flat()` is kept), so the `vn`
+/// records match the `.glb` normals (upstream #897).
+pub fn write_obj_bytes_with_settings(mesh: &PolyMesh, settings: &ExportSettings) -> Result<Vec<u8>, String> {
+    let (angle, weighted) = effective_smoothing(mesh, settings);
+    let own = (mesh.smooth_angle_deg.filter(|a| *a > 0.0), mesh.weighted_normals);
+    if own == (angle, weighted) {
+        write_obj_bytes_yup(mesh, settings.obj_yup)
+    } else {
+        let mut m = mesh.clone();
+        m.smooth_angle_deg = angle;
+        m.weighted_normals = weighted;
+        write_obj_bytes_yup(&m, settings.obj_yup)
+    }
+}
+
+/// Export by extension string into memory bytes; `.glb` honours `opts.settings` (pivot, smoothing),
+/// `.obj` its up axis and smoothing.
 pub fn export_mesh_bytes_opts(mesh: &PolyMesh, ext: &str, opts: &GlbOptions) -> Result<Vec<u8>, String> {
     match ext.trim_start_matches('.').to_lowercase().as_str() {
         "glb" => write_glb_bytes_opts(mesh, opts),
-        "obj" => write_obj_bytes_yup(mesh, opts.settings.obj_yup),
+        "obj" => write_obj_bytes_with_settings(mesh, &opts.settings),
         _ => export_mesh_bytes_with_unit(mesh, ext, opts.unit),
     }
 }
 
 /// Export by extension to `path`; `.glb` and `.blend` honour `opts.settings` (pivot, smoothing),
-/// `.obj` its up axis.
+/// `.obj` its up axis and smoothing.
 pub fn export_mesh_with_options(mesh: &PolyMesh, path: &Path, opts: &GlbOptions) -> Result<(), String> {
     export_mesh_with_options_named(mesh, path, opts, "codesculpt_mesh")
 }
@@ -236,7 +253,7 @@ pub fn export_mesh_with_options_named(mesh: &PolyMesh, path: &Path, opts: &GlbOp
             let bytes = write_glb_bytes_opts_named(mesh, opts, name)?;
             std::fs::write(path, bytes).map_err(|e| format!("create {}: {e}", path.display()))
         }
-        "obj" => std::fs::write(path, write_obj_bytes_yup(mesh, opts.settings.obj_yup)?)
+        "obj" => std::fs::write(path, write_obj_bytes_with_settings(mesh, &opts.settings)?)
             .map_err(|e| format!("create {}: {e}", path.display())),
         #[cfg(not(target_arch = "wasm32"))]
         "blend" => crate::export::write_blend_from_glb_bytes(&write_glb_bytes_opts_named(mesh, opts, name)?, path),

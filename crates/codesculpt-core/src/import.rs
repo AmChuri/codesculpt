@@ -40,6 +40,36 @@ fn weld_key_q(v: Vec3, quant: f64) -> (i64, i64, i64) {
     )
 }
 
+/// Iterate Wavefront OBJ physical lines separated by `\r\n`, `\n`, or standalone `\r` (#845).
+pub(crate) fn obj_lines(text: &str) -> impl Iterator<Item = &str> {
+    struct ObjLines<'a>(&'a str);
+    impl<'a> Iterator for ObjLines<'a> {
+        type Item = &'a str;
+        fn next(&mut self) -> Option<&'a str> {
+            if self.0.is_empty() {
+                return None;
+            }
+            let bytes = self.0.as_bytes();
+            for (i, &b) in bytes.iter().enumerate() {
+                if b == b'\n' || b == b'\r' {
+                    let line = &self.0[..i];
+                    let skip = if b == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+                        2
+                    } else {
+                        1
+                    };
+                    self.0 = &self.0[i + skip..];
+                    return Some(line);
+                }
+            }
+            let line = self.0;
+            self.0 = "";
+            Some(line)
+        }
+    }
+    ObjLines(text)
+}
+
 /// Import a Wavefront `.obj` mesh from bytes (supports `v`, `f`, `v/vt/vn`, negative indices, n-gons).
 /// The file is read as Z-up unless its header says `# up: Y` (see [`read_obj_bytes_with_opts`]).
 pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
@@ -63,7 +93,7 @@ pub fn read_obj_bytes_with_opts(bytes: &[u8], yup: Option<bool>) -> Result<PolyM
     let mut raw_bb = Aabb::empty();
     let mut raw_faces: Vec<SmallVec<[usize; 4]>> = Vec::new();
 
-    let mut lines = text.lines();
+    let mut lines = obj_lines(text);
     let mut continued = String::new();
     while let Some(line) = lines.next() {
         // OBJ records can span physical lines. Only copy records that actually wrap.
@@ -157,7 +187,7 @@ fn obj_line(line: &str) -> &str {
 /// `Some(false)` (case and spacing ignored), `None` when the header names no axis. Only comment
 /// and blank lines before the first record are read.
 fn obj_header_yup(text: &str) -> Option<bool> {
-    for line in text.lines() {
+    for line in obj_lines(text) {
         let line = line.trim();
         if line.is_empty() {
             continue;
