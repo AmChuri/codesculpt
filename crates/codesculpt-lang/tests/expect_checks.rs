@@ -394,7 +394,7 @@ fn spec_has_one_expect_line_and_a_topic() {
     let lines: Vec<&str> = SPEC_PIPE.lines().filter(|l| l.contains("expect(")).collect();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].starts_with("Check: expect(lid, fits=base, clearance=\"slip\")"), "{}", lines[0]);
-    assert!(lines[0].ends_with("all keys: topic expect"), "{}", lines[0]);
+    assert!(lines[0].ends_with("; keys: topic expect"), "{}", lines[0]);
     let topic = spec_topic("expect").unwrap();
     for key in codesculpt_lang::expect::EXPECT_KEYS {
         assert!(topic.contains(&format!("{key}=")), "topic expect lacks {key}=");

@@ -1,4 +1,4 @@
-//! codesculpt-mcp: Compact stdio JSON-RPC 2.0 MCP server (~1,450 o200k tokens across 4 tools).
+//! codesculpt-mcp: Compact stdio JSON-RPC 2.0 MCP server (~1,520 o200k tokens across 4 tools).
 //!
 //! Tools:
 //!   1. `eval`    — Execute transactional CodeSculpt-Pipe code; returns compact state & spatial diff
