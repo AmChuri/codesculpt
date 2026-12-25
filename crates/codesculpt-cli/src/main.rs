@@ -1,9 +1,9 @@
 //! codesculpt: Unix-composable headless 3D modeling CLI for AI agents.
 //!
 //! Usage:
-//!   codesculpt eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--set NAME=VALUE]... [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--out FILE] [--render PNG] [--mode section|wire|scale] [--draw SVG] [file|-]
+//!   codesculpt eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--set NAME=VALUE]... [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--out FILE] [--render PNG] [--mode section|wire|scale] [--draw SVG|PDF] [file|-]
 //!   codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso|camera] [--mode section|wire|scale] --out preview.png [file|-]
-//!   codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]
+//!   codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg|.pdf [file|-]
 //!   codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] <file.(glb|gltf|3mf|obj|stl|ply|off)>
 //!   codesculpt convert IN OUT [--from UNIT] [--to UNIT] [--scene] [--yup|--no-yup] [--force]
 //!   codesculpt spec [--dialect pipe|compact] [--topic TOPIC] [--gbnf]
@@ -46,13 +46,13 @@ fn write_stdout_line(line: &str) -> bool {
 
 /// One usage line per subcommand: `codesculpt --help` lists them all, `codesculpt CMD --help` prints one.
 const USAGES: &[(&str, &str)] = &[
-    ("eval", "codesculpt eval [--scene] [--terse] [--set NAME=VALUE]... [--out FILE]... [--render PNG|GIF|Y4M] [--frames N] [--fps F] [--turntable] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--print [PRINTER[/MATERIAL]]] [--strict-expect] [--json] [--dialect pipe|compact] [file|-]"),
+    ("eval", "codesculpt eval [--scene] [--terse] [--set NAME=VALUE]... [--out FILE]... [--render PNG|GIF|Y4M] [--frames N] [--fps F] [--turntable] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG|PDF] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--print [PRINTER[/MATERIAL]]] [--strict-expect] [--json] [--dialect pipe|compact] [file|-]"),
     ("lint", "codesculpt lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--min-wall LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]"),
     ("render", "codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso|camera] [--mode section|wire|scale] [--camera FILE] [--frames N] [--fps F] [--turntable] --out preview.png|clip.gif|clip.y4m [file|-]"),
     ("view", view_cmd::USAGE),
     ("slice", slice_cmd::USAGE),
     ("from-blender", from_blender::USAGE),
-    ("draw", "codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]"),
+    ("draw", "codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg|.pdf [file|-]"),
     ("inspect", "codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] <file.(glb|gltf|3mf|obj|stl|ply|off)>"),
     ("convert", convert_cmd::USAGE),
     ("spec", "codesculpt spec [--dialect pipe|compact] [--topic maker|deform|curves|uv|remesh|scene] [--gbnf]"),
@@ -77,7 +77,7 @@ const KEY_OPTIONS: &str = "KEY OPTIONS:\n\
   --mode MODE           Native PNG critique mode: section|wire|scale (scale needs orthographic)\n\
   --camera FILE         Render one JSON camera frame (eye, target, up, width, height,\n\
                         and ortho_height or fov_y_degrees)\n\
-  --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n\
+  --draw SVG|PDF        Emit 3-view orthographic blueprint SVG, or an A4 PDF of it (combine with --scene for full assembly)\n\
   --render x.gif        Animation (script `animate(frames=48, fps=24)`, time t/frame): looping GIF;\n\
                         x.y4m video (ffmpeg -i x.y4m x.mp4); x.png -> x_0000.png...; x.studio.gif\n\
                         path-traced; default 480 px, camera() else iso, 16 spp; other --out files get frame 0\n\
@@ -559,7 +559,7 @@ fn main() {
             }
             "--draw" => {
                 if option_value(&args, i).is_none() {
-                    eprintln!("ERR: --draw requires SVG path");
+                    eprintln!("ERR: --draw requires an SVG or PDF path");
                     process::exit(2);
                 }
                 set_once(&mut draw_path, "--draw", &args[i + 1]);
@@ -868,7 +868,7 @@ fn main() {
         process::exit(2)
     }
     if is_draw_cmd && draw_path.is_none() {
-        eprintln!("ERR: `codesculpt draw` requires `--out blueprint.svg`");
+        eprintln!("ERR: `codesculpt draw` requires `--out blueprint.svg` (or .pdf)");
         process::exit(2);
     }
     if let Some(ref png) = render_path {
@@ -886,7 +886,7 @@ fn main() {
         process::exit(2);
     }
     if let Some(ref svg) = draw_path {
-        require_extension(if is_draw_cmd { "--out" } else { "--draw" }, svg, &["svg"]);
+        require_extension(if is_draw_cmd { "--out" } else { "--draw" }, svg, &["svg", "pdf"]);
     }
 
     let fail_io = |msg: String| -> ! {
@@ -1140,9 +1140,9 @@ fn main() {
             }
             if let Some(ref svg) = draw_path {
                 let res = if export_scene {
-                    scene.export_blueprint_svg_scene(svg)
+                    scene.export_blueprint_scene(svg)
                 } else {
-                    scene.export_blueprint_svg(svg, None)
+                    scene.export_blueprint(svg, None)
                 };
                 if let Err(e) = res {
                     fail_output(format!("draw failed: {e}"));
@@ -1391,10 +1391,14 @@ fn is_missing_file_error(msg: &str) -> bool {
 }
 
 /// Exit with a usage error unless `path` ends in one of `exts` (any case): the render path
-/// always gets PNG/GIF/Y4M bytes and the draw path always gets SVG, whatever the file is called.
+/// always gets PNG/GIF/Y4M bytes and the draw path SVG or PDF, whatever the file is called.
 fn require_extension(flag: &str, path: &Path, exts: &[&str]) {
     if !path.extension().is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x))) {
-        let clips = if exts.len() > 1 { format!(" (or .{} for a clip)", exts[1..].join(", .")) } else { String::new() };
+        let clips = match exts {
+            ["svg", "pdf"] => " (or .pdf for an A4 page)".to_string(),
+            [_, more @ ..] if !more.is_empty() => format!(" (or .{} for a clip)", more.join(", .")),
+            _ => String::new(),
+        };
         eprintln!("ERR: {flag} expects a .{} path{clips} (got '{}')", exts[0], path.display());
         process::exit(2);
     }

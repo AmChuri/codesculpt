@@ -507,6 +507,23 @@ impl Scene {
         std::fs::read(&p).map_err(|e| format!("cannot read '{path_or_key}': {e}"))
     }
 
+    /// [`Scene::load_asset_bytes`] refusing anything over `max` bytes (a file is read no further).
+    pub fn load_asset_bytes_max(&self, path_or_key: &str, max: usize) -> Result<Vec<u8>, String> {
+        let too_big = || format!("'{path_or_key}' is larger than {max} bytes");
+        if let Some(bytes) = self.assets.get(path_or_key) {
+            return if bytes.len() > max { Err(too_big()) } else { Ok(bytes.clone()) };
+        }
+        let p = self.resolve_import_path(path_or_key)?;
+        let file = std::fs::File::open(&p).map_err(|e| format!("cannot read '{path_or_key}': {e}"))?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, max as u64 + 1), &mut bytes)
+            .map_err(|e| format!("cannot read '{path_or_key}': {e}"))?;
+        if bytes.len() > max {
+            return Err(too_big());
+        }
+        Ok(bytes)
+    }
+
     /// File names in `dir` (`""` = the current folder, else ending in `/`) for `mat(maps=...)`:
     /// attached asset keys under that prefix, plus the folder's files when file access is allowed
     /// (inside the `--root` folders).
@@ -942,6 +959,36 @@ impl Scene {
             .map_err(SceneError::OpFailed)
     }
 
+    /// The blueprint of one part (or the last part) as `.svg` or `.pdf`, by `path`'s extension.
+    pub fn export_blueprint(&self, path: &Path, part_opt: Option<&str>) -> Result<(), SceneError> {
+        if !Self::is_pdf(path) {
+            return self.export_blueprint_svg(path, part_opt);
+        }
+        let pdf = self.blueprint_pdf_bytes(part_opt)?;
+        std::fs::write(path, pdf).map_err(|e| SceneError::OpFailed(format!("create {}: {e}", path.display())))
+    }
+
+    /// The A4 PDF blueprint of one part (or the last part), titled with the part's name like
+    /// [`Scene::export_blueprint_svg`].
+    pub fn blueprint_pdf_bytes(&self, part_opt: Option<&str>) -> Result<Vec<u8>, SceneError> {
+        let mesh = self.merged_mesh(part_opt)?;
+        let title = part_opt.or_else(|| self.last_part_name()).unwrap_or("codesculpt_part");
+        crate::render::render_blueprint_pdf_bytes_with_unit(&mesh, title, self.unit).map_err(SceneError::OpFailed)
+    }
+
+    /// The blueprint of every named part as `.svg` or `.pdf`, by `path`'s extension.
+    pub fn export_blueprint_scene(&self, path: &Path) -> Result<(), SceneError> {
+        if !Self::is_pdf(path) {
+            return self.export_blueprint_svg_scene(path);
+        }
+        let pdf = self.export_scene_bytes("pdf")?;
+        std::fs::write(path, pdf).map_err(|e| SceneError::OpFailed(format!("create {}: {e}", path.display())))
+    }
+
+    fn is_pdf(path: &Path) -> bool {
+        path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+    }
+
     /// Render a 1200x900 engineering SVG blueprint of ALL named parts in the scene as a String.
     pub fn export_blueprint_svg_scene_string(&self) -> Result<String, SceneError> {
         let mesh = self.merged_scene_mesh()?;
@@ -1247,6 +1294,10 @@ impl Scene {
             "svg" => self
                 .export_blueprint_svg_scene_string()
                 .map(String::into_bytes),
+            "pdf" => {
+                let mesh = self.merged_scene_mesh()?;
+                crate::render::render_blueprint_pdf_bytes_with_unit(&mesh, "codesculpt_scene", self.unit).map_err(SceneError::OpFailed)
+            }
             other if crate::formats::is_export_ext(other) => {
                 if self.parts.is_empty() && self.instances.is_empty() {
                     return Err(SceneError::EmptyScene);
@@ -1269,7 +1320,7 @@ impl Scene {
                     .map_err(SceneError::OpFailed)
             }
             other => Err(SceneError::OpFailed(format!(
-                "unsupported scene export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .html, {}){}",
+                "unsupported scene export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .pdf, .html, {}){}",
                 crate::formats::EXPORT_LIST,
                 crate::export::export_route_hint(other)
             ))),
@@ -1391,7 +1442,7 @@ impl Scene {
                 let len = std::fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0);
                 Ok(len)
             }
-            "glb" | "obj" | "3mf" | "stl" | "step" | "stp" | "png" | "svg" | "html" | "htm" => {
+            "glb" | "obj" | "3mf" | "stl" | "step" | "stp" | "png" | "svg" | "pdf" | "html" | "htm" => {
                 let bytes = self.export_scene_bytes(&ext)?;
                 std::fs::write(path, &bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
                 Ok(bytes.len())
@@ -1402,7 +1453,7 @@ impl Scene {
                 Ok(bytes.len())
             }
             _ => Err(SceneError::OpFailed(format!(
-                "unsupported scene export extension '.{ext}' (supported: .glb, .blend, .obj, .3mf, .stl, .step, .png, .svg, .html, {}){}",
+                "unsupported scene export extension '.{ext}' (supported: .glb, .blend, .obj, .3mf, .stl, .step, .png, .svg, .pdf, .html, {}){}",
                 crate::formats::EXPORT_LIST,
                 crate::export::export_route_hint(&ext)
             ))),
@@ -2457,9 +2508,9 @@ impl Scene {
             std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
             return Ok(written());
         }
-        if path.to_string_lossy().to_lowercase().ends_with(".svg") {
+        if path.to_string_lossy().to_lowercase().ends_with(".svg") || Self::is_pdf(path) {
             // the engineering blueprint, as `--draw`, MCP export and the npm CLI write it
-            self.export_blueprint_svg(path, part_opt)?;
+            self.export_blueprint(path, part_opt)?;
             return Ok(written());
         }
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
@@ -2847,6 +2898,7 @@ impl Scene {
                 opts,
                 wall,
                 wall,
+                &entry.mesh.intents,
                 &mut findings,
             );
             if entry.inv.is_valid_solid() {
@@ -2912,6 +2964,7 @@ impl Scene {
                     opts,
                     prototype_wall.as_ref(),
                     absolute_wall.as_ref(),
+                    &first.mesh.intents,
                     &mut findings,
                 );
                 if inv.is_valid_solid() {
@@ -3039,12 +3092,26 @@ impl Scene {
                     min_distance: dist,
                 });
             }
+            // `| intent("seated")` / `| intent("reveal")` on either part: meant that way
+            let meant = |k: &str| a.source.intents.contains(k) || b.source.intents.contains(k);
             match kind {
+                ContactKind::Intersecting if meant("seated") => findings.push(LintFinding {
+                    severity: LintSeverity::Info,
+                    code: "PART_INTERSECTION".into(),
+                    part: format!("{}<->{}", a.name, b.name),
+                    message: "parts volumetrically interpenetrate (intended: seated)".into(),
+                }),
                 ContactKind::Intersecting => findings.push(LintFinding {
                     severity: LintSeverity::Warn,
                     code: "PART_INTERSECTION".into(),
                     part: format!("{}<->{}", a.name, b.name),
                     message: "parts volumetrically interpenetrate (add clearance or boolean-union)".into(),
+                }),
+                ContactKind::NearGap if meant("reveal") => findings.push(LintFinding {
+                    severity: LintSeverity::Info,
+                    code: "GRAZING_GAP".into(),
+                    part: format!("{}<->{}", a.name, b.name),
+                    message: format!("micro-gap (min_dist={dist:.5}; intended: reveal)"),
                 }),
                 ContactKind::NearGap => findings.push(LintFinding {
                     severity: LintSeverity::Warn,
@@ -3067,7 +3134,8 @@ impl Scene {
         }
 
         LintReport {
-            clean: findings.is_empty(),
+            // findings the author declared with `| intent(...)` keep the scene clean
+            clean: findings.iter().all(crate::invariants::finding_is_intended),
             findings,
             contacts,
         }

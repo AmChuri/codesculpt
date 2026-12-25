@@ -112,6 +112,9 @@ function writeAssetFixtures(dir) {
   writeFileSync(join(dir, "blob.png"), grayPng(32, 32, (x, y) => (x >= 8 && x < 24 && y >= 8 && y < 24 ? 0 : 255)));
   writeFileSync(join(dir, "shape.svg"), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8"/></svg>');
   writeFileSync(join(dir, "box.ttf"), boxFontTtf());
+  writeFileSync(join(dir, "rows.csv"), "w,d\n12,4\n");
+  writeFileSync(join(dir, "cfg.json"), '{"lid": {"d": 6}}');
+  writeFileSync(join(dir, "dem.asc"), "ncols 3\nnrows 2\nxllcorner 0\nyllcorner 0\ncellsize 5\nNODATA_value -9999\n1 2 3\n4 5 -9999\n");
   const tri = (a, b, c) => `facet normal 0 0 0\nouter loop\nvertex ${a}\nvertex ${b}\nvertex ${c}\nendloop\nendfacet\n`;
   writeFileSync(
     join(dir, "tet.stl"),
@@ -128,6 +131,8 @@ const ASSET_SCRIPT = [
   'f = text3d("H", height=10, depth=1, font="box.ttf") | move(90, 0, 0)',
   "l = load('tet.stl') | scale(10) | move(120, 0, 0)",
   'd = cyl(5, 10) | displace("blob.png", depth=0.3)',
+  'c = box(load_csv("rows.csv", header=true)[0][0], load_json("cfg.json", key="lid.d"), 1) | move(150, 0, 0)',
+  'g = heightfield("dem.asc", z_scale=2) | move(180, 0, 0)',
   "",
 ].join("\n");
 
@@ -140,6 +145,10 @@ function checkAssetParts(parts, where) {
   assert.deepEqual(size("f"), [5.71, 10, 1], `${where}: text3d(font="box.ttf")`);
   assert.deepEqual(size("l"), [10, 10, 10], `${where}: load("tet.stl")`);
   assert.ok(parts.d?.tags?.displaced > 0, `${where}: displace("blob.png")`);
+  assert.deepEqual(size("c"), [12, 6, 1], `${where}: load_csv("rows.csv") and load_json("cfg.json")`);
+  // 5 x 2 x z_scale = 10 high over a floor a hair under the lowest (NODATA = 0) cell
+  assert.deepEqual(size("g").slice(0, 2), [10, 5], `${where}: heightfield("dem.asc")`);
+  assert.ok(Math.abs(parts.g.size[2] - 10) <= 0.011, `${where}: heightfield("dem.asc") height ${parts.g.size[2]}`);
 }
 
 try {
@@ -284,7 +293,7 @@ section(flange, 0.0)
   assert.throws(() => s.exportSceneBytes("blend"), (error) => {
     const [message, supported] = error.message.split("(supported: ");
     assert.match(message, /unsupported scene export extension '\.blend'/);
-    assert.equal(supported, ".glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .html, .ply, .off, .amf, .x3d, .dae, .usda, .usdz)");
+    assert.equal(supported, ".glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .pdf, .html, .ply, .off, .amf, .x3d, .dae, .usda, .usdz)");
     return true;
   });
   assert.ok(s.tx("rollback", "v1").includes("parts=1"));
@@ -875,6 +884,39 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
     assert.ok(stderr.includes(msg), `${args.join(" ")}: ${stderr}`);
     assert.throws(() => statSync(join(tmp, file)), `${args.join(" ")} must not write ${file}`);
   }
+
+  // A .pdf drawing path writes the blueprint as one A4 PDF page (part, --scene, draw --out)
+  for (const [args, file] of [
+    [["eval", "--draw", join(tmp, "sheet.pdf")], "sheet.pdf"],
+    [["eval", "--scene", "--draw", join(tmp, "all.PDF")], "all.PDF"],
+    [["draw", "--out", join(tmp, "d.pdf")], "d.pdf"],
+    [["eval", "--out", join(tmp, "o.pdf")], "o.pdf"],
+  ]) {
+    execFileSync(process.execPath, [cli, ...args, "-"], { input: "a = box(1, 1, 1)\nb = cyl(0.5, 2) | move(3, 0, 0)\n", stdio: "pipe" });
+    const pdf = readFileSync(join(tmp, file));
+    const text = pdf.toString("latin1");
+    assert.ok(text.startsWith("%PDF-1.4") && text.endsWith("%%EOF\n"), `${args.join(" ")}: a PDF file`);
+    assert.equal(text.match(/\/Type \/Page /g)?.length, 1, `${args.join(" ")}: one page`);
+    assert.ok(text.includes("/Producer (CodeSculpt)"), `${args.join(" ")}: producer`);
+  }
+  // the WASM PDF is the native one: same title (the part's name) and the same bytes for the same part
+  assert.ok(readFileSync(join(tmp, "sheet.pdf")).toString("latin1").includes("/Title (b)"));
+  assert.ok(readFileSync(join(tmp, "all.PDF")).toString("latin1").includes("/Title (codesculpt_scene)"));
+
+  // Seeded noise, scatter and deform("noise") give the same bits as native: the values below are
+  // pinned in crates/codesculpt-lang/tests/geom_port.rs too.
+  const noiseRun = spawnSync(process.execPath, [cli, "eval", "--strict", "--json", "-"], {
+    input: [
+      "assert noise(0.3, 1.7, 2.2, seed=5) == 0.3565228684440046",
+      "pts = scatter(box(10, 10, 2), 3, seed=42)",
+      "assert pts[2][0] == -0.9995314680206118 and pts[2][1] == 2.785752141482342",
+      'r = icosphere(2, subdiv=3) | deform("noise", amount=0.2, scale=1.2, seed=3)',
+      "",
+    ].join("\n"),
+    encoding: "utf-8",
+  });
+  assert.equal(noiseRun.status, 0, noiseRun.stdout + noiseRun.stderr);
+  assert.equal(JSON.parse(noiseRun.stdout).parts.r.volume, 33.161276484084134, "deform noise volume as native");
 
   // Issue #58: --scene renders & draws all named parts, and --view selects single-angle camera
   const twoPartCode = "a = box(1, 1, 1)\nb = sphere(0.5) | move(3, 0, 0)\n";

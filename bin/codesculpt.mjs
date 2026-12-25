@@ -33,10 +33,10 @@ function printHelp() {
   process.stdout.write(
     `codesculpt ${VERSION} (WASM) — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\n` +
       `USAGE:\n` +
-      `  codesculpt eval [--scene] [--set NAME=VALUE]... [--out FILE]... [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--terse] [--spp N] [--critique] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n` +
+      `  codesculpt eval [--scene] [--set NAME=VALUE]... [--out FILE]... [--render PNG] [--view VIEW] [--size 512] [--draw SVG|PDF] [--unit UNIT] [--strict|--no-strict] [--terse] [--spp N] [--critique] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  codesculpt lint [--unit UNIT] [--strict|--no-strict] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  codesculpt render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso|camera] --out preview.png [file|-]\n` +
-      `  codesculpt draw [--scene] --out blueprint.svg [file|-]\n` +
+      `  codesculpt draw [--scene] --out blueprint.svg|.pdf [file|-]\n` +
       `  ${INSPECT_USAGE}\n` +
       `  ${CONVERT_USAGE}\n` +
       `  codesculpt spec [--dialect pipe|compact] [--topic maker|deform|curves|uv|remesh|scene] [--gbnf]\n` +
@@ -55,7 +55,7 @@ function printHelp() {
       `  --terse               Token-lean observation: healthy parts print one short line\n` +
       `  --view VIEW           Preview angle: quad|front|back|right|left|top|iso|camera (default: the script camera(), else quad)\n` +
       `  --size PX             Preview PNG size in pixels (default: 512)\n` +
-      `  --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n` +
+      `  --draw SVG|PDF        Emit 3-view orthographic blueprint SVG, or an A4 PDF of it (combine with --scene for full assembly)\n` +
       `  --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n` +
       `  --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n` +
       `  --critique            Run deterministic craftsmanship lint & assembly contact checks\n` +
@@ -484,7 +484,7 @@ async function main() {
     } else if (a === "--render") {
       renderPath = setOnce(renderPath, a, requireVal(args, i++, a, "PNG path"));
     } else if (a === "--draw") {
-      drawPath = setOnce(drawPath, a, requireVal(args, i++, a, "SVG path"));
+      drawPath = setOnce(drawPath, a, requireVal(args, i++, a, "SVG or PDF path"));
     } else if (a === "--size") {
       const raw = requireVal(args, i++, a, "positive pixel integer");
       const parsed = Number.parseInt(raw, 10);
@@ -545,14 +545,15 @@ async function main() {
     usageErr("'codesculpt render' requires '--out preview.png'");
   }
   if (cmd === "draw" && !drawPath) {
-    usageErr("'codesculpt draw' requires '--out blueprint.svg'");
+    usageErr("'codesculpt draw' requires '--out blueprint.svg' (or .pdf)");
   }
-  // The render path always gets PNG bytes and the draw path always gets SVG, whatever the file is called.
-  const requireExt = (flag, p, ext) => {
-    if (extname(p).toLowerCase() !== `.${ext}`) usageErr(`${flag} expects a .${ext} path (got '${p}')`);
+  // The render path always gets PNG bytes and the draw path SVG (or PDF for a .pdf path), whatever else the file is called.
+  const requireExt = (flag, p, ext, also = "") => {
+    if (extname(p).toLowerCase() !== `.${ext}`) usageErr(`${flag} expects a .${ext} path${also} (got '${p}')`);
   };
   if (renderPath) requireExt(cmd === "render" ? "--out" : "--render", renderPath, "png");
-  if (drawPath) requireExt(cmd === "draw" ? "--out" : "--draw", drawPath, "svg");
+  const drawPdf = drawPath !== null && extname(drawPath).toLowerCase() === ".pdf";
+  if (drawPath && !drawPdf) requireExt(cmd === "draw" ? "--out" : "--draw", drawPath, "svg", " (or .pdf for an A4 page)");
 
   let session;
   let unreadAssets = null;
@@ -639,8 +640,9 @@ async function main() {
       await writeFile(renderPath, pngBytes);
     }
     if (drawPath) {
-      const svgData = exportScene ? session.exportSceneSvg() : session.exportBytes("svg");
-      await writeFile(drawPath, svgData);
+      const fmt = drawPdf ? "pdf" : "svg";
+      const data = exportScene ? (drawPdf ? session.exportSceneBytes("pdf") : session.exportSceneSvg()) : session.exportBytes(fmt);
+      await writeFile(drawPath, data);
     }
 
     const lintRep = critique ? session.lint({ includeRawBox }) : null;

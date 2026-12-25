@@ -25,6 +25,7 @@ pub mod convert;
 pub mod bvh4;
 mod cdt;
 pub mod curves;
+pub mod data_import;
 pub(crate) mod deflate;
 pub mod deform;
 pub mod displace;
