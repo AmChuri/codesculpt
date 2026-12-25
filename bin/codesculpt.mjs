@@ -10,7 +10,7 @@ import { basename, dirname, extname, isAbsolute, resolve } from "node:path";
 import { loadCodeSculpt } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
 import { checkOverwrite } from "./overwrite-guard.mjs";
-import { explainAssetError, findLocalAssets, readAssetFile, readFailure } from "./local-assets.mjs";
+import { expandAssetSet, explainAssetError, findAssetSets, findLocalAssets, readAssetFile, readFailure } from "./local-assets.mjs";
 
 const VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
@@ -120,6 +120,22 @@ async function preloadScriptAssets(session, src, inFile) {
     if (firstErr) {
       const where = isAbsolute(key) ? "" : dirs.map((d) => `'${resolve(d)}'`).join(" or ");
       unread.set(key, readFailure(firstErr, where));
+    }
+  }
+  // mat(maps="oak"): every file of the set, from the first folder that has any
+  for (const pattern of findAssetSets(src)) {
+    for (const [i, dir] of (isAbsolute(pattern) ? ["."] : dirs).entries()) {
+      const keys = await expandAssetSet(pattern, dir);
+      if (keys.length === 0) continue;
+      for (const key of keys) {
+        try {
+          session.insertAsset(key, await readAssetFile(resolve(dir, key)));
+        } catch (err) {
+          unread.set(key, readFailure(err, `'${resolve(dir)}'`));
+        }
+      }
+      fromCwd ||= i > 0;
+      break;
     }
   }
   if (fromCwd) {

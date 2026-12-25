@@ -3,7 +3,10 @@
 //! bytes of one platform's libm (`powf`, `atan2`), so the check runs on Apple silicon only; the
 //! portable checks in `scene_stage.rs` compare the scene path with the plain renderers instead.
 
-#![cfg_attr(not(all(target_os = "macos", target_arch = "aarch64")), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(all(target_os = "macos", target_arch = "aarch64")),
+    allow(dead_code, unused_imports, reason = "the hashes are checked on Apple silicon only")
+)]
 
 use codesculpt_core::math::Vec3;
 use codesculpt_core::primitives::{make_box, make_cylinder};

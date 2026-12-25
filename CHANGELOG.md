@@ -24,6 +24,14 @@
   script replaces them instead of adding more; `del("light:*")`, `del("camera")`, `del("world")`
   remove them. A script without them renders exactly as before. Example:
   `examples/scene/lit_product.sculpt`.
+- Photo textures: `mat("oak", map="oak.jpg")` (box-projected, tile size from the part), or
+  `maps="oak"` for a downloaded set (`_color`/`_rough`/`_normal`/`_bump`, JPEG or PNG), with
+  `rough_map=`, `bump_map=`, `normal_map=`, `bump=`, `tile=` and `project="uv"`. `.studio.png`
+  draws colour, roughness and relief; the `.png` preview draws the colour; `.glb` embeds the
+  pictures with generated UVs. Other outputs get the pictures' mean colour; STL/3MF geometry is
+  unchanged. Own PNG and baseline-JPEG decoders (no new dependencies). The npm CLI and npm MCP
+  server load the files too (`maps=` folders stay inside `--root`). Example:
+  `examples/materials/photo_texture.sculpt`.
 - Hosted MCP server: `codesculpt-mcp --http` serves the same tools over Streamable HTTP for
   claude.ai and ChatGPT connectors (files come back as download links; optional bearer token,
   per-session limits, `Dockerfile.mcp`). See `docs/how-to/remote-mcp.md`.

@@ -14,7 +14,7 @@ import { createInterface } from "node:readline";
 import { loadCodeSculpt } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
 import { checkOverwrite } from "./overwrite-guard.mjs";
-import { explainAssetError, findLocalAssets, readAssetFile, readFailure } from "./local-assets.mjs";
+import { expandAssetSet, explainAssetError, findAssetSets, findLocalAssets, readAssetFile, readFailure } from "./local-assets.mjs";
 
 const VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
@@ -407,6 +407,19 @@ async function preloadLocalAssets(session, code) {
       session.insertAsset(key, await readAssetFile(key));
     } catch (err) {
       unread.set(key, readFailure(err, isAbsolute(key) ? "" : `'${process.cwd()}'`));
+    }
+  }
+  // mat(maps="tex/oak"): the folder and every file of the set stay inside --root
+  for (const pattern of findAssetSets(code)) {
+    const cut = Math.max(pattern.lastIndexOf("/"), pattern.lastIndexOf("\\"));
+    assertInsideRoots(pattern.slice(0, cut + 1) || ".", "mat(maps=) folder");
+    for (const key of await expandAssetSet(pattern, ".")) {
+      assertInsideRoots(key, "mat(maps=) file");
+      try {
+        session.insertAsset(key, await readAssetFile(key));
+      } catch (err) {
+        unread.set(key, readFailure(err, isAbsolute(key) ? "" : `'${process.cwd()}'`));
+      }
     }
   }
   return unread;
