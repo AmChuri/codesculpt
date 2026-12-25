@@ -56,7 +56,7 @@ fn fit_names_match_in_any_case() {
 
 #[test]
 fn gear_bore_is_documented_as_a_radius() {
-    assert!(SPEC_PIPE.contains("gear(z,m=,h=,bore=radius)"));
+    assert!(SPEC_PIPE.contains("gear(z,m=,h=,bore=radius,"));
     let s = run("units(\"mm\")\ng = gear(20, module=2, h=6, bore=2.5)").unwrap_or_else(|e| panic!("{e}"));
     // the bore is a 2.5 mm radius hole: no vertex closer to the axis
     let m = s.get_part("g").expect("g");

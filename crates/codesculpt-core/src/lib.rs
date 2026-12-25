@@ -71,7 +71,7 @@ pub use export_opts::{ExportSettings, GlbOptions};
 pub use features::{CylindricalFeature, MeshFeatures, PlanarRegion, WallThicknessReport};
 pub use invariants::{LintFinding, LintOptions, LintProfile, LintReport, LintSeverity, MeshInvariants};
 pub use mesh::{Face, LineageId, Material, Pivot, PolyMesh, Tag};
-pub use scene::{Observation, Scene, SceneError};
+pub use scene::{ChordFeatureReport, Observation, Scene, SceneError};
 pub use selector::{EdgeSelector, FaceSelector};
 pub use spatial::{ClearanceReport, ContactKind, PartContact, SectionReport};
 pub use units::Unit;

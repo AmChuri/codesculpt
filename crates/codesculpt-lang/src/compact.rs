@@ -120,7 +120,7 @@ fn parse_prim(
                     .expect("axis token is non-empty");
                 idx += 1;
             }
-            codesculpt_core::primitives::make_cylinder(r, h, segs, op_id)
+            codesculpt_core::primitives::make_cylinder(r, h, segs.clamp(3, 128), op_id)
         }
         "cone" => {
             if idx + 3 > tokens.len() {
@@ -145,7 +145,7 @@ fn parse_prim(
                     .expect("axis token is non-empty");
                 idx += 1;
             }
-            codesculpt_core::primitives::make_cone(r0, r1, h, segs, op_id)
+            codesculpt_core::primitives::make_cone(r0, r1, h, segs.clamp(3, 128), op_id)
         }
         "sph" | "sphere" => {
             if idx >= tokens.len() {
@@ -161,7 +161,7 @@ fn parse_prim(
                 segs = parse_f(tokens[idx], line)? as usize;
                 idx += 1;
             }
-            codesculpt_core::primitives::make_sphere(r, segs, (segs / 2).max(12), op_id)
+            codesculpt_core::primitives::make_sphere(r, segs.clamp(4, 96), (segs / 2).clamp(12, 48), op_id)
         }
         "ico" | "icosphere" => {
             if idx >= tokens.len() {
@@ -203,7 +203,7 @@ fn parse_prim(
                 prof.push(parse_pair(tokens[idx], line)?);
                 idx += 1;
             }
-            let (mesh, warning) = codesculpt_core::primitives::make_revolve_with_warning(&prof, segs, op_id)
+            let (mesh, warning) = codesculpt_core::primitives::make_revolve_with_warning(&prof, segs.clamp(3, 128), op_id)
                 .map_err(|e| format!("line {line}: {e}"))?;
             if warning.is_some() {
                 // Compact pairs use r,z without parentheses. Keep the user's original token.

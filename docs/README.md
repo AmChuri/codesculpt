@@ -71,7 +71,7 @@ reports the print time and grams per colour.
 - [Tutorial: Maker quickstart](tutorials/maker-quickstart.md): install, a name tag with a magnet pocket, a lidded box, a multi-colour export, a viewer page, a studio photo, and a final check and slice.
 - [How to print and share your models](how-to/print-and-share.md): `.bambu.3mf` details for each slicer, the `--print` check and how to fix what it finds, `codesculpt slice`, several outputs in one run, the HTML viewer and its URL options, studio render settings, `--terse`, and `repair()`.
 - [Reference: Maker toolkit](reference/maker.md): every maker call with its defaults, return value, a verified example and gotchas.
-- Examples: [`examples/maker/nametag.sculpt`](../examples/maker/nametag.sculpt) and [`examples/maker/shelf.sculpt`](../examples/maker/shelf.sculpt).
+- Examples: [`examples/maker/nametag.sculpt`](../examples/maker/nametag.sculpt), [`examples/maker/shelf.sculpt`](../examples/maker/shelf.sculpt) and [`examples/maker/gear-stand.sculpt`](../examples/maker/gear-stand.sculpt) (helical gears, `hull()`, `chord_tol()`, `fillet(shape=)`, `vcolor(fn=)`).
 
 ## Agent entry points
 
