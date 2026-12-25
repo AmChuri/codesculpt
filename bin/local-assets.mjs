@@ -27,6 +27,10 @@ const FILE_CALLS = new Map([
   ["trace", { kw: ["path", "file"], pos: true }],
   ["outline", { kw: ["path", "file"], pos: true }],
   ["heightmap", { kw: ["path", "file"], pos: true }],
+  // data readers; heightfield([[...]]) with a list reads no file
+  ["load_csv", { kw: ["path", "file"], pos: true }],
+  ["load_json", { kw: ["path", "file"], pos: true }],
+  ["heightfield", { kw: ["source", "path", "file"], pos: true }],
   // a name without a dot is a built-in pattern ("knurl", "weave"), not a file
   ["displace", { kw: ["image", "pattern"], pos: true, file: (p) => p.includes(".") }],
   // font="pixel" is the built-in block font
