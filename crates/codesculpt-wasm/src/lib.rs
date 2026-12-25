@@ -544,8 +544,8 @@ pub unsafe extern "C" fn codesculpt_session_tx(
     })
 }
 
-/// Export mesh bytes for format (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`, `svg`, `png`, `html`,
-/// `bambu.3mf`, `studio.png`).
+/// Export mesh bytes for format (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`, `svg`, `pdf`, `png`,
+/// `html`, `bambu.3mf`, `studio.png`).
 /// `part_len == 0` exports the default merged/latest part.
 ///
 /// # Safety
@@ -596,6 +596,16 @@ pub unsafe extern "C" fn codesculpt_session_export(
         if matches!(ext.as_str(), "html" | "htm") && (scene.stage.camera.is_some() || !scene.stage.lights.is_empty()) {
             // the viewer opens at the script's camera(), its glTF carries the lights
             return match scene.export_part_html_bytes(part_opt.as_deref()) {
+                Ok(bytes) => {
+                    scene.mark_exported();
+                    s.set_ok_bytes(bytes)
+                }
+                Err(e) => s.set_err(e.to_string()),
+            };
+        }
+        if ext == "pdf" {
+            // the A4 blueprint, titled like the native `--draw part.pdf`
+            return match scene.blueprint_pdf_bytes(part_opt.as_deref()) {
                 Ok(bytes) => {
                     scene.mark_exported();
                     s.set_ok_bytes(bytes)
@@ -654,7 +664,7 @@ pub extern "C" fn codesculpt_session_export_scene(id: u32) -> u32 {
 }
 
 /// Export all named scene parts in the requested format (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`, `png`,
-/// `svg`, `html`, `bambu.3mf`, `studio.png`).
+/// `svg`, `pdf`, `html`, `bambu.3mf`, `studio.png`).
 ///
 /// # Safety
 ///

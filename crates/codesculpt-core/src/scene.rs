@@ -945,10 +945,16 @@ impl Scene {
         if !Self::is_pdf(path) {
             return self.export_blueprint_svg(path, part_opt);
         }
+        let pdf = self.blueprint_pdf_bytes(part_opt)?;
+        std::fs::write(path, pdf).map_err(|e| SceneError::OpFailed(format!("create {}: {e}", path.display())))
+    }
+
+    /// The A4 PDF blueprint of one part (or the last part), titled with the part's name like
+    /// [`Scene::export_blueprint_svg`].
+    pub fn blueprint_pdf_bytes(&self, part_opt: Option<&str>) -> Result<Vec<u8>, SceneError> {
         let mesh = self.merged_mesh(part_opt)?;
         let title = part_opt.or_else(|| self.last_part_name()).unwrap_or("codesculpt_part");
-        let pdf = crate::render::render_blueprint_pdf_bytes_with_unit(&mesh, title, self.unit).map_err(SceneError::OpFailed)?;
-        std::fs::write(path, pdf).map_err(|e| SceneError::OpFailed(format!("create {}: {e}", path.display())))
+        crate::render::render_blueprint_pdf_bytes_with_unit(&mesh, title, self.unit).map_err(SceneError::OpFailed)
     }
 
     /// The blueprint of every named part as `.svg` or `.pdf`, by `path`'s extension.

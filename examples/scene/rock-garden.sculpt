@@ -1,0 +1,15 @@
+units("mm")
+# Rock garden tray: seeded noise() sizes, deform("noise") rocks, capsule() pebbles spread with
+# scatter(). The same SEED gives the same garden on every run, natively and in the npm build.
+SEED = 7
+tray = box(120, 80, 6, z0=0) | cut(box(112, 72, 10, z0=2)) | vcolor(ramp=[(0, (0.45, 0.33, 0.22)), (6, (0.62, 0.48, 0.34))])
+sand = box(112, 72, 1, z0=2) | color(0.9, 0.84, 0.66)
+# a rock: a fine icosphere, its size from noise(), roughened with seeded noise and flattened a little
+def rock(i) = icosphere(7 + 5 * noise(i, 0.5, 0, seed=SEED), subdiv=3) | deform("noise", amount=1.6, scale=0.2, seed=SEED + i) | scale(1, 0.8, 0.6)
+rock_a = rock(0) | move(-32, 10, 6) | intent("seated")
+rock_b = rock(1) | move(4, -12, 6) | intent("seated")
+rock_c = rock(2) | move(34, 14, 6) | intent("seated")
+# pebbles on the sand, each turned by the noise at its spot (they may touch, so "seated")
+pts = scatter(sand, 30, seed=SEED, faces="top")
+inst(capsule(1.2, 2.5, axis=x) | intent("seated"), at=[(p[0], p[1], p[2] + 1.2) for p in pts], rot=[(0, 0, 360 * noise(p[0] / 15, p[1] / 15, seed=SEED)) for p in pts], name="pebble")
+expect(tray, on_bed=true, bodies=1)

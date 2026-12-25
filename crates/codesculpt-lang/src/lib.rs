@@ -277,10 +277,10 @@ Ops (| or op(m,...); add/cut take at=, fillet=r rounds their seam):
 add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
 bevel(edges,w,segs=1) fillet(edges,r) chamfer(edges,w) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
-mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false,map="x.jpg") color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
+mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false,map="x.jpg") color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m cm mm um in ft] clearance(a,b) section(part,z) features(part)
 Check: expect(lid, fits=base, clearance="slip"), expect(p, size=(x,y,z), printable="a1") -> EXPECT n/n ok | FAIL+fix
 More: w = param("w", 60, min=40, max=120) + --set w=80; camera("hero") lights("product") world("white"); animate() + t (s), out x.gif
-Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print,lithophane,emboss,split_for_bed,layer_colors,chord_tol) deform(solidify,deform) curves(bezier,nurbs,spline,sweep,hull,nurbs_surface,ellipse,superellipse,lens) uv(unwrap,decimate,vcolor,map,box_uv) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world) expect params anim"#;
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print,lithophane,emboss,split_for_bed,layer_colors,chord_tol,ellipsoid,capsule) deform(solidify,deform,offset,conform,noise) curves(bezier,nurbs,spline,sweep,hull,nurbs_surface,ellipse,superellipse,lens) uv(unwrap,decimate,vcolor,map,box_uv) remesh(repair,remesh,bisect,load,heightfield,load_csv,load_json) scene(group,inst,camera,light,world,merge,scatter,intent) expect params anim"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -367,7 +367,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - per-object slicer settings: `lid = lid | print(layer=0.12, infill=15, walls=3, top=, bottom=, ironing=true, support=, brim=, pattern=\"gyroid\")` (a prime-tower plate needs one layer height: arrange() splits them)\n\
              - `chord_tol(0.01)` — round prims made after it (cyl, cone, sphere, torus, pipe, revolve) get enough segments that their facets sit at most 0.01 (model units) inside the true circle, up to 1024; the observation measures every cylinder wall and bore (JSON `chord_features`) and a miss fails a strict run; `chord_tol(0)` = off
 - `| fillet(top_rim, 2, shape=0.7)`, `| bevel(vertical, 3, segs=12, shape=0.3)` — profile shape: 0.5 round, lower flatter (towards a chamfer), higher squarer (flat ends); for vertical, top_rim, bottom_rim and outer_rim, which take up to segs=32
-- viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`\n\
+- `ellipsoid(rx, ry=rx, rz=ry, segs=32, rings=)` — egg/pebble solid with its own size on each axis; `capsule(r, h=1, segs=32, axis=z)` — rounded rod (h is the straight part; full length h + 2r)\n\
+             - viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`; 3-view drawing: `--draw part.svg`, or `--draw part.pdf` for an A4 page\n\
              - photoreal still: `--render shot.studio.png --spp 32 --view iso|front|top`; camera(), lights() and world() set the shot (topic scene)"
         ),
         "deform" => Ok(
@@ -376,7 +377,11 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `deform(\"bend\"|\"twist\"|\"taper\", axis=x|y|z, angle=45, factor=0.5, subdivs=0)` — auto-subdivides & deforms\n\
              - `deform(\"shear\", axis=z, factor=0.5 | angle=15, dir=x|-x|y|-y)` — lean/slant: each point moves along `dir` by (height above the low end of `axis`) x factor (angle: tan(angle)); the base stays put, volume is kept. dir defaults to x (z for axis=x|y). A rigid tilt is `rot()`\n\
              - `deform(\"curve\", path=[(x,y,z),...], axis=x|y|z)` — parallel-transport curve warp (accepts `bezier()`/`nurbs()`)\n\
-             - `deform(\"lattice\", corners=[8 Vec3 points in (x,y,z) bit order: 000,100,010,110,001,101,011,111])` — trilinear 3D FFD cage"
+             - `deform(\"lattice\", corners=[8 Vec3 points in (x,y,z) bit order: 000,100,010,110,001,101,011,111])` — trilinear 3D FFD cage\n\
+             - `deform(\"noise\", amount=0.2, scale=1, octaves=4, seed=0)` — seeded bumps (rock, bark, clay): each vertex moves along its normal by up to `amount`, features about `1/scale` across; needs a dense mesh (`icosphere(r, subdiv=3)`, `subsurf`, `remesh`)\n\
+             - `noise(x, y=0, z=0, seed=0)` — the same smooth noise as a number in [0, 1] (one bump per unit), for your own sizes and positions; same seed = same result on every run and platform\n\
+             - `| offset(d)` / `offset(part, d)` — every side moves out by d (in for d < 0); a box stays a box\n\
+             - `conform([(x,y),...], onto=part, t=0.05, dir=(0,0,-1), offset=0)` — a badge or label: the 2D outline (centred on the part, seen along `dir`) laid onto the part's surface and `t` thick along it"
         ),
         "curves" => Ok(
             "CodeSculpt-Pipe // Curves & Sketch Holes:\n\
@@ -398,7 +403,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `smooth(angle=35, weighted=true)` / `flat()` — auto-smooth & area/angle-weighted normals in GLB\n\
              - Bare `smooth(50)` or bare `flat()` (no part) changes the default for every part that never calls `smooth()`/`flat()`\n\
              - `unwrap(angle=45, margin=0.01)` — pure-Rust LSCM conformal UV unwrap + MaxRects atlas pack into [0,1]^2\n\
-             - `vcolor(color=, low=, high=, axis=z, sun=, shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false)` — bake per-corner vertex colors (gradients, directional/toon ramps, base/underside AO) exported as glTF 2.0 `COLOR_0`
+             - `vcolor(color=, low=, high=, axis=z, sun=, shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false)` — bake per-corner vertex colors (gradients, directional/toon ramps, base/underside AO) exported as glTF 2.0 `COLOR_0`; `ramp=[(0, (0.3, 0.5, 0.2)), (8, (0.6, 0.5, 0.4)), (18, (1, 1, 1))]` = colour stops at model-unit heights along `axis` (two stops at one height = a sharp line)
 - your own mapping, once per face corner: `uv(fn=(p, n) -> (p[0] / 20, p[2] / 20), faces=)` sets UVs, `vcolor(fn=(p, n) -> (r, g, b), faces=, multiply=false)` sets colours; `p` and `n` are the corner's position and face normal as (x, y, z); `fn=` also takes `p -> ...` or a def (`def shade(p, n) = ...`, then `fn=shade`)
 - `box_uv(scale=1, axis=x|y|z, rect=(u0, v0, u1, v1))` — box (triplanar) UVs at world scale (then `mat(..., map=, project=\"uv\")`); `axis=` is a board's grain direction (V along it), `rect=` fits every face into that tile of a texture atlas while V along the grain keeps world scale, so a long board repeats the tile\n\
              - `decimate(ratio=0.5, faces=)` — Link-Condition QEM LOD reduction keeping WT=ok NM=0\n\
@@ -410,7 +415,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `remesh(voxel_size=0.0)` — Surface Nets voxel remesh (0 = auto diag/28; heals dirty/multi-shell meshes to watertight)\n\
              - `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)` — exact watertight half-space plane cut + planar cap\n\
              - `load(\"path.glb|obj|stl|3mf\")` — import external 3D asset (or uploaded key in codesculpt-server); a multi-plate slicer `.3mf` lays its plates left to right (`plate=N` reads one); `.obj` is read Z-up unless it says `# up: Y`: `yup=true` stands up a Y-up `.obj` from Blender or three.js, and bare `obj_up(\"y\")` writes `.obj` exports Y-up; `load(\"x.blend\")` / `load_scene(\"x.blend\")` read a Blender file through a local Blender (native only); `codesculpt from-blender x.blend` converts it to a script\n\
-             - `features(part)` — compile & cache compact CAD facts (planes, bores/bosses, symmetry, wall thickness)"
+             - `features(part)` — compile & cache compact CAD facts (planes, bores/bosses, symmetry, wall thickness)\n\
+             - data (same file rules as load(): attached assets, or files inside --root; at most 16 MB): `rows = load_csv(\"t.csv\", header=false, sep=\",\")` -> list of rows (numbers stay numbers); `w = load_json(\"cfg.json\", key=\"box.w\")` -> a value (`\"holes.0\"` indexes a list; an object gives [key, value] pairs); `heightfield(\"dem.asc\" | \"rows.csv\" | [[z, ...], ...], cell=1, base=0, z_scale=1)` -> terrain block (ESRI ASCII grid or rows of heights; row 0 at the back)"
         ),
         "scene" => Ok(
             "CodeSculpt-Pipe // Multi-Object Scene Graph, Hierarchy & Instancing:\n\
@@ -425,7 +431,10 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
                `lights(\"studio\"|\"product\"|\"rim\"|\"outdoor\"|\"night\")` — a whole rig sized to the parts (a later lights() replaces it; `\"none\"` removes every light). `light(\"area\"|\"point\"|\"spot\"|\"sun\")` alone is placed and powered from the parts; set `at=`, `look=`, `dir=` (where it sits, seen from the parts), `power=` watts (sun: `strength=` W/m²), `color=`, `size=` (area: s or (w, h); `shape=\"disc\"`), `angle=` (spot cone / sun softness, degrees), `name=` (default light1, light2 ...; the same name replaces). Lights replace the built-in studio lights.\n\
                `world(\"studio\"|\"dark\"|\"white\"|\"sky\")`, `world(color=(r,g,b), strength=1)`, or `world(hdri=\"studio.hdr\", strength=1, rotate=0)` (Radiance .hdr, equirectangular, Z up; rotate = degrees about Z; not .exr); `backdrop=false` drops the floor (an HDRI then shows behind the parts).\n\
                Remove: `del(\"light:key\")`, `del(\"light:*\")`, `del(\"camera\")`, `del(\"world\")`.\n\
-             - Prefix temporary/helper meshes with `_` (e.g. `_bar = ...`) so they stay local and do not appear in `scene.parts` or `scene: true` exports; remove an existing named part or instance set with `del(\"name\")`."
+             - Prefix temporary/helper meshes with `_` (e.g. `_bar = ...`) so they stay local and do not appear in `scene.parts` or `scene: true` exports; remove an existing named part or instance set with `del(\"name\")`.\n\
+             - `merge([a, b])`, `[a, b] | merge()` or `a | merge(b)` — one mesh holding every part as it is (no boolean, materials kept): fast for parts that only touch\n\
+             - `pts = scatter(part, 20, seed=1, faces=\"top\")` — seeded points spread evenly over the surface, then `inst(pebble, at=pts)`\n\
+             - `| intent(\"seated\"|\"reveal\"|\"display\"|\"sheet\")` (last in the pipe) — tells lint a finding is meant: seated = sunk into another part, reveal = hairline gap, display/sheet = thin or long on purpose; it is then Info and the scene stays clean"
         ),
         "expect" | "checks" | "requirements" => Ok(
             "CodeSculpt-Pipe // Requirements: `expect(part, key=value, ...)` measures the part where it is written. All pass: `EXPECT: n/n ok`; each miss: `EXPECT FAIL line N: <measured>, want <wanted>; <fix>`:\n\

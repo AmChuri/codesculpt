@@ -353,3 +353,13 @@ fn noise_scatter_and_deform_noise_bits_are_pinned_for_wasm_parity() {
     );
     assert_eq!(MeshInvariants::compute(s.get_part("r").unwrap()).volume, 33.161276484084134);
 }
+
+#[test]
+fn rock_garden_example_runs_strict_and_lints_clean() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/scene/rock-garden.sculpt")).unwrap();
+    let mut s = strict_scene();
+    run(&mut s, &src);
+    assert_eq!(s.total_instance_count(), 30);
+    let rep = s.lint(codesculpt_core::LintOptions::default());
+    assert!(rep.clean, "{:?}", rep.findings);
+}
