@@ -1874,3 +1874,58 @@ fn unwrap_lscm_inner(
         texel_cv,
     })
 }
+
+/// World-scale box (triplanar) UVs: each face is projected onto the plane of its main axis
+/// (`XY`, `YZ` or `XZ`), `scale` UV units per model unit. On side walls V follows Z, so courses
+/// of a brick or plank texture line up all round the part.
+pub fn box_uv_project(mesh: &mut PolyMesh, scale: f64) -> Result<(), String> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(format!("box_uv: scale must be finite and > 0 (got {scale})"));
+    }
+    if mesh.faces.is_empty() {
+        return Err("box_uv: empty mesh".into());
+    }
+    let verts = &mesh.verts;
+    for f in &mut mesh.faces {
+        let n = f.verts.len();
+        if n < 3 {
+            continue;
+        }
+        // Newell normal: robust for non-triangular planar polygons.
+        let mut norm = Vec3::ZERO;
+        for i in 0..n {
+            let a = verts[f.verts[i]];
+            let b = verts[f.verts[(i + 1) % n]];
+            norm.x += (a.y - b.y) * (a.z + b.z);
+            norm.y += (a.z - b.z) * (a.x + b.x);
+            norm.z += (a.x - b.x) * (a.y + b.y);
+        }
+        let ax = norm.x.abs();
+        let ay = norm.y.abs();
+        let az = norm.z.abs();
+        let mut uvs = Vec::with_capacity(n);
+        for &vi in &f.verts {
+            let p = verts[vi];
+            let (u, v) = if az >= ax && az >= ay {
+                if norm.z >= 0.0 {
+                    (p.x * scale, p.y * scale)
+                } else {
+                    (-p.x * scale, p.y * scale)
+                }
+            } else if ax >= ay {
+                if norm.x >= 0.0 {
+                    (p.y * scale, p.z * scale)
+                } else {
+                    (-p.y * scale, p.z * scale)
+                }
+            } else if norm.y >= 0.0 {
+                (-p.x * scale, p.z * scale)
+            } else {
+                (p.x * scale, p.z * scale)
+            };
+            uvs.push([u as f32, v as f32]);
+        }
+        f.uvs = uvs;
+    }
+    Ok(())
+}

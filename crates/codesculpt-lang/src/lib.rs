@@ -12,6 +12,7 @@ pub mod compact;
 mod curve_profile;
 pub mod expect;
 mod fab_ops;
+mod geom_ops;
 mod param_ops;
 mod pipe_expr;
 pub mod pipeline;
@@ -315,6 +316,10 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "emboss" | "deboss" => Some("part | emboss(\"Text\", on=\"side\"|\"front\"|\"back\"|\"left\"|\"right\"|\"top\"|\"bottom\", at=, height=, depth=0.6, font=) (deboss: same, cut in)"),
         "split_for_bed" => Some("split_for_bed(part, printer=\"a1\" | bed=(w, d, h), pegs=true, clearance=\"slip\"|mm, max_parts=, peg_d=5, gap=5, label=true)"),
         "layer_colors" => Some("layer_colors([(0, \"white\"), (3.2, \"red\"), (6, \"black\")], layer=)"),
+        "ellipsoid" => Some("ellipsoid(rx, ry=rx, rz=ry, segs=32, rings=)"),
+        "capsule" => Some("capsule(r, h=1, segs=32, axis=z) (h is the straight body; length h + 2r)"),
+        "merge" => Some("merge([a, b]) or [a, b] | merge() or a | merge(b): one mesh, no boolean (topic scene)"),
+        "box_uv" => Some("part | box_uv(scale=1) (topic uv)"),
         _ => None,
     }
 }

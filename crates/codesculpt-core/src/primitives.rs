@@ -2077,3 +2077,76 @@ fn rodrigues(v: Vec3, axis: Vec3, angle: f64) -> Vec3 {
     let (s, c) = angle.sin_cos();
     v * c + axis.cross(v) * s + axis * (axis.dot(v) * (1.0 - c))
 }
+
+/// Watertight triaxial ellipsoid with semi-axes `(rx, ry, rz)`: a UV sphere of `segs` sectors and
+/// `rings` bands scaled per axis (equal semi-axes give the plain [`make_sphere`]).
+pub fn make_ellipsoid(
+    rx: f64,
+    ry: f64,
+    rz: f64,
+    segs: usize,
+    rings: usize,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    if [rx, ry, rz].iter().any(|r| !r.is_finite() || *r <= 1e-9) {
+        return Err(format!("ellipsoid: semi-axes must be finite and > 0 (got rx={rx}, ry={ry}, rz={rz})"));
+    }
+    let mut m = if (rx - ry).abs() > 1e-12 || (rx - rz).abs() > 1e-12 {
+        let mut m = make_sphere(1.0, segs, rings, op_id);
+        // A non-uniform scale is no longer the analytic sphere the faces point at.
+        m.surfaces.clear();
+        for f in &mut m.faces {
+            f.surface = None;
+        }
+        for v in &mut m.verts {
+            v.x *= rx;
+            v.y *= ry;
+            v.z *= rz;
+        }
+        m
+    } else {
+        make_sphere(rx, segs, rings, op_id)
+    };
+    m.add_certificates(true, true);
+    Ok(m)
+}
+
+/// Watertight capsule (stadium solid): a cylinder of radius `r` whose straight body is `h` long,
+/// capped by two hemispheres, along `axis` (`'x'`, `'y'` or `'z'`); the whole length is `h + 2r`
+/// and `h == 0` gives a sphere. `segs` sectors around the axis.
+pub fn make_capsule(r: f64, h: f64, segs: usize, axis: char, op_id: u32) -> Result<PolyMesh, String> {
+    if !r.is_finite() || r <= 1e-9 {
+        return Err(format!("capsule: radius must be finite and > 0 (got {r})"));
+    }
+    if !h.is_finite() || h < 0.0 {
+        return Err(format!("capsule: body length h must be finite and >= 0 (got {h})"));
+    }
+    let segs = segs.clamp(6, 128);
+    let hemi_rings = (segs / 4).clamp(4, 24);
+    let mut m = if h <= 1e-9 {
+        make_sphere(r, segs, hemi_rings * 2, op_id)
+    } else {
+        let half_h = h * 0.5;
+        let mut prof: Vec<(f64, f64)> = Vec::with_capacity(hemi_rings * 2 + 2);
+        // lower hemisphere from the pole to the equator, then the upper one up to its pole
+        for i in 0..=hemi_rings {
+            let a = -0.5 * PI + 0.5 * PI * (i as f64) / (hemi_rings as f64);
+            let (s, c) = a.sin_cos();
+            prof.push((if i == 0 { 0.0 } else { r * c }, -half_h + r * s));
+        }
+        for i in 0..=hemi_rings {
+            let a = 0.5 * PI * (i as f64) / (hemi_rings as f64);
+            let (s, c) = a.sin_cos();
+            prof.push((if i == hemi_rings { 0.0 } else { r * c }, half_h + r * s));
+        }
+        make_revolve(&prof, segs, op_id)?
+    };
+    match axis {
+        'x' | 'X' => m.rotate_deg(0.0, 90.0, 0.0),
+        'y' | 'Y' => m.rotate_deg(-90.0, 0.0, 0.0),
+        'z' | 'Z' => {}
+        other => return Err(format!("capsule: axis must be x, y or z (got '{other}')")),
+    }
+    m.add_certificates(true, true);
+    Ok(m)
+}

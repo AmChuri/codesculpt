@@ -30,7 +30,7 @@ pub(crate) fn synonym(name: &str) -> Option<Synonym> {
         "donut" | "doughnut" => Rename("torus"),
         "difference" | "subtract" | "minus" => Rename("cut"),
         "intersection" => Rename("intersect"),
-        "fuse" | "join" | "merge" | "combine" => Rename("add"),
+        "fuse" | "join" | "combine" => Rename("add"),
         "translated" | "moved" => Rename("move"),
         "rotated" => Rename("rot"),
         "scaled" => Rename("scale"),

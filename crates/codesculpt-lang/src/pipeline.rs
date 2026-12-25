@@ -736,6 +736,8 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "cyl" | "cylinder" | "prism" => 4,
         "cone" | "frustum" => 4,
         "sphere" => 2,
+        "ellipsoid" => 5,
+        "capsule" => 4,
         "icosphere" => 2,
         "torus" => 3,
         "revolve" => 2,
@@ -788,6 +790,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "print" => 0,
         "pivot" => 1,
         "smooth" | "unwrap" | "uv" => 2,
+        "box_uv" => 1,
         "vcolor" | "bake_color" => 1,
         "solidify" | "deform" | "bisect" => 3,
         _ => return None,
@@ -939,6 +942,8 @@ fn is_bare_selector_kw(id: &str) -> bool {
 pub fn is_builtin_name(name: &str) -> bool {
     CALL_NAMES.contains(&name)
         || PIPE_OP_NAMES.contains(&name)
+        || crate::geom_ops::CALLS.contains(&name)
+        || crate::geom_ops::PIPE_OPS.contains(&name)
         || matches!(name, "def" | "for" | "in" | "range" | "if" | "else" | "and" | "or" | "not" | "assert")
         || is_reserved_constant(name)
 }
@@ -993,6 +998,9 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "cyl" | "cylinder" | "prism" => &["r", "radius", "h", "height", "len", "length", "segs", "segments", "sides", "axis", "rot", "rotate", "at", "center", "z0"],
         "cone" | "frustum" => &["r0", "r_bot", "r_bottom", "r1", "r_top", "h", "height", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "sphere" => &["r", "radius", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
+        "ellipsoid" => crate::geom_ops::ELLIPSOID_KW,
+        "capsule" => crate::geom_ops::CAPSULE_KW,
+        "merge" => crate::geom_ops::MERGE_KW,
         "icosphere" => &["r", "radius", "subdiv", "subdivisions", "level", "levels", "rot", "rotate", "at", "center", "z0"],
         "torus" => &["R", "major", "r", "minor", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
         "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
@@ -1076,6 +1084,8 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "solidify" => &["t", "thickness", "offset", "open_top"],
         "deform" => &["mode", "axis", "path", "corners", "angle", "factor", "subdivs"],
         "unwrap" | "uv" => &["angle", "margin"],
+        "box_uv" => crate::geom_ops::BOX_UV_KW,
+        "merge" => &["parts"],
         "vcolor" | "bake_color" => &["color", "low", "high", "axis", "sun", "shadow", "ambient", "steps", "ao", "faces", "multiply"],
         "remesh" => &["voxel_size", "size"],
         "bisect" => &["normal", "offset", "clear_inner"],
@@ -1979,6 +1989,20 @@ impl<'a> Parser<'a> {
                     used_bool_op = true;
                 }
                 let (pos_args, kw_args) = args_res?;
+                // `[a, b] | merge()` / `a | merge(b)`: the parts in one mesh, no boolean.
+                if op_name == "merge" {
+                    let ctx = format!("line {line}: | merge()");
+                    if let Some(allowed) = allowed_pipe_kwargs("merge") {
+                        check_allowed_kwargs(&kw_args, allowed, &ctx)?;
+                    }
+                    let merged = crate::geom_ops::merge_parts(Some(&cur), &pos_args, &kw_args, &ctx)
+                        .map_err(|err| attach_topic_usage_hint("merge", err))?;
+                    first_pipe = false;
+                    pipe_certs = None;
+                    pipe_checks = (None, None);
+                    cur = Val::Mesh(Arc::new(merged));
+                    continue;
+                }
                 // `[a, b] | union()` with no operand: the list's own union is the result.
                 let list_union = matches!(cur, Val::List(_))
                     && pos_args.is_empty()
@@ -3278,6 +3302,16 @@ impl<'a> Parser<'a> {
                 let out = self.apply_pipe_op(base, name, rest, kw, line)?;
                 return Ok(Val::Mesh(Arc::new(out)));
             }
+            // functional form of the ported pipe ops: box_uv(part, 0.5)
+            "box_uv" => {
+                let mut rest = pos;
+                if rest.is_empty() {
+                    return Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)"));
+                }
+                let base = self.mesh_or_union(rest.remove(0), &ctx)?;
+                let out = self.apply_pipe_op(base, name, rest, kw, line)?;
+                return Ok(Val::Mesh(Arc::new(out)));
+            }
             _ => {}
         }
 
@@ -3427,6 +3461,9 @@ impl<'a> Parser<'a> {
                 };
                 codesculpt_core::primitives::make_sphere(r, segs, rings, op_id)
             }
+            "ellipsoid" => crate::geom_ops::eval_ellipsoid(self.scene, &pos, &kw, op_id, &ctx)?,
+            "capsule" => crate::geom_ops::eval_capsule(self.scene, &pos, &kw, op_id, &ctx)?,
+            "merge" => crate::geom_ops::merge_parts(None, &pos, &kw, &ctx)?,
             "icosphere" => {
                 let r = get_num_any(0, &["r", "radius"], None)?;
                 let level = get_num_any(1, &["subdiv", "subdivisions", "level", "levels"], Some(1.0))?;
@@ -3822,6 +3859,11 @@ impl<'a> Parser<'a> {
                 // Some names are both a call and a pipe op (group, anchor): list each once.
                 let mut known: Vec<&str> = CALL_NAMES.to_vec();
                 known.extend(PIPE_OP_NAMES.iter().filter(|op| !CALL_NAMES.contains(op)));
+                for op in crate::geom_ops::CALLS.iter().chain(crate::geom_ops::PIPE_OPS) {
+                    if !known.contains(op) {
+                        known.push(op);
+                    }
+                }
                 return Err(format!(
                     "{ctx}: unknown function '{name}'{}",
                     unknown_name_hint(name, &known)
@@ -4796,6 +4838,7 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+            "box_uv" => crate::geom_ops::pipe_box_uv(mesh, &pos, &kw, &ctx),
             "unwrap" | "uv" => {
                 let angle = kw.get("angle").or_else(|| pos.first()).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(45.0);
                 let margin = kw.get("margin").or_else(|| pos.get(1)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.01) as f32;
@@ -4876,7 +4919,10 @@ impl<'a> Parser<'a> {
                 self.pending_print.get_or_insert_with(Default::default).merge(&st);
                 Ok(mesh)
             }
-            _ => Err(format!("{ctx}: unknown pipeline op '{op_name}'{}", unknown_name_hint(op_name, PIPE_OP_NAMES))),
+            _ => {
+                let known: Vec<&str> = PIPE_OP_NAMES.iter().chain(crate::geom_ops::PIPE_OPS).copied().collect();
+                Err(format!("{ctx}: unknown pipeline op '{op_name}'{}", unknown_name_hint(op_name, &known)))
+            }
         }
     }
 }
