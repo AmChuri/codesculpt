@@ -22,7 +22,7 @@
   wrote. Its own print `.3mf` holds slicer settings, so re-exporting over it is refused too: write to
   a new name, or set `CODESCULPT_OVERWRITE_SLICER_3MF=1`.
 - `| smooth(0)` now means flat shading. List comprehensions may make up to 2,048 items (was 512).
-- New built-in names (`rect2d`, `circle2d`, `offset`, `merge`, `hull`, `noise`, `scatter`,
+- New built-in names (`rect2d`, `circle2d`, `offset`, `merge`, `noise`, `scatter`,
   `capsule`, `ellipsoid`, ...): a script's own `def` with the same name still wins.
 - Native builds do not embed the customizer engine by default: an `.html` output of a script with
   `param()` is the plain viewer (with a NOTE) unless the binary is built with `--features customizer`.
