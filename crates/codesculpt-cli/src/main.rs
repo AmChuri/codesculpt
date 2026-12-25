@@ -872,12 +872,18 @@ fn main() {
 
     match result {
         Ok(mut obs) => {
-            let total_objs = scene.part_names().len() + scene.total_instance_count();
             let wrote_any = !out_paths.is_empty() || render_path.is_some() || draw_path.is_some();
             // A scene of only instances has no last part: every format then writes all of them.
-            if let Some(last) = scene.last_part_name().filter(|_| !export_scene && wrote_any && total_objs > 1) {
+            let omitted = scene.implicit_single_export_omitted().filter(|_| !export_scene && wrote_any);
+            if let Some((last, names, total_omitted)) = omitted {
+                let total_objs = 1 + total_omitted;
+                let more = total_omitted - names.len();
+                let mut names = names.join(", ");
+                if more > 0 {
+                    names.push_str(&format!(", ... (+{more} more)"));
+                }
                 let note = format!(
-                    "scene has {total_objs} objects, but exported/rendered only the last part ('{last}') because --scene was not set. Pass --scene to export/render all {total_objs} objects together."
+                    "scene has {total_objs} objects, but exported/rendered only the last part ('{last}') because --scene was not set (omitted: {names}). Pass --scene to export/render all {total_objs} objects together."
                 );
                 eprintln!("NOTE: {note}");
                 // A caller that reads only the JSON on stdout must see it too.

@@ -967,9 +967,10 @@ pub unsafe extern "C" fn codesculpt_session_features(
         let Some(scene) = s.sessions.get(&id) else {
             return s.set_err(format!("invalid session id {id}"));
         };
-        match scene.features(part_opt.as_deref()) {
+        // a part or an instance node named by lint (`s_0`, #809)
+        match scene.features_owned(part_opt.as_deref()) {
             Ok((name, feats)) => {
-                let text = feats.summary(name, scene.unit);
+                let text = feats.summary(&name, scene.unit);
                 let payload = json!({
                     "part": name,
                     "unit": scene.unit.symbol(),

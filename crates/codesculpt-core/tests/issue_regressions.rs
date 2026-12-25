@@ -1651,3 +1651,43 @@ fn issue_897_obj_export_writes_normals() {
     let rt = read_obj_bytes(&scene_bytes).expect("scene roundtrip");
     assert_eq!(rt.faces.len(), cyl.faces.len() + bx.faces.len());
 }
+
+#[test]
+fn issue_819_strict_rejects_inverted_outer_shell_but_allows_cavities() {
+    use codesculpt_core::boolean::{boolean_op, has_inverted_outer_shell, BoolOp};
+    use codesculpt_core::primitives::make_box;
+
+    // 1. Two disjoint boxes where the second outer shell is inverted (net volume stays > 0).
+    let mut big = make_box(4.0, 4.0, 4.0, 1);
+    let mut small = make_box(1.0, 1.0, 1.0, 2);
+    small.translate(Vec3::new(6.0, 0.0, 0.0));
+    for f in &mut small.faces {
+        f.verts.reverse();
+    }
+    big.append_mesh(&small);
+    assert!(big.signed_volume() > 0.0);
+    assert!(
+        has_inverted_outer_shell(&big),
+        "disjoint inverted shell must be flagged"
+    );
+
+    let mut scene = Scene::new();
+    scene.strict_manifold = true;
+    let err = scene
+        .set_part("bad", big)
+        .expect_err("strict mode must reject inverted outer shell")
+        .to_string();
+    assert!(err.contains("inside-out"), "{err}");
+
+    // 2. Legitimate internal cavity (negative-volume shell enclosed inside positive shell) is allowed.
+    let outer = make_box(4.0, 4.0, 4.0, 1);
+    let inner = make_box(2.0, 2.0, 2.0, 2);
+    let hollow = boolean_op(&outer, &inner, BoolOp::Difference, None, 3).expect("hollow box");
+    assert!(
+        !has_inverted_outer_shell(&hollow),
+        "enclosed cavity must not be mistaken for an inverted outer shell"
+    );
+    scene
+        .set_part("hollow", hollow)
+        .expect("strict mode accepts enclosed cavity");
+}
