@@ -453,9 +453,12 @@ fn simplify(pts: Vec<Pt>, seam: Vec<bool>, eps: f64) -> (Vec<Pt>, Vec<bool>) {
     out.into_iter().unzip()
 }
 
+/// Two edges, each as (ring, edge index), that cross at a point.
+pub(crate) type Crossing = ((usize, usize), (usize, usize), Pt);
+
 /// The first two edges of `rings` that cross or touch (other than neighbours meeting at their
 /// shared point): `((ring, edge), (ring, edge), point)`.
-pub(crate) fn first_crossing(rings: &[Vec<Pt>]) -> Option<((usize, usize), (usize, usize), Pt)> {
+pub(crate) fn first_crossing(rings: &[Vec<Pt>]) -> Option<Crossing> {
     let mut segs = Vec::new();
     let mut who = Vec::new();
     for (ri, r) in rings.iter().enumerate() {

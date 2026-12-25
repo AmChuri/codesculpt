@@ -212,7 +212,7 @@ fn solids_are_watertight_with_their_holes() {
     // loft from a holed square to a holed circle
     let a = sk(&[sq(-10.0, -10.0, 10.0, 10.0)]).boolean(&circle(3.0, 0.0, 0.0, 24).unwrap(), BoolOp2::Difference);
     let b = circle(8.0, 0.0, 0.0, 48).unwrap().boolean(&circle(2.0, 0.0, 0.0, 24).unwrap(), BoolOp2::Difference);
-    let l = solid_ok(&solid::loft(&[(0.0, a.clone()), (20.0, b.clone())], 1).unwrap());
+    let l = solid_ok(&solid::loft(&[(0.0, a.clone()), (20.0, b)], 1).unwrap());
     assert_eq!(l.genus, 1);
     let err = solid::loft(&[(0.0, a), (10.0, circle(8.0, 0.0, 0.0, 32).unwrap())], 1).unwrap_err();
     assert!(err.contains("same outlines and holes"), "{err}");

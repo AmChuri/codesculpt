@@ -67,9 +67,8 @@ fn offset_ring(r: &[Pt], d: f64, round: bool, segs_per_turn: usize) -> Vec<Pt> {
         let e = unit(sub(r[(i + 1) % n], r[i]));
         (e.1, -e.0)
     };
-    for i in 0..n {
+    for (i, &v) in r.iter().enumerate() {
         let (n_in, n_out) = (normal((i + n - 1) % n), normal(i));
-        let v = r[i];
         let p1 = (v.0 + d * n_in.0, v.1 + d * n_in.1);
         let p2 = (v.0 + d * n_out.0, v.1 + d * n_out.1);
         let t = n_in.0 * n_out.1 - n_in.1 * n_out.0;
@@ -200,7 +199,7 @@ fn offset_run(p: &[Pt], side: f64, r: f64) -> Vec<Pt> {
     let mut out = Vec::with_capacity(m * 2);
     let first = nrm(0);
     out.push((p[0].0 + r * first.0, p[0].1 + r * first.1));
-    for i in 1..m - 1 {
+    for (i, &v) in p.iter().enumerate().take(m - 1).skip(1) {
         let (a, b) = (nrm(i - 1), nrm(i));
         let t = a.0 * b.1 - a.1 * b.0;
         let c = a.0 * b.0 + a.1 * b.1;
@@ -210,14 +209,14 @@ fn offset_run(p: &[Pt], side: f64, r: f64) -> Vec<Pt> {
             let steps = arc_steps(phi, 64);
             for k in 0..=steps {
                 let nk = rot(a, phi * k as f64 / steps as f64);
-                out.push((p[i].0 + r * nk.0, p[i].1 + r * nk.1));
+                out.push((v.0 + r * nk.0, v.1 + r * nk.1));
             }
         } else {
             let mm = 1.0 + c;
             if mm > 1e-6 {
-                out.push((p[i].0 + r * (a.0 + b.0) / mm, p[i].1 + r * (a.1 + b.1) / mm));
+                out.push((v.0 + r * (a.0 + b.0) / mm, v.1 + r * (a.1 + b.1) / mm));
             } else {
-                out.push((p[i].0 + r * a.0, p[i].1 + r * a.1));
+                out.push((v.0 + r * a.0, v.1 + r * a.1));
             }
         }
     }
@@ -409,7 +408,7 @@ fn fillet_corner(back: &Run, fwd: &Run, side: f64, radius: f64, segs_per_turn: u
             phi += TAU * side;
         }
         let rad = u.0.hypot(u.1);
-        if !(rad > 0.0) || (rad - r).abs() > r * 1e-3 + 1e-12 {
+        if rad.is_nan() || rad <= 0.0 || (rad - r).abs() > r * 1e-3 + 1e-12 {
             return None;
         }
         let steps = arc_steps(phi, segs_per_turn);

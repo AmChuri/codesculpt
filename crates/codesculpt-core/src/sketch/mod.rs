@@ -146,7 +146,7 @@ impl Sketch {
     pub fn regions(&self) -> Vec<(usize, Vec<usize>)> {
         let outers: Vec<usize> = (0..self.rings.len()).filter(|&i| area(&self.rings[i]) > 0.0).collect();
         let mut out: Vec<(usize, Vec<usize>)> = outers.iter().map(|&o| (o, Vec::new())).collect();
-        let boxes: Vec<[f64; 4]> = self.rings.iter().map(|r| bbox(r)).collect();
+        let boxes: Vec<[f64; 4]> = self.rings.iter().map(bbox).collect();
         for h in (0..self.rings.len()).filter(|&i| area(&self.rings[i]) < 0.0) {
             // a point just on the material side of the hole's longest edge lies in its outer ring
             let p = material_point(&self.rings[h]);
