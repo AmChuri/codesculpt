@@ -21,7 +21,7 @@ use std::sync::Arc;
 pub type PrintCheck = fn(&Scene, &str) -> Result<(bool, String), String>;
 
 /// Every key `expect()` accepts (checks and the modifiers `tol`, `clearance`, `axis`, `density`).
-pub(crate) const EXPECT_KEYS: &[&str] = &[
+pub const EXPECT_KEYS: &[&str] = &[
     "size", "min_size", "max_size", "tol", "fits", "clearance", "axis", "touches", "no_overlap", "min_wall", "volume",
     "mass", "density", "watertight", "bodies", "on_bed", "centered", "holes", "hole", "printable",
 ];

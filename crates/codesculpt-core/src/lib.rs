@@ -11,6 +11,7 @@
 //! - A scene-level model length unit (default metre) that unit-aware exporters (3MF, STEP, GLB) honour
 
 pub mod analytic;
+pub mod anim;
 pub mod arrange;
 pub mod bambu;
 pub mod blender;
@@ -25,12 +26,14 @@ pub mod export;
 pub mod export_opts;
 pub mod features;
 pub mod fillet;
+pub mod hdr;
 pub mod heightmap;
 pub mod fs_roots;
 pub mod image_io;
 pub mod import;
 pub mod import_3mf;
 pub mod instancing;
+pub mod jpeg;
 pub mod invariants;
 pub mod maker;
 pub mod math;
@@ -47,9 +50,11 @@ pub mod selector;
 pub(crate) mod simd;
 pub(crate) mod sort_util;
 pub mod spatial;
+pub mod stage;
 pub mod step_brep;
 pub mod studio;
 pub mod svg_outline;
+pub mod texture;
 pub mod polyfill;
 pub mod trace;
 pub mod ttf;

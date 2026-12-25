@@ -309,6 +309,61 @@ impl Framebuffer {
         }
     }
 
+    /// A triangle shaded per pixel by `shade(barycentrics)` (photo textures in the preview);
+    /// same coverage and depth as [`Self::raster_tri`].
+    fn raster_tri_shaded(
+        &mut self,
+        p0: [f32; 3],
+        p1: [f32; 3],
+        p2: [f32; 3],
+        vp: (i32, i32, i32, i32),
+        shade: &mut dyn FnMut([f32; 3]) -> [u8; 3],
+    ) {
+        let area = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
+        let abs_area = area.abs();
+        if abs_area < 1e-4 {
+            return;
+        }
+        let x0 = (p0[0].min(p1[0]).min(p2[0]).floor() as i32).max(vp.0);
+        let x1 = (p0[0].max(p1[0]).max(p2[0]).ceil() as i32).min(vp.2 - 1);
+        let y0 = (p0[1].min(p1[1]).min(p2[1]).floor() as i32).max(vp.1);
+        let y1 = (p0[1].max(p1[1]).max(p2[1]).ceil() as i32).min(vp.3 - 1);
+        if x0 > x1 || y0 > y1 {
+            return;
+        }
+        let sign = area.signum();
+        let inv = 1.0 / abs_area;
+        let (e1_dx, e1_dy) = ((p2[1] - p0[1]) * sign, (p0[0] - p2[0]) * sign);
+        let (e2_dx, e2_dy) = ((p0[1] - p1[1]) * sign, (p1[0] - p0[0]) * sign);
+        let (px0, py0) = (x0 as f32 + 0.5, y0 as f32 + 0.5);
+        let mut w1_row = ((p2[0] - px0) * (p0[1] - py0) - (p0[0] - px0) * (p2[1] - py0)) * sign;
+        let mut w2_row = ((p0[0] - px0) * (p1[1] - py0) - (p1[0] - px0) * (p0[1] - py0)) * sign;
+        let Some(mut coverage) = TriCoverage::new(p0, p1, p2, y0) else {
+            return;
+        };
+        let x0u = x0 as usize;
+        for y in y0..=y1 {
+            if let Some((sx0, sx1)) = coverage.next_span(x0, x1) {
+                let row = y as usize * self.w;
+                for x in sx0..=sx1 {
+                    let dx = (x - x0u) as f32;
+                    let b1 = ((w1_row + dx * e1_dx) * inv).clamp(0.0, 1.0);
+                    let b2 = ((w2_row + dx * e2_dx) * inv).clamp(0.0, 1.0 - b1);
+                    let b0 = 1.0 - b1 - b2;
+                    let z = p0[2] * b0 + p1[2] * b1 + p2[2] * b2;
+                    let i = row + x;
+                    if z < self.zbuf[i] {
+                        self.zbuf[i] = z;
+                        let c = shade([b0, b1, b2]);
+                        self.rgb[3 * i..3 * i + 3].copy_from_slice(&c);
+                    }
+                }
+            }
+            w1_row += e1_dy;
+            w2_row += e2_dy;
+        }
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "hot software triangle rasterizer taking per-vertex positions, colors, and viewport"
@@ -951,6 +1006,9 @@ struct RenderTri {
     emissive: [f32; 3],
     alpha: f32,
     double_sided: bool,
+    /// Photo colour map: index into `PreparedMesh::texs`, and into `PreparedMesh::uvs` (corner
+    /// UVs for `project="uv"`, `u32::MAX` = none).
+    tex: Option<(u32, u32)>,
 }
 
 /// Dihedral angle above which an edge of a smooth-shaded mesh is drawn as a crease line.
@@ -983,6 +1041,8 @@ struct PreparedMesh {
     tris: Vec<RenderTri>,
     feature_edges: Vec<(usize, usize)>,
     translucent: Vec<bool>,
+    texs: Vec<crate::texture::TexMaps>,
+    uvs: Vec<[[f32; 2]; 3]>,
 }
 
 fn prepare_mesh(mesh: &PolyMesh) -> PreparedMesh {
@@ -1002,8 +1062,34 @@ fn prepare_mesh_with_opacity(mesh: &PolyMesh, force_opaque: bool) -> PreparedMes
     let mut face_normals: Vec<Vec3> = Vec::with_capacity(mesh.faces.len());
     let mut translucent: Vec<bool> = Vec::with_capacity(mesh.faces.len());
     let mut edge_runs: Vec<(u64, u32)> = Vec::with_capacity(mesh.faces.len() * 4);
+    // photo colour maps, one entry per textured material
+    let mut texs: Vec<crate::texture::TexMaps> = Vec::new();
+    let mut tex_of_mat: Vec<Option<u32>> = mesh
+        .materials
+        .iter()
+        .map(|m| {
+            m.tex.as_ref().filter(|t| t.color.is_some() && !force_opaque).map(|t| {
+                texs.push((**t).clone());
+                (texs.len() - 1) as u32
+            })
+        })
+        .collect();
+    tex_of_mat.push(None);
+    let mut uvs: Vec<[[f32; 2]; 3]> = Vec::new();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = mesh.face_normal(fi);
+        let tex_id = tex_of_mat[(f.mat_id as usize).min(tex_of_mat.len() - 1)];
+        let face_uvs = tex_id.is_some() && f.uvs.len() == f.verts.len();
+        let mut tri_tex = |c: [usize; 3]| {
+            tex_id.map(|t| {
+                if face_uvs {
+                    uvs.push([f.uvs[c[0]], f.uvs[c[1]], f.uvs[c[2]]]);
+                    (t, (uvs.len() - 1) as u32)
+                } else {
+                    (t, u32::MAX)
+                }
+            })
+        };
         face_normals.push(n);
         let (mut base_rgb, emissive_rgb, mut alpha, double_sided) =
             if let Some(mat) = mesh.materials.get(f.mat_id as usize) {
@@ -1078,6 +1164,21 @@ fn prepare_mesh_with_opacity(mesh: &PolyMesh, force_opaque: bool) -> PreparedMes
                     emissive: emissive_rgb,
                     alpha,
                     double_sided,
+                    tex: tri_tex([ca, cb, cc]),
+                });
+            }
+        } else if tex_id.is_some() {
+            for [ca, cb, cc] in mesh.triangulate_face_corners(fi) {
+                tris.push(RenderTri {
+                    verts: [f.verts[ca], f.verts[cb], f.verts[cc]],
+                    face_n: n,
+                    corner_n: [n, n, n],
+                    is_smooth: false,
+                    base: base_rgb,
+                    emissive: emissive_rgb,
+                    alpha,
+                    double_sided,
+                    tex: tri_tex([ca, cb, cc]),
                 });
             }
         } else {
@@ -1091,6 +1192,7 @@ fn prepare_mesh_with_opacity(mesh: &PolyMesh, force_opaque: bool) -> PreparedMes
                     emissive: emissive_rgb,
                     alpha,
                     double_sided,
+                    tex: None,
                 });
             }
         }
@@ -1124,6 +1226,8 @@ fn prepare_mesh_with_opacity(mesh: &PolyMesh, force_opaque: bool) -> PreparedMes
         tris,
         feature_edges,
         translucent,
+        texs,
+        uvs,
     }
 }
 
@@ -1497,11 +1601,16 @@ fn render_framebuffer_mode(
                     },
                 )
             };
-            let key_dir = (cam.right * 0.45 + cam.up * 0.65 - cam.fwd * 0.62).normalized();
+            let key_dir = match frame.and_then(|f| f.key) {
+                Some(k) => k,
+                None => (cam.right * 0.45 + cam.up * 0.65 - cam.fwd * 0.62).normalized(),
+            };
             let fill_dir = (-cam.right * 0.6 + cam.up * 0.3 - cam.fwd * 0.5).normalized();
 
             let mut translucent_indices: Vec<(f32, usize, bool)> = Vec::new();
             let mut rasterized_tris = 0usize;
+            let shaders: Vec<crate::texture::TexShader<'_>> =
+                prepared.texs.iter().map(crate::texture::TexShader::new).collect();
             for (ti, t) in prepared.tris.iter().enumerate() {
                 // Backface cull on outward-wound solids unless double_sided (cam.fwd points into scene)
                 let view_dir = match frame {
@@ -1527,7 +1636,29 @@ fn render_framebuffer_mode(
                 }
                 rasterized_tris += 1;
                 let flip = if back_facing { -1.0 } else { 1.0 };
-                if t.is_smooth {
+                if let Some((ti, ui)) = t.tex {
+                    // photo colour map, sampled per pixel at the interpolated model position
+                    let light = |nv: Vec3| -> f32 {
+                        let nv = nv * flip;
+                        let hemi = 0.5 + 0.5 * nv.z;
+                        (0.24 + 0.16 * hemi + 0.52 * nv.dot(key_dir).max(0.0) + 0.18 * nv.dot(fill_dir).max(0.0)) as f32
+                    };
+                    let lum = if t.is_smooth { t.corner_n.map(light) } else { [light(t.face_n); 3] };
+                    let wp = t.verts.map(|v| view_mesh.verts[v]);
+                    let uv = prepared.uvs.get(ui as usize);
+                    let sh = &shaders[ti as usize];
+                    let (base, em) = (t.base, t.emissive);
+                    fb.raster_tri_shaded(p0, p1, p2, *vp, &mut |b: [f32; 3]| {
+                        let p = wp[0] * f64::from(b[0]) + wp[1] * f64::from(b[1]) + wp[2] * f64::from(b[2]);
+                        let tuv = uv.map(|u| {
+                            let at = |k: usize| f64::from(u[0][k] * b[0] + u[1][k] * b[1] + u[2][k] * b[2]);
+                            [at(0), at(1)]
+                        });
+                        let c = sh.preview_rgb(p, t.face_n, tuv).unwrap_or(base);
+                        let l = lum[0] * b[0] + lum[1] * b[1] + lum[2] * b[2];
+                        [0, 1, 2].map(|k| ((c[k] * l + em[k]) * 255.0).clamp(0.0, 255.0) as u8)
+                    });
+                } else if t.is_smooth {
                     let shade = |nv: Vec3| -> [f32; 3] {
                         let nv = nv * flip;
                         let ndotk = nv.dot(key_dir).max(0.0);
@@ -1912,6 +2043,42 @@ pub fn render_camera_png_bytes_with_mode(
         Some(&frame),
         mode,
         true,
+    )
+}
+
+/// [`render_camera_png_bytes_with_mode`] lit by a key light from world direction `key` (toward
+/// the light) instead of the camera-relative key; `None` is exactly the plain call.
+pub fn render_camera_png_bytes_keyed(
+    mesh: &PolyMesh,
+    camera: &Camera,
+    mode: RenderMode,
+    key: Option<Vec3>,
+) -> Result<Vec<u8>, String> {
+    let Some(key) = key.map(Vec3::normalized).filter(|k| k.len_sq() > 0.5) else {
+        return render_camera_png_bytes_with_mode(mesh, camera, mode);
+    };
+    let mut frame = Frame::new(camera, mesh)?;
+    frame.key = Some(key);
+    if mode == RenderMode::Scale && frame.perspective {
+        return Err(SCALE_PERSPECTIVE_ERR.into());
+    }
+    let cut = if mode == RenderMode::Section {
+        Some(section_cut(mesh, &frame.axes)?)
+    } else {
+        None
+    };
+    let view_mesh = cut.as_ref().unwrap_or(mesh);
+    let clipped = frame.clip(view_mesh);
+    let vp = (0, 0, camera.width as i32, camera.height as i32);
+    render_framebuffer_mode(
+        clipped.as_ref().unwrap_or(view_mesh),
+        camera.width,
+        camera.height,
+        &[("", frame.axes, vp)],
+        false,
+        Some(&frame),
+        mode,
+        mode == RenderMode::Section,
     )
 }
 

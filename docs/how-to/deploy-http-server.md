@@ -2,6 +2,8 @@
 
 Use this guide to run CodeSculpt as a headless HTTP microservice (`codesculpt-server`), deploy the `FROM scratch` container to cloud providers (AWS, Cloudflare Containers, Google Cloud Run, Fly.io), or package static Linux `musl` binaries for AWS Lambda and air-gapped sandboxes.
 
+For MCP clients (claude.ai, ChatGPT, Cursor) reaching CodeSculpt by URL, deploy the remote MCP server instead: [How to run CodeSculpt as a remote MCP server](remote-mcp.md).
+
 `codesculpt-server` is excluded from Cargo's `default-members` so core CLI/MCP builds stay minimal. It disables host filesystem access (`allow_fs_import = false`), caps script size (`max_statements = 1024`), enforces a `16 MiB` body limit, and processes jobs across a bounded worker pool.
 
 ## Option A: Build and run `codesculpt-server` natively with Cargo

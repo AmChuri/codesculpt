@@ -1,0 +1,10 @@
+units("mm")
+# mechanism: a butt hinge closes and opens again; ease(pingpong(t)) goes 0 -> 1 -> 0 over the 2 s clip
+# codesculpt eval hinge.sculpt --scene --render hinge.gif
+animate()
+def leaf(first) = box(60, 24, 2.5, z0=-1.25, at=(0, 14, 0))
+  | add(cyl(4.5, 11.6, segs=32, axis=x, at=[(-30 + 12 * (i + 0.5), 0, 0) for i in range(first, 5, 2)]))
+  | cut(cyl(2.1, 62, segs=24, axis=x)) | mat("brass", color=(0.8, 0.62, 0.3), metallic=1, roughness=0.3)
+fixed = leaf(0)
+moving = leaf(1) | rot(0, 0, 180) | rot(-170 * ease(pingpong(t)), 0, 0)
+pin = cyl(2, 62, segs=24, axis=x) | mat("steel", color=(0.8, 0.82, 0.85), metallic=1, roughness=0.2)

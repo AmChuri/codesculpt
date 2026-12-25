@@ -84,6 +84,62 @@ tiles  = box(0.9, 0.9, 0.1, at=[(i % 3, floor(i / 3), 0) for i in range(12)])
 apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in range(21)])
 ```
 
+## Animation
+
+One bare `animate()` line turns a script into a clip. The script runs once per frame, each time in a fresh scene, with the time variables set for that frame:
+
+```text
+units("mm")
+animate()                                            # 48 frames at 24 fps (2 s)
+arm = box(40, 4, 4, at=(20, 0, 2)) | rot(0, 0, 180 * t)
+ball = sphere(6) | move(0, 0, 6 + 30 * abs(wave()))
+```
+
+`codesculpt eval clip.sculpt --scene --render clip.gif` writes the clip and prints frame 0's usual summary plus one line, for example `ANIM: 48 frames @ 24 fps (2.0 s) -> clip.gif 110 KB in 0.3 s`.
+
+| Name | Value in a clip | Value in a still |
+| --- | --- | --- |
+| `t` | Seconds from the start of the clip: `frame / fps` | `0` |
+| `frame` | Frame number, from `0` | `0` |
+| `frames` | Frames in the clip | `1` |
+| `fps` | Frames per second | `24` |
+
+A script that assigns one of these names (`t = 6`), or a part with that name, keeps its own value. Keyword arguments such as `plaque(..., t=3)` and loop variables such as `for t in range(4)` are not affected.
+
+`animate(frames=48, fps=24, seconds=, turntable=false)`:
+
+- `animate()` gives 48 frames at 24 fps. `animate(seconds=3)` gives `3 * fps` frames; give `frames` or `seconds`, not both. `animate(96, 30)` is `frames=96, fps=30`.
+- `turntable=true` turns the whole scene once about the vertical axis through frame 0's centre over the clip. The model turns, not the camera, so the light stays put. With a script `camera()`, that camera circles the parts' centre instead (lights stay where they are).
+- The CLI flags `--frames N`, `--fps F` and `--turntable` win over the script. `--turntable` alone (or `--frames N`) animates a script that has no `animate()`.
+- Limits: 1 to 3000 frames, fps above 0 and at most 120.
+
+Helpers for motion (all take and give numbers, so they work anywhere an expression does):
+
+| Helper | Meaning |
+| --- | --- |
+| `lerp(a, b, x)` | `a + (b - a) * x`. |
+| `ease(x)` | Smooth 0 to 1 S-curve, `3x² - 2x³` with `x` held to `0..1`. `lerp(0, 90, ease(t / 2))` eases in and out over 2 s. |
+| `pingpong(x)` | Triangle wave from 0 up to 1 at `x = 1` and back to 0 at `x = 2`. `ease(pingpong(t))` swings out and back over the default 2 s clip. |
+| `wave(period=clip)` | `sin(2π t / period)`, from -1 to 1. The default period is the clip length, so the clip loops without a jump. |
+| `clamp(x, lo, hi)` | `x` held inside `[lo, hi]` (see the table above). |
+
+One-line recipes: turntable `animate(turntable=true)`; spin `| rot(0, 0, 180 * t)`; bounce `| move(0, 0, 30 * abs(wave()))`; swing a lid `| rot(-110 * ease(pingpong(t)), 0, 0)`; grow `box(10, 10, 10 + 40 * ease(t / 2))`.
+Camera orbit: `camera(dir=(cos(pi * t), sin(pi * t), 0.5))` circles the model once in a 2 s clip. `camera()`, `light()` and `world()` run again in every frame like the rest of the script.
+
+The output's extension picks the format. Every frame uses one camera, fitted to the union of all frames, so the view does not jump as parts move. A script `camera()` is used as written in each frame (it frames the union of all frames); a `--view` (MCP `view`) wins over it.
+
+| Output | Clip written |
+| --- | --- |
+| `x.gif` | Looping GIF from the preview renderer: 480 x 480 by default (`--size` wins; 480 x 373 through a script `camera()`), the script's `camera()` or else the `iso` view (`--view` wins; `quad` gives `iso`). Pixels that do not change are stored once, so a 480 px turntable of one model is about 100-800 KB. |
+| `x.studio.gif` | Path-traced GIF: 480 x 373 at 16 samples per pixel by default (`--size`, `--spp` win). Each frame takes about as long as a `.studio.png` still at that size, so the CLI notes the expected time; a clip estimated at over 30 minutes is refused with the flags to lower. |
+| `x.y4m`, `x.studio.y4m` | Uncompressed YUV4MPEG2 4:2:0 video, BT.601: `ffmpeg -i x.y4m x.mp4` makes an MP4. |
+| `x.png`, `x.studio.png` | Numbered frames `x_0000.png`, `x_0001.png`, ... (`x_0000.studio.png` ...). |
+| `.glb`, `.stl`, `.3mf` and other model files | Frame 0 (`t = 0`), with a `NOTE` that says so. |
+
+A frame that fails stops the run and names the frame, its time and the fix, for example `ERR: animation: frame 5 (t=0.208 s): line 3: box(): ... ; fix: keep it valid for every frame, e.g. max(1, 10 - 2 * frame) or clamp(x, lo, hi)`. A warning that later frames repeat is printed once (`WARN: later frames: ...`), and a clip whose frames are all the same gets a `NOTE` with an example of motion. Animated outputs follow the same overwrite rules as other outputs.
+
+Frames are evaluated and drawn on every core in the native CLI and MCP server. The npm package's WebAssembly session has `session.animate(code, { format: "gif" })`, which runs on one core; the npm CLI and npm MCP server render frame 0 only.
+
 ## Core `CodeSculpt-Pipe` primitives
 
 | Primitive | Signature | Notes |
@@ -114,9 +170,14 @@ apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in ra
 | Patterns and symmetry | `mirror(x\|y\|z)`, `array(n, step)` / `pattern_linear(n, step)`, `radial(n, r=, axis=z)` / `pattern_radial(n, r=, axis=z)` |
 | Topology modifiers | `shell(t, open_top=true)`, `subsurf(levels=1, crease=false)`, `bevel(edges, w, segs=1)`, `extrude(faces, d)`, `inset(faces, amt, depth=0)` (a border `amt` wide, the inner part moved `depth` along the normal; selected faces that share edges in one plane, such as a cap a boolean split into triangles, are inset as one region: one border along its outer edge and round each hole, and an edge that shrinks to nothing on the way drops out) |
 | Transforms and placement | `move(x, y, z)`, `rot(rx, ry, rz)`, `scale(sx, sy, sz)`, `align(x\|y\|z, min\|center\|max, val)`, `on(base, gap=0)`, `align_z0(z)` |
-| Materials | `mat(name, color=(r, g, b[, a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r, g, b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)`, `color(r, g, b[, a], alpha=)` (display sRGB converted to linear RGB in glTF `.glb` export; channels are `0..1`, so divide 0-255 values by 255, and out-of-range values are clamped with a `WARN`) |
+| Materials | `mat(name, color=(r, g, b[, a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r, g, b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)`, `color(r, g, b[, a], alpha=)` (display sRGB converted to linear RGB in glTF `.glb` export; channels are `0..1`, so divide 0-255 values by 255, and out-of-range values are clamped with a `WARN`). Photo maps: `mat(name, map=, rough_map=, bump_map=, normal_map=, maps=, bump=, tile=, project=)`, see [Photo textures](#photo-textures). |
 | Export pivots & smoothing | `pivot("origin"\|"center"\|"base")` and `smooth(50)` / `flat()` as bare statements set scene export defaults (parts are auto-smoothed at 35 degrees otherwise); `part \| pivot("base")` or `part \| pivot((x, y, z))` sets one part's glTF node origin; bare `obj_up("y"\|"z")` sets the up axis of `.obj` exports (default `"z"`) |
 | Queries, state, and units | `clearance(a, b)`, `section(part, z)`, `units("m\|cm\|mm\|um\|in\|ft")`, `checkpoint(tag)`, `rollback(tag)`, `undo()`, `del(name)` |
+| Camera | `camera("iso"\|"hero"\|"front"\|"back"\|"left"\|"right"\|"top", fov=35, part=)` frames every rendered part (or the part `part=`) from that side; `camera(dir=(x, y, z))` frames from any direction (where the camera sits, seen from the parts); `camera(at, look, fov=35, up=(0, 0, 1))` places it (`at` and `look` positional or keyword; `look` defaults to the middle of the parts); `ortho=true` and `scale=` (view height, model units; implies `ortho`) for an orthographic view. `fov` is the vertical angle in degrees, as in glTF and three.js. |
+| Lights | `light("area"\|"point"\|"spot"\|"sun", at=, look=, dir=, power=, strength=, color=(1, 1, 1), size=, shape="rect"\|"disc", angle=, name=)`. Only the kind is needed: a light without `at=` is placed above and in front of the parts (`dir=` picks the side, in the same terms as `camera(dir=)`), aims at their middle (or `look=`), and gets the power that lights the parts like the default studio key; such power shows as `~` in the scene line. `power=` is watts for area, point and spot lights; `strength=` (or `power=`) is W/m² for the sun. `size=` is the area light's side (`s` or `(w, h)`; the diameter with `shape="disc"`) or the soft radius of a point or spot light. `angle=` is the spot's full cone (default 40) or the sun's angular diameter (default 1; larger = softer shadows). Lights without `name=` are `light1`, `light2` ... in script order; a light with an existing name replaces it. |
+| Light rigs | `lights("studio"\|"product"\|"rim"\|"outdoor"\|"night")` adds a rig sized to the parts: `studio` key, fill and rim area lights; `product` a key and two tall strip lights; `rim` two back lights and a dim fill; `outdoor` a warm sun plus a cool sky fill; `night` a dim cool moon and a warm lamp. A later `lights()` replaces the earlier rig and keeps hand-made lights; `lights("none")` removes every light. |
+| World | `world("studio"\|"dark"\|"white"\|"sky")`, `world(color=(r, g, b), strength=1)`, or `world(hdri="studio.hdr", strength=1, rotate=0)` (also `world("studio.hdr")`); `backdrop=false` removes the floor. See [Camera, lights and world](#camera-lights-and-world). |
+| Removing them | `del("light:key")`, `del("light:*")`, `del("camera")`, `del("world")` (a part with that name is deleted first) |
 
 ## Requirements: `expect()`
 
@@ -165,14 +226,45 @@ EXPECT FAIL line 3: lid fits base: clearance 0.15 per side, want 0.25±0.05 (fit
 
 > **`on(base, gap=0)` is a Z-only, absolute placement.** It sets the part's lowest point to `base`'s highest point plus `gap`, and leaves the part's own X/Y untouched — it does **not** centre the part on `base`. Chain `| move(x, y, 0)` afterwards to offset or centre it. Because the placement is absolute, a part authored at `z=100` and one authored at `z=-100` land in the same place.
 
+## Photo textures
+
+`mat()` takes pictures for its colour, roughness and relief. No UVs are needed: the pictures are
+box-projected onto the part, and they stay on it when it is moved, turned or scaled later.
+
+```text
+board = box(140, 80, 12) | mat("oak", map="oak.jpg")                 # colour only: enough for a good result
+board = box(140, 80, 12) | mat("oak", maps="tex/oak_veneer_01")       # a downloaded set, one argument
+board = box(140, 80, 12) | mat("oak", map="oak.jpg", bump=1, tile=60) # relief from the picture's brightness, 60 mm repeats
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `map="x.jpg"` | Colour map (display sRGB). `color=` then tints it (multiplies); without `color=` the picture shows as it is. |
+| `rough_map=` | Roughness map (linear grey; a colour picture is read as its luminance). `roughness=` then multiplies it. |
+| `bump_map=` | Height map (bright = high), turned into shading relief. |
+| `normal_map=` | Tangent-space normal map, OpenGL style (green = up). A file named like `_nor_dx` / `NormalDX` is DirectX style and has its green flipped. |
+| `maps="oak"` | One pattern for a whole set: every JPEG/PNG in the folder named `oak_*` (or the pattern with a `*`, `"tex/Wood049_*"`) is sorted by its suffix: `_color` / `_albedo` / `_diff` / `_basecolor` (colour), `_rough` / `_roughness`, `_normal` / `_nor_gl` / `_nor_dx`, `_bump` / `_disp` / `_height`. Other maps (`_ao`, `_arm`, `_metal`, ...) and other formats (EXR, TIFF) are skipped and named in the note. A file with no role word (`oak_2k.jpg`) is the colour map. Explicit `map=` and the other arguments win over the set. |
+| `bump=1` | Relief strength (0 = off, up to 20). With a bump map the default is 1. With only `map=`, `bump=` makes relief from the colour map's brightness. A set's height map is not used when the set has a normal map (they show the same relief) unless `bump=` is given. |
+| `tile=` | Size of one picture repeat in model units. Default: the part's largest dimension (rounded to 2 digits), so the picture covers the part once from its lower corner. The note says which value was used. |
+| `project="box"` | Box projection (the default): each face takes the picture along the axis it faces, blended where a curved surface turns between two axes. `project="uv"` uses the part's UVs from `\| unwrap()` instead (`tile=` is then UV units per repeat, default 1). |
+
+Each textured `mat()` adds one `query:` line saying what it used, for example
+`mat("oak") map oak_diff_1k.jpg 1024x1024, rough oak_rough_1k.jpg, normal oak_nor_gl_1k.jpg; tile=140 (auto: part size); skipped oak_veneer_01_arm_1k.jpg`.
+
+- **Pictures:** baseline JPEG (any chroma subsampling, restart markers, EXIF orientation) and PNG (every colour type, 8 and 16 bit; not interlaced). Progressive or arithmetic JPEG, CMYK JPEG, WebP, TIFF and EXR give an error that says how to re-save the file. At most 4096 x 4096 pixels and 128 MB a file. Colour maps are read as sRGB, roughness, bump and normal maps as linear values; alpha is ignored.
+- **Files** load like `load()` and `heightmap()`: relative to the script, inside the MCP `--root` folders, or from uploaded request assets keyed by the path as written (WASM / npm). Decoded pictures are cached by file content, so re-running a script (or rendering many animation frames) decodes each file once.
+- **Studio renders** (`.studio.png`) sample colour, roughness and the bump/normal-mapped normal at every hit. **Previews** (`.png`) draw the colour map per pixel, along each face's main axis (no blending, no relief). **GLB** export writes per-corner UVs from the same projection (vertices split at the projection seams) and embeds the pictures: `baseColorTexture` (the file as it is), `metallicRoughnessTexture` (a grey roughness file as it is when the part is not metallic, else a PNG with roughness in G), and `normalTexture` (the normal map, or a PNG baked from the bump map at its `bump=` strength; with both, the normal map). Files turned by EXIF orientation, and DirectX normal maps, are re-encoded as PNG.
+- **Where textures are not drawn** (3MF, `.bambu.3mf` filament slots, the HTML viewer, OBJ, STEP, blueprints) the material's colour and roughness are the pictures' mean values (times `color=` / `roughness=`), so a slicer gets a sensible colour. Printing is unaffected.
+- **Free photo textures:** CC0 sets from [ambientCG](https://ambientcg.com) and [Poly Haven](https://polyhaven.com/textures) work with `maps=` as downloaded (pick the JPG or PNG variant). See [`examples/materials/photo_texture.sculpt`](../../examples/materials/photo_texture.sculpt).
+
 ## Semantic selectors
 
 | Selector kind | Built-in selectors |
 | --- | --- |
-| Edge selectors (`bevel`) | `vertical`, `horizontal`, `top_rim`, `bottom_rim`, `outer_rim`, `sharp`, `sharp:<deg>`, `boundary`, `all` |
+| Edge selectors (`bevel`) | `vertical`, `horizontal` (hole rims included), `top_rim`, `bottom_rim`, `outer_rim` (outer boundary rims only), `sharp`, `sharp:<deg>`, `boundary`, `all` |
 | Face selectors (`extrude`, `inset`, `mat`) | `top`, `bottom`, `front`, `back`, `left`, `right`, `sides`, `all`, `max_z`, `min_z`, `max_x`, `min_x`, `max_y`, `min_y`, `x>N`, `x<N`, `y>N`, `y<N`, `z>N`, `z<N`, `tag:<name>` |
 
-`max_z` ... `min_y` pick the faces whose centre lies on that side of the part's bounding box, and `top_rim`, `bottom_rim` and `outer_rim` pick the edges lying in its top or bottom plane. The tolerance scales with the part: at most 0.001 model units (so millimetre models select as before), and no more than 0.1% of the part's size or 10% of its thickness along that axis, so a 1 mm plate modelled in metres (`box(0.01, 0.01, 0.001)`) selects only its top face. `x>N` ... `z<N` pick faces by the coordinate of their centre; the axis letter may be upper or lower case (`X>0` is `x>0`). Any other word is a face tag, matched case-sensitively.
+`max_z` ... `min_y` pick the faces whose centre lies on that side of the part's bounding box, and `top_rim`, `bottom_rim` and `outer_rim` pick the edges lying in its top or bottom plane (on a plate with through-holes they bevel the outer rim only and warn; `horizontal` takes the hole rims too). `all` and `horizontal` skip edges between nearly coplanar faces (under 2°), such as the triangulation edges of a flat cap. The tolerance scales with the part: at most 0.001 model units (so millimetre models select as before), and no more than 0.1% of the part's size or 10% of its thickness along that axis, so a 1 mm plate modelled in metres (`box(0.01, 0.01, 0.001)`) selects only its top face. `x>N` ... `z<N` pick faces by the coordinate of their centre; the axis letter may be upper or lower case (`X>0` is `x>0`). Any other word is a face tag, matched case-sensitively.
 
 ## Progressive `spec_topic` domains
 
@@ -185,7 +277,36 @@ Query via `codesculpt spec --topic <name>`, `npx codesculpt spec --topic <name>`
 | `curves` | `curves` | `bezier([(x,y,z), ...], segs=24)`, `nurbs([(x,y,z), ...], degree=3, segs=32, weights=)` (alias `bspline`, `spline`; passes through the end points only, `interp=true` through every point), `extrude2d(outer, z0, z1, holes=...)`, `outline(...)`, `heightmap(...)`, `trace(...)`, `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` |
 | `uv` | `uv`, `normals` | `smooth(angle=35, weighted=true)`, `flat()`, `unwrap(angle=45, margin=0.01)`, `vcolor(color=, low=, high=, axis=z, sun=, ...)` (glTF `COLOR_0`), `decimate(ratio=0.5, faces=)` |
 | `remesh` | `remesh` | `repair(tol=, holes=true, max_hole=500, min_part=0)`, `remesh(voxel_size=0.0)` (`0` = auto `diag/28`), `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)`, `load("path.glb\|3mf\|obj\|stl", yup=, plate=)`, `load("x.blend")` (native, local Blender), `features(part)` |
-| `scene` | `scene` | `group("a/b")` parent nodes, `inst(proto, at=[...], rot=, scale=, group=)` shared-mesh copies, `pivot("base"\|"center"\|"origin")`. Multi-object export & rendering (`--scene` in CLI, `scene: true` in MCP `eval`/`export`, for `.glb`, `.blend`, `.obj`, `.3mf`, `.bambu.3mf`, `.stl`, `.step`, `.html`, `.png`, `.studio.png`, and `.svg`; `exportSceneBytes(format)` in JS/TS); `_`-prefixed locals and `del("name")`. |
+| `scene` | `scene` | `camera()`, `light()`, `lights()`, `world()` (the shot, see below), `group("a/b")` parent nodes, `inst(proto, at=[...], rot=, scale=, group=)` shared-mesh copies, `pivot("base"\|"center"\|"origin")`. Multi-object export & rendering (`--scene` in CLI, `scene: true` in MCP `eval`/`export`, for `.glb`, `.blend`, `.obj`, `.3mf`, `.bambu.3mf`, `.stl`, `.step`, `.html`, `.png`, `.studio.png`, and `.svg`; `exportSceneBytes(format)` in JS/TS); `_`-prefixed locals and `del("name")`. |
+| `expect` | `expect`, `checks`, `requirements` | Every `expect()` key with its tolerance and the report-only / strict behaviour (see [Requirements: `expect()`](#requirements-expect)). Not listed in the spec's `Topics` line; the spec's `Check:` line points to it. |
+
+## Camera, lights and world
+
+`camera()`, `light()`, `lights()` and `world()` set up the shot. They make no geometry and are stored on the scene, so every render of the scene reads them: the `.studio.png` path tracer, the `.png` preview, `.glb` / `.html` / `.blend` exports, the MCP server and the WebAssembly session. Each call replaces its earlier self (lights by name, rigs as a whole), so running a script again never doubles them. They are undone with the parts (`undo()`, a failed run, `rollback()`).
+
+```text
+units("mm")
+cup = pot(80, 70) | mat("ceramic", color=(0.85, 0.35, 0.2), roughness=0.3)
+camera("hero")          # or camera((140, -220, 120), (0, 0, 40), fov=30)
+lights("product")       # or light("area", at=(-120, -120, 200), power=3, size=80) ...
+world("white")          # or world(hdri="studio.hdr", rotate=90)
+```
+
+With none of the four calls, every output is byte for byte what it was before they existed.
+
+**Where they apply.**
+
+| Output | Camera | Lights | World |
+| --- | --- | --- | --- |
+| `.studio.png` (path tracer) | Used unless an explicit `--view` / MCP `view` names another view (`--view camera` asks for it) | Replace the built-in softboxes. With no `world()` the studio's backdrop sweep stays, its walls at half strength as a dim fill. Soft shadows from every light (next-event estimation with multiple importance sampling), deterministic | Replaces the studio walls and backdrop. `backdrop=false` drops the floor; an HDRI then shows behind the parts. `--bg light\|dark` picks the studio backdrop when there is no `world()` (and the plain backdrop of an HDRI world without `color=`); `world("studio"\|"dark")` wins over it |
+| `.png` preview | The default view (`auto`) becomes one `size` x 7/9 `size` picture through the camera; an explicit view (`quad`, `iso` ...) is unchanged | The first light sets the key light direction | Not shown (the raster preview keeps its own background) |
+| `.glb`, `.html`, `.blend` | A `camera` node (perspective `yfov`, or orthographic `xmag`/`ymag`) aimed down its local -Z, with `extras.codesculpt.target`; the `.html` viewer opens at it | `KHR_lights_punctual` nodes `light_<name>` aimed down local -Z: point and spot intensity in candela (`W x 683 / 4π`), the sun as a directional light in lux (its `strength`); an area light becomes a 90-degree spot (`W x 683 / π` candela) with its size in `extras`, and the export prints one `WARN` line | Not written (glTF has no environment); the same `WARN` line says so |
+
+Positions and sizes are in model units; `.glb` stores them in metres, converted to Y-up like the meshes (`(x, y, z) -> (x, z, -y)`). Lights use physical units: a point light of `P` watts gives `P / (4π d²)` W/m² at `d` metres (an area light `P / (π d²)` facing it), and about 3 W/m² is a good exposure, which is what lights without `power=` get. A light whose power gives under 1/40 or over 12 times that at the parts gets a `WARN` with the power that would. `color=` is sRGB `0..1`, like `mat(color=)`. Importing a `.glb` ignores its cameras and lights.
+
+The eval summary gets one line when any of them is set, for example `scene: camera hero fov=35 | 3 lights (area key ~0.084 W, area left ~0.038 W, area right ~0.038 W) | world white`.
+
+**HDRI environment maps.** `world(hdri="studio.hdr")` lights the parts with an equirectangular Radiance `.hdr` map (RGBE, flat or run-length encoded, `-Y H +X W` or `+Y H +X W`; Z up, the map's centre column faces +X, `rotate=` turns it counter-clockwise about Z in degrees). The path tracer samples the map by brightness (with multiple importance sampling against the lights and the surfaces), so a small bright sun in the map gives clean shadows. With the default `backdrop=true` the parts stand on a floor in front of a plain backdrop (`color=` sets it); `backdrop=false` shows the map itself. The file loads like `load()` and `heightmap()` files: from the script's folder, inside `--root` for the MCP server, and from preloaded assets (by key) in the WebAssembly build. Limits: 256 MB per file and 8192 x 8192 pixels; maps wider than 2048 pixels are box-filtered down while they are read, and a decoded map is cached by content for the next render. OpenEXR (`.exr`) is not read: convert it to `.hdr` (Blender, GIMP, or `magick x.exr x.hdr`). Free CC0 maps: [Poly Haven HDRIs](https://polyhaven.com/hdris) (download the `.hdr` file).
 
 ## Invariant metrics (`MeshInvariants`)
 
@@ -217,8 +338,8 @@ Import and export support are tracked separately below for core CodeSculpt (the 
 
 | Format | Extension | Import (core) | Export (core) | Unit handling | Axis / notes |
 | --- | --- | --- | --- | --- | --- |
-| Binary glTF 2.0 | `.glb` | Yes (`load()`, `load_scene()`, `inspect`) | Yes (`--out`, `--scene`) | Scaled to meters (`meters_per_unit()`) on export; converted back to scene unit on import | Y-up ↔ Z-up conversion, PBR material factors, `TEXCOORD_0` UVs (kept from an imported file, or generated via `unwrap()`); supports multi-node `--scene` / `scene: true`. See the round-trip matrix below. |
-| Wavefront OBJ | `.obj` | Yes (`load()`, `inspect`) | Yes (`--out`, `--scene`) | Raw model units (format has no unit field) | Z-up by default, with a `# up: Z` comment line. OBJ has no axis field and Blender, three.js and Maya write it Y-up: `load("x.obj", yup=true)` (or `inspect --yup`) turns such a file `(x, y, z) -> (x, -z, y)`, the same turn as `.glb`, and `yup=false` reads it as written. Without `yup=`, a `# up: Y` or `# up: Z` comment in the file's header decides, and a file without one is read Z-up. `obj_up("y")` (native CLI: `--obj-up y`) writes Y-up `(x, y, z) -> (x, z, -y)` with `# up: Y`, which those tools open upright. Polygons/triangles (`v`, `f` geometry only on import); supports multi-object `o <name>` `--scene` / `scene: true`. |
+| Binary glTF 2.0 | `.glb` | Yes (`load()`, `load_scene()`, `inspect`) | Yes (`--out`, `--scene`) | Scaled to meters (`meters_per_unit()`) on export; converted back to scene unit on import | Y-up ↔ Z-up conversion, PBR material factors, `TEXCOORD_0` UVs (kept from an imported file, or generated via `unwrap()`); the script's `camera()` and `light()`s as a camera node and `KHR_lights_punctual` lights (see [Camera, lights and world](#camera-lights-and-world)); supports multi-node `--scene` / `scene: true`. See the round-trip matrix below. |
+| Wavefront OBJ | `.obj` | Yes (`load()`, `inspect`) | Yes (`--out`, `--scene`) | Raw model units (format has no unit field) | Z-up by default, with a `# up: Z` comment line. OBJ has no axis field and Blender, three.js and Maya write it Y-up: `load("x.obj", yup=true)` (or `inspect --yup`) turns such a file `(x, y, z) -> (x, -z, y)`, the same turn as `.glb`, and `yup=false` reads it as written. Without `yup=`, a `# up: Y` or `# up: Z` comment in the file's header decides, and a file without one is read Z-up. `obj_up("y")` (native CLI: `--obj-up y`) writes Y-up `(x, y, z) -> (x, z, -y)` with `# up: Y`, which those tools open upright. Export writes corner normals (`vn`, faces as `v//vn`) that follow `smooth()` / `flat()` like `.glb`, turned with the vertices under `obj_up("y")`. Polygons/triangles (`v`, `f` geometry only on import; CR, LF and CRLF line ends); supports multi-object `o <name>` `--scene` / `scene: true`. |
 | Binary / ASCII STL | `.stl` | Yes (`load()`, `inspect`) | Yes (binary `.stl`) | Raw model units (format has no unit field) | Z-up both ways (slicers read STL Z-up); `yup=` has no effect and gives a `WARN`. Triangulated mesh; supports combined `--scene` / `scene: true`. |
 | STEP AP214 | `.step`, `.stp` | No in core (opt-in `codesculpt-cad` crate: `codesculpt-cad import-step part.step --out part.glb`, then `load()` the `.glb`) | Yes (`--out`, `--scene`) | Declares model unit in header | Lifts analytic B-Rep surfaces (`PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE`) with exact analytic edges on tagged primitives/booleans, and falls back to watertight planar facets (`PLANE` faces) on untagged, imported, or deformed meshes; supports multi-solid `--scene` / `scene: true` as an AP214 assembly, where `group("a/b")` paths become nested sub-assemblies. |
 | 3D Manufacturing Format | `.3mf` | Yes (`load()`, `load_scene()`, `load_solid()`, `inspect`, `view`, `slice`) | Yes (`--out`, `--scene`) | Declares `model/@unit`; on import, converted from the file's `unit` (millimetres if none) to the scene unit | Z-up by the 3MF spec (`yup=` has no effect and gives a `WARN`). Plain 3MF files and Bambu Studio / OrcaSlicer / PrusaSlicer projects: every build item becomes a part, colours come from filament slots or 3MF materials, `plate=N` reads one plate of a multi-plate project ([details](maker.md#loadfile3mf-plate-and-load_scenefile3mf-plate)); supports multi-object `--scene` / `scene: true`. |
@@ -226,6 +347,8 @@ Import and export support are tracked separately below for core CodeSculpt (the 
 | HTML viewer | `.html` | No | Yes (`--out`, `--scene`; `codesculpt view` for several models) | Shows sizes in the scene unit | One self-contained offline WebGL page with the model embedded as glTF. |
 | PNG preview | `.png` | No (`heightmap()` and `trace()` read PNG pictures, not meshes) | Yes (`--render`, `codesculpt render`) | Scale-invariant framed view | Pure-Rust software rasterizer (4-view `quad` default; single views `front\|back\|right\|left\|top\|iso`); supports `--scene` / `scene: true`. |
 | Studio still | `.studio.png` | No | Yes (`--out`, `--render`, `--scene`) | Scale-invariant framed view | Path-traced product shot (`--spp`, `--view`, `--size`; `--bg dark` on the native CLI). |
+| Animated GIF | `.gif`, `.studio.gif` | No | Yes (`--out`, `--render`; native CLI and MCP, WASM `session.animate`) | One framing for the whole clip | Looping clip of an [animated script](#animation) or a turntable (`--turntable`): preview renderer, or path-traced for `.studio.gif`. |
+| YUV4MPEG2 video | `.y4m`, `.studio.y4m` | No | Yes (as `.gif`) | One framing for the whole clip | Uncompressed 4:2:0 frames for `ffmpeg`. A `.png` / `.studio.png` output of a clip writes numbered frames instead. |
 | SVG blueprint | `.svg` | No (`outline()` extrudes SVG shapes) | Yes (`--draw`, `codesculpt draw`) | Dimensioned in model units | 3-view orthographic engineering drawing; supports `--scene` / `scene: true`. |
 | Blender scene | `.blend` | Native only, through a local Blender (`load()`, `load_scene()`, `codesculpt from-blender`) | Yes (CLI & MCP via local Blender bridge) | Scaled to meters via `.glb` bridge on export; the file's unit scale converted on import | Both directions run a local Blender executable (`BLENDER_BIN` or `blender` on `PATH`): export imports CodeSculpt's `.glb` and saves `.blend`; import reads every visible object with its modifiers applied, on a scratch copy. Refused in WASM and with `--no-fs`. |
 | Autodesk FBX | `.fbx` | No | No | — | Not supported directly; convert to or from `.glb` in Blender or your DCC tool. |
@@ -239,11 +362,12 @@ Import and export support are tracked separately below for core CodeSculpt (the 
 | Positions & triangles (`POSITION`, `indices`, mode `4`) | Yes | Yes | Y-up converted to Z-up on import (legacy Z-up GLBs auto-detected; override with `yup=true\|false`), scaled between meters and `Scene.unit`, and vertices welded. |
 | Node hierarchy, world transforms & `EXT_mesh_gpu_instancing` | Baked to world coordinates | Re-emitted per named part/instance | `load()` merges visual primitives into one part in world space; `read_glb_parts()` splits per visual node while skipping `UCX_*` collision and `*_LOD1+` helper nodes. `load_scene()` keeps each part's named ancestor nodes as its `group()` path, so a `--scene` export writes those parent nodes again; their transforms stay baked into the parts, and the re-emitted parents carry the identity transform. Export writes clean single-part or `--scene` node hierarchies. |
 | PBR scalar/color factors (`name`, `baseColorFactor`, `metallicFactor`, `roughnessFactor`, `emissiveFactor`, `doubleSided`, `KHR_materials_emissive_strength`, `KHR_materials_transmission`, `KHR_materials_ior`) | Yes | Yes | Linear ↔ display sRGB conversion; `alpha < 1` exports `alphaMode: "BLEND"`. |
-| Image textures (`baseColorTexture`, normal/roughness/metallic/AO maps, `images`, `samplers`) | Dropped | Not exported | Core CodeSculpt exports solid PBR factors only. |
-| UV coordinates (`TEXCOORD_0`) | Yes (float, normalized unsigned byte or short) | Yes, when the part has UVs | Imported UVs are written back unchanged; they survive `move`, `rot` and `scale`, while booleans such as `cut` drop them. `\| unwrap(...)` generates new LSCM UVs. A part with no UVs exports none. |
+| Image textures (`baseColorTexture`, normal/roughness/metallic/AO maps, `images`, `samplers`) | Dropped | Yes, for `mat(map=...)` photo maps | `baseColorTexture`, `metallicRoughnessTexture` and `normalTexture` with generated `TEXCOORD_0` (see [Photo textures](#photo-textures)); an imported file's textures are not kept. |
+| UV coordinates (`TEXCOORD_0`) | Yes (float, normalized unsigned byte or short) | Yes, when the part has UVs | Imported UVs are written back unchanged; they survive `move`, `rot` and `scale`, while booleans such as `cut` drop them. `\| unwrap(...)` generates new LSCM UVs. A part with no UVs exports none, unless it has photo maps (their projection is written as UVs). |
 | Normals (`NORMAL`) & tangents (`TANGENT`) | Dropped | Recomputed on export | Normals are angle-weighted and smooth across edges under 35 degrees, so curved surfaces shade smooth and sharper edges stay hard; `\| smooth(angle)` or `\| flat()` changes one part, a bare `smooth(...)` or `flat()` (or `--smooth DEG`) every part. Tangents are not written. |
 | Vertex colors (`COLOR_0`) | Yes | Yes, for parts that have them | `\| vcolor(...)` paints per-corner colors. Moving, rotating, scaling, `smooth()`, `mirror()`, `decimate()` and booleans (`add`, `cut`, `intersect`) preserve them. Booleans interpolate colors on split faces. Faces from an unpainted part keep their material color. `.png` previews and `.studio.png` renders show them too, times the part's material color. |
-| Skeletons, skin weights (`JOINTS_0`/`WEIGHTS_0`), morph targets, animations, cameras & lights | Dropped | Not exported | Handled downstream in Blender or dedicated companion tools. |
+| Cameras & lights (`cameras`, `KHR_lights_punctual`) | Dropped | The script's `camera()` and `light()`s | An imported file's cameras and lights are ignored. Export writes one camera node and one node per light, in metres and Y-up; area lights become 90-degree spot lights and `world()` is not written (one `WARN` line). |
+| Skeletons, skin weights (`JOINTS_0`/`WEIGHTS_0`), morph targets, animations | Dropped | Not exported | Handled downstream in Blender or dedicated companion tools. |
 
 Import safety budgets:
 

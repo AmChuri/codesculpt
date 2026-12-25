@@ -114,6 +114,9 @@ letters on two filaments,
 | Will it print? | `eval --print` (or `--print p1s/petg`): one `PRINT` line with overhangs, bridges, thin walls, bed fit, floating parts; `\| lay_flat()` puts a part on its best face |
 | Slice it | `codesculpt slice x.sculpt [--printer P1S] [--filament PETG]`: runs OrcaSlicer, Bambu Studio or PrusaSlicer headless and reports time, grams per colour, colour changes and flush |
 | Show it | `--out x.html` or `codesculpt view a.sculpt b.stl -o gallery.html` (offline WebGL viewer), `--out x.studio.png` (path-traced still) |
+| Product shots | `camera("hero")`, `lights("product")` and `world("white")` (or `world(hdri="studio.hdr")`) set the shot in three lines; the `.glb` carries the camera and lights |
+| Photo textures | `mat("oak", map="oak.jpg")` or `maps="oak"` for a downloaded set (colour, roughness, normal, bump; JPEG or PNG), drawn in `.studio.png`, the preview and `.glb` |
+| Animation | one `animate()` line, then move parts with `t`: `\| rot(0, 0, 180 * t)`; `--render clip.gif` (or `.studio.gif`, `.y4m`), `--turntable` for a spin |
 | Variants | `a if cond else b`, comparisons, `and/or/not`, lists, `len`/`sum`, destructuring, so one script covers sizes and options |
 
 Under it is Sculta's kernel: strict manifold booleans with automatic fallbacks, semantic edge
@@ -136,6 +139,12 @@ re-renders them into [gallery.json](examples/gallery/gallery.json).
 
 CodeSculpt is two programs: `codesculpt` (the command line) and `codesculpt-mcp` (the server your
 coding agent talks to). Pick one way to get them.
+
+> **Official downloads only.** CodeSculpt comes only from this repository and its
+> [releases](https://github.com/AmChuri/codesculpt/releases), the npm package `codesculpt`, the
+> `AmChuri/codesculpt` Homebrew tap and <https://amchuri.github.io/codesculpt/>. There is no Windows
+> installer and no other website. Copies elsewhere can contain malware; see
+> [SECURITY.md](SECURITY.md#official-downloads) for how to check a download.
 
 ### 1. Install script (macOS, Linux) — recommended
 
@@ -266,7 +275,7 @@ Available engines include CodeSculpt for geometry and CAD export, [Hullyeah](htt
 
 ### MCP Server Setup (`codesculpt-mcp` / `npx -p codesculpt codesculpt-mcp`)
 
-Add CodeSculpt's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1,280 `o200k` tokens** total, most of it the language spec in `eval`'s description, with fused `eval(out=[])`, batched `export(paths=[])`, named `view`, `inspect(part/lint)`, delta-first `observe()`, staleness `sync:`, and opt-in `--log` JSONL session journaling across native & WASM) to any MCP client:
+Add CodeSculpt's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1,450 `o200k` tokens** total, most of it the language spec in `eval`'s description, with fused `eval(out=[])`, batched `export(paths=[])`, named `view`, `inspect(part/lint)`, delta-first `observe()`, staleness `sync:`, and opt-in `--log` JSONL session journaling across native & WASM) to any MCP client:
 
 ```json
 {
@@ -279,9 +288,11 @@ Add CodeSculpt's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1
 }
 ```
 
+**Hosted, nothing to install:** `codesculpt-mcp --http` serves the same tools over MCP Streamable HTTP from one URL, for claude.ai and ChatGPT connectors, Cursor and Claude Code (`claude mcp add --transport http codesculpt https://<host>/mcp`). Each session keeps its own scene in memory, exports come back as download links, and a token, rate and time limits keep it cheap to run; [`Dockerfile.mcp`](Dockerfile.mcp) builds a small non-root image. See [How to run CodeSculpt as a remote MCP server](docs/how-to/remote-mcp.md).
+
 Or invoke directly from any shell-capable agent:
 ```bash
-codesculpt spec                                                # ~830-token language reference
+codesculpt spec                                                # ~980-token language reference
 codesculpt eval --strict --critique --out out.glb script.sculpt # transactional eval + 0-tok clean critique
 codesculpt inspect part.stl                                    # invariants + compiled CAD facts (planes, bores, wall thickness)
 codesculpt lint --json script.sculpt                            # Layer A geometric lint + contact graph

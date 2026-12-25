@@ -1,6 +1,6 @@
 //! `expect(part, key=value, ...)`: requirements measured in the same run, one line per result.
 use codesculpt_core::Scene;
-use codesculpt_lang::{eval_script, eval_script_opts, Dialect, EvalOptions, ExpectReport, LangError, SPEC_PIPE};
+use codesculpt_lang::{eval_script, eval_script_opts, spec_topic, Dialect, EvalOptions, ExpectReport, LangError, SPEC_PIPE};
 use std::time::{Duration, Instant};
 
 fn run_opts(scene: &mut Scene, src: &str, opts: &EvalOptions) -> Result<(String, ExpectReport), LangError> {
@@ -390,7 +390,13 @@ fn ten_expects_cost_a_small_multiple_of_the_script() {
 }
 
 #[test]
-fn spec_mentions_expect() {
-    assert!(SPEC_PIPE.contains("expect(part, size=(x,y,z), fits=other, clearance=\"snug\""));
-    assert!(SPEC_PIPE.contains("EXPECT: n/n ok or FAIL+fix"));
+fn spec_has_one_expect_line_and_a_topic() {
+    let lines: Vec<&str> = SPEC_PIPE.lines().filter(|l| l.contains("expect(")).collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("Check: expect(lid, fits=base, clearance=\"slip\")"), "{}", lines[0]);
+    assert!(lines[0].ends_with("all keys: topic expect"), "{}", lines[0]);
+    let topic = spec_topic("expect").unwrap();
+    for key in codesculpt_lang::expect::EXPECT_KEYS {
+        assert!(topic.contains(&format!("{key}=")), "topic expect lacks {key}=");
+    }
 }

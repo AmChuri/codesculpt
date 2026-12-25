@@ -1,0 +1,7 @@
+units("mm")
+# parametric part growing: a star vase rises and twists over 1.5 s, then holds
+# codesculpt eval grow.sculpt --render grow.gif
+animate(seconds=2)
+k = ease(t / 1.5)
+vase = extrude2d([((30 if i % 2 == 0 else 22) * cos(i * pi / 6), (30 if i % 2 == 0 else 22) * sin(i * pi / 6)) for i in range(12)], 0, 20 + 100 * k)
+  | deform("twist", axis=z, angle=120 * k) | mat("teal", color=(0.2, 0.6, 0.6))
