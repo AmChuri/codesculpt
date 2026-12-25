@@ -83,7 +83,9 @@ pipe-op    ::= "add" | "union" | "cut" | "sub" | "diff" | "intersect"
              | "mat" | "material" | "color"
              | "decimate" | "lod" | "smooth" | "flat" | "solidify" | "deform" | "displace" | "repair"
              | "unwrap" | "uv" | "vcolor" | "bake_color" | "remesh" | "bisect" | "pivot" | "group" | "print" | "emboss" | "deboss"
-             | "hull" | "box_uv"
+             | "hull" | "box_uv" | "smooth_add" | "smooth_cut" | "smooth_intersect"
+             | "union2d" | "add2d" | "cut2d" | "intersect2d" | "offset2d" | "fillet2d" | "chamfer2d"
+             | "mirror2d" | "move2d" | "rot2d" | "scale2d" | "array2d" | "radial2d"
 
 ident      ::= [a-zA-Z_] [a-zA-Z0-9_]*
 number     ::= ([0-9]+ ("." [0-9]*)? | "." [0-9]+) ([eE] [+-]? [0-9]+)?

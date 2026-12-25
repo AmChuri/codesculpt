@@ -16,6 +16,7 @@ mod param_ops;
 mod pipe_expr;
 pub mod pipeline;
 mod repair;
+mod sketch_ops;
 mod stage_ops;
 
 use codesculpt_core::{Observation, Scene, SceneError};
@@ -279,7 +280,7 @@ move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(bas
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false,map="x.jpg") color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
 Check: expect(lid, fits=base, clearance="slip"), expect(p, size=(x,y,z), printable="a1") -> EXPECT n/n ok | FAIL+fix
 More: w = param("w", 60, min=40, max=120) + --set w=80; camera("hero") lights("product") world("white"); animate() + t (s), out x.gif
-Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print,lithophane,emboss,split_for_bed,layer_colors,chord_tol) deform(solidify,deform) curves(bezier,nurbs,spline,sweep,hull,nurbs_surface,ellipse,superellipse,lens) uv(unwrap,decimate,vcolor,map,box_uv) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world) expect params anim"#;
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print,lithophane,emboss,split_for_bed,layer_colors,chord_tol) deform(solidify,deform) curves(bezier,nurbs,spline,sweep,hull,nurbs_surface,ellipse,superellipse,lens) sketch(rect2d,circle2d,cut2d,fillet2d,smooth_add) uv(unwrap,decimate,vcolor,map,box_uv) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world) expect params anim"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -322,6 +323,24 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "split_for_bed" => Some("split_for_bed(part, printer=\"a1\" | bed=(w, d, h), pegs=true, clearance=\"slip\"|mm, max_parts=, peg_d=5, gap=5, label=true)"),
         "chord_tol" => Some("chord_tol(0.01): round prims made after it get facets at most 0.01 inside the circle (model units; 0 = off); topic maker"),
         "layer_colors" => Some("layer_colors([(0, \"white\"), (3.2, \"red\"), (6, \"black\")], layer=)"),
+        "rect2d" => Some("rect2d(w, h=w, at=(x,y), r=0, segs=32) -> centred sketch; topic sketch"),
+        "circle2d" => Some("circle2d(r or d=, at=(x,y), segs=32) -> sketch; topic sketch"),
+        "poly2d" => Some("poly2d([(x,y),...] or [ring, ring, ...], fill=\"nonzero\"|\"evenodd\") -> sketch (nested rings are holes); topic sketch"),
+        "slot2d" => Some("slot2d(len, w, at=(x,y), angle=0, segs=32) -> sketch (len between the end centres, along x); topic sketch"),
+        "text2d" => Some("text2d(\"Text\", height=, font=\"x.ttf\", at=(x,y)) -> sketch; topic sketch"),
+        "union2d" | "add2d" => Some("s | union2d(b, ..., at=(x,y)|[(x,y),...], fillet=r|chamfer=d) or union2d(a, b, ...); topic sketch"),
+        "cut2d" => Some("s | cut2d(b, ..., at=(x,y)|[(x,y),...], fillet=r|chamfer=d) or cut2d(s, b); topic sketch"),
+        "intersect2d" => Some("s | intersect2d(b, fillet=r|chamfer=d) or intersect2d(s, b); topic sketch"),
+        "offset2d" => Some("s | offset2d(d, round=true, segs=32) (d < 0 shrinks); topic sketch"),
+        "fillet2d" => Some("s | fillet2d(r, segs=32) rounds every corner; topic sketch"),
+        "chamfer2d" => Some("s | chamfer2d(d) cuts every corner; topic sketch"),
+        "mirror2d" => Some("s | mirror2d(x|y, union=true); topic sketch"),
+        "move2d" => Some("s | move2d(x, y); topic sketch"),
+        "rot2d" => Some("s | rot2d(deg, at=(x,y)); topic sketch"),
+        "scale2d" => Some("s | scale2d(sx, sy=sx); topic sketch"),
+        "array2d" => Some("s | array2d(n, (dx, dy)); topic sketch"),
+        "radial2d" => Some("s | radial2d(n, r=0, at=(x,y)); topic sketch"),
+        "smooth_add" | "smooth_cut" | "smooth_intersect" => Some("a | smooth_add(b, r, at=, segs=6) or smooth_add(a, b, r); also smooth_cut, smooth_intersect: the boolean with its seam rounded to radius r; topic sketch"),
         _ => None,
     }
 }
@@ -381,6 +400,19 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `nurbs_surface(grid, degree_u=3, degree_v=3, tol=size/500, t=0.02, wrap_u=false, weights=)` -> smooth surface through a control grid (rows of `(x,y,z)`), refined until the chord error is under `tol`, thickened `t` into a solid; `wrap_u=true` closes each row into a loop (a vase wall)\n\
              - `gear(z, m=, h=, bore=, helix=deg, helix_steps=)` -> helical gear (|helix| <= 60; a mating gear takes -helix)"
         ),
+        "sketch" | "sketches" | "2d" => Ok(
+            "CodeSculpt-Pipe // 2D Sketches (flat regions with holes, made into solids):\n\
+             - make: `rect2d(w, h=w, at=(x,y), r=0)` (centred; r rounds the corners), `circle2d(r, at=)`, `slot2d(len, w, at=, angle=0)`, `poly2d([(x,y),...])` (must not cross itself; `fill=\"nonzero\"|\"evenodd\"` fills one that does, like SVG; a list of rings: nested rings are holes), `text2d(\"Text\", height=, font=)`. An outline from `ellipse`/`rrect`/`bezier`/`spline`, or a list of sketches (their union), works wherever a sketch does\n\
+             - combine (`s | op(...)` or `op(s, ...)`): `union2d(b, ...)` (= `add2d`), `cut2d(b, ..., at=(x,y)|[(x,y),...])` (at= places copies of b), `intersect2d(b)`; exact, holes kept, touching edges merge; `fillet=r` or `chamfer=d` rounds only the corners where the two shapes meet\n\
+             - shape: `offset2d(d, round=true)` (d < 0 shrinks), `fillet2d(r)` rounds every corner, convex and concave (r shrinks to fit where sides are short, with a warning), `chamfer2d(d)`; arcs get `segs=32` points per turn (or follow `chord_tol()`)\n\
+             - place: `move2d(x, y)`, `rot2d(deg, at=)`, `scale2d(sx, sy=sx)`, `mirror2d(x|y, union=true)`, `array2d(n, (dx, dy))`, `radial2d(n, r=0, at=)`\n\
+             - solids (holes kept, watertight): `extrude2d(s, z0, z1)`, `revolve(s, segs=32)` (x is the radius, y the height; nothing at x < 0), `loft([(z, s), ...])` (every section has the same outlines and holes), `sweep(s, path3d, scale_end=1, twist=0, closed=false)`\n\
+             - 3D seams: `a | smooth_add(b, r)`, `smooth_cut(b, r)`, `smooth_intersect(b, r)` are add/cut/intersect with `fillet=r`: the seam where the solids meet is rounded (`segs=6`)\n\
+             Recipes:\n\
+             - plate: `plate = extrude2d(rect2d(60, 40) | fillet2d(6) | cut2d(circle2d(5), at=[(20, 10), (-20, 10)]), 0, 5)`\n\
+             - flange: `f = extrude2d(circle2d(30) | cut2d(circle2d(12)) | cut2d(circle2d(3) | radial2d(6, r=22)), 0, 4)`\n\
+             - bracket: `l = rect2d(40, 8, at=(20, 4)) | union2d(rect2d(8, 30, at=(4, 15)), fillet=5) | fillet2d(1)`, then `b = extrude2d(l, 0, 10) | smooth_add(cyl(2, 6, at=(20, 4, 12)), 1)`"
+        ),
         "uv" | "normals" => Ok(
             "CodeSculpt-Pipe // Smooth Normals & LSCM UVs:\n\
              - `smooth(angle=35, weighted=true)` / `flat()` — auto-smooth & area/angle-weighted normals in GLB\n\
@@ -438,7 +470,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Helpers: `lerp(a, b, x)`, `ease(x)`, `pingpong(x)`, `wave(period)` (period defaults to the clip, so it loops). Spin `| rot(0, 0, 180 * t)`, bounce `| move(0, 0, 30 * abs(wave()))`, orbit `camera(dir=(cos(pi * t), sin(pi * t), 0.5))`.\n\
              - Output (native CLI and MCP): `--render clip.gif` (preview renderer), `clip.studio.gif` (path-traced, slow), `clip.y4m`, or a numbered `.png` sequence; `--frames N --fps F --turntable` win over the script. Model files (.glb, .stl, .3mf) hold frame 0."
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: maker, deform, curves, uv, remesh, scene, expect, params, anim)")),
+        other => Err(format!("unknown spec topic '{other}' (valid: maker, deform, curves, sketch, uv, remesh, scene, expect, params, anim)")),
     }
 }
 
