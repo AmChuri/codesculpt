@@ -11,8 +11,6 @@ COPY crates ./crates
 COPY grammar ./grammar
 # the two built-in files every session can load() (flower.png, mandala.svg)
 COPY examples/playground ./examples/playground
-# the WebAssembly engine that customizer pages carry (.html of a script with param())
-COPY wasm/codesculpt.wasm ./wasm/codesculpt.wasm
 RUN RUSTFLAGS="--remap-path-prefix=/root=/home -C target-feature=+crt-static" \
     cargo build --locked --profile static-release -p codesculpt-mcp
 
