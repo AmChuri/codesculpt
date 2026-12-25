@@ -159,6 +159,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - `on(base)` (rests cleanly on top of `base`) | `align(x|y|z, min|center|max, val)` | `align_z0(z)`
 - **Materials, State & Spatial Queries:**
   - `mat("name", color=(r,g,b[,a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r,g,b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)` | `color(r,g,b[,a], alpha=)`
+    - Photo textures: `mat("oak", map="oak.jpg")` is enough (box projection on every face, tile size from the part). `maps="oak"` picks up a downloaded set (`oak_color`/`_rough`/`_normal`/`_bump`, JPEG or PNG). Also `rough_map=`, `bump_map=`, `normal_map=`, `bump=1` (relief from brightness), `tile=` (mm per repeat), `project="uv"` (after `unwrap()`). Drawn in `.studio.png`, `.png` and `.glb`; other outputs get the picture's mean colour.
     - `mat("wood")` creates a default grey material. Repeat the original arguments to reuse its appearance. CodeSculpt warns if both definitions remain on scene faces.
     - Two definitions under one name keep that name on export (valid glTF, but Blender renames the second `name.001`). For a colour palette, pass or build a distinct name per colour: `def book(c, n) = box(1,1,1) | mat("book_" + n, color=c)` — `+` joins strings and numbers (`"tile_" + i` → `tile_0`).
     - Colors are display **sRGB** (`0..1`) and automatically converted to linear RGB in glTF `.glb` export (matching CodeSculpt's PNG preview).

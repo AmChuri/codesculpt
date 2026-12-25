@@ -61,6 +61,7 @@ pub(crate) fn linear_rgba_to_srgb(rgba: [f32; 4]) -> [f32; 4] {
 fn build_gltf_material(
     mat: &Material,
     used_extensions: &mut BTreeSet<&'static str>,
+    textures: &mut GltfTextures,
 ) -> serde_json::Value {
     let base_color = srgb_rgba_to_linear(mat.color);
     let mut obj = serde_json::json!({
@@ -109,12 +110,74 @@ fn build_gltf_material(
     if !mat_exts.is_empty() {
         obj["extensions"] = serde_json::Value::Object(mat_exts);
     }
+    if let Some(t) = &mat.tex {
+        // photo maps: factors become the maps' multipliers (tint, roughness factor)
+        let pbr = &mut obj["pbrMetallicRoughness"];
+        if let Some(img) = t.gltf_color() {
+            pbr["baseColorTexture"] = serde_json::json!({ "index": textures.add(img) });
+            pbr["baseColorFactor"] = serde_json::json!(srgb_rgba_to_linear([t.tint[0], t.tint[1], t.tint[2], mat.color[3]]));
+        }
+        if let Some(img) = t.gltf_rough(mat.metallic) {
+            pbr["metallicRoughnessTexture"] = serde_json::json!({ "index": textures.add(img) });
+            pbr["roughnessFactor"] = serde_json::json!(t.rough_factor.clamp(0.0, 1.0));
+        }
+        if let Some(img) = t.gltf_normal() {
+            obj["normalTexture"] = serde_json::json!({ "index": textures.add(img) });
+        }
+    }
     obj
 }
 
+/// Pictures embedded in a GLB for photo-textured materials: one glTF texture per image (shared
+/// between materials that use the same file), one repeating sampler.
+#[derive(Default)]
+struct GltfTextures {
+    images: Vec<crate::texture::GltfImage>,
+    index: std::collections::HashMap<(u64, u8, u32), usize>,
+}
+
+impl GltfTextures {
+    fn add(&mut self, img: crate::texture::GltfImage) -> usize {
+        let n = self.images.len();
+        *self.index.entry(img.key).or_insert_with(|| {
+            self.images.push(img);
+            n
+        })
+    }
+
+    /// Append the pictures to `bin`; returns their bufferViews (numbered from `first_bv`) and
+    /// the `images`, `textures` and `samplers` arrays. `None` when there are no pictures.
+    fn write(&self, bin: &mut Vec<u8>, first_bv: usize) -> Option<(Vec<serde_json::Value>, serde_json::Value, serde_json::Value, serde_json::Value)> {
+        if self.images.is_empty() {
+            return None;
+        }
+        let mut views = Vec::with_capacity(self.images.len());
+        let mut images = Vec::with_capacity(self.images.len());
+        for (k, img) in self.images.iter().enumerate() {
+            while bin.len() % 4 != 0 {
+                bin.push(0);
+            }
+            views.push(serde_json::json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": img.bytes.len()}));
+            bin.extend_from_slice(&img.bytes);
+            images.push(serde_json::json!({"bufferView": first_bv + k, "mimeType": img.mime}));
+        }
+        while bin.len() % 4 != 0 {
+            bin.push(0);
+        }
+        let textures: Vec<serde_json::Value> = (0..self.images.len()).map(|k| serde_json::json!({"sampler": 0, "source": k})).collect();
+        // linear filtering with mipmaps, repeat in both directions
+        let samplers = serde_json::json!([{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]);
+        Some((views, serde_json::json!(images), serde_json::json!(textures), samplers))
+    }
+}
+
 fn gltf_material_dedup_key(mat: &Material) -> String {
+    let tex = mat.tex.as_ref().map(|t| {
+        let h = |m: &Option<crate::texture::MapRef>| m.as_ref().map_or(0, |m| m.data.hash);
+        format!("{:x}:{:x}:{:x}:{:x}:{}:{:?}:{}", h(&t.color), h(&t.rough), h(&t.normal), h(&t.bump), t.bump_strength, t.tint, t.rough_factor)
+    });
     format!(
-        "{}:{:?}:{}:{}:{:?}:{}:{}:{}:{}",
+        "{}:{:?}:{}:{}:{:?}:{}:{}:{}:{}:{:?}",
         mat.name,
         mat.color,
         mat.metallic,
@@ -124,6 +187,7 @@ fn gltf_material_dedup_key(mat: &Material) -> String {
         mat.transmission,
         mat.ior,
         mat.double_sided,
+        tex,
     )
 }
 
@@ -196,6 +260,12 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
     let mut group_has_uvs = vec![false; num_groups];
     let mut group_has_colors = vec![false; num_groups];
     let mut group_face_counts = vec![0usize; num_groups];
+    // photo-textured materials get UVs from their projection on every face
+    let group_tex: Vec<Option<&crate::texture::TexMaps>> =
+        (0..num_groups).map(|g| mesh.materials.get(g).and_then(|m| m.tex.as_deref())).collect();
+    for (g, t) in group_tex.iter().enumerate() {
+        group_has_uvs[g] |= t.is_some();
+    }
     for f in &mesh.faces {
         let gid = if has_mats {
             (f.mat_id as usize).min(num_groups - 1)
@@ -339,7 +409,9 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                 let p = conv(v);
                 let n = normalize_f32_unit(conv(cn[ci]), fallback_n, yup);
                 let uv_opt = if emit_group_uvs {
-                    let uv = if has_face_uvs {
+                    let uv = if let Some(tm) = group_tex[gid] {
+                        tm.corner_uv(mesh.verts[vi], proj_n, has_face_uvs.then(|| f.uvs[ci]))
+                    } else if has_face_uvs {
                         let u = f.uvs[ci];
                         [
                             if u[0].is_finite() { u[0] } else { 0.0 },
@@ -635,15 +707,26 @@ pub(crate) fn write_named_glb_bytes(
     }
 
     let mut used_extensions: BTreeSet<&'static str> = BTreeSet::new();
+    let mut textures = GltfTextures::default();
     let mats_json = if has_mats {
         let mats: Vec<serde_json::Value> = mesh
             .materials
             .iter()
-            .map(|mat| build_gltf_material(mat, &mut used_extensions))
+            .map(|mat| build_gltf_material(mat, &mut used_extensions, &mut textures))
             .collect();
         format!(r#","materials":{}"#, serde_json::Value::Array(mats))
     } else {
         String::new()
+    };
+    let images_json = match textures.write(&mut bin, bv_idx) {
+        Some((views, images, texs, samplers)) => {
+            for v in views {
+                bviews_json.push(',');
+                bviews_json.push_str(&v.to_string());
+            }
+            format!(r#","images":{images},"textures":{texs},"samplers":{samplers}"#)
+        }
+        None => String::new(),
     };
     let exts_json = if used_extensions.is_empty() {
         String::new()
@@ -656,10 +739,11 @@ pub(crate) fn write_named_glb_bytes(
     let name_json = serde_json::json!(name);
     let generator = crate::GENERATOR;
     let mut json_bytes = format!(
-        r#"{{"asset":{{"version":"2.0","generator":"{generator}","extras":{{"codesculpt_yup":{}}}}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"name":{name_json}}}],"meshes":[{{"name":{name_json},"primitives":[{}]}}]{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
+        r#"{{"asset":{{"version":"2.0","generator":"{generator}","extras":{{"codesculpt_yup":{}}}}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"name":{name_json}}}],"meshes":[{{"name":{name_json},"primitives":[{}]}}]{}{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
         yup_flag,
         prims_json,
         mats_json,
+        images_json,
         exts_json,
         bin.len(),
         bviews_json,
@@ -736,6 +820,34 @@ pub fn write_scene_glb_bytes_with_options(
     if nodes.is_empty() {
         return Err("cannot export empty scene to GLB".into());
     }
+    // Without textures each textured mesh is swapped for a copy that keeps the maps' mean
+    // colours; meshes shared by several nodes stay shared so deduplication is unchanged.
+    let plain: HashMap<usize, std::sync::Arc<PolyMesh>> = if opts.textures {
+        HashMap::new()
+    } else {
+        nodes
+            .iter()
+            .filter_map(|n| {
+                crate::texture::without_textures(n.mesh)
+                    .map(|m| (std::sync::Arc::as_ptr(n.mesh) as usize, std::sync::Arc::new(m)))
+            })
+            .collect()
+    };
+    let plain_nodes: Vec<crate::instancing::SceneExportNode<'_>>;
+    let nodes = if plain.is_empty() {
+        nodes
+    } else {
+        plain_nodes = nodes
+            .iter()
+            .map(|n| crate::instancing::SceneExportNode {
+                name: n.name,
+                group: n.group,
+                mesh: plain.get(&(std::sync::Arc::as_ptr(n.mesh) as usize)).unwrap_or(n.mesh),
+                trs: n.trs,
+            })
+            .collect();
+        &plain_nodes
+    };
 
     let (prototypes, instances): (Vec<&std::sync::Arc<PolyMesh>>, Vec<DedupInstance<'_>>) =
         if opts.deduplicate {
@@ -775,6 +887,7 @@ pub fn write_scene_glb_bytes_with_options(
     let mut gltf_materials: Vec<serde_json::Value> = Vec::new();
     let mut mat_dedup: HashMap<String, usize> = HashMap::new();
     let mut used_extensions: BTreeSet<&'static str> = BTreeSet::new();
+    let mut textures = GltfTextures::default();
     let mut gltf_meshes: Vec<serde_json::Value> = Vec::new();
     let mut proto_to_gltf_mesh: Vec<Option<usize>> = vec![None; prototypes.len()];
 
@@ -853,7 +966,7 @@ pub fn write_scene_glb_bytes_with_options(
                 let key = gltf_material_dedup_key(mat);
                 let mslot = *mat_dedup.entry(key).or_insert_with(|| {
                     let idx = gltf_materials.len();
-                    gltf_materials.push(build_gltf_material(mat, &mut used_extensions));
+                    gltf_materials.push(build_gltf_material(mat, &mut used_extensions, &mut textures));
                     idx
                 });
                 prim["material"] = serde_json::json!(mslot);
@@ -1151,6 +1264,10 @@ pub fn write_scene_glb_bytes_with_options(
     if gltf_nodes.is_empty() || root_node_indices.is_empty() {
         return Err("scene had no non-empty meshes to export".into());
     }
+    let images = textures.write(&mut bin, bviews.len()).map(|(views, images, texs, samplers)| {
+        bviews.extend(views);
+        (images, texs, samplers)
+    });
     while bin.len() % 4 != 0 { bin.push(0); }
 
     let mut root = serde_json::json!({
@@ -1165,6 +1282,11 @@ pub fn write_scene_glb_bytes_with_options(
     });
     if !gltf_materials.is_empty() {
         root["materials"] = serde_json::json!(gltf_materials);
+    }
+    if let Some((images, texs, samplers)) = images {
+        root["images"] = images;
+        root["textures"] = texs;
+        root["samplers"] = samplers;
     }
     if used_gpu_instancing {
         used_extensions.insert("EXT_mesh_gpu_instancing");
@@ -2270,7 +2392,9 @@ pub fn export_mesh_bytes_with_unit(mesh: &PolyMesh, ext: &str, unit: Unit) -> Re
         "3mf" => write_3mf_bytes_with_unit(mesh, unit),
         "step" | "stp" => write_step_bytes_with_unit(mesh, unit),
         "html" | "htm" => {
-            let glb = write_glb_bytes_with_unit(mesh, true, unit)?;
+            // The viewer draws material colours only, so textured parts show their maps' mean colour.
+            let plain = crate::texture::without_textures(mesh);
+            let glb = write_glb_bytes_with_unit(plain.as_ref().unwrap_or(mesh), true, unit)?;
             Ok(crate::viewer::viewer_html(
                 "CodeSculpt model",
                 &[crate::viewer::ViewerModel {
