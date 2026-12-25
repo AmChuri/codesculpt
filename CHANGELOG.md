@@ -80,8 +80,8 @@
 - Faster kernel (upstream Sculta 0.5 speed series): Boolean splitting and welding, BVH builds,
   triangulation, validation, STL reading and PNG checksums. Bench scripts run about 20% faster
   (lattice-sphere 975 to 714 ms) and every example's output is byte-identical.
-- Shorter language spec for LLMs: `codesculpt spec` is 906 `o200k` tokens (was 1,112) and the four MCP
-  tools are 1,396 (was 1,610). Details for parameters, animation and checks moved to new inspect
+- Shorter language spec for LLMs: `codesculpt spec` went from 1,112 to 906 `o200k` tokens before the
+  0.5 ports and 2D sketches; with all of them it is 972, and the four MCP tools are 1,484 (were 1,610). Details for parameters, animation and checks moved to new inspect
   topics `params` and `anim` (and `expect`, now listed); `mat` texture keys are in topic `uv`.
 - Print MCP replies are compact JSON (about 30% fewer bytes), and `top_candidates` lists up to 5
   runner-up orientations by score without repeating `best` (upstream #797).
@@ -130,6 +130,12 @@
   `deform("noise")` (same bits native and WASM), `scatter()`, `vcolor(ramp=)`, `| intent()` to mark
   lint findings as wanted, and A4 PDF blueprints (`--draw x.pdf`). Example:
   `examples/scene/rock-garden.sculpt`.
+
+- 2D sketches: `rect2d`, `circle2d`, `poly2d`, `slot2d`, `text2d` and exact 2D booleans (`union2d`,
+  `cut2d`, `intersect2d`, holes kept), `offset2d`, `fillet2d`, `chamfer2d`, moves and arrays, used by
+  `extrude2d`, `revolve`, `loft` and `sweep`: `extrude2d(rect2d(60, 40) | fillet2d(6) |
+  cut2d(circle2d(5)), 0, 5)`. `smooth_add`, `smooth_cut` and `smooth_intersect` blend two parts with
+  a rounded seam. Inspect topic `sketch`; example `examples/sketch_plate.sculpt`.
 
 ### Fixed
 

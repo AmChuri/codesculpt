@@ -102,7 +102,7 @@ Prints `codesculpt <version>` and the `CodeSculpt-Pipe` header.
 
 ## 4. Wire up the MCP server (if requested)
 
-CodeSculpt's MCP server exposes **4 tools** (`eval`, `inspect`, `tx`, `export`) in about 1,430 `o200k` tokens, most of it the language spec.
+CodeSculpt's MCP server exposes **4 tools** (`eval`, `inspect`, `tx`, `export`) in about 1,480 `o200k` tokens, most of it the language spec.
 
 Choose the command matching Step 3:
 - **Path A (npm WASM):** command `"npx"`, args `["-y", "-p", "codesculpt", "codesculpt-mcp"]`

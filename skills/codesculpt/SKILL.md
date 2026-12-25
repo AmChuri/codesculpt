@@ -63,7 +63,7 @@ Connect `codesculpt-mcp` (native binary) or `npx -y -p codesculpt codesculpt-mcp
   }
 }
 ```
-Exposed tools (4 tools, ~1,430 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
+Exposed tools (4 tools, ~1,480 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
 - `eval` — Run transactional `CodeSculpt-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
 - `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "maker"|"deform"|"curves"|"uv"|"remesh"|"scene"`).
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.
@@ -77,7 +77,7 @@ Exposed tools (4 tools, ~1,430 `o200k` tokens total, Native = WASM parity; optio
 ### Option B — CLI (single-shot Unix pipes)
 Use either the compiled native binary (`codesculpt`) or the cross-platform npm CLI (`npx -y codesculpt`):
 ```bash
-codesculpt spec                                       # Print ~940-token core language reference
+codesculpt spec                                       # Print ~970-token core language reference
 codesculpt spec --topic maker                         # Load a topic: maker | deform | curves | uv | remesh | scene
 codesculpt spec --gbnf                                # Print GBNF grammar for constrained decoding
 codesculpt lint --json script.sculpt                   # Deterministic Layer A lint + contact graph
@@ -180,6 +180,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - `maker`: `pot`, `tray`, `lidbox`, `plaque`, `star`, `rrect`, `teardrop`, `peg`, `dovetail`, `snap_hook`, `magnet`, `fit`, `outline`, `heightmap`, `trace`, `polyhedron`, `displace`, `lay_flat`, `copies`, `arrange`, `print`, `.bambu.3mf`, `.html`, `.studio.png`
   - `deform`: `solidify(t, offset=-1.0, open_top=false)`, `deform("bend"|"twist"|"taper"|"curve"|"lattice", ...)`
   - `curves`: `bezier([...])`, `nurbs([...])`, `sweep(profile2d, path3d, scale_end=, twist=)`
+  - `sketch`: `rect2d(60, 40) | fillet2d(6) | cut2d(circle2d(5))` 2D profiles (booleans, `offset2d`, `fillet2d`, `chamfer2d`) for `extrude2d`/`revolve`/`loft`/`sweep`; `smooth_add(b, r)` blends
   - `uv`: `smooth(angle=35)`, `flat()`, `unwrap()`, `vcolor()` (`COLOR_0`), `decimate(ratio=)`
   - `remesh`: `remesh(voxel_size=)`, `bisect(normal=, offset=)`
   - `scene`: `camera("hero")`, `light("area")`, `lights("studio")`, `world("sky"|hdri="x.hdr")` (the shot), `group("a/b")` parent nodes, `inst(proto, at=[...])` copies sharing one mesh (scatter with it, not `add`), `pivot("base")`, multi-part `--scene` / `scene: true` exports across `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, `.svg`
