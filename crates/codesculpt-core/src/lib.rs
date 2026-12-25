@@ -16,6 +16,8 @@ pub mod arrange;
 pub mod bambu;
 pub mod blender;
 pub mod boolean;
+pub mod boundary;
+pub mod box_grid;
 #[doc(hidden)]
 pub mod bvh4;
 mod cdt;
