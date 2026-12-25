@@ -118,6 +118,51 @@ apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in ra
 | Export pivots & smoothing | `pivot("origin"\|"center"\|"base")` and `smooth(50)` / `flat()` as bare statements set scene export defaults (parts are auto-smoothed at 35 degrees otherwise); `part \| pivot("base")` or `part \| pivot((x, y, z))` sets one part's glTF node origin; bare `obj_up("y"\|"z")` sets the up axis of `.obj` exports (default `"z"`) |
 | Queries, state, and units | `clearance(a, b)`, `section(part, z)`, `units("m\|cm\|mm\|um\|in\|ft")`, `checkpoint(tag)`, `rollback(tag)`, `undo()`, `del(name)` |
 
+## Requirements: `expect()`
+
+`expect(part, key=value, ...)` writes a requirement into the script; the run measures it and reports it, so checking a model costs no extra turn.
+When every check passes the observation ends with one line, `EXPECT: 5/5 ok`.
+Each failed check adds one line with the measured value, the wanted value and the fix:
+
+```text
+units("mm")
+base, lid = lidbox(80, 60, 40, fit="snug", print=false)   # lid on the box, to check the fit
+expect(lid, fits=base, clearance="slip")
+expect(base, size=(80, 60, 40), min_wall=1.8, on_bed=true, printable="a1")
+```
+
+```text
+EXPECT: 4/5 ok
+EXPECT FAIL line 3: lid fits base: clearance 0.15 per side, want 0.25±0.05 (fit("slip")); too tight: make lid 0.2 smaller across (0.1 per side)
+```
+
+| Key | Checks | Passes when |
+| --- | --- | --- |
+| `size=(x, y, z)` | Bounding-box size | Each axis within `tol` |
+| `min_size=(x, y, z)`, `max_size=(x, y, z)` | Bounding-box size | Each axis at least / at most the value |
+| `fits=other` | Per-side clearance between the part and `other` in sections across `axis` (default `z`), over the height they share | The tightest section is within `clearance`; neither part runs into the other's material |
+| `clearance=` | Wanted clearance for `fits=`: a number (± 0.05 mm), a `(low, high)` range or a fit name (`"snug"` = `fit("snug")` ± 0.05 mm) | Default `(0.1, 0.4)` mm, `fit("press")` to `fit("loose")` |
+| `axis=x\|y\|z` | Direction `fits=` slides in | Default `z` |
+| `touches=other` | Surface contact (within 0.05 mm, or overlapping) | The parts meet |
+| `no_overlap=other` | Volume overlap | The parts do not interpenetrate (flush contact is fine) |
+| `min_wall=t` | Measured wall thickness (1st percentile, as `lint --min-wall`) | Thinnest 1% is at least `t` |
+| `volume=v`, `mass=g` | Enclosed volume (model units³); solid mass in grams at `density=` g/cm³ (default `1.24`, PLA) | Within 1%, or inside a `(low, high)` range |
+| `watertight=true` | Closed, consistently wound, manifold solid | As given |
+| `bodies=n` | Separate solid pieces (a sealed inner cavity is not a piece) | Equal, or inside a `(low, high)` range |
+| `on_bed=true` | Lowest point at z = 0 | Within `tol` |
+| `centered=true` | Bounding-box centre at x = y = 0 | Within `tol` |
+| `holes=n`, `hole=d` | Round bores found by `features()` (`hole=` filters them by diameter) | `n` bores (of diameter `d` ± `tol` when both are given); `hole=` alone: at least one |
+| `printable="a1"` | The `--print` check (`"p1s/petg"`, `true` = `a1/pla`) of the part alone, or of the whole plate with no part: `expect(printable="a1")` | No blocking issues |
+| `tol=` | Length tolerance of `size`, `hole`, `on_bed`, `centered` and `fits` | Default 0.1 mm (0.05 mm for clearances), in model units |
+
+- **Where it is checked.** An `expect()` measures the parts as they are on its line. Put expects at the end of the script to check the final parts, or right after an assembly step to check a fit before the parts are laid out for printing (as `lidbox(..., print=false)` above).
+- **Report-only by default.** A failed check does not fail the run: the scene is kept and exported, and the exit code is unchanged. `codesculpt eval --strict-expect` and MCP `eval({ strict_expect: true })` turn a failed check into an error: the script is rolled back, nothing is written, and the CLI exits `4`.
+- **Errors.** A malformed `expect()` is a script error, as any other call: an unknown key lists the valid ones (`unknown keyword argument 'fit' — did you mean 'fits'? (valid: size, min_size, ...)`).
+- **Output.** `--json` adds an `expect` object (`ok`, `passed`, `total` and every check with its `line`, `part`, `check`, `ok` and `text`). A script without `expect()` gives exactly the output it gave before.
+- **Cost.** Measurements reuse the per-part caches of `lint` and `features()`; `printable=` costs as much as `--print`. A script without `expect()` does no extra work.
+- `printable=` needs the print checker of the native CLI or `codesculpt-mcp`; elsewhere (WASM, `codesculpt-server`) it is reported as `EXPECT SKIP` and not counted.
+- `expect()` returns `true` when every check on its line passed, so `assert expect(lid, fits=base)` makes one check hard in any build.
+
 > **`on(base, gap=0)` is a Z-only, absolute placement.** It sets the part's lowest point to `base`'s highest point plus `gap`, and leaves the part's own X/Y untouched — it does **not** centre the part on `base`. Chain `| move(x, y, 0)` afterwards to offset or centre it. Because the placement is absolute, a part authored at `z=100` and one authored at `z=-100` land in the same place.
 
 ## Semantic selectors

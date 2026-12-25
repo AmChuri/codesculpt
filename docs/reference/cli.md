@@ -32,6 +32,7 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `--unit`, `-u <m\|cm\|mm\|um\|in\|ft>` | `m` | Yes | Yes | Set initial scene model unit before evaluating script. |
 | `--strict` | Enabled | Yes | Yes | Enforce watertightness, zero non-manifold edges, finite vertices, and non-degenerate volume. |
 | `--no-strict` | Disabled | Yes | Yes | Disable strict invariant rejection and exit code `3`. |
+| `--strict-expect` | Disabled | Yes | No | A failed [`expect()`](language-and-formats.md#requirements-expect) check is an error: the script is rolled back, nothing is written and the exit code is `4`. Without it, each failure is an `EXPECT FAIL line N: ...` line and the run carries on. |
 | `--critique` | Disabled | Yes | Yes | Append deterministic craftsmanship lint & assembly contact diagnostics. |
 | `--json` | Disabled | Yes | Yes | Print full `Observation` JSON to stdout instead of compact text. |
 | `--terse` | Disabled | Yes | Yes | One short line per healthy part (`- base ok size=[..] at=[..] vol=..`); parts with problems keep the full diagnostic line. Also `CODESCULPT_TERSE=1`. |
@@ -139,8 +140,11 @@ The default `quad` shows front, right, top and isometric views. When a projected
 | `1` | Script syntax/evaluation error, export error, or file I/O error. |
 | `2` | Invalid CLI argument, missing required flag value, or unknown subcommand. |
 | `3` | Strict manifold/invariant check failed (`--strict` auto-rollback or `obs.ok == false`, e.g. `WT!=ok`, `NM>0`, self-intersection). For `slice`: no slicer found. |
+| `4` | An `expect()` check failed and `--strict-expect` was given. |
 
 Issues on the `--print` line do not change the exit code: a model that evaluates is exit `0` even when the line lists issues. Read the line (or `print.ok` in `--json` output).
+
+Failed `expect()` checks do not change the exit code either, unless `--strict-expect` is given. Read the `EXPECT:` line (or `expect.ok` in `--json` output).
 
 ## Lint codes
 
