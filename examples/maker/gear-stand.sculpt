@@ -1,0 +1,23 @@
+units("mm")
+# Helical gear pair on a soft-cornered stand: chord_tol(), superellipse(), fillet(shape=),
+# hull(), linspace() with a comprehension filter, slices, gear(helix=) and vcolor(fn=)
+chord_tol(0.02)
+M = 2
+Z1 = 14
+Z2 = 28
+CD = M * (Z1 + Z2) / 2
+X = [-CD / 2, CD / 2]
+# stand: a squarish outline, its top edge rounded with a flatter-than-round profile
+stand = extrude2d(superellipse(CD / 2 + 50, 34, n=5), 0, 6) | fillet(top_rim, 2, segs=8, shape=0.7)
+# a rounded finger slot at the right end, cut from the hull of two pins
+_slot = hull(cyl(4, 20, at=(60, -10, 0)), cyl(4, 20, at=(60, 10, 0)))
+# a row of dimples at the left end, the middle one left out
+_dimples = [sphere(1.6, at=(-58, y, 6)) for y in linspace(-24, 24, 9)[1:-1] if abs(y) > 5]
+stand = stand | cut(_slot) | cut(_dimples) | vcolor(fn=(p, n) -> (0.25, 0.45, 0.85) if n[2] > 0.5 else (0.15, 0.25, 0.5))
+_posts = [cyl(2.5, 10, at=(x, 0, 0), z0=6) for x in X]
+stand = stand | add(_posts)
+# opposite helix hands mesh on parallel shafts; the wheel turns half a tooth (Z2 is even)
+pinion = gear(Z1, m=M, h=8, bore=2.5 + fit("slip"), helix=20, z0=7) | move(X[0], 0, 0) | color(0.95, 0.71, 0.19)
+wheel = gear(Z2, m=M, h=8, bore=2.5 + fit("slip"), helix=-20, z0=7) | rot(0, 0, 180 / Z2) | move(X[1], 0, 0) | color(0.9, 0.42, 0.1)
+expect(wheel, no_overlap=pinion)
+expect(stand, on_bed=true, bodies=1)
