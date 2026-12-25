@@ -239,6 +239,9 @@ pub struct Scene {
     pub assets: BTreeMap<String, Vec<u8>>,
     pub query_notes: Vec<String>,
     pub eval_warnings: Vec<String>,
+    /// Time the script runs at (`t`, `frame`, `frames`, `fps`) and its `animate(...)` request
+    /// (boxed, so the scene stays small where it sits in enums).
+    pub anim: Box<crate::anim::AnimState>,
 }
 
 impl Default for Scene {
@@ -287,6 +290,7 @@ impl Scene {
             assets: BTreeMap::new(),
             query_notes: Vec::new(),
             eval_warnings: Vec::new(),
+            anim: Box::default(),
         }
     }
 

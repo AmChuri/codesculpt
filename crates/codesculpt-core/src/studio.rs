@@ -40,6 +40,9 @@ pub struct StudioOpts {
     pub seed: u64,
     /// light (default) or dark studio
     pub backdrop: Backdrop,
+    /// Frame this box (low, high corner) instead of the parts: camera, floor and lights then stay
+    /// put while parts move or turn, so every frame of an animation shares one shot.
+    pub fit: Option<(Vec3, Vec3)>,
 }
 
 impl StudioOpts {
@@ -84,6 +87,7 @@ impl Default for StudioOpts {
             floor: true,
             seed: 1,
             backdrop: Backdrop::Light,
+            fit: None,
         }
     }
 }
@@ -492,6 +496,19 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
             hi = vmax(hi, p);
         }
     }
+    // an animation frames the box every frame fits in (its 8 corners stand in for the vertices)
+    let fit_corners: Option<Vec<Vec3>> = o.fit.map(|(a, b)| {
+        (lo, hi) = (vmin(a, b), vmax(a, b));
+        (0..8)
+            .map(|k| Vec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z }))
+            .collect()
+    });
+    let points = || -> Box<dyn Iterator<Item = Vec3> + '_> {
+        match &fit_corners {
+            Some(c) => Box::new(c.iter().copied()),
+            None => Box::new(tris.iter().flat_map(|t| t.p)),
+        }
+    };
     let center = (lo + hi) * 0.5;
     let radius = (hi - lo).len() * 0.5;
     // side views look down more on flat parts (plaques, coasters) so the face stays readable
@@ -520,22 +537,18 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
     // re-aim at the middle of the parts as seen from this side, then take the closest distance
     // at which every vertex stays inside the frame (8% margin)
     let (mut rx, mut ry) = ((f64::MAX, f64::MIN), (f64::MAX, f64::MIN));
-    for t in &tris {
-        for p in t.p {
-            let q = p - center;
-            let (x, y) = (q.dot(right), q.dot(up));
-            rx = (rx.0.min(x), rx.1.max(x));
-            ry = (ry.0.min(y), ry.1.max(y));
-        }
+    for p in points() {
+        let q = p - center;
+        let (x, y) = (q.dot(right), q.dot(up));
+        rx = (rx.0.min(x), rx.1.max(x));
+        ry = (ry.0.min(y), ry.1.max(y));
     }
     let center = center + right * ((rx.0 + rx.1) * 0.5) + up * ((ry.0 + ry.1) * 0.5);
     let mut dist = radius * 0.5;
-    for t in &tris {
-        for p in t.p {
-            let q = p - center;
-            let (x, y, z) = (q.dot(right).abs(), q.dot(up).abs(), q.dot(fwd));
-            dist = dist.max(x / (th * aspect * 0.92) - z).max(y / (th * 0.92) - z);
-        }
+    for p in points() {
+        let q = p - center;
+        let (x, y, z) = (q.dot(right).abs(), q.dot(up).abs(), q.dot(fwd));
+        dist = dist.max(x / (th * aspect * 0.92) - z).max(y / (th * 0.92) - z);
     }
     let eye = center + dir * dist;
     let floor_z = lo.z;
