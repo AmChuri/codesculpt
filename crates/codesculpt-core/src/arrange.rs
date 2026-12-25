@@ -170,6 +170,8 @@ pub struct SlicerPlan {
     pub layout: Option<Layout>,
     /// per-part slicer settings (`| print(...)`), by part or instance name
     pub settings: std::collections::BTreeMap<String, crate::bambu::ObjectSettings>,
+    /// filament swaps by height for the whole plate (`layer_colors([...])`)
+    pub layer_colors: Option<crate::fab::layer_colors::LayerColors>,
 }
 
 /// Columns of Bambu Studio / OrcaSlicer's plate grid for `count` plates
@@ -580,7 +582,7 @@ pub fn arrange(scene: &mut Scene, o: &ArrangeOpts) -> Result<ArrangeReport, Scen
             colours.push(c);
         }
     }
-    let tower = o.tower.unwrap_or(colours.len() > 1 || !scene.bambu_changes.is_empty());
+    let tower = o.tower.unwrap_or(colours.len() > 1 || !scene.bambu_changes.is_empty() || scene.slicer.layer_colors.is_some());
     let keep_out: Vec<Rect> = if tower && bw > 2.0 * TOWER_ZONE_MM && bd > 2.0 * TOWER_ZONE_MM {
         vec![Rect { x: 0.0, y: bd - TOWER_ZONE_MM, w: TOWER_ZONE_MM, d: TOWER_ZONE_MM }]
     } else {

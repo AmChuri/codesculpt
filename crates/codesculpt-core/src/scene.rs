@@ -1920,7 +1920,7 @@ impl Scene {
             .collect();
         // one part alone is not the arranged plate set: it keeps the classic centred layout
         let layout = if all { self.slicer.layout.as_ref() } else { None };
-        crate::bambu::bambu_3mf_with(&parts, self.unit, &self.bambu_changes, layout).map_err(SceneError::OpFailed)
+        crate::bambu::bambu_3mf_full(&parts, self.unit, &self.bambu_changes, layout, self.slicer.layer_colors.as_ref()).map_err(SceneError::OpFailed)
     }
 
     pub fn export(&self, path: &Path, part_opt: Option<&str>) -> Result<MeshInvariants, SceneError> {

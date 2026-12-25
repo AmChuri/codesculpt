@@ -1,0 +1,5 @@
+units("mm")
+# one nozzle, three colours by height: white plate, red letters, black letter tops
+sign = plaque(90, 40, t=3, r=4)
+  | union(text3d("HELLO", height=16, depth=4) | move(0, 0, 2.99))
+layer_colors([(0, "white"), (3.0, "red"), (6.2, "black")])
