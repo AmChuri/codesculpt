@@ -16,7 +16,7 @@ mod view_cmd;
 use codesculpt_core::render::RenderMode;
 use codesculpt_core::{LintOptions, LintProfile, MeshInvariants, Scene, Unit};
 use codesculpt_lang::{
-    eval_script_typed, spec_topic, Dialect, SPEC_COMPACT, SPEC_PIPE, SPEC_PIPE_GBNF,
+    eval_script_opts, spec_topic, Dialect, EvalOptions, ExpectReport, SPEC_COMPACT, SPEC_PIPE, SPEC_PIPE_GBNF,
 };
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -41,7 +41,7 @@ fn write_stdout_line(line: &str) -> bool {
 
 /// One usage line per subcommand: `codesculpt --help` lists them all, `codesculpt CMD --help` prints one.
 const USAGES: &[(&str, &str)] = &[
-    ("eval", "codesculpt eval [--scene] [--terse] [--out FILE]... [--render PNG] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--print [PRINTER[/MATERIAL]]] [--json] [--dialect pipe|compact] [file|-]"),
+    ("eval", "codesculpt eval [--scene] [--terse] [--out FILE]... [--render PNG] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--print [PRINTER[/MATERIAL]]] [--strict-expect] [--json] [--dialect pipe|compact] [file|-]"),
     ("lint", "codesculpt lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--min-wall LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]"),
     ("render", "codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] [--camera FILE] --out preview.png [file|-]"),
     ("view", view_cmd::USAGE),
@@ -85,6 +85,8 @@ const KEY_OPTIONS: &str = "KEY OPTIONS:\n\
   --json                Emit machine-readable JSON observation to stdout\n\
   --print [P[/M]]       Append a one-line printability check of every part on the plate\n\
                         (default a1/pla; e.g. --print p1s/petg): `PRINT a1/pla: ok` or the issues\n\
+  --strict-expect       A failed expect() check is an error (exit 4, nothing written);\n\
+                        default: report `EXPECT FAIL line N: ...` and carry on\n\
   --pivot MODE          glTF node origin for every part: origin|center|base (default: origin)\n\
   --smooth DEG          Default auto-smooth angle for parts that never call smooth()/flat() (0 = flat)\n\
   --obj-up y|z          Up axis of .obj exports: y for Blender/three.js, z as modelled (default: z)";
@@ -93,7 +95,8 @@ const EXIT_CODES: &str = "EXIT CODES:\n\
   0  Success\n\
   1  Script, I/O, or export error\n\
   2  Invalid CLI usage or flag\n\
-  3  Strict manifold/invariant check failed";
+  3  Strict manifold/invariant check failed\n\
+  4  An expect() check failed with --strict-expect";
 
 fn print_help() {
     let usage: Vec<&str> = USAGES.iter().map(|(_, u)| *u).collect();
@@ -458,6 +461,7 @@ fn main() {
     let mut preset_option = false;
     let mut in_file: Option<String> = None;
     let mut print_spec: Option<String> = None;
+    let mut strict_expect = false;
     let mut options_ended = false;
 
     let mut i = 1;
@@ -587,6 +591,10 @@ fn main() {
             }
             "--no-strict" => {
                 strict = false;
+                i += 1;
+            }
+            "--strict-expect" => {
+                strict_expect = true;
                 i += 1;
             }
             "--no-fs" => {
@@ -844,10 +852,16 @@ fn main() {
         scene
     };
 
+    // expect(..., printable=) runs the same check as --print
+    let eval_opts = EvalOptions {
+        strict_expect,
+        print_check: Some(|s, spec| codesculpt_print::print_brief(s, spec).map(|b| (b.ok, b.line))),
+        ..EvalOptions::default()
+    };
     let mut scene = new_scene();
     let mut result = match &script_dir {
-        Some(dir) => eval_in_dir(&mut scene, dialect, &src, dir).unwrap_or_else(|e| fail_io(e)),
-        None => eval_script_typed(&mut scene, dialect, &src),
+        Some(dir) => eval_in_dir(&mut scene, dialect, &src, dir, &eval_opts).unwrap_or_else(|e| fail_io(e)),
+        None => eval_script_opts(&mut scene, dialect, &src, &eval_opts),
     };
     // Scripts written for the old cwd-relative lookup keep working: when an asset is missing next
     // to the script, retry once from the current directory and say so.
@@ -858,7 +872,7 @@ fn main() {
         if let Err(e) = &result {
             if is_missing_file_error(&e.to_string()) {
                 let mut cwd_scene = new_scene();
-                if let Ok(obs) = eval_script_typed(&mut cwd_scene, dialect, &src) {
+                if let Ok(obs) = eval_script_opts(&mut cwd_scene, dialect, &src, &eval_opts) {
                     eprintln!(
                         "NOTE: asset paths were resolved from the current directory; relative paths in a script now resolve from the script's folder ('{}')",
                         script_dir.as_deref().unwrap_or(Path::new(".")).display()
@@ -871,7 +885,7 @@ fn main() {
     }
 
     match result {
-        Ok(mut obs) => {
+        Ok((mut obs, expect_report)) => {
             let total_objs = scene.part_names().len() + scene.total_instance_count();
             let wrote_any = !out_paths.is_empty() || render_path.is_some() || draw_path.is_some();
             // A scene of only instances has no last part: every format then writes all of them.
@@ -1021,7 +1035,7 @@ fn main() {
                     write_stdout_line(&rep.full_text());
                 }
             } else if as_json {
-                if lint_report.is_some() || print_brief.is_some() {
+                if lint_report.is_some() || print_brief.is_some() || !expect_report.is_empty() {
                     let mut val = serde_json::to_value(&obs)
                         .expect("Observation serialization is infallible");
                     if let Some(obj) = val.as_object_mut() {
@@ -1034,6 +1048,9 @@ fn main() {
                         }
                         if let Some(pb) = &print_brief {
                             obj.insert("print".into(), print_brief_json(pb));
+                        }
+                        if !expect_report.is_empty() {
+                            obj.insert("expect".into(), expect_json(&expect_report));
                         }
                     }
                     write_stdout_line(&val.to_string());
@@ -1067,9 +1084,28 @@ fn main() {
             if strict && e.is_invariant_violation() {
                 process::exit(3);
             }
+            if e.is_expect_failure() {
+                process::exit(4);
+            }
             process::exit(1);
         }
     }
+}
+
+/// `expect` object of `--json`: counts and every check (`skipped` only when true).
+fn expect_json(report: &ExpectReport) -> serde_json::Value {
+    let checks: Vec<serde_json::Value> = report
+        .checks
+        .iter()
+        .map(|c| {
+            let mut v = serde_json::json!({ "line": c.line, "part": c.part, "check": c.check, "ok": c.ok, "text": c.text });
+            if c.skipped {
+                v["skipped"] = serde_json::json!(true);
+            }
+            v
+        })
+        .collect();
+    serde_json::json!({ "ok": report.all_ok(), "passed": report.passed(), "total": report.total(), "checks": checks })
 }
 
 fn print_brief_json(pb: &Result<codesculpt_print::PrintBrief, String>) -> serde_json::Value {
@@ -1081,15 +1117,12 @@ fn print_brief_json(pb: &Result<codesculpt_print::PrintBrief, String>) -> serde_
 
 /// Evaluate `src` with `dir` as the working directory, so relative asset paths resolve next to the
 /// script; the previous working directory is restored before any output path is used.
-fn eval_in_dir(
-    scene: &mut Scene,
-    dialect: Dialect,
-    src: &str,
-    dir: &Path,
-) -> Result<Result<codesculpt_core::Observation, codesculpt_lang::LangError>, String> {
+type EvalResult = Result<(codesculpt_core::Observation, ExpectReport), codesculpt_lang::LangError>;
+
+fn eval_in_dir(scene: &mut Scene, dialect: Dialect, src: &str, dir: &Path, opts: &EvalOptions) -> Result<EvalResult, String> {
     let here = std::env::current_dir().map_err(|e| format!("cannot read the current directory: {e}"))?;
     std::env::set_current_dir(dir).map_err(|e| format!("cannot enter script folder '{}': {e}", dir.display()))?;
-    let res = eval_script_typed(scene, dialect, src);
+    let res = eval_script_opts(scene, dialect, src, opts);
     std::env::set_current_dir(&here).map_err(|e| format!("cannot return to '{}': {e}", here.display()))?;
     Ok(res)
 }

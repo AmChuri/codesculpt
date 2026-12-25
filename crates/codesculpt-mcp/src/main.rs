@@ -1,4 +1,4 @@
-//! codesculpt-mcp: Compact stdio JSON-RPC 2.0 MCP server (~1,280 o200k tokens across 4 tools).
+//! codesculpt-mcp: Compact stdio JSON-RPC 2.0 MCP server (~1,350 o200k tokens across 4 tools).
 //!
 //! Tools:
 //!   1. `eval`    — Execute transactional CodeSculpt-Pipe code; returns compact state & spatial diff
@@ -8,7 +8,7 @@
 
 use codesculpt_core::invariants::DisplayVolume;
 use codesculpt_core::{Scene, SceneError};
-use codesculpt_lang::{eval_script, spec_topic, Dialect, SPEC_PIPE};
+use codesculpt_lang::{eval_script_opts, spec_topic, Dialect, EvalOptions, SPEC_PIPE};
 use serde_json::{json, Value};
 use std::fs::OpenOptions;
 use std::io::{self, Write};
@@ -99,6 +99,7 @@ fn tools_schema() -> Value {
                 "properties": {
                     "code": { "type": "string" },
                     "strict": { "type": "boolean" },
+                    "strict_expect": { "type": "boolean" },
                     "out": { "type": "array", "items": { "type": "string" }, "description": "Export/render paths (.png returns inline)." },
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
@@ -476,7 +477,7 @@ fn export_paths(
 
 /// The argument names of each tool, as in `tools_schema()` (a test keeps the two equal).
 const TOOL_ARGUMENTS: &[(&str, &[&str])] = &[
-    ("eval", &["code", "out", "part", "print", "scene", "size", "strict", "view"]),
+    ("eval", &["code", "out", "part", "print", "scene", "size", "strict", "strict_expect", "view"]),
     ("inspect", &["lint", "part", "topic"]),
     ("tx", &["action", "tag"]),
     ("export", &["part", "path", "paths", "scene", "size", "view"]),
@@ -515,7 +516,13 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             check_out_paths(&out_paths)?;
             let options = export_options(args, &out_paths)?;
             scene.strict_manifold = opt_bool(args, "strict")?.unwrap_or(true);
-            let obs = eval_script(scene, Dialect::Pipe, code).map_err(|e| format!("ERR: {e}"))?;
+            // expect() is report-only unless strict_expect; printable= runs the PRINT check
+            let opts = EvalOptions {
+                strict_expect: opt_bool(args, "strict_expect")?.unwrap_or(false),
+                print_check: Some(|s, spec| codesculpt_print::print_brief(s, spec).map(|b| (b.ok, b.line))),
+                ..EvalOptions::default()
+            };
+            let (obs, _) = eval_script_opts(scene, Dialect::Pipe, code, &opts).map_err(|e| format!("ERR: {e}"))?;
             let mut lines = vec![obs.text];
             if let Some(crit) = scene.lint(codesculpt_core::LintOptions::default()).critique_text() {
                 lines.push(crit);
@@ -1032,6 +1039,42 @@ mod tests {
         assert!(r.text.contains("PRINT: unknown printer 'nope'"), "{}", r.text);
     }
 
+    #[test]
+    fn expect_reports_and_strict_expect_rolls_back() {
+        let mut scene = Scene::new();
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": "units(\"mm\")\nkeep = box(5, 5, 5, at=(20, 0, 0))" }));
+        assert!(!r.is_error, "{}", r.text);
+        let code = "lid = box(10, 10, 4, z0=2)\nexpect(lid, size=(10, 10, 4), on_bed=true)";
+        let fail = "EXPECT FAIL line 2: lid bottom at z=2, want 0; add | align_z0() (or | lay_flat())";
+
+        // strict_expect: the failed check is an error and the scene is as it was
+        let rev = scene.revision();
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": code, "strict_expect": true }));
+        assert!(r.is_error, "{}", r.text);
+        assert_eq!(r.text, format!("ERR: expect: 1 of 2 checks failed (strict: script rolled back)\n{fail}"));
+        assert_eq!(scene.part_names(), vec!["keep".to_string()]);
+        assert_eq!(scene.revision(), rev);
+
+        // default: report-only, the part is kept
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": code }));
+        assert!(!r.is_error, "{}", r.text);
+        assert!(r.text.ends_with(&format!("\nEXPECT: 1/2 ok\n{fail}")), "{}", r.text);
+        assert_eq!(scene.part_names().len(), 2);
+
+        // passing checks are one line; printable= runs the real print check
+        let r = handle_tool_call(
+            &mut scene,
+            "eval",
+            &json!({ "code": "lid = lid | align_z0()\nexpect(lid, on_bed=true, printable=\"a1\")", "strict_expect": true }),
+        );
+        assert!(!r.is_error, "{}", r.text);
+        assert!(r.text.ends_with("\nEXPECT: 2/2 ok"), "{}", r.text);
+
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": "x = box(1, 1, 1)", "strict_expect": "yes" }));
+        assert_eq!(r.text, r#"ERR: 'strict_expect' must be a boolean, got "yes""#);
+        assert!(!scene.part_names().contains(&"x".to_string()));
+    }
+
     /// The npm server (bin/codesculpt-mcp.mjs) advertises the same tool descriptions.
     #[test]
     fn tool_descriptions_match_the_npm_server() {
@@ -1196,7 +1239,7 @@ mod tests {
         let r = handle_tool_call(&mut scene, "eval", &json!({ "code": "c = box(1, 1, 1)", "stirct": false }));
         assert_eq!(
             r.text,
-            "ERR: eval: unknown argument 'stirct' (valid: code, out, part, print, scene, size, strict, view)"
+            "ERR: eval: unknown argument 'stirct' (valid: code, out, part, print, scene, size, strict, strict_expect, view)"
         );
         assert_eq!(scene.part_names().len(), 1);
         let r = handle_tool_call(&mut scene, "inspect", &json!({ "lnit": true }));
