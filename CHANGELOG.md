@@ -28,6 +28,13 @@
   script replaces them instead of adding more; `del("light:*")`, `del("camera")`, `del("world")`
   remove them. A script without them renders exactly as before. Example:
   `examples/scene/lit_product.sculpt`.
+- Customizable models: `W = param("width", 64, min=44, max=120, step=1, label="Width (mm)")`
+  (numbers, choices, booleans, text; `group=` for sections). Override with `eval --set width=80`,
+  MCP eval `params: {"width": 80}` (that call only) or `session.setParams()`. An `.html` output of
+  a script with params is a customizer page: sliders and menus re-run the script in the browser,
+  STL/3MF/.bambu.3mf downloads and share links. The npm CLI and npm MCP server, the playground
+  and the hosted MCP image make these pages; native builds do with `--features customizer` (off by
+  default, so the binary stays small; without it the plain viewer is written with a NOTE).
 - `expect(part, ...)`: requirements checked in the same run, so an agent states what it wants and
   reads one line per failure with the fix (`size=`, `min_size=`, `max_size=`, `fits=` with
   `clearance=`, `touches=`, `no_overlap=`, `min_wall=`, `volume=`, `mass=`, `watertight=`,
