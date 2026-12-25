@@ -721,6 +721,25 @@ pub(crate) fn warn_if_clamped(scene: &mut Scene, op: &str, param: &str, requeste
     }
 }
 
+/// Segments round a circle of `radius`: `requested` held to `lo..=hi` (with a warning when it
+/// is outside), or, under `chord_tol()`, at least as many as the budget needs, up to
+/// `MAX_CHORD_SEGS` (with a warning when even that many are too few).
+pub(crate) fn circle_segs(scene: &mut Scene, op: &str, radius: f64, requested: usize, lo: usize, hi: usize) -> usize {
+    let Some(tol) = scene.chord_tol else {
+        warn_if_clamped(scene, op, "segs", requested, lo, hi);
+        return requested.clamp(lo, hi);
+    };
+    let max = codesculpt_core::primitives::MAX_CHORD_SEGS;
+    let (segs, capped) = codesculpt_core::primitives::segs_for_chord_tol(radius, tol, requested, max);
+    if capped {
+        let dev = radius * (1.0 - (std::f64::consts::PI / max as f64).cos());
+        scene.push_warning(format!(
+            "{op}: chord_tol({tol}) on r={radius:.4} needs more than {max} segments; at {max} the facets sit up to {dev:.6} inside the circle"
+        ));
+    }
+    segs.max(lo)
+}
+
 /// Float noise a material value may carry and still count as in range (silent), e.g. `1.0000001`.
 const RANGE_NOISE: f32 = 1e-6;
 
@@ -807,7 +826,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "clearance" | "section" => 2,
         "expect" => 1,
         "features" | "facts" => 1,
-        "checkpoint" | "rollback" | "del" | "remove" | "units" | "unit" => 1,
+        "checkpoint" | "rollback" | "del" | "remove" | "units" | "unit" | "chord_tol" => 1,
         "undo" => 0,
         "box" => 3,
         "cyl" | "cylinder" | "prism" => 4,
@@ -902,7 +921,7 @@ const CALL_NAMES: &[&str] = &[
     "expect",
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "icosphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "trace", "fit", "rrect", "ellipse", "superellipse", "lens", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "lithophane", "layer_colors", "split_for_bed", "load_scene", "load_solid", "bezier", "nurbs", "nurbs_surface", "hull",
-    "bspline", "spline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
+    "bspline", "spline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "chord_tol", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum", "exp", "log", "sign", "hypot", "linspace",
     "arrange", "copies", "print", "obj_up", "camera", "light", "lights", "world", "animate", "lerp", "ease", "pingpong", "wave", "param",
 ];
@@ -911,7 +930,7 @@ const CALL_NAMES: &[&str] = &[
 /// `def` of one of these names shadows the built-in instead of being refused.
 const SHADOWABLE_CALLS: &[&str] = &[
     "animate", "lerp", "ease", "pingpong", "wave", "exp", "log", "sign", "hypot", "linspace", "ellipse", "superellipse",
-    "lens", "hull", "nurbs_surface",
+    "lens", "hull", "nurbs_surface", "chord_tol",
 ];
 
 /// Time variables every run defines (a still: `t = 0`, `frame = 0`, `frames = 1`, `fps = 24`).
@@ -1076,6 +1095,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "group" => &["path", "name", "parts", "children"],
         "inst" | "instance" => &["part", "mesh", "proto", "at", "pos", "rot", "rotate", "scale", "group", "parent", "name"],
         "units" | "unit" => &["name", "unit"],
+        "chord_tol" => &["tol"],
         "undo" => &[],
         "box" => &["sx", "x", "w", "width", "sy", "y", "d", "depth", "sz", "z", "h", "height", "rot", "rotate", "at", "center", "z0"],
         "cyl" | "cylinder" | "prism" => &["r", "radius", "h", "height", "len", "length", "segs", "segments", "sides", "axis", "rot", "rotate", "at", "center", "z0"],
@@ -1122,8 +1142,8 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
 fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
     Some(match op_name {
         "add" | "union" | "cut" | "sub" | "diff" | "intersect" => &["other", "at", "fillet", "blend", "segs", "segments"],
-        "bevel" => &["edges", "w", "width", "r", "radius", "segs", "segments"],
-        "fillet" | "chamfer" => &["edges", "w", "width", "r", "radius", "segs", "segments"],
+        "bevel" | "fillet" => &["edges", "w", "width", "r", "radius", "segs", "segments", "shape"],
+        "chamfer" => &["edges", "w", "width", "r", "radius", "segs", "segments"],
         "displace" => &["image", "pattern", "depth", "map", "where", "repeat", "edge", "invert"],
         "emboss" | "deboss" => crate::fab_ops::EMBOSS_KW,
         "shell" => &["t", "thickness", "wall", "open_top"],
@@ -3318,6 +3338,19 @@ impl<'a> Parser<'a> {
                 self.scene.unit_set = true;
                 return Ok(Val::Bool(true));
             }
+            "chord_tol" => {
+                // the most a round part's facets may sit inside its circle, in model units; 0 = off
+                let tol = pos
+                    .first()
+                    .or_else(|| kw.get("tol"))
+                    .ok_or(format!("{ctx}: missing tolerance"))?
+                    .as_num(&ctx)?;
+                if !tol.is_finite() || tol < 0.0 {
+                    return Err(format!("{ctx}: the tolerance must be >= 0 in model units (got {tol}; 0 turns it off)"));
+                }
+                self.scene.chord_tol = (tol > 0.0).then_some(tol);
+                return Ok(Val::Bool(true));
+            }
             "undo" => {
                 self.scene.undo().map_err(|e| match e {
                     // undo() steps back a whole earlier eval; say so, since a script often expects a line.
@@ -3674,7 +3707,7 @@ impl<'a> Parser<'a> {
                     return Err(format!("{ctx}: cyl requires positive radius and height (r={r}, h={h})"));
                 }
                 let segs = whole_count(get_num_any(2, &["segs", "segments", "sides"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "cyl", "segs", segs, 3, 128);
+                let segs = circle_segs(self.scene, "cyl", r, segs, 3, 128);
                 let mut m = codesculpt_core::primitives::make_cylinder(r, h, segs, op_id);
                 orient_along_axis(&mut m, kw.get("axis").or_else(|| pos.get(3)), &ctx)?;
                 m
@@ -3687,7 +3720,7 @@ impl<'a> Parser<'a> {
                     return Err(format!("{ctx}: cone requires positive height and at least one positive radius (r0={r0}, r1={r1}, h={h})"));
                 }
                 let segs = whole_count(get_num_any(3, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "cone", "segs", segs, 3, 128);
+                let segs = circle_segs(self.scene, "cone", r0.max(r1), segs, 3, 128);
                 let mut m = codesculpt_core::primitives::make_cone(r0, r1, h, segs, op_id);
                 orient_along_axis(&mut m, kw.get("axis"), &ctx)?;
                 m
@@ -3698,14 +3731,14 @@ impl<'a> Parser<'a> {
                     return Err(format!("{ctx}: sphere requires positive radius (r={r})"));
                 }
                 let segs = whole_count(get_num_any(1, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "sphere", "segs", segs, 4, 96);
+                let segs = circle_segs(self.scene, "sphere", r, segs, 4, 96);
                 // rings= sets the latitude bands explicitly, so a low-poly ball
                 // (e.g. segs=6, rings=4) is possible; the default keeps at least 12.
                 let rings = match kw.get("rings") {
                     Some(v) => {
                         let n = whole_count(v.as_num(&ctx)?, &ctx)?;
                         warn_if_clamped(self.scene, "sphere", "rings", n, 3, 48);
-                        n
+                        n.clamp(3, 48)
                     }
                     None => (segs / 2).max(12),
                 };
@@ -3725,17 +3758,22 @@ impl<'a> Parser<'a> {
                 if min >= maj {
                     return Err(format!("{ctx}: torus minor radius (r={min}) must be less than the major radius (R={maj})"));
                 }
-                let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "torus", "segs", segs, 3, 96);
+                let asked = whole_count(get_num_any(2, &["segs", "segments"], Some(32.0))?, &ctx)?;
+                let segs = circle_segs(self.scene, "torus", maj + min, asked, 3, 96);
                 // rings= sets the tube's cross-section segments explicitly, so a
                 // low-poly ring (e.g. segs=8, rings=4) is possible; the default keeps at least 12.
                 let rings = match kw.get("rings") {
                     Some(v) => {
                         let n = whole_count(v.as_num(&ctx)?, &ctx)?;
                         warn_if_clamped(self.scene, "torus", "rings", n, 3, 48);
-                        n
+                        n.clamp(3, 48)
                     }
-                    None => (segs / 2).max(12),
+                    // under chord_tol() the tube's own circle (radius r) sets its count
+                    None => match self.scene.chord_tol {
+                        Some(_) => circle_segs(self.scene, "torus", min, (asked / 2).max(12), 3, 48)
+                            .min(codesculpt_core::primitives::MAX_CHORD_SEGS / 2),
+                        None => (segs / 2).max(12),
+                    },
                 };
                 codesculpt_core::primitives::make_torus(maj, min, segs, rings, op_id)
             }
@@ -3799,7 +3837,7 @@ impl<'a> Parser<'a> {
                 let r_in = get_num_any(1, &["r_in", "ri", "inner"], None)?;
                 let h = get_num_any(2, &["h", "height", "len", "length"], None)?;
                 let segs = whole_count(get_num_any(3, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "pipe", "segs", segs, 3, 128);
+                let segs = circle_segs(self.scene, "pipe", r_out, segs, 3, 128);
                 let mut m = codesculpt_core::primitives::make_pipe(r_out, r_in, h, segs, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?;
                 orient_along_axis(&mut m, kw.get("axis").or_else(|| pos.get(4)), &ctx)?;
@@ -4538,9 +4576,13 @@ impl<'a> Parser<'a> {
                     // rounded bevels need a box or prism rims: when "all" can only chamfer (cylinders,
                     // extruded outlines) round the vertical edges and both rims instead
                     let segs = whole_count(kw2.get("segs").or_else(|| kw2.get("segments")).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(auto), &ctx)?;
+                    let shape = kw.get("shape").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.5);
+                    if !(shape > 0.0 && shape < 1.0) {
+                        return Err(format!("{ctx}: shape must be strictly between 0 and 1 (got {shape}); 0.5 is round, lower is flatter, higher is squarer"));
+                    }
                     let bev = |m: &PolyMesh, sel: &str| {
                         let sel = EdgeSelector::parse_simple(sel).ok()?;
-                        codesculpt_core::ops::bevel_edges_with_warning(m, &sel, r, segs, op_id).ok()
+                        codesculpt_core::ops::bevel_edges_with_shape(m, &sel, r, segs, shape, op_id).ok()
                     };
                     let fell_back = |w: &Option<String>| w.as_deref().is_some_and(|w| w.contains("fell back"));
                     // the width bevel actually used when it had to shrink it ("clamped to 0.0002")
@@ -4648,7 +4690,8 @@ impl<'a> Parser<'a> {
                         .unwrap_or(1.0),
                     &ctx,
                 )?;
-                let (out, warn) = codesculpt_core::ops::bevel_edges_with_warning(&mesh, &sel, w, segs, op_id)
+                let shape = kw.get("shape").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.5);
+                let (out, warn) = codesculpt_core::ops::bevel_edges_with_shape(&mesh, &sel, w, segs, shape, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?;
                 if let Some(msg) = warn {
                     let msg = self.locate_warning(line, msg);

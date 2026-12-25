@@ -953,6 +953,56 @@ fn inset_front_clear(outline: &InsetOutline, front: &InsetFront, t: f64) -> bool
     !hit
 }
 
+/// `segments + 1` points `(u, v)` on the quarter superellipse `u^r + v^r = 1`, from `(1, 0)` to
+/// `(0, 1)`, with `r = -2 ln 2 / ln(shape)` so that `shape` is where the curve crosses the diagonal
+/// (`0.5`: a circle, `r = 2`). The round profile keeps the exact angle steps of a circular fillet;
+/// any other shape is resampled to equal arc length, so the flat ends of a squarish profile do not
+/// get all the points.
+fn superellipse_arc_points(segments: usize, shape: f64) -> Vec<(f64, f64)> {
+    if segments <= 1 {
+        return vec![(1.0, 0.0), (0.0, 1.0)];
+    }
+    if (shape - 0.5).abs() <= 1e-12 {
+        return (0..=segments)
+            .map(|s| {
+                let a = s as f64 / segments as f64 * PI * 0.5;
+                (a.cos(), a.sin())
+            })
+            .collect();
+    }
+    let r = -2.0 * std::f64::consts::LN_2 / shape.ln();
+    const FINE: usize = 256;
+    let fine: Vec<(f64, f64)> = (0..=FINE)
+        .map(|i| match i {
+            0 => (1.0, 0.0),
+            FINE => (0.0, 1.0),
+            _ => {
+                let (s, c) = (i as f64 / FINE as f64 * PI * 0.5).sin_cos();
+                let k = (c.powf(r) + s.powf(r)).powf(-1.0 / r);
+                (c * k, s * k)
+            }
+        })
+        .collect();
+    let mut cum = Vec::with_capacity(FINE + 1);
+    cum.push(0.0);
+    for w in fine.windows(2) {
+        let last = cum.last().copied().unwrap_or(0.0);
+        cum.push(last + (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1));
+    }
+    let total = cum.last().copied().unwrap_or(1.0).max(1e-12);
+    let mut out = Vec::with_capacity(segments + 1);
+    out.push((1.0, 0.0));
+    for s in 1..segments {
+        let target = total * s as f64 / segments as f64;
+        let i = cum.partition_point(|&d| d < target).saturating_sub(1).min(FINE - 1);
+        let f = ((target - cum[i]) / (cum[i + 1] - cum[i]).max(1e-12)).clamp(0.0, 1.0);
+        let (a, b) = (fine[i], fine[i + 1]);
+        out.push((a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f));
+    }
+    out.push((0.0, 1.0));
+    out
+}
+
 /// Exact polyhedral edge bevel supporting:
 /// - Vertical edges on box/prismatic solids (exact circular corner fillet with `segments`)
 /// - Top / bottom / outer rim edges on boxes, prisms, and cylinders (exact chamfer/fillet profile)
@@ -976,12 +1026,33 @@ pub fn bevel_edges_with_warning(
     segments: usize,
     op_id: u32,
 ) -> Result<(PolyMesh, Option<String>), String> {
+    bevel_edges_with_shape(mesh, sel, width, segments, 0.5, op_id)
+}
+
+/// [`bevel_edges_with_warning`] with a profile `shape` strictly between 0 and 1: `0.5` is the
+/// round (quarter-circle) profile, lower values pull the curve in towards a straight chamfer,
+/// higher values push it out towards a square corner with flat ends (a squircle). The shape
+/// applies to the `vertical`, `top_rim`, `bottom_rim` and `outer_rim` paths; other selectors
+/// keep the round profile and say so in the warning.
+pub fn bevel_edges_with_shape(
+    mesh: &PolyMesh,
+    sel: &EdgeSelector,
+    width: f64,
+    segments: usize,
+    shape: f64,
+    op_id: u32,
+) -> Result<(PolyMesh, Option<String>), String> {
     if !width.is_finite() || width <= 0.0 {
         return Err(format!(
             "bevel: width must be finite and > 0 (got {width}); a zero or negative width is not a no-op"
         ));
     }
-    let (out, warning) = bevel_edges_unchecked(mesh, sel, width, segments, op_id)?;
+    if !shape.is_finite() || shape <= 0.0 || shape >= 1.0 {
+        return Err(format!(
+            "bevel: shape must be strictly between 0 and 1 (got {shape}); 0.5 is round, lower is flatter, higher is squarer"
+        ));
+    }
+    let (out, warning) = bevel_edges_unchecked(mesh, sel, width, segments, shape, op_id)?;
     // Never trade a closed solid for an open or non-manifold one. When the edges leave
     // almost no room (the width collapses to ~0), the chamfer can tear the surface instead.
     let before = crate::invariants::MeshInvariants::compute(mesh);
@@ -1026,22 +1097,34 @@ fn bevel_edges_unchecked(
     sel: &EdgeSelector,
     width: f64,
     segments: usize,
+    shape: f64,
     op_id: u32,
 ) -> Result<(PolyMesh, Option<String>), String> {
     if width <= 1e-7 {
         return Ok((mesh.clone(), None));
     }
     let mut warnings: Vec<String> = Vec::new();
-    let clamped_segs = segments.clamp(1, 8);
+    // The prism and rim paths build their profile ring by ring, so they take more segments.
+    let rim_or_vertical = matches!(
+        sel,
+        EdgeSelector::Vertical | EdgeSelector::TopRim | EdgeSelector::BottomRim | EdgeSelector::OuterRim
+    );
+    let max_segs = if rim_or_vertical { 32 } else { 8 };
+    let clamped_segs = segments.clamp(1, max_segs);
     if segments != clamped_segs {
         warnings.push(format!(
-            "bevel: segs={segments} clamped to {clamped_segs} (supported range 1..=8)"
+            "bevel: segs={segments} clamped to {clamped_segs} (supported range 1..={max_segs})"
         ));
     }
     let segments = clamped_segs;
     let edges = sel.select(mesh);
     if edges.is_empty() {
         return Err("bevel: edge selector matched 0 edges".into());
+    }
+    if (shape - 0.5).abs() > 1e-12 && !rim_or_vertical {
+        warnings.push(format!(
+            "bevel: shape={shape} applies to vertical, top_rim, bottom_rim and outer_rim edges only; these edges keep the round profile"
+        ));
     }
 
     let join_warnings = |ws: Vec<String>| -> Option<String> {
@@ -1054,7 +1137,7 @@ fn bevel_edges_unchecked(
 
     // Specialized exact path 1: Vertical edges of a Z-prism/box (with or without holes)
     if matches!(sel, EdgeSelector::Vertical) {
-        if let Some((filleted, clamped_w)) = try_bevel_vertical_prism(mesh, width, segments, op_id) {
+        if let Some((filleted, clamped_w)) = try_bevel_vertical_prism(mesh, width, segments, shape, op_id) {
             if let Some(w_used) = clamped_w {
                 warnings.push(format!(
                     "bevel: width={width} clamped to {w_used:.4} to fit edge geometry"
@@ -1072,7 +1155,7 @@ fn bevel_edges_unchecked(
         let do_top = matches!(sel, EdgeSelector::TopRim | EdgeSelector::OuterRim);
         let do_bot = matches!(sel, EdgeSelector::BottomRim | EdgeSelector::OuterRim);
         if let Some((mut beveled, clamped_w, skipped_holes)) =
-            try_bevel_z_rims(mesh, width, segments, do_top, do_bot, op_id)
+            try_bevel_z_rims(mesh, width, segments, shape, do_top, do_bot, op_id)
         {
             if let Some(w_used) = clamped_w {
                 warnings.push(format!(
@@ -1107,7 +1190,7 @@ fn bevel_edges_unchecked(
         }
         // Hollow and shelled parts (tray, pot, box | shell): round every rim loop of the cap,
         // each clamped to under half its own wall, so a thin wall gets a bullnose.
-        if let Some((rounded, clamped_w)) = try_round_cap_rims(mesh, width, segments, do_top, do_bot, op_id) {
+        if let Some((rounded, clamped_w)) = try_round_cap_rims(mesh, width, segments, shape, do_top, do_bot, op_id) {
             if let Some(w_used) = clamped_w {
                 warnings.push(format!(
                     "bevel: width={width} clamped to {w_used:.4} to fit edge geometry (a rim takes at most half its wall, \
@@ -1865,8 +1948,11 @@ fn try_bevel_vertical_prism(
     mesh: &PolyMesh,
     radius: f64,
     segments: usize,
+    shape: f64,
     op_id: u32,
 ) -> Option<(PolyMesh, Option<f64>)> {
+    let custom_shape = (shape - 0.5).abs() > 1e-12;
+    let shaped = if custom_shape && segments > 1 { superellipse_arc_points(segments, shape) } else { Vec::new() };
     let ZPrismFootprint { z0, z1, outer: poly, holes } = extract_z_prism_footprint(mesh)?;
     let n = poly.len();
     let mut rounded: Vec<(f64, f64)> = Vec::with_capacity(n * (segments + 1));
@@ -1909,6 +1995,13 @@ fn try_bevel_vertical_prism(
         if segments == 1 {
             rounded.push(p_start);
             rounded.push(p_end);
+        } else if custom_shape {
+            // Superellipse corner in the frame of the two edges: (1, 0) lands on p_start and
+            // (0, 1) on p_end, both measured from the far corner `curr + (u1 + u2) * d`.
+            let far = (curr.0 + (u1.0 + u2.0) * d, curr.1 + (u1.1 + u2.1) * d);
+            for &(u, v) in &shaped {
+                rounded.push((far.0 - u2.0 * d * u - u1.0 * d * v, far.1 - u2.1 * d * u - u1.1 * d * v));
+            }
         } else {
             // Circular fillet tangent to both edges at p_start and p_end
             let dot = (u1.0 * u2.0 + u1.1 * u2.1).clamp(-0.999, 0.999);
@@ -2272,6 +2365,7 @@ fn try_bevel_z_rims(
     mesh: &PolyMesh,
     width: f64,
     segments: usize,
+    shape: f64,
     do_top: bool,
     do_bot: bool,
     op_id: u32,
@@ -2296,11 +2390,11 @@ fn try_bevel_z_rims(
         })
         .collect();
     if top_faces.len() != 1 || bot_faces.len() != 1 {
-        return try_bevel_z_rims_footprint(mesh, width, segments, do_top, do_bot, op_id);
+        return try_bevel_z_rims_footprint(mesh, width, segments, shape, do_top, do_bot, op_id);
     }
 
     let Some(existing) = extract_z_prism_rings(mesh, bot_faces[0], top_faces[0], z_tol) else {
-        return try_bevel_z_rims_footprint(mesh, width, segments, do_top, do_bot, op_id);
+        return try_bevel_z_rims_footprint(mesh, width, segments, shape, do_top, do_bot, op_id);
     };
     let n = existing[0].0.len();
     let k = existing.len();
@@ -2339,16 +2433,16 @@ fn try_bevel_z_rims(
         clamped_w = Some(clamped_w.map_or(w_top, |m| m.min(w_top)));
     }
 
+    let profile = superellipse_arc_points(segments, shape);
     // Bottom end
     if do_bot && bot_is_vert && w_bot > 1e-7 {
         let base_poly = &existing[0].0;
-        for s in 0..=segments {
+        for (s, &(u, v)) in profile.iter().enumerate() {
             let t = (s as f64) / (segments as f64); // 0 = bottom cap inner, 1 = side start
             let (ins, dz) = if segments == 1 {
                 (w_bot * (1.0 - t), w_bot * t)
             } else {
-                let a = t * PI * 0.5;
-                (w_bot * (1.0 - a.sin()), w_bot * (1.0 - a.cos()))
+                (w_bot * (1.0 - v), w_bot * (1.0 - u))
             };
             final_rings.push((inset_ccw_poly(base_poly, ins), z0 + dz, "bevel"));
         }
@@ -2369,13 +2463,12 @@ fn try_bevel_z_rims(
     // Top end
     if do_top && top_is_vert && w_top > 1e-7 {
         let top_poly = &existing[k - 1].0;
-        for s in 0..=segments {
+        for (s, &(u, v)) in profile.iter().enumerate() {
             let t = (s as f64) / (segments as f64); // 0 = side end, 1 = top cap inner
             let (ins, dz) = if segments == 1 {
                 (w_top * t, w_top * (1.0 - t))
             } else {
-                let a = t * PI * 0.5;
-                (w_top * (1.0 - a.cos()), w_top * (1.0 - a.sin()))
+                (w_top * (1.0 - u), w_top * (1.0 - v))
             };
             let tag = if s == 0 { "side" } else { "bevel" };
             final_rings.push((inset_ccw_poly(top_poly, ins), z1 - dz, tag));
@@ -2522,6 +2615,7 @@ fn try_bevel_z_rims_footprint(
     mesh: &PolyMesh,
     width: f64,
     segments: usize,
+    shape: f64,
     do_top: bool,
     do_bot: bool,
     op_id: u32,
@@ -2577,15 +2671,15 @@ fn try_bevel_z_rims_footprint(
             .all(|(p, q)| (p.0 - q.0).hypot(p.1 - q.1) < xy_tol)
     };
 
+    let profile = superellipse_arc_points(segments, shape);
     let mut final_rings: Vec<TaggedZPrismRing<'_>> = Vec::new();
     if do_bot {
-        for s in 0..=segments {
+        for (s, &(u, v)) in profile.iter().enumerate() {
             let t = (s as f64) / (segments as f64);
             let (ins, dz) = if segments == 1 {
                 (w * (1.0 - t), w * t)
             } else {
-                let a = t * PI * 0.5;
-                (w * (1.0 - a.sin()), w * (1.0 - a.cos()))
+                (w * (1.0 - v), w * (1.0 - u))
             };
             final_rings.push((inset_ccw_poly(&outer, ins), z0 + dz, "bevel"));
         }
@@ -2594,13 +2688,12 @@ fn try_bevel_z_rims_footprint(
     }
 
     if do_top {
-        for s in 0..=segments {
+        for (s, &(u, v)) in profile.iter().enumerate() {
             let t = (s as f64) / (segments as f64);
             let (ins, dz) = if segments == 1 {
                 (w * t, w * (1.0 - t))
             } else {
-                let a = t * PI * 0.5;
-                (w * (1.0 - a.cos()), w * (1.0 - a.sin()))
+                (w * (1.0 - u), w * (1.0 - v))
             };
             let tag = if s == 0 { "side" } else { "bevel" };
             final_rings.push((inset_ccw_poly(&outer, ins), z1 - dz, tag));
@@ -2724,6 +2817,7 @@ fn try_round_cap_rims(
     mesh: &PolyMesh,
     width: f64,
     segments: usize,
+    shape: f64,
     do_top: bool,
     do_bot: bool,
     op_id: u32,
@@ -2731,14 +2825,14 @@ fn try_round_cap_rims(
     let mut m = mesh.clone();
     let mut used: Option<f64> = None;
     if do_top {
-        let (out, u) = round_top_cap_rims(&m, width, segments, "top", op_id)?;
+        let (out, u) = round_top_cap_rims(&m, width, segments, shape, "top", op_id)?;
         m = out;
         used = u;
     }
     if do_bot {
         // the bottom cap is the top cap of the mirrored part (mirroring flips the winding back)
         m.scale(Vec3::new(1.0, 1.0, -1.0));
-        let (mut out, u) = round_top_cap_rims(&m, width, segments, "bottom", op_id)?;
+        let (mut out, u) = round_top_cap_rims(&m, width, segments, shape, "bottom", op_id)?;
         out.scale(Vec3::new(1.0, 1.0, -1.0));
         m = out;
         if let Some(u) = u {
@@ -2753,7 +2847,7 @@ pub fn round_top_rims(mesh: &PolyMesh, width: f64, segments: usize, op_id: u32) 
     if !width.is_finite() || width <= 0.0 {
         return Err(format!("rim: width must be finite and > 0 (got {width})"));
     }
-    round_top_cap_rims(mesh, width, segments.clamp(1, 16), "top", op_id).ok_or_else(|| {
+    round_top_cap_rims(mesh, width, segments.clamp(1, 16), 0.5, "top", op_id).ok_or_else(|| {
         "rim: the top of this part is not a flat cap above (near) vertical walls, so its rim cannot be rounded".to_string()
     })
 }
@@ -2773,6 +2867,7 @@ fn round_top_cap_rims(
     mesh: &PolyMesh,
     width: f64,
     segments: usize,
+    shape: f64,
     cap_tag: &str,
     op_id: u32,
 ) -> Option<(PolyMesh, Option<f64>)> {
@@ -2880,7 +2975,7 @@ fn round_top_cap_rims(
         if w_loop.iter().any(|&w| w.is_nan() || w <= 1e-7 * scale) {
             return None;
         }
-        match build_rounded_top_cap(mesh, &is_cap, &loops, &w_loop, zmax, segments, cap_tag, op_id) {
+        match build_rounded_top_cap(mesh, &is_cap, &loops, &w_loop, zmax, segments, shape, cap_tag, op_id) {
             Ok(out) => {
                 let w_min = w_loop.iter().copied().fold(f64::INFINITY, f64::min);
                 return Some((out, (w_min < width * 0.98).then_some(w_min)));
@@ -3009,6 +3104,7 @@ fn build_rounded_top_cap(
     w_loop: &[f64],
     zmax: f64,
     segments: usize,
+    shape: f64,
     cap_tag: &str,
     op_id: u32,
 ) -> Result<PolyMesh, Option<usize>> {
@@ -3183,6 +3279,7 @@ fn build_rounded_top_cap(
     };
 
     // Ring heights and insets per loop; rims narrower than the widest first follow the wall up.
+    let profile = superellipse_arc_points(segments, shape);
     let levels_for = |w: f64| -> Vec<(f64, f64)> {
         let mut lv = vec![(zc, 0.0)];
         if w < w_max - 1e-12 * scale {
@@ -3191,9 +3288,8 @@ fn build_rounded_top_cap(
         if segments == 1 {
             lv.push((zmax, w));
         } else {
-            for s in 1..=segments {
-                let a = s as f64 / segments as f64 * PI * 0.5;
-                lv.push((zmax - w * (1.0 - a.sin()), w * (1.0 - a.cos())));
+            for &(u, v) in profile.iter().skip(1) {
+                lv.push((zmax - w * (1.0 - v), w * (1.0 - u)));
             }
         }
         lv

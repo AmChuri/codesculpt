@@ -168,6 +168,7 @@ struct SceneSnapshot {
     op_counter: u32,
     unit: Unit,
     unit_set: bool,
+    chord_tol: Option<f64>,
     export_settings: ExportSettings,
     slicer: Box<crate::arrange::SlicerPlan>,
     stage: Box<crate::stage::Stage>,
@@ -201,6 +202,22 @@ pub struct Observation {
     /// Customizer parameters this evaluation declared (`param(...)`), in declaration order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<crate::params::Param>,
+    /// Under `chord_tol()`: how far each round feature's facets sit inside its circle.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chord_features: Vec<ChordFeatureReport>,
+}
+
+/// One round feature (a cylinder wall or bore) measured against the `chord_tol()` budget.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChordFeatureReport {
+    pub part: String,
+    /// `"shaft"` (outer wall) or `"bore"` (hole).
+    pub kind: String,
+    pub radius: f64,
+    pub target_tol: f64,
+    /// Largest gap between the circle and the middle of a facet edge round it.
+    pub achieved_dev: f64,
+    pub met: bool,
 }
 
 /// Extra filesystem-import roots. A struct (not a boxed slice) so `Option<Box<_>>` is one word.
@@ -227,6 +244,10 @@ pub struct Scene {
     /// The unit was chosen (`units()`, `--unit`, a session unit), not left at the metre default:
     /// the print check tells a script without one that 1.0 = 1 m.
     pub unit_set: bool,
+    /// Most a circle's facets may sit inside it, in model units (`chord_tol(d)`): round
+    /// primitives made after it get as many segments as that needs, and the observation
+    /// measures every cylinder wall against it. `None` = the `segs=` counts as given.
+    pub chord_tol: Option<f64>,
     /// glTF export defaults (pivot, auto-smooth), set by `pivot(...)` / `smooth(...)` statements or CLI flags.
     pub export_settings: ExportSettings,
     pub strict_manifold: bool,
@@ -295,6 +316,7 @@ impl Scene {
             last_exported_rev: u64::MAX,
             unit: Unit::default(),
             unit_set: false,
+            chord_tol: None,
             export_settings: ExportSettings::default(),
             strict_manifold: false,
             terse: false,
@@ -1080,6 +1102,7 @@ impl Scene {
         out.eval_warnings = self.eval_warnings.clone();
         out.unit = self.unit;
         out.unit_set = self.unit_set;
+        out.chord_tol = self.chord_tol;
         // camera, lights and world stay where they are in the world (a turntable turns the parts
         // under them); the clock and animate() request carry over too
         out.stage = self.stage.clone();
@@ -1425,6 +1448,7 @@ impl Scene {
             op_counter: self.op_counter,
             unit: self.unit,
             unit_set: self.unit_set,
+            chord_tol: self.chord_tol,
             export_settings: self.export_settings,
             slicer: self.slicer.clone(),
             stage: self.stage.clone(),
@@ -1443,6 +1467,7 @@ impl Scene {
         self.op_counter = snap.op_counter;
         self.unit = snap.unit;
         self.unit_set = snap.unit_set;
+        self.chord_tol = snap.chord_tol;
         self.export_settings = snap.export_settings;
         self.slicer = snap.slicer;
         self.stage = snap.stage;
@@ -2010,7 +2035,7 @@ impl Scene {
             )));
         }
         let op = self.next_op();
-        let mut m = primitives::make_cylinder(r, h, segs, op);
+        let mut m = primitives::make_cylinder(r, h, segs.clamp(3, 128), op);
         match axis.to_ascii_lowercase() {
             'x' => m.rotate_deg(0.0, 90.0, 0.0),
             'y' => m.rotate_deg(90.0, 0.0, 0.0),
@@ -2031,7 +2056,7 @@ impl Scene {
             )));
         }
         let op = self.next_op();
-        let mut m = primitives::make_cone(r_bot, r_top, h, segs, op);
+        let mut m = primitives::make_cone(r_bot, r_top, h, segs.clamp(3, 128), op);
         match axis.to_ascii_lowercase() {
             'x' => m.rotate_deg(0.0, 90.0, 0.0),
             'y' => m.rotate_deg(90.0, 0.0, 0.0),
@@ -2046,7 +2071,7 @@ impl Scene {
             return Err(SceneError::OpFailed(format!("sphere requires positive radius (r={r})")));
         }
         let op = self.next_op();
-        let mut m = primitives::make_sphere(r, u, v, op);
+        let mut m = primitives::make_sphere(r, u.clamp(4, 96), v.clamp(3, 48), op);
         m.translate(at);
         self.set_part(name, m)
     }
@@ -2063,14 +2088,14 @@ impl Scene {
             )));
         }
         let op = self.next_op();
-        let mut m = primitives::make_torus(major, minor, maj_s, min_s, op);
+        let mut m = primitives::make_torus(major, minor, maj_s.clamp(3, 96), min_s.clamp(3, 48), op);
         m.translate(at);
         self.set_part(name, m)
     }
 
     pub fn add_revolve(&mut self, name: &str, profile: &[(f64, f64)], segs: usize, at: Vec3) -> Result<MeshInvariants, SceneError> {
         let op = self.next_op();
-        let (mut m, warning) = primitives::make_revolve_with_warning(profile, segs, op)
+        let (mut m, warning) = primitives::make_revolve_with_warning(profile, segs.clamp(3, 128), op)
             .map_err(SceneError::OpFailed)?;
         m.translate(at);
         let inv = self.set_part(name, m)?;
@@ -2501,7 +2526,16 @@ impl Scene {
             lines.extend(self.stage.summary(bounds, mpu));
         }
 
-        let status = if all_manifold { "OK" } else { "ERR" };
+        // chord_tol(): every cylinder wall measured against the budget; a miss fails a strict run
+        let chord_features = self.chord_feature_reports();
+        for c in chord_features.iter().filter(|c| !c.met) {
+            warnings.push(format!(
+                "chord_tol: '{}' {} r={:.4} is up to {:.6} inside its circle (budget {}); make it after chord_tol() or give it more segs=",
+                c.part, c.kind, c.radius, c.achieved_dev, c.target_tol
+            ));
+        }
+        let ok = all_manifold && (!self.strict_manifold || chord_features.iter().all(|c| c.met));
+        let status = if ok { "OK" } else { "ERR" };
         let inst_suffix = if self.instances.is_empty() {
             String::new()
         } else {
@@ -2568,14 +2602,81 @@ impl Scene {
         }
 
         Observation {
-            ok: all_manifold,
+            ok,
             elapsed_ms,
             parts: invs,
             diff,
             warnings,
             text: lines.join("\n"),
             params: Vec::new(),
+            chord_features,
         }
+    }
+
+    /// Under `chord_tol()`, measure each analytic cylinder of every part: how far the middles of
+    /// its facet edges round the axis sit inside the circle. Empty without `chord_tol()`.
+    fn chord_feature_reports(&self) -> Vec<ChordFeatureReport> {
+        use crate::analytic::AnalyticSurface;
+        let Some(tol) = self.chord_tol else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (name, entry) in &self.parts {
+            let mesh = entry.mesh.as_ref();
+            if mesh.surfaces.is_empty() || mesh.faces.is_empty() {
+                continue;
+            }
+            let diag = mesh.aabb().size().len().max(1e-9);
+            let merge_tol = (1e-4 * diag).max(1e-7);
+            // faces of one cylinder (same axis line, radius and side) are measured together
+            let mut groups: Vec<(AnalyticSurface, bool, Vec<usize>)> = Vec::new();
+            for (fi, face) in mesh.faces.iter().enumerate() {
+                let Some(sr) = face.surface else { continue };
+                let Some(&surf) = mesh.surfaces.get(sr.id as usize) else { continue };
+                if !matches!(surf, AnalyticSurface::Cylinder { .. }) || !surf.is_valid() {
+                    continue;
+                }
+                match groups.iter_mut().find(|g| g.0.same_oriented_quadric(g.1, &surf, sr.same_sense, merge_tol)) {
+                    Some(g) => g.2.push(fi),
+                    None => groups.push((surf, sr.same_sense, vec![fi])),
+                }
+            }
+            for (surf, same_sense, faces) in groups {
+                let AnalyticSurface::Cylinder { origin, axis, radius, .. } = surf else { continue };
+                let u = axis.normalized();
+                let mut inner = radius;
+                let mut found = false;
+                for &fi in &faces {
+                    let fv = &mesh.faces[fi].verts;
+                    for i in 0..fv.len() {
+                        let (p0, p1) = (mesh.verts[fv[i]], mesh.verts[fv[(i + 1) % fv.len()]]);
+                        // only edges running round the axis, not along it
+                        if (p1.dot(u) - p0.dot(u)).abs() > 1e-4 * diag {
+                            continue;
+                        }
+                        let d = (p0 + p1) * 0.5 - origin;
+                        let r = (d - u * d.dot(u)).len();
+                        if r > 1e-9 && r < inner {
+                            inner = r;
+                            found = true;
+                        }
+                    }
+                }
+                if !found {
+                    continue;
+                }
+                let achieved_dev = (radius - inner).max(0.0);
+                out.push(ChordFeatureReport {
+                    part: name.clone(),
+                    kind: if same_sense { "shaft" } else { "bore" }.into(),
+                    radius,
+                    target_tol: tol,
+                    achieved_dev,
+                    met: achieved_dev <= tol + 1e-9,
+                });
+            }
+        }
+        out
     }
 
     /// Return a compact invariant & tag report for a single named part or lightweight instance

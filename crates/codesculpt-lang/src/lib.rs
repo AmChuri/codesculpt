@@ -279,7 +279,7 @@ move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(bas
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false,map="x.jpg") color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
 Check: expect(lid, fits=base, clearance="slip"), expect(p, size=(x,y,z), printable="a1") -> EXPECT n/n ok | FAIL+fix
 More: w = param("w", 60, min=40, max=120) + --set w=80; camera("hero") lights("product") world("white"); animate() + t (s), out x.gif
-Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print,lithophane,emboss,split_for_bed,layer_colors) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep,hull,nurbs_surface,ellipse,superellipse,lens) uv(unwrap,decimate,vcolor,map) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world) expect params anim"#;
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print,lithophane,emboss,split_for_bed,layer_colors,chord_tol) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep,hull,nurbs_surface,ellipse,superellipse,lens) uv(unwrap,decimate,vcolor,map) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world) expect params anim"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -319,6 +319,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "lithophane" => Some("lithophane(\"photo.png\", width=100, t_min=0.8, t_max=3, shape=\"flat\"|\"curved\"|\"cylinder\", border=3, invert=false, stand=true, angle=120, d=, gamma=0.7, res=600)"),
         "emboss" | "deboss" => Some("part | emboss(\"Text\", on=\"side\"|\"front\"|\"back\"|\"left\"|\"right\"|\"top\"|\"bottom\", at=, height=, depth=0.6, font=) (deboss: same, cut in)"),
         "split_for_bed" => Some("split_for_bed(part, printer=\"a1\" | bed=(w, d, h), pegs=true, clearance=\"slip\"|mm, max_parts=, peg_d=5, gap=5, label=true)"),
+        "chord_tol" => Some("chord_tol(0.01): round prims made after it get facets at most 0.01 inside the circle (model units; 0 = off); topic maker"),
         "layer_colors" => Some("layer_colors([(0, \"white\"), (3.2, \"red\"), (6, \"black\")], layer=)"),
         _ => None,
     }
@@ -351,7 +352,9 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `split_for_bed(part, printer=\"a1\", pegs=true, clearance=\"slip\")` — cut a too-big part into numbered pieces that fit the bed, drilled for loose dowel pins (`<part>_pin` copies), arranged onto plates\n\
              - plates: `copies(tile, 12)` prints a part (or group) 12 times; `arrange(printer=\"a1\"|\"a1_mini\"|\"p1s\"..., bed=(w, d), gap=5)` packs every object onto beds (same face down, may turn 90 deg; full -> plate 2, 3 ...; multi-colour keeps the back-left prime tower corner) -> `.bambu.3mf` with real Bambu/Orca plates (PrusaSlicer: one bed); `codesculpt slice` reports each plate, `--plate N` slices one\n\
              - per-object slicer settings: `lid = lid | print(layer=0.12, infill=15, walls=3, top=, bottom=, ironing=true, support=, brim=, pattern=\"gyroid\")` (a prime-tower plate needs one layer height: arrange() splits them)\n\
-             - viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`\n\
+             - `chord_tol(0.01)` — round prims made after it (cyl, cone, sphere, torus, pipe, revolve) get enough segments that their facets sit at most 0.01 (model units) inside the true circle, up to 1024; the observation measures every cylinder wall and bore (JSON `chord_features`) and a miss fails a strict run; `chord_tol(0)` = off
+- `| fillet(top_rim, 2, shape=0.7)`, `| bevel(vertical, 3, segs=12, shape=0.3)` — profile shape: 0.5 round, lower flatter (towards a chamfer), higher squarer (flat ends); for vertical, top_rim, bottom_rim and outer_rim, which take up to segs=32
+- viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`\n\
              - photoreal still: `--render shot.studio.png --spp 32 --view iso|front|top`; camera(), lights() and world() set the shot (topic scene)"
         ),
         "deform" => Ok(

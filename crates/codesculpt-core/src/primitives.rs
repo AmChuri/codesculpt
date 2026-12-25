@@ -54,9 +54,33 @@ pub fn make_cylinder(radius: f64, height: f64, segs: usize, op_id: u32) -> PolyM
     make_cone(radius, radius, height, segs, op_id)
 }
 
+/// Most segments round a circle that the core primitives take. The script calls keep their own
+/// lower limits (128 for `cyl`, 96 for `sphere`, ...) and only go above them for `chord_tol()`.
+pub const MAX_CHORD_SEGS: usize = 1024;
+
+/// Segments round a circle of `radius` so that the gap between the circle and the middle of
+/// each straight side (the sagitta `radius * (1 - cos(pi / n))`) is at most `chord_tol`.
+/// `requested` is the least count returned and `max_segs` the most. Returns the count and
+/// whether `max_segs` was too few to reach `chord_tol`.
+pub fn segs_for_chord_tol(radius: f64, chord_tol: f64, requested: usize, max_segs: usize) -> (usize, bool) {
+    let max_segs = max_segs.max(3);
+    if !radius.is_finite() || !chord_tol.is_finite() || radius <= 1e-12 || chord_tol <= 0.0 || chord_tol >= radius {
+        return (requested.clamp(3, max_segs), false);
+    }
+    let half_angle = (1.0 - chord_tol / radius).clamp(-1.0, 1.0 - 1e-15).acos();
+    if half_angle <= 1e-12 {
+        return (max_segs, true);
+    }
+    let needed = (PI / half_angle).ceil();
+    if needed > max_segs as f64 {
+        return (max_segs, true);
+    }
+    ((needed as usize).max(requested).clamp(3, max_segs), false)
+}
+
 /// Cone or frustum aligned with Z, centered at origin (z in [-h/2, +h/2]).
 pub fn make_cone(r_bot: f64, r_top: f64, height: f64, segs: usize, op_id: u32) -> PolyMesh {
-    let segs = segs.clamp(3, 128);
+    let segs = segs.clamp(3, MAX_CHORD_SEGS);
     let hz = height * 0.5;
     let mut m = PolyMesh::new();
 
@@ -212,8 +236,8 @@ pub fn make_sphere(radius: f64, u_segs: usize, v_segs: usize, op_id: u32) -> Pol
     if !radius.is_finite() || radius <= 1e-9 {
         return PolyMesh::new();
     }
-    let u_segs = u_segs.clamp(4, 96);
-    let v_segs = v_segs.clamp(3, 48);
+    let u_segs = u_segs.clamp(4, MAX_CHORD_SEGS);
+    let v_segs = v_segs.clamp(3, MAX_CHORD_SEGS / 2);
     let mut m = PolyMesh::new();
     let south = m.add_vert(Vec3::new(0.0, 0.0, -radius));
     let north = m.add_vert(Vec3::new(0.0, 0.0, radius));
@@ -371,8 +395,8 @@ pub fn make_torus(major_r: f64, minor_r: f64, major_segs: usize, minor_segs: usi
     if !major_r.is_finite() || !minor_r.is_finite() || major_r <= 1e-9 || minor_r <= 1e-9 {
         return PolyMesh::new();
     }
-    let major_segs = major_segs.clamp(3, 96);
-    let minor_segs = minor_segs.clamp(3, 48);
+    let major_segs = major_segs.clamp(3, MAX_CHORD_SEGS);
+    let minor_segs = minor_segs.clamp(3, MAX_CHORD_SEGS / 2);
     let mut m = PolyMesh::new();
     let mut rings = Vec::with_capacity(major_segs);
     for i in 0..major_segs {
@@ -475,7 +499,7 @@ pub fn make_revolve_with_warning(
             "revolve: profile point {i} ({r}, {z}) has a negative radius; radii must be >= 0 (the profile is (r, z) on one side of the axis)"
         ));
     }
-    let segs = segs.clamp(3, 128);
+    let segs = segs.clamp(3, MAX_CHORD_SEGS);
     // Clean consecutive duplicates and build explicit list starting/ending at r=0 if needed
     let mut pts: Vec<(f64, f64)> = Vec::new();
     for &(r, z) in profile {
@@ -882,7 +906,7 @@ pub fn make_pipe(r_out: f64, r_in: f64, height: f64, segs: usize, op_id: u32) ->
     if height <= 1e-6 {
         return Err("pipe height must be positive".into());
     }
-    let segs = segs.clamp(3, 128);
+    let segs = segs.clamp(3, MAX_CHORD_SEGS);
     let hz = height * 0.5;
     let mut m = PolyMesh::new();
     let mut ob = Vec::with_capacity(segs);
