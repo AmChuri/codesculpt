@@ -47,6 +47,7 @@ flowchart LR
 | Host the MCP tools at one URL for claude.ai, ChatGPT and Cursor (remote MCP, Docker, Fly.io, Render, Railway, Cloudflare Containers) | [How to run CodeSculpt as a remote MCP server](how-to/remote-mcp.md) |
 | Model in millimeters/inches or clean up existing meshes | [How to work with units and process existing meshes](how-to/units-and-mesh-processing.md) |
 | Export a multi-colour project for Bambu Studio, OrcaSlicer, PrusaSlicer or Cura, check that a model will print (`eval --print`), slice it headless (`codesculpt slice`), share an offline 3D viewer, render a studio photo, or repair a broken STL | [How to print and share your models](how-to/print-and-share.md) |
+| Let people change a model's sizes, text and options with `param()`: `--set`, MCP `params`, the playground, and an offline `.html` page with sliders and share links | [How to make a customizable model](how-to/make-a-customizable-model.md) |
 | Look up CLI flags, exit codes, and native vs WASM parity | [Reference: CLI (native and npm codesculpt)](reference/cli.md) |
 | Look up `CodeSculpt-Pipe`, `CodeSculpt-DSL`, spec topics, and formats | [Reference: Language, units, and formats](reference/language-and-formats.md) |
 | Look up maker recipes, joints and fits, text, SVG and picture input, `lay_flat`, textures, repair, and the language additions | [Reference: Maker toolkit](reference/maker.md) |

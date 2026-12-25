@@ -1396,8 +1396,8 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   assert.ok(argResps[6].result.content[0].text.includes("parts=1"), argResps[6].result.content[0].text);
   if (existsSync(nativeMcp)) {
     const nativeArgResps = await runArgMcp(nativeMcp, []);
-    // The native eval also takes print= (the print check is native only).
-    const nativeTexts = argTexts.map(([err, text]) => [err, text.replace("out, part, scene", "out, part, print, scene")]);
+    // The native eval also takes params= and print= (--set and the print check are native only).
+    const nativeTexts = argTexts.map(([err, text]) => [err, text.replace("out, part, scene", "out, params, part, print, scene")]);
     assert.deepEqual(
       nativeArgResps.slice(2, 6).map((r) => [r.result.isError, r.result.content[0].text]),
       nativeTexts

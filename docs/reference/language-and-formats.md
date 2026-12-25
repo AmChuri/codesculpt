@@ -120,6 +120,51 @@ apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in ra
 
 > **`on(base, gap=0)` is a Z-only, absolute placement.** It sets the part's lowest point to `base`'s highest point plus `gap`, and leaves the part's own X/Y untouched — it does **not** centre the part on `base`. Chain `| move(x, y, 0)` afterwards to offset or centre it. Because the placement is absolute, a part authored at `z=100` and one authored at `z=-100` land in the same place.
 
+## Parameters (`param()`)
+
+`param()` declares a value that people can change without editing the script. It returns the
+value to use: the default, or the value given for that run. See also
+[Make a customizable model](../how-to/make-a-customizable-model.md).
+
+```python
+units("mm")
+w = param("width", 60, min=40, max=120, step=1, label="Width (mm)", group="Size")
+style = param("style", "round", choices=["round", "square"], label="Shape")
+name = param("name", "ADA", label="Text")
+hollow = param("hollow", false)
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `name` (1st) | The parameter name: letters, digits and `_`, starting with a letter, at most 64 characters. It is the name in `--set NAME=VALUE`, MCP `params` and share links (`#p.NAME=...`). |
+| `default` (2nd) | A number, `true`/`false` or a string. Its type is the parameter's type. |
+| `min=`, `max=`, `step=` | Numbers only. Either end may be left out. `step=` is the slider step (it does not round values). |
+| `choices=[...]` | A list of numbers or of strings; the default must be one of them. Not with `min=`/`max=`/`step=`. |
+| `label=`, `group=` | The text shown next to the control, and a heading that groups controls. |
+
+Rules:
+
+- A value given for the run replaces the default. Numbers outside `min..max` are clamped, with a
+  `WARN: param width=200 clamped to 120 (range 40..120)`. A value that is not one of the choices
+  gives the default and a `WARN`. A value that cannot be read as the parameter's type (`width=abc`,
+  `hollow=maybe`) is an error. `true`/`false` also read `1`/`0`, `yes`/`no` and `on`/`off`. The
+  rules are the same with `--strict` and `--no-strict`.
+- A given name that no `param()` declares is a `WARN` naming the closest parameter (a typo in
+  `--set`), and the value is ignored.
+- Number parameters are ordinary numbers in the script, so they persist like other scalars. The
+  same `param()` may run more than once (in a `def` or a loop) and gives the same value; two
+  declarations of one name with different settings are an error.
+- Values are given with `codesculpt eval --set NAME=VALUE` (repeatable), MCP `eval` `params:
+  {"width": 80}`, or the JS session (`session.eval(code, { params })`, `session.setParams()`). They
+  hold for that run only, except `setParams()`, which holds until it is changed.
+- The observation lists the parameters: one text line (also with `--terse`),
+  `params: width=60 [40..120], style=round {round,square}, name="ADA", hollow=false`, and a
+  `params` array in JSON: `name` and `value` always, `default` when the run's value differs from
+  it, and `min`, `max`, `step`, `choices`, `label` and `group` when the script gives them. A
+  script without `param()` has neither.
+- `--out x.html` of a script with parameters writes a customizer page (below). The compact dialect
+  (`CodeSculpt-DSL`) has no `param()`.
+
 ## Semantic selectors
 
 | Selector kind | Built-in selectors |
@@ -184,6 +229,25 @@ Import and export support are tracked separately below for core CodeSculpt (the 
 | SVG blueprint | `.svg` | No (`outline()` extrudes SVG shapes) | Yes (`--draw`, `codesculpt draw`) | Dimensioned in model units | 3-view orthographic engineering drawing; supports `--scene` / `scene: true`. |
 | Blender scene | `.blend` | Native only, through a local Blender (`load()`, `load_scene()`, `codesculpt from-blender`) | Yes (CLI & MCP via local Blender bridge) | Scaled to meters via `.glb` bridge on export; the file's unit scale converted on import | Both directions run a local Blender executable (`BLENDER_BIN` or `blender` on `PATH`): export imports CodeSculpt's `.glb` and saves `.blend`; import reads every visible object with its modifiers applied, on a scratch copy. Refused in WASM and with `--no-fs`. |
 | Autodesk FBX | `.fbx` | No | No | — | Not supported directly; convert to or from `.glb` in Blender or your DCC tool. |
+
+### Customizer pages (`.html` of a script with `param()`)
+
+When the script declares parameters, an `.html` output (`codesculpt eval --out x.html`, MCP `eval`
+`out`, the playground's `.html` download) is the 3D viewer plus a **Customize** panel: a slider and
+number box for numbers with `min` and `max`, a number box for other numbers, a list for `choices`,
+a checkbox for `true`/`false` and a text field for text. Changing a value runs the script again in
+the page with the CodeSculpt WebAssembly engine, which the page carries (packed with deflate, about
+1.7 MB for the whole page), so it works offline and nothing is sent anywhere. The panel also has
+Reset, Copy link, and STL, 3MF and `.bambu.3mf` downloads of the current values (named like
+`tag-width-80.stl`). The page opens with the values of the run that wrote it; a link
+`x.html#p.width=80&p.name=BEN` opens it with other values (other viewer hash options such as
+`view=top` still work). It needs a browser with WebAssembly and `DecompressionStream` (Chrome 80+,
+Firefox 113+, Safari 16.4+).
+
+A script that reads files (`load`, `outline`, `heightmap`, `trace`, a `.ttf` font, a picture in
+`displace`) cannot run again in the page: the CLI prints a `NOTE:`, and the page shows the model as
+written and an error when a value changes. A script without `param()` gets the plain viewer, byte
+for byte the same as before.
 
 ### What survives a `.glb` import → export round trip
 

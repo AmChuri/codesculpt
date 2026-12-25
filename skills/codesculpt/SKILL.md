@@ -39,6 +39,7 @@ One run checks every part, prints one line per healthy part (`--terse`), adds on
 - **Colour printing:** each colour gets a filament slot; parts in the same `| group("x")` become one multi-part object (inlays); `color_change(z, slot)` swaps filament at that height.
 - **Batches and plates:** `copies(tile, 12)` prints a part (or group) 12 times; `arrange(printer="a1")` packs every object onto beds and spills to plate 2, 3 ... (real plates in `.bambu.3mf`); `lid = lid | print(layer=0.12, ironing=true)` gives one object its own slicer settings.
 - **Several models in one viewer page:** `codesculpt view a.sculpt b.stl -o models.html`.
+- **Customizable models:** `w = param("width", 60, min=40, max=120, step=1, label="Width (mm)")` returns the default, or the value given with `--set width=80` (CLI, repeatable) or MCP `eval(code, params={"width": 80})`; also `param("style", "round", choices=["round", "square"])`, `param("hollow", true)` and text `param("name", "ADA")`; `group="Size"` sorts the controls. Out-of-range numbers clamp with a `WARN`. The result lists them in one `params:` line. `--out x.html` of such a script is a customizer page: a slider or field per param, live updates in the browser, STL/3MF/Bambu downloads and share links (`x.html#p.width=80`).
 
 ## Cross-engine goal planner
 

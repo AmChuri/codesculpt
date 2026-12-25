@@ -49,6 +49,7 @@ BASE_PATH = "/codesculpt/"  # only the 404 page needs it (it is served at any de
 DOCS = [
     ("docs/tutorials/maker-quickstart.md", "maker-quickstart", "Start here", "Maker quickstart"),
     ("docs/how-to/print-and-share.md", "print-and-share", "Guides", "Print and share"),
+    ("docs/how-to/make-a-customizable-model.md", "make-a-customizable-model", "Guides", "Customizable models"),
     ("docs/reference/maker.md", "maker", "Reference", "Maker toolkit"),
     ("docs/reference/language-and-formats.md", "language-and-formats", "Reference", "Language and formats"),
     ("docs/reference/cli.md", "cli", "Reference", "CLI"),
