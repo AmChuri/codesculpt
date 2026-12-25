@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 // Read-only samplers and topology queries (upstream 0.5 core APIs), kept out of this file.
 mod samplers;
 mod topology;
+pub use topology::{DirectedFaceIndex, SurfaceReport, UnsubdividePlan};
 
 pub type LineageId = u64;
 

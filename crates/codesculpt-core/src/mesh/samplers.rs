@@ -1,9 +1,10 @@
-//! Non-mutating position, normal and transform samplers on [`PolyMesh`]: each returns values in
-//! input order and leaves the mesh unchanged (upstream #890, #891, #892, #895).
+//! Non-mutating position, normal, UV and transform samplers on [`PolyMesh`]: each returns values
+//! in input order and leaves the mesh unchanged (upstream #854, #862-#864, #890-#892, #895).
 #![warn(missing_docs)]
 
 use super::PolyMesh;
 use crate::math::Vec3;
+use std::collections::HashMap;
 
 impl PolyMesh {
     /// Sample vertex positions resized about a bounds-relative `anchor` by a positive `scale` and
@@ -195,5 +196,444 @@ impl PolyMesh {
         let x0 = k * bb.min.x;
         let t = Vec3::new(a.x - x0 * cos_y, a.y - x0 * sin_y, a.z);
         Ok((k, yaw_rad.to_degrees(), t))
+    }
+
+    /// Simultaneous one-step uniform Laplacian position update for `selected` vertices (#854).
+    ///
+    /// Each distinct edge neighbor contributes once (including unselected neighbors). Output
+    /// positions follow the order of `selected` and leave `self` unchanged. Rejects duplicate
+    /// indices, out-of-range indices, and non-finite `factor` or coordinates.
+    pub fn smoothed_positions(&self, selected: &[usize], factor: f64) -> Result<Vec<Vec3>, String> {
+        if !factor.is_finite() {
+            return Err("smoothed_positions: factor must be finite".into());
+        }
+        let nv = self.verts.len();
+        let mut seen = vec![false; nv];
+        for &vi in selected {
+            if vi >= nv {
+                return Err(format!(
+                    "smoothed_positions: vertex index {vi} out of range (verts={nv})"
+                ));
+            }
+            if seen[vi] {
+                return Err(format!(
+                    "smoothed_positions: duplicate vertex index {vi} in selection"
+                ));
+            }
+            seen[vi] = true;
+        }
+        for (vi, p) in self.verts.iter().enumerate() {
+            if !p.is_finite() {
+                return Err(format!(
+                    "smoothed_positions: vertex {vi} has non-finite position"
+                ));
+            }
+        }
+        let mut nbrs: Vec<Vec<usize>> = vec![Vec::new(); nv];
+        for f in &self.faces {
+            let n = f.verts.len();
+            for i in 0..n {
+                let u = f.verts[i];
+                let v = f.verts[(i + 1) % n];
+                if u == v || u >= nv || v >= nv {
+                    continue;
+                }
+                if seen[u] {
+                    nbrs[u].push(v);
+                }
+                if seen[v] {
+                    nbrs[v].push(u);
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(selected.len());
+        for &vi in selected {
+            let list = &mut nbrs[vi];
+            list.sort_unstable();
+            list.dedup();
+            if list.is_empty() {
+                out.push(self.verts[vi]);
+            } else {
+                let mut sum = Vec3::ZERO;
+                for &nb in list.iter() {
+                    sum += self.verts[nb];
+                }
+                let mean = sum / (list.len() as f64);
+                out.push(self.verts[vi].lerp(mean, factor));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Snap uniquely paired opposite selected vertices to plane symmetry across `axis` (#862).
+    ///
+    /// Follows Blender's `mesh_symmetry_snap_exec` (GPL-2.0-or-later) interpolation convention:
+    /// `factor = 0.0` keeps the negative side, `factor = 1.0` keeps the positive side, and
+    /// `factor = 0.5` averages both sides. Output follows `selected` order and leaves `self`
+    /// unchanged. Every selected vertex must match a unique opposite-side partner in the full
+    /// mesh within absolute distance `threshold`, and that partner must also be selected.
+    pub fn symmetric_positions(
+        &self,
+        selected: &[usize],
+        axis: char,
+        threshold: f64,
+        factor: f64,
+    ) -> Result<Vec<Vec3>, String> {
+        let axis_idx = match axis {
+            'x' | 'X' => 0usize,
+            'y' | 'Y' => 1usize,
+            'z' | 'Z' => 2usize,
+            _ => {
+                return Err(format!(
+                    "symmetric_positions: invalid axis '{axis}' (expected X, Y, or Z)"
+                ));
+            }
+        };
+        if !threshold.is_finite() || threshold < 0.0 {
+            return Err(format!(
+                "symmetric_positions: threshold must be finite and non-negative (got {threshold})"
+            ));
+        }
+        if !factor.is_finite() {
+            return Err("symmetric_positions: factor must be finite".into());
+        }
+        let nv = self.verts.len();
+        for (vi, p) in self.verts.iter().enumerate() {
+            if !p.is_finite() {
+                return Err(format!(
+                    "symmetric_positions: vertex {vi} has non-finite position"
+                ));
+            }
+        }
+        let mut is_selected = vec![false; nv];
+        for &vi in selected {
+            if vi >= nv {
+                return Err(format!(
+                    "symmetric_positions: vertex index {vi} out of range (verts={nv})"
+                ));
+            }
+            if is_selected[vi] {
+                return Err(format!(
+                    "symmetric_positions: duplicate vertex index {vi} in selection"
+                ));
+            }
+            is_selected[vi] = true;
+        }
+
+        let reflect = |p: Vec3| -> Vec3 {
+            match axis_idx {
+                0 => Vec3::new(-p.x, p.y, p.z),
+                1 => Vec3::new(p.x, -p.y, p.z),
+                _ => Vec3::new(p.x, p.y, -p.z),
+            }
+        };
+        let coord = |p: Vec3| -> f64 {
+            match axis_idx {
+                0 => p.x,
+                1 => p.y,
+                _ => p.z,
+            }
+        };
+
+        // Find unique symmetric partner in the full mesh for every selected vertex.
+        let mut partner: HashMap<usize, usize> = HashMap::with_capacity(selected.len());
+        for &vi in selected {
+            let mirrored = reflect(self.verts[vi]);
+            let mut found = None;
+            for (vj, &q) in self.verts.iter().enumerate() {
+                if vj == vi {
+                    continue;
+                }
+                if (q - mirrored).len() <= threshold {
+                    if found.is_some() {
+                        return Err(format!(
+                            "symmetric_positions: vertex {vi} has ambiguous mirror neighbors within {threshold}"
+                        ));
+                    }
+                    found = Some(vj);
+                }
+            }
+            let Some(vj) = found else {
+                return Err(format!(
+                    "symmetric_positions: vertex {vi} has no mirror partner within {threshold}"
+                ));
+            };
+            if !is_selected[vj] {
+                return Err(format!(
+                    "symmetric_positions: mirror partner {vj} of vertex {vi} is not selected"
+                ));
+            }
+            let ci = coord(self.verts[vi]);
+            let cj = coord(self.verts[vj]);
+            if ci * cj >= 0.0 {
+                return Err(format!(
+                    "symmetric_positions: paired vertices ({vi}, {vj}) do not lie on opposite sides of axis '{axis}'"
+                ));
+            }
+            partner.insert(vi, vj);
+        }
+        // Ensure mutual pairing (bijection).
+        for (&vi, &vj) in &partner {
+            if partner.get(&vj) != Some(&vi) {
+                return Err(format!(
+                    "symmetric_positions: asymmetric partner mapping between {vi} and {vj}"
+                ));
+            }
+        }
+
+        let mut out = Vec::with_capacity(selected.len());
+        for &vi in selected {
+            let vj = partner[&vi];
+            let pi = self.verts[vi];
+            let pj = self.verts[vj];
+            let snapped = if coord(pi) > 0.0 {
+                reflect(pj).lerp(pi, factor)
+            } else {
+                pi.lerp(reflect(pj), factor)
+            };
+            out.push(snapped);
+        }
+        Ok(out)
+    }
+
+    /// Project corners of one warped polygon (`>= 4` corners) toward its original Newell plane
+    /// anchored at its edge-length-weighted center, scaled by `factor` (#863).
+    ///
+    /// Follows Blender's single-face planar projection (`BMO_planar_faces_exec` /
+    /// `BM_face_calc_center_median_weighted`, GPL-2.0-or-later). Corners within `1e-5` units of
+    /// the plane remain unchanged. Returns positions in face loop order and leaves `self` intact.
+    pub fn planar_face_positions(
+        &self,
+        face_idx: usize,
+        factor: f64,
+    ) -> Result<Vec<Vec3>, String> {
+        if !factor.is_finite() {
+            return Err("planar_face_positions: factor must be finite".into());
+        }
+        let Some(f) = self.faces.get(face_idx) else {
+            return Err(format!(
+                "planar_face_positions: face index {face_idx} out of range (faces={})",
+                self.faces.len()
+            ));
+        };
+        let n = f.verts.len();
+        if n < 4 {
+            return Err(format!(
+                "planar_face_positions: face {face_idx} has {n} corners (requires >= 4)"
+            ));
+        }
+        for &vi in &f.verts {
+            if vi >= self.verts.len() || !self.verts[vi].is_finite() {
+                return Err(format!(
+                    "planar_face_positions: invalid vertex {vi} on face {face_idx}"
+                ));
+            }
+        }
+        let normal = self.face_normal(face_idx);
+        let n_len = normal.len();
+        if !n_len.is_finite() || n_len <= 1e-12 {
+            return Err(format!(
+                "planar_face_positions: face {face_idx} has degenerate normal"
+            ));
+        }
+        let unit_n = normal / n_len;
+
+        // Edge-length-weighted median center.
+        let mut center_sum = Vec3::ZERO;
+        let mut weight_sum = 0.0f64;
+        for i in 0..n {
+            let p_prev = self.verts[f.verts[(i + n - 1) % n]];
+            let p_curr = self.verts[f.verts[i]];
+            let p_next = self.verts[f.verts[(i + 1) % n]];
+            let w = (p_curr - p_prev).len() + (p_next - p_curr).len();
+            center_sum += p_curr * w;
+            weight_sum += w;
+        }
+        if !weight_sum.is_finite() || weight_sum <= 1e-12 {
+            return Err(format!(
+                "planar_face_positions: face {face_idx} has zero perimeter"
+            ));
+        }
+        let center = center_sum / weight_sum;
+
+        let mut out = Vec::with_capacity(n);
+        for &vi in &f.verts {
+            let p = self.verts[vi];
+            let dist = (p - center).dot(unit_n);
+            if dist.abs() <= 1e-5 {
+                out.push(p);
+            } else {
+                out.push(p - unit_n * (dist * factor));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Unfold per-corner UVs onto an extrusion `wall_face` across its shared edge with `cap_face`
+    /// using `cap_uvs` (#864).
+    ///
+    /// Returns four UV pairs in `wall_face` corner order, reusing both shared-edge cap UVs exactly
+    /// and unfolding the opposite wall vertices outward from the cap chart at the shared edge's
+    /// isotropic UV-to-3D scale. Rejects incomplete, constant, or collinear cap charts, non-quad
+    /// walls, non-convex/non-planar caps, and face pairs without a unique opposite shared edge.
+    pub fn extrusion_wall_uvs(
+        &self,
+        cap_face: usize,
+        wall_face: usize,
+        cap_uvs: &[[f32; 2]],
+    ) -> Result<[[f32; 2]; 4], String> {
+        let Some(cap) = self.faces.get(cap_face) else {
+            return Err(format!("extrusion_wall_uvs: cap face {cap_face} out of range"));
+        };
+        let Some(wall) = self.faces.get(wall_face) else {
+            return Err(format!("extrusion_wall_uvs: wall face {wall_face} out of range"));
+        };
+        if cap_face == wall_face {
+            return Err("extrusion_wall_uvs: cap and wall must be distinct faces".into());
+        }
+        let nc = cap.verts.len();
+        if nc < 3 {
+            return Err("extrusion_wall_uvs: cap face has fewer than 3 corners".into());
+        }
+        if wall.verts.len() != 4 {
+            return Err(format!(
+                "extrusion_wall_uvs: wall face must be a quad (got {} corners)",
+                wall.verts.len()
+            ));
+        }
+        if cap_uvs.len() != nc {
+            return Err(format!(
+                "extrusion_wall_uvs: expected {nc} cap UVs, got {}",
+                cap_uvs.len()
+            ));
+        }
+        for (i, &[u, v]) in cap_uvs.iter().enumerate() {
+            if !u.is_finite() || !v.is_finite() {
+                return Err(format!("extrusion_wall_uvs: non-finite cap UV at corner {i}"));
+            }
+        }
+        // Validate cap UV chart has non-zero 2D signed area (rejects constant or collinear charts).
+        let mut uv_area2 = 0.0f64;
+        for i in 0..nc {
+            let [u0, v0] = cap_uvs[i];
+            let [u1, v1] = cap_uvs[(i + 1) % nc];
+            uv_area2 += f64::from(u0) * f64::from(v1) - f64::from(v0) * f64::from(u1);
+        }
+        if !uv_area2.is_finite() || uv_area2.abs() <= 1e-10 {
+            return Err("extrusion_wall_uvs: cap UV chart is degenerate or collinear".into());
+        }
+
+        // Validate cap is convex and planar in 3D.
+        let cap_n = self.face_normal(cap_face);
+        let cap_nl = cap_n.len();
+        if !cap_nl.is_finite() || cap_nl <= 1e-12 {
+            return Err("extrusion_wall_uvs: cap face has degenerate normal".into());
+        }
+        let cap_unit_n = cap_n / cap_nl;
+        let cap_c = self.face_centroid(cap_face);
+        let plane_tol = 1e-4 * self.aabb().size().len().max(1.0);
+        for i in 0..nc {
+            let p0 = self.verts[cap.verts[i]];
+            let p1 = self.verts[cap.verts[(i + 1) % nc]];
+            let p2 = self.verts[cap.verts[(i + 2) % nc]];
+            if (p0 - cap_c).dot(cap_unit_n).abs() > plane_tol {
+                return Err("extrusion_wall_uvs: cap face is not planar".into());
+            }
+            if (p1 - p0).cross(p2 - p1).dot(cap_unit_n) <= -1e-9 {
+                return Err("extrusion_wall_uvs: cap face is not convex".into());
+            }
+        }
+
+        // Locate the unique opposite shared edge: cap has `a -> b`, wall has `b -> a`.
+        let mut shared: Option<(usize, usize)> = None;
+        for ci in 0..nc {
+            let a = cap.verts[ci];
+            let b = cap.verts[(ci + 1) % nc];
+            for wi in 0..4 {
+                if wall.verts[wi] == b && wall.verts[(wi + 1) % 4] == a {
+                    if shared.is_some() {
+                        return Err(
+                            "extrusion_wall_uvs: cap and wall share multiple opposite edges".into(),
+                        );
+                    }
+                    shared = Some((ci, wi));
+                }
+            }
+        }
+        let Some((ci, wi)) = shared else {
+            return Err(
+                "extrusion_wall_uvs: wall face does not share an opposite edge with cap face"
+                    .into(),
+            );
+        };
+
+        let ci_next = (ci + 1) % nc;
+        let va = cap.verts[ci];
+        let vb = cap.verts[ci_next];
+        let vc = wall.verts[(wi + 2) % 4]; // adjacent to va
+        let vd = wall.verts[(wi + 3) % 4]; // adjacent to vb
+        if vc == va || vc == vb || vd == va || vd == vb || vc == vd {
+            return Err("extrusion_wall_uvs: wall quad has repeated vertices".into());
+        }
+
+        let pa = self.verts[va];
+        let pb = self.verts[vb];
+        let pc = self.verts[vc];
+        let pd = self.verts[vd];
+
+        let e3 = pb - pa;
+        let len_3d = e3.len();
+        if !len_3d.is_finite() || len_3d <= 1e-12 {
+            return Err("extrusion_wall_uvs: shared edge has zero 3D length".into());
+        }
+        let t_dir = e3 / len_3d;
+
+        let uv_a = cap_uvs[ci];
+        let uv_b = cap_uvs[ci_next];
+        let du = f64::from(uv_b[0]) - f64::from(uv_a[0]);
+        let dv = f64::from(uv_b[1]) - f64::from(uv_a[1]);
+        let len_uv = du.hypot(dv);
+        if !len_uv.is_finite() || len_uv <= 1e-12 {
+            return Err("extrusion_wall_uvs: shared edge has zero UV length".into());
+        }
+        let scale = len_uv / len_3d;
+        // Outward perpendicular in UV space: right of `a -> b` when cap chart is CCW (`uv_area2 > 0`),
+        // left when cap chart is CW (`uv_area2 < 0`).
+        let (out_u, out_v) = if uv_area2 > 0.0 {
+            (dv / len_uv, -du / len_uv)
+        } else {
+            (-dv / len_uv, du / len_uv)
+        };
+        let (tan_u, tan_v) = (du / len_uv, dv / len_uv);
+
+        let dc = pc - pa;
+        let tc = dc.dot(t_dir);
+        let perp_c = dc - t_dir * tc;
+        let hc = perp_c.len();
+
+        let dd = pd - pb;
+        let td = dd.dot(t_dir);
+        let perp_d = dd - t_dir * td;
+        let hd = perp_d.len();
+
+        if hc <= 1e-12 || hd <= 1e-12 || perp_c.dot(perp_d) <= 0.0 {
+            return Err("extrusion_wall_uvs: degenerate or folded wall quad".into());
+        }
+
+        let uv_c = [
+            (f64::from(uv_a[0]) + tan_u * (tc * scale) + out_u * (hc * scale)) as f32,
+            (f64::from(uv_a[1]) + tan_v * (tc * scale) + out_v * (hc * scale)) as f32,
+        ];
+        let uv_d = [
+            (f64::from(uv_b[0]) + tan_u * (td * scale) + out_u * (hd * scale)) as f32,
+            (f64::from(uv_b[1]) + tan_v * (td * scale) + out_v * (hd * scale)) as f32,
+        ];
+
+        let mut out = [[0.0f32; 2]; 4];
+        out[wi] = uv_b;
+        out[(wi + 1) % 4] = uv_a;
+        out[(wi + 2) % 4] = uv_c;
+        out[(wi + 3) % 4] = uv_d;
+        Ok(out)
     }
 }
