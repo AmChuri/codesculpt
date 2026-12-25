@@ -11,7 +11,8 @@
  * `text3d("Hi", font="f.ttf")`); a path built at run time (a variable, a def argument) is not.
  */
 
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { resolve } from "node:path";
 
 /**
  * Every call that reads a file (crates/codesculpt-lang/src/pipeline.rs, `load_asset_bytes`
@@ -32,6 +33,8 @@ const FILE_CALLS = new Map([
   ["text3d", { kw: ["font"], pos: false, file: (p) => p !== "pixel" }],
   // world("white") is a preset; only a Radiance .hdr map is a file
   ["world", { kw: ["hdri"], pos: true, file: (p) => /\.(hdr|pic)$/i.test(p) }],
+  // mat(map=, rough_map=, bump_map=, normal_map=): each one given is a file (`all`)
+  ["mat", { kw: ["map", "rough_map", "bump_map", "normal_map"], pos: false, all: true }],
 ]);
 
 /** The largest file handed to the engine (the 3MF importer's own limit; WASM holds it in memory). */
@@ -141,15 +144,70 @@ export function findLocalAssets(src) {
         first = a;
       }
     }
-    let arg = rule.kw.map((k) => kw.get(k)).find((v) => v !== undefined);
-    if (arg === undefined && rule.pos) arg = first;
-    if (arg?.length !== 1 || arg[0].str === undefined) continue;
-    const path = arg[0].str;
-    // .blend needs a local Blender, which the WASM engine refuses before reading anything
-    if (!path.trim() || /\.blend$/i.test(path) || (rule.file && !rule.file(path))) continue;
-    if (!found.has(path)) found.set(path, call);
+    let picked = rule.kw.map((k) => kw.get(k));
+    if (!rule.all) {
+      let arg = picked.find((v) => v !== undefined);
+      if (arg === undefined && rule.pos) arg = first;
+      picked = [arg];
+    }
+    for (const arg of picked) {
+      if (arg?.length !== 1 || arg[0].str === undefined) continue;
+      const path = arg[0].str;
+      // .blend needs a local Blender, which the WASM engine refuses before reading anything
+      if (!path.trim() || /\.blend$/i.test(path) || (rule.file && !rule.file(path))) continue;
+      if (!found.has(path)) found.set(path, call);
+    }
   }
   return found;
+}
+
+/** The `maps="..."` texture sets of a script's `mat()` calls (quoted strings only). */
+export function findAssetSets(src) {
+  const toks = tokens(String(src));
+  const sets = [];
+  for (let i = 0; i + 1 < toks.length; i++) {
+    if (toks[i].id !== "mat" || toks[i + 1].op !== "(") continue;
+    for (const a of callArgs(toks, i + 1)) {
+      if (a.length === 3 && a[0].id === "maps" && a[1].op === "=" && a[2].str !== undefined) {
+        const s = a[2].str.trim();
+        if (s && !sets.includes(s)) sets.push(s);
+      }
+    }
+  }
+  return sets;
+}
+
+/**
+ * The asset keys of a `maps=` set: the JPEG/PNG files in the pattern's folder (resolved from
+ * `baseDir`) that the engine's `texture::find_set` would pick, each as the folder exactly as
+ * written plus the file name. Plain files only (no symlinks); at most 20,000 folder entries.
+ */
+export async function expandAssetSet(pattern, baseDir) {
+  const cut = Math.max(pattern.lastIndexOf("/"), pattern.lastIndexOf("\\"));
+  const dir = pattern.slice(0, cut + 1);
+  const file = pattern.slice(cut + 1).toLowerCase();
+  const star = file.indexOf("*");
+  const [pre, suf] = star >= 0 ? [file.slice(0, star), file.slice(star + 1)] : [file, ""];
+  let entries;
+  try {
+    entries = await readdir(resolve(baseDir, dir || "."), { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const keys = [];
+  for (const e of entries.slice(0, 20000)) {
+    if (!e.isFile()) continue;
+    const low = e.name.toLowerCase();
+    const ext = /\.(jpe?g|png)$/.exec(low);
+    if (!ext) continue;
+    const stem = suf.includes(".") ? low : low.slice(0, low.length - ext[0].length);
+    if (!stem.startsWith(pre) || !stem.endsWith(suf) || stem.length < pre.length + suf.length) continue;
+    const mid = stem.slice(pre.length, stem.length - suf.length);
+    // "oak" matches oak.jpg and oak_rough.jpg, not oaktree.jpg
+    if (star < 0 && /[a-z0-9]$/.test(pre) && /^[a-z0-9]/.test(mid)) continue;
+    keys.push(dir + e.name);
+  }
+  return keys.sort();
 }
 
 /** Bytes of a regular file no larger than `MAX_ASSET_BYTES`. */
