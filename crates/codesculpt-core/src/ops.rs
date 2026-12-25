@@ -5086,3 +5086,145 @@ pub fn op_vcolor(mesh: &PolyMesh, params: &VColorParams) -> Result<PolyMesh, Str
 
     Ok(out)
 }
+
+/// Most distinct points `convex_hull_points` takes (the incremental hull is O(points x faces)).
+pub const MAX_HULL_POINTS: usize = 50_000;
+
+/// Watertight convex hull of a point set: incremental insertion with horizon edges, from upstream
+/// Sculta (#354). Deterministic: the same points in the same order give the same mesh. Needs at
+/// least 4 points that do not all lie in one plane.
+pub fn convex_hull_points(points: &[Vec3], op_id: u32) -> Result<PolyMesh, String> {
+    if points.len() < 4 {
+        return Err("hull: needs at least 4 points (or parts) that do not all lie in one plane".into());
+    }
+    let mut bb = crate::math::Aabb::empty();
+    for &p in points {
+        if !p.is_finite() {
+            return Err("hull: a point is not finite".into());
+        }
+        bb.include(p);
+    }
+    let scale = bb.size().len().max(1.0);
+    let eps = 1e-9 * scale;
+    let eps_sq = eps * eps;
+
+    // Drop duplicates (quantised grid, then exact distance), keeping first-seen order.
+    let mut pts: Vec<Vec3> = Vec::with_capacity(points.len().min(65_536));
+    let inv_q = 1.0 / eps.max(1e-12);
+    let mut seen: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    for &p in points {
+        let key = ((p.x * inv_q).round() as i64, (p.y * inv_q).round() as i64, (p.z * inv_q).round() as i64);
+        if seen.get(&key).is_some_and(|b| b.iter().any(|&i| (pts[i] - p).len_sq() <= eps_sq)) {
+            continue;
+        }
+        seen.entry(key).or_default().push(pts.len());
+        pts.push(p);
+    }
+    if pts.len() < 4 {
+        return Err("hull: needs at least 4 distinct points that do not all lie in one plane".into());
+    }
+    if pts.len() > MAX_HULL_POINTS {
+        return Err(format!(
+            "hull: {} distinct points is over the limit of {MAX_HULL_POINTS}; decimate() the parts first",
+            pts.len()
+        ));
+    }
+
+    // 1. A starting tetrahedron from extreme points.
+    let lowest = |a: &usize, b: &usize| {
+        pts[*a].x.total_cmp(&pts[*b].x).then_with(|| pts[*a].y.total_cmp(&pts[*b].y)).then_with(|| pts[*a].z.total_cmp(&pts[*b].z))
+    };
+    let i0 = (0..pts.len()).min_by(lowest).ok_or("hull: no points")?;
+    let i1 = (0..pts.len())
+        .max_by(|&a, &b| (pts[a] - pts[i0]).len_sq().total_cmp(&(pts[b] - pts[i0]).len_sq()))
+        .ok_or("hull: no points")?;
+    let e01 = pts[i1] - pts[i0];
+    if e01.len() <= eps {
+        return Err("hull: the points are all in one place".into());
+    }
+    let i2 = (0..pts.len())
+        .max_by(|&a, &b| (pts[a] - pts[i0]).cross(e01).len_sq().total_cmp(&(pts[b] - pts[i0]).cross(e01).len_sq()))
+        .ok_or("hull: no points")?;
+    let base_n = e01.cross(pts[i2] - pts[i0]);
+    if base_n.len() <= eps * e01.len() {
+        return Err("hull: the points lie on one line (no volume)".into());
+    }
+    let base_unit = base_n.normalized();
+    let i3 = (0..pts.len())
+        .max_by(|&a, &b| (pts[a] - pts[i0]).dot(base_unit).abs().total_cmp(&(pts[b] - pts[i0]).dot(base_unit).abs()))
+        .ok_or("hull: no points")?;
+    if (pts[i3] - pts[i0]).dot(base_unit).abs() <= eps {
+        return Err("hull: the points lie in one plane (no volume)".into());
+    }
+    let center = (pts[i0] + pts[i1] + pts[i2] + pts[i3]) * 0.25;
+    let make_face = |a: usize, b: usize, c: usize| -> ([usize; 3], Vec3, f64) {
+        let mut tri = [a, b, c];
+        let mut n = (pts[b] - pts[a]).cross(pts[c] - pts[a]);
+        if n.dot(pts[a] - center) < 0.0 {
+            tri.swap(1, 2);
+            n = -n;
+        }
+        let nu = n.normalized();
+        (tri, nu, nu.dot(pts[tri[0]]))
+    };
+    let mut faces: Vec<([usize; 3], Vec3, f64)> =
+        vec![make_face(i0, i1, i2), make_face(i0, i1, i3), make_face(i1, i2, i3), make_face(i2, i0, i3)];
+
+    // 2. Add each outside point: drop the faces it sees, fan new faces from their horizon.
+    let plane_eps = 1e-8 * scale;
+    let mut visible = Vec::new();
+    let mut edges: HashSet<(usize, usize)> = HashSet::new();
+    let mut horizon: Vec<(usize, usize)> = Vec::new();
+    for (pi, &p) in pts.iter().enumerate() {
+        if [i0, i1, i2, i3].contains(&pi) {
+            continue;
+        }
+        visible.clear();
+        visible.extend(faces.iter().enumerate().filter(|(_, f)| f.1.dot(p) - f.2 > plane_eps).map(|(fi, _)| fi));
+        if visible.is_empty() {
+            continue;
+        }
+        edges.clear();
+        for &fi in &visible {
+            let [a, b, c] = faces[fi].0;
+            edges.extend([(a, b), (b, c), (c, a)]);
+        }
+        // An edge of the visible region whose reverse is not in it is on the horizon. Walk the
+        // visible faces in order (not the set), so the new faces come out in a fixed order.
+        horizon.clear();
+        for &fi in &visible {
+            let [a, b, c] = faces[fi].0;
+            horizon.extend([(a, b), (b, c), (c, a)].into_iter().filter(|&(u, v)| !edges.contains(&(v, u))));
+        }
+        for &fi in visible.iter().rev() {
+            faces.swap_remove(fi);
+        }
+        for &(u, v) in &horizon {
+            let n = (pts[v] - pts[u]).cross(p - pts[u]);
+            let len = n.len();
+            if len <= 1e-12 * scale * scale {
+                continue;
+            }
+            let nu = n * (1.0 / len);
+            faces.push(([u, v, pi], nu, nu.dot(pts[u])));
+        }
+    }
+
+    // 3. Keep only the vertices the faces use.
+    let mut mesh = PolyMesh::new();
+    let mut vmap: HashMap<usize, usize> = HashMap::new();
+    for &(tri, _, _) in &faces {
+        let fv: SmallVec<[usize; 4]> = tri.iter().map(|&vi| *vmap.entry(vi).or_insert_with(|| mesh.add_vert(pts[vi]))).collect();
+        mesh.add_face(fv, op_id, Some("hull"));
+    }
+    mesh.ensure_outward_winding();
+    let inv = MeshInvariants::compute(&mesh);
+    if !inv.is_valid_solid() {
+        return Err(format!(
+            "hull: the hull is not a closed solid (B={}, NM={}); the points may be nearly flat",
+            inv.boundary_edges, inv.non_manifold_edges
+        ));
+    }
+    mesh.add_certificates(true, true);
+    Ok(mesh)
+}

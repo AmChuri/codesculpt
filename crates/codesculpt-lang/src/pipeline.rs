@@ -35,6 +35,8 @@ enum Tok {
     LBracket,
     RBracket,
     Comma,
+    /// `:` inside brackets (slices `xs[a:b:c]`); outside them it is an error.
+    Colon,
     Eq,
     Pipe,
     Plus,
@@ -87,6 +89,7 @@ impl Tok {
             Tok::LBracket => "'['".into(),
             Tok::RBracket => "']'".into(),
             Tok::Comma => "','".into(),
+            Tok::Colon => "':'".into(),
             Tok::Eq => "'='".into(),
             Tok::Pipe => "'|'".into(),
             Tok::Plus => "'+'".into(),
@@ -119,6 +122,9 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
     let mut i = 0;
     let mut line = 1usize;
     let mut depth = 0i32;
+    // One entry per open bracket: true for an index `xs[` (where `:` makes a slice), false for a
+    // list `[` or a `(`.
+    let mut brackets: Vec<bool> = Vec::new();
     // True while only whitespace has been seen since the last newline: a `//` there is a
     // comment (C-style), while `a // b` inside a line is floored division.
     let mut at_line_start = true;
@@ -180,10 +186,18 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
         }
         at_line_start = false;
         match c {
-            '(' => { depth += 1; out.push((Tok::LParen, line)); i += 1; }
-            ')' => { depth -= 1; out.push((Tok::RParen, line)); i += 1; }
-            '[' => { depth += 1; out.push((Tok::LBracket, line)); i += 1; }
-            ']' => { depth -= 1; out.push((Tok::RBracket, line)); i += 1; }
+            '(' => { depth += 1; brackets.push(false); out.push((Tok::LParen, line)); i += 1; }
+            ')' => { depth -= 1; brackets.pop(); out.push((Tok::RParen, line)); i += 1; }
+            '[' => {
+                // `xs[`, `f(x)[`, `rows[0][` and `"abc"[` index; `= [`, `in [`, `, [` start a list
+                let index = matches!(out.last(), Some((Tok::RParen | Tok::RBracket | Tok::Str(_), _)))
+                    || matches!(out.last(), Some((Tok::Ident(w), _)) if !matches!(w.as_str(), "in" | "if" | "else" | "and" | "or" | "not" | "for" | "assert"));
+                depth += 1;
+                brackets.push(index);
+                out.push((Tok::LBracket, line));
+                i += 1;
+            }
+            ']' => { depth -= 1; brackets.pop(); out.push((Tok::RBracket, line)); i += 1; }
             ',' => { out.push((Tok::Comma, line)); i += 1; }
             '=' if chars.get(i + 1) == Some(&'=') => { out.push((Tok::EqEq, line)); i += 2; }
             '=' => { out.push((Tok::Eq, line)); i += 1; }
@@ -199,7 +213,8 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             '/' if chars.get(i + 1) == Some(&'/') => { out.push((Tok::SlashSlash, line)); i += 2; }
             '/' => { out.push((Tok::Slash, line)); i += 1; }
             '%' => { out.push((Tok::Percent, line)); i += 1; }
-            ':' if depth == 0 => {
+            ':' if brackets.last() == Some(&true) => { out.push((Tok::Colon, line)); i += 1; }
+            ':' => {
                 // `for x in xs:` written as a Python loop: point at list comprehensions.
                 let start = out.iter().rposition(|(t, _)| matches!(t, Tok::Newline)).map_or(0, |p| p + 1);
                 if matches!(out.get(start..start + 3), Some([(Tok::Ident(f), _), (Tok::Ident(_), _), (Tok::Ident(inkw), _)]) if f == "for" && inkw == "in") {
@@ -211,7 +226,8 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
                 {
                     return Err(pipe_expr::statement_if_error(line));
                 }
-                return Err(format!("line {line}: unexpected character ':'"));
+                let slices = if depth > 0 { " (':' only goes in a slice, xs[a:b])" } else { "" };
+                return Err(format!("line {line}: unexpected character ':'{slices}"));
             }
             ';' => { out.push((Tok::Newline, line)); i += 1; }
             '"' | '\'' => {
@@ -498,6 +514,21 @@ fn orient_along_axis(m: &mut PolyMesh, axis: Option<&Val>, ctx: &str) -> Result<
 
 /// `a <op> b` for the comparison operators: numbers compare by value, strings and bools by
 /// `==`/`!=` only.
+/// Points for `hull()`: a part's vertices, an `(x, y, z)` point, or lists of either (nested).
+fn collect_hull_points(v: &Val, out: &mut Vec<Vec3>, ctx: &str) -> Result<(), String> {
+    match v {
+        Val::Mesh(m) => out.extend_from_slice(&m.verts),
+        Val::List(items) if items.len() == 3 && items.iter().all(|i| matches!(i, Val::Num(_))) => out.push(v.as_vec3(ctx)?),
+        Val::List(items) => {
+            for item in items {
+                collect_hull_points(item, out, ctx)?;
+            }
+        }
+        _ => return Err(format!("{ctx}: hull takes parts, (x, y, z) points, or lists of them")),
+    }
+    Ok(())
+}
+
 fn compare_vals(lhs: &Val, rhs: &Val, op: &Tok, ctx: &str) -> Result<bool, String> {
     Ok(match (lhs, rhs, op) {
         // a bare x, y or z reads as its name: `ax == "z"` in a `def` with `ax=z`
@@ -505,6 +536,18 @@ fn compare_vals(lhs: &Val, rhs: &Val, op: &Tok, ctx: &str) -> Result<bool, Strin
         (Val::Str(a) | Val::BareAxis(a), Val::Str(b) | Val::BareAxis(b), Tok::Ne) => a != b,
         (Val::Bool(a), Val::Bool(b), Tok::EqEq) => a == b,
         (Val::Bool(a), Val::Bool(b), Tok::Ne) => a != b,
+        // lists and tuples compare item by item: (1, 2) == [1, 2]
+        (Val::List(a), Val::List(b), Tok::EqEq | Tok::Ne) => {
+            let mut same = a.len() == b.len();
+            for (x, y) in a.iter().zip(b) {
+                if !same {
+                    break;
+                }
+                same = compare_vals(x, y, &Tok::EqEq, ctx)?;
+            }
+            same == (*op == Tok::EqEq)
+        }
+        (Val::List(_), Val::List(_), _) => return Err(format!("{ctx}: lists compare only with == or !=")),
         _ => {
             let (a, b) = (lhs.as_num(ctx)?, rhs.as_num(ctx)?);
             match op {
@@ -734,13 +777,17 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "atan2" => 2,
         "floor" | "ceil" | "round" => 1,
         "pow" | "rand" => 2,
-        "clamp" | "lerp" => 3,
+        "clamp" | "lerp" | "linspace" => 3,
+        "exp" | "log" | "sign" => 1,
+        "hypot" => 2,
         "ease" | "pingpong" | "wave" => 1,
         "animate" => 2,
         "len" | "sum" => 1,
         "fit" => 1,
         "param" => 2,
         "rrect" => 4,
+        "ellipse" | "lens" => 3,
+        "superellipse" => 4,
         "pot" => 2,
         "tray" | "lidbox" => 3,
         "plaque" => 3,
@@ -775,10 +822,11 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "pipe" | "hollow_cyl" => 5,
         "loft" => 3,
         "sheet" => 3,
+        "nurbs_surface" => 6,
         "thread" | "helix" => 5,
         "sweep" => 2,
         "text3d" | "text" => 3,
-        "gear" => 5,
+        "gear" => 7,
         "load_scene" | "load_solid" => 2,
         "load" | "import" => 2,
         "outline" | "trace" => 3,
@@ -814,7 +862,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "mirror" => 2,
         "pattern_linear" | "array" | "pattern_radial" | "radial" => 3,
         "decimate" | "lod" | "remesh" | "group" => 1,
-        "flat" | "lay_flat" => 0,
+        "flat" | "lay_flat" | "hull" => 0,
         "print" => 0,
         "pivot" => 1,
         "smooth" | "unwrap" | "uv" => 2,
@@ -853,15 +901,18 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
 const CALL_NAMES: &[&str] = &[
     "expect",
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "icosphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
-    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "trace", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "lithophane", "layer_colors", "split_for_bed", "load_scene", "load_solid", "bezier", "nurbs",
+    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "trace", "fit", "rrect", "ellipse", "superellipse", "lens", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "lithophane", "layer_colors", "split_for_bed", "load_scene", "load_solid", "bezier", "nurbs", "nurbs_surface", "hull",
     "bspline", "spline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
-    "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
+    "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum", "exp", "log", "sign", "hypot", "linspace",
     "arrange", "copies", "print", "obj_up", "camera", "light", "lights", "world", "animate", "lerp", "ease", "pingpong", "wave", "param",
 ];
 
-/// Animation helpers a script may still define for itself (`def lerp(a, b, x) = ...` predates
-/// them): a `def` of one of these names shadows the built-in instead of being refused.
-const SHADOWABLE_CALLS: &[&str] = &["animate", "lerp", "ease", "pingpong", "wave"];
+/// Helpers a script may still define for itself (`def lerp(a, b, x) = ...` predates them): a
+/// `def` of one of these names shadows the built-in instead of being refused.
+const SHADOWABLE_CALLS: &[&str] = &[
+    "animate", "lerp", "ease", "pingpong", "wave", "exp", "log", "sign", "hypot", "linspace", "ellipse", "superellipse",
+    "lens", "hull", "nurbs_surface",
+];
 
 /// Time variables every run defines (a still: `t = 0`, `frame = 0`, `frames = 1`, `fps = 24`).
 /// A script's own assignment, a saved scalar or a part of the same name wins.
@@ -889,7 +940,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "subdiv", "move", "translate", "rot", "rotate", "scale", "align_z0", "align", "on", "place_on", "mat", "material",
     "color", "mirror", "pattern_linear", "array", "pattern_radial", "radial", "decimate", "lod", "smooth", "flat",
     "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "repair", "fillet", "chamfer", "displace", "lay_flat",
-    "print", "emboss", "deboss",
+    "print", "emboss", "deboss", "hull",
 ];
 
 /// Names an agent reaches for to set up a shot; a near-miss suggestion for them (`sun` -> `sin`) would mislead.
@@ -982,6 +1033,9 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "min" | "max" => &[],
         "clamp" => &["x", "lo", "hi"],
         "lerp" => &["a", "b", "x"],
+        "exp" | "log" | "sign" => &["x"],
+        "hypot" => &["x", "y"],
+        "linspace" => &["start", "stop", "n"],
         "ease" | "pingpong" => &["x"],
         "wave" => &["period"],
         "animate" => &["frames", "fps", "seconds", "turntable"],
@@ -991,6 +1045,9 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "fit" => &["kind"],
         "param" => crate::param_ops::PARAM_KW,
         "rrect" => &["w", "d", "r", "segs"],
+        "ellipse" => &["rx", "ry", "segs", "at"],
+        "superellipse" => &["a", "b", "n", "segs", "at"],
+        "lens" => &["a", "b", "segs", "at"],
         "pot" => &["h", "d", "base", "neck", "lip", "belly", "wall", "segs", "rim", "rot", "rotate", "at", "z0"],
         "tray" => &["w", "d", "h", "wall", "r", "floor", "rim", "rot", "rotate", "at", "z0"],
         "lidbox" => &["w", "d", "h", "wall", "r", "lid", "fit", "print", "rim"],
@@ -1033,10 +1090,16 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "pipe" | "hollow_cyl" => &["r_out", "ro", "outer", "r", "r_in", "ri", "inner", "h", "height", "len", "length", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "loft" => &["sections", "profiles", "segs", "segments", "thickness", "t", "wall", "align", "rot", "rotate", "at", "center", "z0"],
         "sheet" => &["rows", "grid", "points", "pts", "thickness", "t", "wall", "wrap_u", "closed", "rot", "rotate", "at", "center", "z0"],
+        "nurbs_surface" => &[
+            "grid", "points", "pts", "weights", "degree_u", "degree_v", "tol", "thickness", "t", "wrap_u", "closed", "rot", "rotate", "at", "center", "z0",
+        ],
+        "hull" => &["parts", "points", "rot", "rotate", "at", "center", "z0"],
         "thread" | "helix" => &["r_minor", "r_min", "r_in", "r0", "r", "r_major", "r_maj", "r_out", "r1", "pitch", "p", "turns", "n", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
         "sweep" => &["profile", "path", "closed", "scale_end", "taper", "twist", "twist_deg", "rot", "rotate", "at", "center", "z0"],
         "text3d" | "text" => &["text", "size", "h", "height", "depth", "d", "t", "font", "index", "tol", "rot", "rotate", "at", "center", "z0"],
-        "gear" => &["teeth", "z", "n", "module", "m", "h", "height", "pressure_angle", "pa", "bore", "bore_r", "rot", "rotate", "at", "center", "z0"],
+        "gear" => &[
+            "teeth", "z", "n", "module", "m", "h", "height", "pressure_angle", "pa", "bore", "bore_r", "helix", "helix_steps", "rot", "rotate", "at", "center", "z0",
+        ],
         "load_scene" | "load_solid" => &["path", "yup", "plate"],
         "load" | "import" => &["path", "file", "yup", "plate", "rot", "rotate", "at", "center", "z0"],
         "outline" => &["path", "file", "z0", "z1", "scale", "width", "height", "center", "tol", "rot", "rotate", "at"],
@@ -1067,7 +1130,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "extrude" => &["faces", "dist", "d"],
         "inset" => &["faces", "amt", "amount", "depth"],
         "subsurf" | "subdiv" => &["levels", "level", "n", "crease"],
-        "move" | "translate" | "rot" | "rotate" | "scale" | "align_z0" | "flat" | "lay_flat" => &[],
+        "move" | "translate" | "rot" | "rotate" | "scale" | "align_z0" | "flat" | "lay_flat" | "hull" => &[],
         "color" => &["alpha", "opacity", "a", "faces", "tag"],
         "align" => &["axis", "mode", "val", "to"],
         "on" | "place_on" => &["base", "gap"],
@@ -1730,7 +1793,7 @@ impl<'a> Parser<'a> {
                     depth -= 1;
                 }
                 Tok::Newline | Tok::Eof => return k,
-                Tok::Comma if depth == 0 => return k,
+                Tok::Comma | Tok::Colon if depth == 0 => return k,
                 Tok::Ident(w) if depth == 0 && (w == "for" || w == "else") => return k,
                 _ => {}
             }
@@ -1868,7 +1931,7 @@ impl<'a> Parser<'a> {
                 Tok::LParen | Tok::LBracket => depth += 1,
                 Tok::RParen | Tok::RBracket if depth == 0 => break,
                 Tok::RParen | Tok::RBracket => depth -= 1,
-                Tok::Comma | Tok::Newline | Tok::Eof if depth == 0 => break,
+                Tok::Comma | Tok::Colon | Tok::Newline | Tok::Eof if depth == 0 => break,
                 Tok::Ident(w) if depth == 0 && matches!(w.as_str(), "if" | "else" | "for") => break,
                 Tok::Ident(w) if depth == 0 && stop_at_bool_op && matches!(w.as_str(), "and" | "or") => break,
                 _ => {}
@@ -2054,6 +2117,18 @@ impl<'a> Parser<'a> {
                     used_bool_op = true;
                 }
                 let (pos_args, kw_args) = args_res?;
+                // `[a, b] | hull()`: the hull of every part and point in the list, with no union first.
+                if op_name == "hull" && matches!(cur, Val::List(_)) && pos_args.is_empty() && kw_args.is_empty() {
+                    let ctx = format!("line {line}: | hull()");
+                    let mut pts = Vec::new();
+                    collect_hull_points(&cur, &mut pts, &ctx)?;
+                    let op_id = self.scene.next_op();
+                    let h = codesculpt_core::ops::convex_hull_points(&pts, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+                    first_pipe = false;
+                    pipe_certs = None;
+                    cur = Val::Mesh(Arc::new(h));
+                    continue;
+                }
                 // `[a, b] | union()` with no operand: the list's own union is the result.
                 let list_union = matches!(cur, Val::List(_))
                     && pos_args.is_empty()
@@ -2196,20 +2271,51 @@ impl<'a> Parser<'a> {
         while matches!(self.peek(), Tok::LBracket) {
             let line = self.line();
             self.bump();
-            let i = self.parse_expr()?.as_num(&format!("line {line}: index"))?;
+            let ctx = format!("line {line}: index");
+            let first = if matches!(self.peek(), Tok::Colon) { None } else { Some(self.parse_expr()?) };
+            if matches!(self.peek(), Tok::Colon) {
+                // `xs[a:b:c]` (Python slice; any part may be left out)
+                let whole = |x: Val| -> Result<i64, String> {
+                    let x = x.as_num(&ctx)?;
+                    if (x - x.round()).abs() > 1e-9 || x.abs() > 1e12 {
+                        return Err(format!("{ctx}: a slice bound must be a whole number (got {x})"));
+                    }
+                    Ok(x.round() as i64)
+                };
+                let bound = |this: &mut Self| -> Result<Option<i64>, String> {
+                    this.bump(); // ':'
+                    if matches!(this.peek(), Tok::Colon | Tok::RBracket) {
+                        return Ok(None);
+                    }
+                    let x = this.parse_expr()?;
+                    whole(x).map(Some)
+                };
+                let start = first.map(whole).transpose()?;
+                let stop = bound(self)?;
+                let step = if matches!(self.peek(), Tok::Colon) { bound(self)? } else { None };
+                match self.bump() {
+                    Tok::RBracket => {}
+                    other => return Err(format!("line {line}: expected ']' after slice, got {}", other.describe())),
+                }
+                v = pipe_expr::slice(v, start, stop, step.unwrap_or(1), &ctx)?;
+                continue;
+            }
+            let i = first.ok_or_else(|| format!("{ctx}: missing index"))?.as_num(&ctx)?;
             match self.bump() {
                 Tok::RBracket => {}
                 other => return Err(format!("line {line}: expected ']' after index, got {}", other.describe())),
             }
             let items = match v {
                 Val::List(items) => items,
-                _ => return Err(format!("line {line}: only lists can be indexed")),
+                // one character of a string, counting Unicode scalar values as len() does
+                Val::Str(text) => text.chars().map(|c| Val::Str(c.to_string())).collect(),
+                _ => return Err(format!("line {line}: only lists and strings can be indexed")),
             };
             let n = items.len() as i64;
             let k = i.round() as i64;
             let k2 = if k < 0 { n + k } else { k };
             if (i - i.round()).abs() > 1e-9 || k2 < 0 || k2 >= n {
-                return Err(format!("line {line}: index {i} out of range for a list of {n}"));
+                return Err(format!("line {line}: index {i} out of range for a list of {n} (a string counts its characters)"));
             }
             v = items.into_iter().nth(k2 as usize).unwrap_or(Val::Num(0.0));
         }
@@ -2871,6 +2977,35 @@ impl<'a> Parser<'a> {
                 let x = get_num(2, "x", None)?;
                 return finite_result(a + (b - a) * x, &ctx);
             }
+            "exp" => return finite_result(get_num(0, "x", None)?.exp(), &ctx),
+            "log" => {
+                let x = get_num(0, "x", None)?;
+                if x <= 0.0 {
+                    return Err(format!("{ctx}: log needs x > 0 (got {x})"));
+                }
+                return finite_result(x.ln(), &ctx);
+            }
+            "sign" => {
+                let x = get_num(0, "x", None)?;
+                return Ok(Val::Num(if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }));
+            }
+            "hypot" => return finite_result(get_num(0, "x", None)?.hypot(get_num(1, "y", None)?), &ctx),
+            "linspace" => {
+                // n evenly spaced numbers from start to stop, both ends included
+                let start = get_num(0, "start", None)?;
+                let stop = get_num(1, "stop", None)?;
+                let n = whole_count_named(get_num(2, "n", None)?, "n", &ctx)?;
+                if n == 0 || n > MAX_COMP_ITERS {
+                    return Err(format!("{ctx}: n must be 1 to {MAX_COMP_ITERS} (got {n})"));
+                }
+                let items = (0..n)
+                    .map(|i| {
+                        let t = if n == 1 { 0.0 } else { i as f64 / (n - 1) as f64 };
+                        finite_result(start + (stop - start) * t, &ctx)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                return Ok(Val::List(items));
+            }
             "ease" => {
                 // smoothstep: 0 before 0, 1 after 1, gentle at both ends
                 let x = get_num(0, "x", None)?.clamp(0.0, 1.0);
@@ -2944,6 +3079,42 @@ impl<'a> Parser<'a> {
                 let segs = whole_count(get_num(3, "segs", Some(8.0))?, &ctx)?;
                 let pts = codesculpt_core::maker::rrect(w, d, r, segs).map_err(|e| format!("{ctx}: {e}"))?;
                 return Ok(Val::List(pts.into_iter().map(|(x, y)| Val::List(vec![Val::Num(x), Val::Num(y)])).collect()));
+            }
+            "ellipse" | "superellipse" | "lens" => {
+                // 2D outlines for extrude2d / loft / sweep, centred on at=(x, y)
+                let pts = match name {
+                    "ellipse" => {
+                        let rx = get_num(0, "rx", None)?;
+                        let ry = get_num(1, "ry", Some(rx))?;
+                        let segs = whole_count(get_num(2, "segs", Some(32.0))?, &ctx)?;
+                        warn_if_clamped(self.scene, "ellipse", "segs", segs, 6, 256);
+                        codesculpt_core::curves::make_ellipse_2d(rx, ry, segs)
+                    }
+                    "superellipse" => {
+                        let a = get_num(0, "a", None)?;
+                        let b = get_num(1, "b", Some(a))?;
+                        let n = get_num(2, "n", Some(4.0))?;
+                        let segs = whole_count(get_num(3, "segs", Some(64.0))?, &ctx)?;
+                        warn_if_clamped(self.scene, "superellipse", "segs", segs, 8, 256);
+                        codesculpt_core::curves::make_superellipse_2d(a, b, n, segs)
+                    }
+                    _ => {
+                        let a = get_num(0, "a", None)?;
+                        let b = get_num(1, "b", None)?;
+                        let segs = whole_count(get_num(2, "segs", Some(32.0))?, &ctx)?;
+                        warn_if_clamped(self.scene, "lens", "segs", segs, 8, 256);
+                        codesculpt_core::curves::make_lens_2d(a, b, segs)
+                    }
+                }
+                .map_err(|e| format!("{ctx}: {e}"))?;
+                let (ox, oy) = match kw.get("at") {
+                    Some(Val::List(xy)) if xy.len() == 2 => (xy[0].as_num(&ctx)?, xy[1].as_num(&ctx)?),
+                    Some(_) => return Err(format!("{ctx}: at= is a 2D point (x, y)")),
+                    None => (0.0, 0.0),
+                };
+                return Ok(Val::List(
+                    pts.into_iter().map(|(x, y)| Val::List(vec![Val::Num(x + ox), Val::Num(y + oy)])).collect(),
+                ));
             }
             "color_change" => {
                 // Bambu layer colour swap: from height z (mm) print with filament `slot`
@@ -3778,7 +3949,51 @@ impl<'a> Parser<'a> {
                 let h = get_num_any(2, &["h", "height"], Some(1.0))?;
                 let pa = get_num_any(3, &["pressure_angle", "pa"], Some(20.0))?;
                 let bore = get_num_any(4, &["bore", "bore_r"], Some(0.0))?;
-                codesculpt_core::primitives::make_gear(teeth, module, h, pa, bore, op_id)
+                let helix = get_num_any(5, &["helix"], Some(0.0))?;
+                let steps = match kw.get("helix_steps").or_else(|| pos.get(6)) {
+                    Some(v) => Some(whole_count_named(v.as_num(&ctx)?, "helix_steps", &ctx)?),
+                    None => None,
+                };
+                codesculpt_core::primitives::make_gear_helical(teeth, module, h, pa, bore, helix, steps, op_id)
+                    .map_err(|e| format!("{ctx}: {e}"))?
+            }
+            "hull" => {
+                // hull(a, b, ...) of parts and/or (x, y, z) points, or hull(parts=[...]) / hull(points=[...])
+                let mut pts = Vec::new();
+                for v in kw.get("parts").into_iter().chain(kw.get("points")).chain(pos.iter()) {
+                    collect_hull_points(v, &mut pts, &ctx)?;
+                }
+                codesculpt_core::ops::convex_hull_points(&pts, op_id).map_err(|e| format!("{ctx}: {e}"))?
+            }
+            "nurbs_surface" => {
+                let grid_val = kw.get("grid").or_else(|| kw.get("points")).or_else(|| kw.get("pts")).or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: missing control grid [[(x,y,z),...], ...] (rows of points)"))?;
+                let Val::List(rows) = grid_val else {
+                    return Err(format!("{ctx}: the control grid is a list of rows of (x, y, z) points"));
+                };
+                let ctrl = rows.iter().map(|r| r.as_vec3_list(&ctx)).collect::<Result<Vec<_>, _>>()?;
+                let weights = match kw.get("weights") {
+                    Some(Val::List(rows)) => Some(
+                        rows.iter()
+                            .map(|r| match r {
+                                Val::List(ws) => ws.iter().map(|w| w.as_num(&ctx)).collect::<Result<Vec<_>, _>>(),
+                                _ => Err(format!("{ctx}: weights= is a list of rows of numbers, one per control point")),
+                            })
+                            .collect::<Result<Vec<_>, _>>()?,
+                    ),
+                    Some(_) => return Err(format!("{ctx}: weights= is a list of rows of numbers, one per control point")),
+                    None => None,
+                };
+                let deg_u = whole_count_named(get_num_any(1, &["degree_u"], Some(3.0))?, "degree_u", &ctx)?;
+                let deg_v = whole_count_named(get_num_any(2, &["degree_v"], Some(3.0))?, "degree_v", &ctx)?;
+                // default chord tolerance: 1/500 of the control grid's size
+                let mut bb = Aabb::empty();
+                ctrl.iter().flatten().for_each(|p| bb.include(*p));
+                let tol = get_num_any(3, &["tol"], Some((bb.size().len() / 500.0).max(1e-9)))?;
+                let t = get_num_any(4, &["thickness", "t"], Some(0.02))?;
+                let wrap_u = kw.get("wrap_u").or_else(|| kw.get("closed")).or_else(|| pos.get(5))
+                    .map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
+                codesculpt_core::primitives::make_nurbs_surface(&ctrl, weights.as_deref(), deg_u, deg_v, tol, t, wrap_u, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
             }
             "load_scene" | "load_solid" => {
@@ -4812,6 +5027,7 @@ impl<'a> Parser<'a> {
                 mesh.weighted_normals = false;
                 Ok(mesh)
             }
+            "hull" => codesculpt_core::ops::convex_hull_points(&mesh.verts, op_id).map_err(|e| format!("{ctx}: {e}")),
             "pivot" => {
                 let v = kw
                     .get("at")

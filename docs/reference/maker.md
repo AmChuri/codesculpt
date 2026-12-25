@@ -462,7 +462,7 @@ Gotchas:
   `| rot(180, 0, 0)`: it then reaches from `z = -0.01` up to `h + 0.05`.
 - `magnet` does not take `z0=`; use `move()`.
 
-### `gear(teeth, module=1, h=1, pressure_angle=20, bore=0)`
+### `gear(teeth, module=1, h=1, pressure_angle=20, bore=0, helix=0)`
 
 An involute spur gear around the Z axis, centred on `z = 0` (pass `z0=0` to stand it on the bed),
 tooth 0 on `+X`. The outside diameter is `module * (teeth + 2)`.
@@ -471,9 +471,14 @@ tooth 0 on `+X`. The outside diameter is `module * (teeth + 2)`.
   needs `bore=2.5 + fit("hole")`, not `bore=5`.
 - Two gears of the same module mesh at centre distance `module * (z1 + z2) / 2`; turn the second
   by `180 / z2` degrees when `z2` is even.
+- `helix=deg` (-60 to 60) makes a helical gear: the teeth turn round the axis by
+  `h * tan(helix) / pitch_radius` from bottom to top. Two helical gears on parallel shafts mesh when
+  one takes `helix=a` and the other `helix=-a`. `helix_steps=` sets how many bands the twist is
+  split into (default one per 4 degrees of twist, 4 to 32).
 
 Keywords: `teeth` (aliases `z`, `n`), `module` (`m`), `h` (`height`), `pressure_angle` (`pa`),
-`bore` (`bore_r`), `rot, at, z0`. Positional: `teeth, module, h, pressure_angle, bore`.
+`bore` (`bore_r`), `helix`, `helix_steps`, `rot, at, z0`. Positional: `teeth, module, h,
+pressure_angle, bore, helix, helix_steps`.
 
 Returns: one solid.
 
@@ -1499,7 +1504,9 @@ These make one parametric script cover several variants.
 | Comprehension filter | `[i for i in range(10) if i % 3 != 0]` | One or more `if cond` after a `for ... in ...` clause; an item is kept only when all are true, and the body is not built for the others. A conditional list to walk needs brackets: `for x in (a if c else b)`. |
 | List join | `[10, 20] + [30]` | `+` on two lists makes one list. |
 | String join | `"Size " + SIZE`, `"tile_" + i` | `+` with a string on either side joins strings and numbers, left to right: `"tile_" + 3` is `"tile_3"`, `1 + 2 + "x"` is `"3x"`. Put arithmetic in parentheses: `"tile_" + (i + 1)`. |
-| Indexing | `xs[0]`, `xs[-1]` | Negative counts from the end. Out of range is an error. |
+| Indexing | `xs[0]`, `xs[-1]`, `"abc"[0]` | Negative counts from the end. Out of range is an error. A string gives one character. |
+| Slicing | `xs[1:]`, `xs[:-1]`, `xs[::2]`, `xs[::-1]` | As in Python: up to but not including the end bound; out-of-range bounds are clipped. Works on strings too. |
+| List equality | `xs == [0, 0]` | `==` and `!=` compare lists item by item; `<` and `>` on lists are an error. |
 | Destructuring | `a, b = [x, y]` | The counts must match. Recipes that return pairs use this. |
 | `len(xs)` | `len([1, 2, 3])`, `len("abc")` | Lists and strings. |
 | `sum(xs)` | `sum([10, 20, 30])` | Lists of numbers. |

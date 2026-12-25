@@ -1,7 +1,7 @@
 # Formal GBNF (llama.cpp / XGrammar / vLLM) Constrained-Decoding Grammar for CodeSculpt-Pipe
 # Guarantees 0% syntax errors under grammar-constrained LLM generation.
 # Precedence, loosest first: `a if c else b`, or, and, not, comparison (chained: 0 <= i < n), `|` pipe, + -, * / // %,
-# unary, xs[i].
+# unary, xs[i] / xs[a:b:c].
 # Comments: `#` to the end of the line, `//` only at the start of a line (inside a line `//` is floored division).
 # Lines: a line that ends in an operator carries on; outside brackets a line never starts with one (only
 # a leading `|` continues a line), so a bare statement never starts with + or -. Inside ( ) and [ ] line
@@ -48,7 +48,9 @@ npipe-expr ::= nadd-expr (ws-nl "|" ws-nl pipe-call)*
 nadd-expr  ::= nmul-expr (ws-nl ("+" | "-") ws-nl nmul-expr)*
 nmul-expr  ::= nunary-expr ((ws-nl ("*" | "/" | "%") | ws "//") ws-nl nunary-expr)*
 nunary-expr ::= ("+" | "-") ws-nl nunary-expr | postfix
-postfix    ::= atom ("[" ws-nl nexpr ws-nl "]")*
+postfix    ::= atom ("[" ws-nl (nexpr | slice) ws-nl "]")*
+# xs[a:b], xs[::-1]: Python slices of a list or string
+slice      ::= nexpr? ws-nl ":" ws-nl nexpr? (ws-nl ":" ws-nl nexpr?)?
 
 atom       ::= call
              | tuple-or-paren
@@ -78,6 +80,7 @@ pipe-op    ::= "add" | "union" | "cut" | "sub" | "diff" | "intersect"
              | "mat" | "material" | "color"
              | "decimate" | "lod" | "smooth" | "flat" | "solidify" | "deform" | "displace" | "repair"
              | "unwrap" | "uv" | "vcolor" | "bake_color" | "remesh" | "bisect" | "pivot" | "group" | "print" | "emboss" | "deboss"
+             | "hull"
 
 ident      ::= [a-zA-Z_] [a-zA-Z0-9_]*
 number     ::= ([0-9]+ ("." [0-9]*)? | "." [0-9]+) ([eE] [+-]? [0-9]+)?

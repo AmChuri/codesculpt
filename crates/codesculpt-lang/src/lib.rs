@@ -267,10 +267,10 @@ pub const SPEC_PIPE_GBNF: &str = include_str!("../../../grammar/codesculpt_pipe.
 /// It is part of the MCP `eval` tool description (the four tools are ~1,400 o200k tokens in all), so it
 /// stays short; advanced topics load on demand via `spec_topic`.
 pub const SPEC_PIPE: &str = r#"CodeSculpt-Pipe (Z-up, watertight, default m; scalars persist):
-name = expr | op (multi-line: leading |, trailing op or ( ); _tmp local; del("name"); def f(a=1)=expr; [e for x in xs for y in range(x) if c], (a, b) unpack (a mesh list pipes as its union; add/cut/union([..])); # or line-start // comments; math +-*/ // % sqrt sin cos tan asin acos atan atan2 abs pi; a if c else b, < > <= >= == != and or not; list+list, "tile_"+i, xs[i], a, b = [..], len sum; assert cond[, "msg"] fails the run; last part exports, --scene / scene=true = all parts).
+name = expr | op (multi-line: leading |, trailing op or ( ); _tmp local; del("name"); def f(a=1)=expr; [e for x in xs for y in range(x) if c], (a, b) unpack (a mesh list pipes as its union; add/cut/union([..])); # or line-start // comments; math +-*/ // % sqrt sin cos tan asin acos atan atan2 abs exp log hypot sign pi linspace; a if c else b, < > <= >= == != and or not; list+list, "tile_"+i, xs[i], xs[a:b], a, b = [..], len sum; assert cond[, "msg"] fails the run; last part exports, --scene / scene=true = all parts).
 Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz)):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r,segs=32,rings=) icosphere(r,subdiv=1) torus(R,r,segs=32,rings=) pipe(ro,ri,h)
-revolve(profile,segs=32) [(r,z) pairs or bezier/spline(...) of them] extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=radius)
+revolve(profile,segs=32) [(r,z) pairs or bezier/spline(...) of them] extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=radius,helix=)
 arc_tube(center=,rx=,rz=,start=-90,end=90,r=) tube([(x,y,z),...],r=) thread(r0,r1,pitch,turns) text3d("T",height=,depth=,font="x.ttf")
 Ops (| or op(m,...); add/cut take at=, fillet=r rounds their seam):
 add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
@@ -279,7 +279,7 @@ move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(bas
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false,map="x.jpg") color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
 Check: expect(lid, fits=base, clearance="slip"), expect(p, size=(x,y,z), printable="a1") -> EXPECT n/n ok | FAIL+fix
 More: w = param("w", 60, min=40, max=120) + --set w=80; camera("hero") lights("product") world("white"); animate() + t (s), out x.gif
-Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print,lithophane,emboss,split_for_bed,layer_colors) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor,map) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world) expect params anim"#;
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print,lithophane,emboss,split_for_bed,layer_colors) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep,hull,nurbs_surface,ellipse,superellipse,lens) uv(unwrap,decimate,vcolor,map) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world) expect params anim"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -289,6 +289,11 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "bezier" => Some("bezier(points2d_or_3d, segs=24)"),
         "nurbs" | "bspline" | "spline" => Some("nurbs(points2d_or_3d, degree=3, segs=32, weights=, interp=false)"),
         "sweep" => Some("sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)"),
+        "hull" => Some("hull(part_or_point, ...) or [a, b] | hull() or part | hull(); topic curves"),
+        "nurbs_surface" => Some("nurbs_surface([[(x,y,z),...], ...], degree_u=3, degree_v=3, tol=, t=0.02, wrap_u=false, weights=); topic curves"),
+        "ellipse" => Some("ellipse(rx, ry=rx, segs=32, at=(x,y)) -> [(x,y),...]; topic curves"),
+        "superellipse" => Some("superellipse(a, b=a, n=4, segs=64, at=(x,y)) -> [(x,y),...]; topic curves"),
+        "lens" => Some("lens(a, b, segs=32, at=(x,y)) -> [(x,y),...] with b <= a; topic curves"),
         "unwrap" | "uv" => Some("unwrap(angle=45, margin=0.01)"),
         "vcolor" | "bake_color" => Some("vcolor(color=(r,g,b), low=, high=, axis=z, sun=(x,y,z), shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false)"),
         "decimate" | "lod" => Some("decimate(ratio=0.5, faces=)"),
@@ -366,7 +371,11 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `outline(\"file.svg\", z0, z1, scale=1, width=, height=, center=true, tol=)` -> extrude an SVG's filled shapes (path/polygon/rect/circle/ellipse, transforms; holes by nesting; y flipped to read as drawn)\n\
              - `heightmap(\"img.png|pgm\", width=|height=, depth=1, base=1, invert=false, res=200, smooth=0, center=true)` -> relief solid from a picture (bright = high, flat bottom at z=0)\n\
              - `trace(\"img.png|pgm\", z0, z1, width=|height=|scale=, threshold=\"auto\"|0..1, invert=false, smooth=0, simplify=, min_area=, stroke=, holes=true, center=true)` -> extrude a picture's dark shapes (sub-pixel outlines, holes by nesting)\n\
-             - `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` -> tapered/twisted 3D rail sweep"
+             - `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` -> tapered/twisted 3D rail sweep\n\
+             - 2D outlines `[(x,y),...]` for extrude2d/loft/sweep, centred on `at=(x,y)`: `ellipse(rx, ry=rx, segs=32)`, `superellipse(a, b=a, n=4, segs=64)` (n=2 is an ellipse, bigger n squarer), `lens(a, b, segs=32)` (almond `a` long, `b` <= a wide), `rrect(w, d, r)`\n\
+             - `hull(a, b, ...)`, `[a, b] | hull()`, `part | hull()` -> watertight convex hull of parts and `(x,y,z)` points (two cylinders -> a rounded slot)\n\
+             - `nurbs_surface(grid, degree_u=3, degree_v=3, tol=size/500, t=0.02, wrap_u=false, weights=)` -> smooth surface through a control grid (rows of `(x,y,z)`), refined until the chord error is under `tol`, thickened `t` into a solid; `wrap_u=true` closes each row into a loop (a vase wall)\n\
+             - `gear(z, m=, h=, bore=, helix=deg, helix_steps=)` -> helical gear (|helix| <= 60; a mating gear takes -helix)"
         ),
         "uv" | "normals" => Ok(
             "CodeSculpt-Pipe // Smooth Normals & LSCM UVs:\n\

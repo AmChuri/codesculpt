@@ -498,6 +498,7 @@ fn grammar_and_parser_agree_on_comments_strings_and_comprehensions() {
         "p = icosphere(1) | mat(\"tile_\" + 1)",
         "xs = [i * 2 for i in range(6) if i < 4 and i != 1]\nv = 1 if not(0 <= 3 < 5) else 2\np = box(1,1,2) | deform(\"shear\", axis=z, angle=15, dir=-y)",
         "ys = [(i, j) for i in range(3) if i > 0\n  for j in [1, 2] if j != i]\nok = not (1 < 2) or 1 < 2 <= 3",
+        "xs = [1, 2, 3]\na = xs[1:]\nb = xs[::-1]\nc = xs[:2] + xs[0 : 3 : 2]\nd = \"abc\"[1]\np = [box(1,1,1), sphere(1, at=(3,0,0))] | hull()\nq = p | hull()",
     ] {
         eval_script(&mut Scene::new(), Dialect::Pipe, script)
             .unwrap_or_else(|err| panic!("{script:?}: {err}"));

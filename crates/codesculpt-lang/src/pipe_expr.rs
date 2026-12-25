@@ -199,3 +199,41 @@ fn strip_line_comment(text: &str) -> &str {
     }
     text
 }
+
+/// `xs[start:stop:step]` on a list or string, as in Python: negative bounds count from the end,
+/// bounds past either end are clamped, a negative step walks backwards (`xs[::-1]` reverses).
+pub(crate) fn slice(v: Val, start: Option<i64>, stop: Option<i64>, step: i64, ctx: &str) -> Result<Val, String> {
+    if step == 0 {
+        return Err(format!("{ctx}: slice step cannot be 0"));
+    }
+    let pick = |n: usize| -> Vec<usize> {
+        let n = n as i64;
+        let at = |b: i64, lo: i64, hi: i64| (if b < 0 { b + n } else { b }).clamp(lo, hi);
+        let mut out = Vec::new();
+        if step > 0 {
+            let (mut i, end) = (start.map_or(0, |b| at(b, 0, n)), stop.map_or(n, |b| at(b, 0, n)));
+            while i < end {
+                out.push(i as usize);
+                i += step;
+            }
+        } else {
+            let (mut i, end) = (start.map_or(n - 1, |b| at(b, -1, n - 1)), stop.map_or(-1, |b| at(b, -1, n - 1)));
+            while i > end {
+                out.push(i as usize);
+                i += step;
+            }
+        }
+        out
+    };
+    match v {
+        Val::List(items) => {
+            let idx = pick(items.len());
+            Ok(Val::List(idx.into_iter().map(|i| items[i].clone()).collect()))
+        }
+        Val::Str(text) => {
+            let chars: Vec<char> = text.chars().collect();
+            Ok(Val::Str(pick(chars.len()).into_iter().map(|i| chars[i]).collect()))
+        }
+        _ => Err(format!("{ctx}: only lists and strings can be sliced (xs[a:b])")),
+    }
+}

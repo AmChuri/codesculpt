@@ -46,7 +46,9 @@ pub(crate) fn synonym(name: &str) -> Option<Synonym> {
         }
         "linear_extrude" | "polygon" | "polyline" => Hint("use extrude2d([(x,y),...], z0, z1)"),
         "rotate_extrude" => Hint("use revolve([(r,z),...])"),
-        "hull" => Hint("no hull op; use loft([(z,[(x,y),...]),...]) or revolve(...)"),
+        "convex_hull" | "hull3d" => Rename("hull"),
+        "rev" | "reverse" | "reversed" => Hint("reverse a list or string with a slice: xs[::-1]"),
+        "concat" | "extend" | "append" => Hint("join lists with +: xs + [item] or xs + ys"),
         "minkowski" => Hint("no minkowski op; use bevel(edges, w, segs=3) or shell(t)"),
         "workplane" => Hint("no workplanes: name = box(...) | cut(...)"),
         "lean" | "tilt" | "slant" | "skew" | "shear" => Hint(
