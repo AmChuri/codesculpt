@@ -314,12 +314,15 @@ fn valid_mirror_and_align_axes_act_on_that_axis() {
 }
 
 #[test]
-fn pipe_camera_and_light_names_point_to_the_render_step() {
-    for src in ["camera()", "cam = camera(fov=30)", "light()", "sun()", "key = area_light(ev=1)", "p = box(1,1,1) | light()"] {
+fn pipe_shot_names_point_to_the_scene_calls() {
+    // camera(), light(), lights() and world() set the scene; other names for them get pointed there
+    for src in ["sun()", "key = area_light(ev=1)", "env(\"x.hdr\")", "lamp(1)"] {
         let e = pipe_err(src);
-        assert!(e.contains("codesculpt render --camera") && e.contains("x.studio.png") && !e.contains("did you mean"), "{src} -> {e}");
+        assert!(e.contains("light(\"area\"") && e.contains("camera(\"hero\")") && e.contains("world(\"sky\")") && !e.contains("did you mean"), "{src} -> {e}");
         assert!(e.contains("accepted:") && e.lines().count() == 1, "{src} -> {e}");
     }
+    let e = pipe_err("p = box(1,1,1) | light()");
+    assert!(e.contains("unknown pipeline op 'light'") && e.contains("own line") && e.lines().count() == 1, "{e}");
 }
 
 #[test]
