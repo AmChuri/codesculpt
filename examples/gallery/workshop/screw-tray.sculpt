@@ -1,9 +1,9 @@
 units("mm")
 # screw sorting tray: 4 x 3 compartments, dividers a little lower than the rim
-NX = 4
-NY = 3
-C = 36                                      # compartment size
-H = 22                                      # tray height
+NX = param("columns", 4, min=2, max=8, step=1, label="Columns", group="Layout")
+NY = param("rows", 3, min=2, max=6, step=1, label="Rows", group="Layout")
+C = param("cell", 36, min=20, max=60, step=1, label="Compartment (mm)", group="Size")
+H = param("height", 22, min=10, max=50, step=1, label="Tray height (mm)", group="Size")
 tray_ = tray(NX * C + 4, NY * C + 4, H, wall=2, r=6, rim=1)
   | add([box(1.6, NY * C, H - 4, z0=0, at=((i - NX / 2) * C, 0, 0)) for i in range(1, NX)])
   | add([box(NX * C, 1.6, H - 4, z0=0, at=(0, (j - NY / 2) * C, 0)) for j in range(1, NY)])

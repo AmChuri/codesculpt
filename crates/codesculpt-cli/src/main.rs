@@ -1,7 +1,7 @@
 //! codesculpt: Unix-composable headless 3D modeling CLI for AI agents.
 //!
 //! Usage:
-//!   codesculpt eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--out FILE] [--render PNG] [--mode section|wire|scale] [--draw SVG] [file|-]
+//!   codesculpt eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--set NAME=VALUE]... [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--out FILE] [--render PNG] [--mode section|wire|scale] [--draw SVG] [file|-]
 //!   codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] --out preview.png [file|-]
 //!   codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]
 //!   codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] <file.(glb|3mf|obj|stl)>
@@ -10,6 +10,7 @@
 //!   codesculpt version | --version | -V
 
 mod blend_script;
+mod customize;
 mod from_blender;
 mod slice_cmd;
 mod view_cmd;
@@ -41,7 +42,7 @@ fn write_stdout_line(line: &str) -> bool {
 
 /// One usage line per subcommand: `codesculpt --help` lists them all, `codesculpt CMD --help` prints one.
 const USAGES: &[(&str, &str)] = &[
-    ("eval", "codesculpt eval [--scene] [--terse] [--out FILE]... [--render PNG] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--print [PRINTER[/MATERIAL]]] [--json] [--dialect pipe|compact] [file|-]"),
+    ("eval", "codesculpt eval [--scene] [--terse] [--set NAME=VALUE]... [--out FILE]... [--render PNG] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--print [PRINTER[/MATERIAL]]] [--json] [--dialect pipe|compact] [file|-]"),
     ("lint", "codesculpt lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--min-wall LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]"),
     ("render", "codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] [--camera FILE] --out preview.png [file|-]"),
     ("view", view_cmd::USAGE),
@@ -56,6 +57,9 @@ const USAGES: &[(&str, &str)] = &[
 const KEY_OPTIONS: &str = "KEY OPTIONS:\n\
   --scene               Export/render/draw ALL named parts together\n\
                         (default without --scene exports ONLY the last-modified part)\n\
+  --set NAME=VALUE      Value for the script's param(\"NAME\", ...) instead of its default; repeat\n\
+                        for several (out-of-range numbers are clamped with a WARN). With params,\n\
+                        --out x.html writes a customizer page (sliders, live updates, downloads)\n\
   --out, -o FILE        Export (.glb .obj .stl .3mf .step .blend, .bambu.3mf multi-colour project for Bambu/Orca/Prusa,\n\
                         .html 3D viewer, .studio.png photo, .png preview); repeat for several files\n\
   --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
@@ -459,6 +463,7 @@ fn main() {
     let mut in_file: Option<String> = None;
     let mut print_spec: Option<String> = None;
     let mut options_ended = false;
+    let mut param_overrides = std::collections::BTreeMap::new();
 
     let mut i = 1;
     while i < args.len() {
@@ -696,6 +701,25 @@ fn main() {
                 export_scene = true;
                 i += 1;
             }
+            "--set" => {
+                let Some(arg) = args.get(i + 1) else {
+                    eprintln!("ERR: --set requires NAME=VALUE (e.g. --set width=80)");
+                    process::exit(2);
+                };
+                match codesculpt_core::params::parse_assignment(arg) {
+                    Ok((name, value)) => {
+                        if param_overrides.insert(name.clone(), value).is_some() {
+                            eprintln!("ERR: --set {name} given more than once");
+                            process::exit(2);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("ERR: --set: {e}");
+                        process::exit(2);
+                    }
+                }
+                i += 2;
+            }
             "--pivot" => {
                 if option_value(&args, i).is_none() {
                     eprintln!("ERR: --pivot requires value (origin|center|base)");
@@ -756,6 +780,10 @@ fn main() {
         }
     }
 
+    if !param_overrides.is_empty() && dialect == Dialect::Compact {
+        eprintln!("ERR: --set needs a CodeSculpt-Pipe script: the compact dialect has no param()");
+        process::exit(2);
+    }
     if print_spec.is_some() && args[0] != "eval" {
         eprintln!("ERR: --print only works with `codesculpt eval`");
         process::exit(2);
@@ -841,6 +869,7 @@ fn main() {
             scene.unit = u;
             scene.unit_set = true;
         }
+        scene.params.overrides = param_overrides.clone();
         scene
     };
 
@@ -951,6 +980,14 @@ fn main() {
                             }
                         }
                         Err(e) => fail_output(format!("export failed: {e}")),
+                    }
+                } else if customize::is_html(out) && !obs.params.is_empty() {
+                    // a script with param(): the viewer plus a customizer that runs it again
+                    if let Err(e) = customize::write(&scene, out, &src, &obs.params, unit, export_scene, in_file.as_deref()) {
+                        fail_output(format!("export failed: {e}"));
+                    }
+                    if let Some(note) = customize::file_note(&src) {
+                        eprintln!("NOTE: {note}");
                     }
                 } else if export_scene {
                     if let Err(e) = scene.export_scene_path(out) {

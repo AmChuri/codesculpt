@@ -197,6 +197,9 @@ pub struct Observation {
     pub diff: String,
     pub warnings: Vec<String>,
     pub text: String,
+    /// Customizer parameters this evaluation declared (`param(...)`), in declaration order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<crate::params::Param>,
 }
 
 #[derive(Debug, Clone)]
@@ -239,6 +242,9 @@ pub struct Scene {
     pub assets: BTreeMap<String, Vec<u8>>,
     pub query_notes: Vec<String>,
     pub eval_warnings: Vec<String>,
+    /// Customizer parameters: caller overrides and what the last evaluation declared.
+    /// Boxed to keep `Scene` compact in enums.
+    pub params: Box<crate::params::ParamState>,
 }
 
 impl Default for Scene {
@@ -287,6 +293,7 @@ impl Scene {
             assets: BTreeMap::new(),
             query_notes: Vec::new(),
             eval_warnings: Vec::new(),
+            params: Box::default(),
         }
     }
 
@@ -952,6 +959,25 @@ impl Scene {
             .map(|(n, m)| self.parts.get(n).map_or_else(|| MeshInvariants::compute(m), |e| e.inv.clone()))
             .collect();
         crate::viewer::solid_badges(&invs.iter().collect::<Vec<_>>(), self.unit)
+    }
+
+    /// A customizer page (see [`crate::viewer::customizer_html`]) for the whole scene (`all`) or the
+    /// last part: the viewer of `.html` exports plus a control per parameter of `c.params`, which
+    /// the embedded engine uses to run `c.script` again in the browser.
+    pub fn customizer_html_bytes(&self, all: bool, c: &crate::viewer::Customizer) -> Result<Vec<u8>, SceneError> {
+        let (unit, mpu) = (self.unit.symbol(), self.unit.meters_per_unit());
+        let (name, glb, badges) = if self.exports_whole_scene(all, None) {
+            (self.part_names().join(", "), self.export_scene_glb_bytes(true)?, self.viewer_badges())
+        } else {
+            let last = self.last_part_name().unwrap_or("model").to_string();
+            let inv = self.parts.get(&last).map(|e| e.inv.clone());
+            let badges = inv.map(|i| crate::viewer::solid_badges(&[&i], self.unit)).unwrap_or_default();
+            (last, self.export_part_glb_bytes(None)?, badges)
+        };
+        let name = if name.is_empty() { "model".to_string() } else { name };
+        let title = if c.file_stem.is_empty() { name.as_str() } else { c.file_stem };
+        let model = crate::viewer::ViewerModel { name: title, glb: &glb, unit, meters_per_unit: mpu, badges };
+        Ok(crate::viewer::customizer_html(title, &model, c).into_bytes())
     }
 
     /// Path-traced studio render of the scene (`all`) or one part (`*.studio.png`).
@@ -2154,6 +2180,7 @@ impl Scene {
             diff,
             warnings,
             text: lines.join("\n"),
+            params: Vec::new(),
         }
     }
 

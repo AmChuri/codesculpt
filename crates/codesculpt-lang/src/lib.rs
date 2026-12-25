@@ -9,6 +9,7 @@ mod arrange_ops;
 mod bare_expr;
 pub mod compact;
 mod curve_profile;
+mod param_ops;
 mod pipe_expr;
 pub mod pipeline;
 mod repair;
@@ -186,9 +187,18 @@ fn eval_script_core(
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     #[cfg(target_arch = "wasm32")]
     let ms = 0.0;
-    let obs = scene.observe(ms, Some(&prev));
+    let mut obs = scene.observe(ms, Some(&prev));
     scene.take_notes();
     scene.take_warnings();
+    if dialect == Dialect::Compact {
+        // the compact dialect has no param(): nothing of an earlier pipe script is declared now
+        scene.params.declared.clear();
+    }
+    if !scene.params.declared.is_empty() {
+        obs.params = scene.params.declared.clone();
+        obs.text.push('\n');
+        obs.text.push_str(&codesculpt_core::params::params_line(&obs.params));
+    }
     Ok(obs)
 }
 
@@ -206,6 +216,7 @@ pub const SPEC_PIPE_GBNF: &str = include_str!("../../../grammar/codesculpt_pipe.
 /// stays short; advanced topics load on demand via `spec_topic`.
 pub const SPEC_PIPE: &str = r#"CodeSculpt-Pipe (Z-up, watertight, default m; scalars persist):
 name = expr | op (multi-line: leading |, trailing op or ( ); _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n)], [e for x in xs for y in range(x)], [e for (x, z) in pairs] (a mesh list pipes as its union; add/cut/union([..])); # or line-start // comments; math +-*/ // % sqrt sin cos tan asin acos atan atan2 abs pi; a if c else b (lazy), < > <= >= == != and or not; list+list, str+str or str+num ("tile_"+i), xs[i], a, b = [..], len sum; assert cond[, "msg"] fails the run (assert clearance(lid, base) >= 0.25); last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
+Params: w = param("w", 60, min=40, max=120, step=1, label="Width", group="Size"); param("style", "round", choices=["round","square"]), true/false or "text" defaults; set with --set w=80 (CLI) or params={"w": 80} (MCP); out of range clamps (WARN); .html out = customizer page with sliders.
 Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz)):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r,segs=32,rings=) icosphere(r,subdiv=1) torus(R,r,segs=32,rings=) pipe(ro,ri,h)
 revolve(profile,segs=32) [(r,z) pairs or bezier/spline(...) of them] extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=radius)

@@ -4,7 +4,7 @@
 import { Engine, assetMap } from "./engine.js";
 import { Viewer, parseGLB } from "./viewer.js";
 import { highlight } from "./highlight.js";
-import { encodeScript, decodeHash } from "./share.js";
+import { encodeScript, encodeParams, decodeHash } from "./share.js";
 
 const DATA = JSON.parse(document.getElementById("examples").textContent);
 const assets = assetMap(DATA.assets);
@@ -60,12 +60,14 @@ await check("example files go only with their example", async () => {
 });
 
 const times = [];
+const examplesWithParams = []; // examples whose script declares param()s
 
 for (const ex of DATA.examples) {
   await check(`run ${ex.id}`, async () => {
     const r = await engine.run(ex.code, scriptAssets(ex.code));
     assert(r.ok, r.text);
     times.push([ex.id, r.ms]);
+    if (r.params && r.params.length) examplesWithParams.push(`${ex.id} (${r.params.map((p) => p.name).join(", ")})`);
     const n = Object.keys(r.parts).length;
     assert(n > 0, "no parts");
     assert(Object.values(r.parts).every((p) => p.watertight), "a part is not watertight");
@@ -329,6 +331,90 @@ await check("For-agents links resolve (landing page, playground)", async () => {
     assert(doc.querySelector('nav.nav a[href$="compare.html"]'), `${page}: no Compare link in the nav`);
   }
   return `${n} links, setup prompt ok, Compare in the nav of 5 pages`;
+});
+
+// ---------------------------------------------------------------- customizer: scripts with param()
+const PCODE = 'units("mm")\nw = param("w", 20, min=10, max=40, label="Width")\nstyle = param("style", "box", choices=["box", "round"])\n' +
+  'b = box(w, 10, 2) if style == "box" else cyl(w / 2, 2)';
+const sizeX = (r) => r.parts.b.max[0] - r.parts.b.min[0];
+await check("customizer: param() values, clamping, one run only", async () => {
+  let r = await engine.run(PCODE);
+  assert(r.ok && r.params.length === 2, r.text);
+  assert(r.params[0].value === 20 && r.params[0].min === 10 && r.params[0].label === "Width", JSON.stringify(r.params[0]));
+  assert(r.text.endsWith("params: w=20 [10..40], style=box {box,round}"), r.text);
+  r = await engine.run(PCODE, new Map(), { w: "30", style: "round" });
+  assert(r.ok && r.params[0].value === 30 && r.params[1].value === "round", JSON.stringify(r.params));
+  assert(Math.abs(sizeX(r) - 30) < 0.01, `round part ${sizeX(r)} wide`);
+  r = await engine.run(PCODE, new Map(), { w: 99 });
+  assert(r.ok && r.params[0].value === 40 && /param w=99 clamped to 40/.test(r.text), r.text);
+  r = await engine.run(PCODE, new Map(), { w: "wide" });
+  assert(!r.ok && /"wide" is not a number/.test(r.text), r.text);
+  r = await engine.run(PCODE);
+  assert(r.params[0].value === 20 && Math.abs(sizeX(r) - 20) < 0.01, "values hold for one run only");
+  return r.text.split("\n").pop();
+});
+await check("customizer: share link carries the script and the values", async () => {
+  const frag = await encodeScript(PCODE) + encodeParams({ w: 31.5, style: "round", name: "BEN & co", on: false });
+  const back = await decodeHash("#" + frag);
+  assert(back.code === PCODE, "the script changed");
+  const want = { w: "31.5", style: "round", name: "BEN & co", on: "0" };
+  assert(JSON.stringify(back.params) === JSON.stringify(want), JSON.stringify(back.params));
+  const ex = await decodeHash("#ex=key-holder&p.text=HOME");
+  assert(ex.example === "key-holder" && ex.params.text === "HOME", JSON.stringify(ex));
+  assert(!("params" in await decodeHash("#ex=key-holder")), "no values, no params");
+  const r = await engine.run(back.code, new Map(), back.params);
+  assert(r.ok && Math.abs(sizeX(r) - 31.5) < 0.01, r.text);
+  return `${frag.length} chars`;
+});
+await check("customizer: examples with param()", async () => {
+  assert(examplesWithParams.length >= 5, examplesWithParams.join("; "));
+  return examplesWithParams.join("; ");
+});
+await check("customizer: .html download is a page whose own engine runs the model again", async () => {
+  const r0 = await engine.run(PCODE, new Map(), { w: 25 });
+  assert(r0.ok, r0.text);
+  const r = await engine.exportFile("html", "plate");
+  assert(r.customizer, "a plain viewer page");
+  const html = new TextDecoder().decode(r.bytes);
+  assert(html.includes('id="cs-custom"') && html.includes('id="cs-engine"') && html.includes('"file":"plate"'), "no controls or engine");
+  const plain = await engine.run('units("mm")\nb = box(10, 10, 10)');
+  assert(plain.ok, plain.text);
+  const r2 = await engine.exportFile("html", "cube");
+  assert(!r2.customizer && !new TextDecoder().decode(r2.bytes).includes("cs-engine"), "a script without params got a customizer");
+  const f = document.getElementById("st-custom");
+  f.src = URL.createObjectURL(new Blob([r.bytes], { type: "text/html" }));
+  const cz = await until(() => f.contentWindow.codesculptCustomizer, 20000, "the customizer page");
+  const d = f.contentDocument;
+  assert(d.getElementById("czp-w") && d.querySelector("#cz input[type=range]") && d.getElementById("czp-style"), "controls");
+  assert(cz.values.w === 25 && cz.base.w === 25, JSON.stringify(cz.values));
+  const t0 = performance.now();
+  cz.values.w = 35; cz.values.style = "round";
+  await cz.settle();
+  const obs = cz.observation();
+  assert(obs && obs.ok, d.getElementById("czMsg").textContent);
+  const bb = obs.parts.b;
+  assert(Math.abs(bb.bbox_max[0] - bb.bbox_min[0] - 35) < 0.01, `part ${bb.bbox_max[0] - bb.bbox_min[0]} wide`);
+  assert(cz.hashText() === "p.w=35&p.style=round", cz.hashText());
+  return `${(r.bytes.length / 1048576).toFixed(2)} MB page, re-run (engine start + eval) ${(performance.now() - t0).toFixed(0)} ms`;
+});
+await check("customizer: playground shows controls and re-runs on a change", async () => {
+  const f = document.getElementById("st-pg");
+  f.src = "playground.html#ex=key-holder&p.text=HOME";
+  const D = () => f.contentDocument;
+  await until(() => !D().getElementById("params").hidden && D().getElementById("pgp-text"), 30000, "the playground controls");
+  const text = D().getElementById("pgp-text"), out = () => D().getElementById("out").textContent;
+  assert(text.value === "HOME", `text field shows '${text.value}'`);
+  assert(/params: pegs=4 \[2\.\.8\], text="HOME"/.test(out()), out());
+  const range = D().querySelector('[data-param="pegs"] input[type=range]');
+  assert(range, "no slider for pegs");
+  range.value = "6";
+  range.dispatchEvent(new f.contentWindow.Event("input", { bubbles: true }));
+  await until(() => /params: pegs=6 /.test(out()), 30000, "the run with 6 pegs");
+  assert(D().getElementById("pgp-pegs").value === "6", "number box follows the slider");
+  assert(f.contentWindow.location.hash === "#ex=key-holder&p.text=HOME&p.pegs=6", f.contentWindow.location.hash);
+  D().getElementById("paramsReset").click();
+  await until(() => /params: pegs=4 \[2\.\.8\], text="KEYS"/.test(out()), 30000, "the reset run");
+  return out().split("\n").pop();
 });
 
 const failed = results.filter((r) => r.status === "fail").length;

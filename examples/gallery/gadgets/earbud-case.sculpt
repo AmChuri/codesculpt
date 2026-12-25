@@ -1,8 +1,8 @@
 units("mm")
 # earbud case: a rounded pebble box with a slip-fit plug lid, both print flat
-W = 64
-D = 48
-H = 26
-case, lid = lidbox(W, D, H, wall=1.8, r=20, lid=8, fit="slip", rim=0.8)
+W = param("width", 64, min=44, max=120, step=1, label="Width (mm)")
+D = param("depth", 48, min=44, max=100, step=1, label="Depth (mm)")
+H = param("height", 26, min=16, max=60, step=1, label="Height (mm)")
+case, lid = lidbox(W, D, H, wall=1.8, r=20, lid=8, fit=param("fit", "slip", choices=["snug", "slip", "loose"], label="Lid fit"), rim=0.8)
 case = case | fillet(bottom_rim, 1.5) | color(0.95, 0.55, 0.65)
 lid = lid | fillet(bottom_rim, 1.5) | color(0.98, 0.9, 0.92)

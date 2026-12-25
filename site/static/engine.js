@@ -56,14 +56,20 @@ export class Engine {
     });
   }
 
-  /** Evaluate a script (strict, terse). assets: Map name -> Uint8Array. */
-  run(code, assets = new Map()) {
-    return this._call({ type: "run", code, assets: [...assets].map(([n, b]) => [n, b.slice()]) });
+  /** Evaluate a script (strict, terse). assets: Map name -> Uint8Array; params: {name: value} for its param()s. */
+  run(code, assets = new Map(), params = {}) {
+    return this._call({ type: "run", code, assets: [...assets].map(([n, b]) => [n, b.slice()]), params });
   }
 
-  /** Export the last successful run: glb | stl | 3mf | bambu.3mf | html | studio.png. */
-  async export(format) {
-    const r = await this._call({ type: "export", format });
+  /** Export the last successful run: glb | stl | 3mf | bambu.3mf | html | studio.png. `file` names a
+   *  customizer page's downloads (an .html of a script with param()s). */
+  async export(format, file) {
+    const r = await this._call({ type: "export", format, file });
     return r.bytes;
+  }
+
+  /** As export(), also telling whether the .html is a customizer page: {bytes, customizer}. */
+  exportFile(format, file) {
+    return this._call({ type: "export", format, file });
   }
 }

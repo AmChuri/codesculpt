@@ -215,6 +215,33 @@ section(flange, 0.0)
     scaleSession.free();
   }
 
+  // param(): values for one eval (like CLI --set), the params list, a customizer page
+  const paramSession = engine.createSession();
+  try {
+    const code = 'units("mm")\nw = param("w", 20, min=10, max=40, label="Width")\nb = box(w, 10, 2)';
+    const plain = paramSession.eval(code);
+    assert.deepEqual(plain.params, [{ name: "w", value: 20, min: 10, max: 40, label: "Width" }]);
+    assert.ok(plain.text.endsWith("params: w=20 [10..40]"), plain.text);
+    const wide = paramSession.eval(code, { params: { w: 30 } });
+    assert.deepEqual(wide.parts.b.size, [30, 10, 2]);
+    assert.equal(wide.params[0].default, 20);
+    const held = paramSession.eval(code, { params: { w: 99 } });
+    assert.ok(held.warnings.some((w) => w.includes("param w=99 clamped to 40")), held.text);
+    assert.deepEqual(paramSession.eval(code).parts.b.size, [20, 10, 2], "params hold for one eval");
+    paramSession.setParams({ w: "12" });
+    assert.deepEqual(paramSession.eval(code).parts.b.size, [12, 10, 2], "setParams() holds until changed");
+    assert.throws(() => paramSession.eval(code, { params: { w: "wide" } }), /"wide" is not a number/);
+    paramSession.setParams({});
+    assert.ok(paramSession.eval(code).ok);
+    const page = new TextDecoder().decode(paramSession.exportCustomizerHtml({
+      script: code, engine: readFileSync(join(ROOT, "wasm", "codesculpt.wasm")), scene: false, file: "plate",
+    }));
+    assert.ok(page.includes('id="cs-custom"') && page.includes('id="cs-engine"') && page.includes('"file":"plate"'));
+    assert.throws(() => paramSession.exportCustomizerHtml({ script: code, engine: new Uint8Array([1, 2, 3]) }), /codesculpt\.wasm/);
+  } finally {
+    paramSession.free();
+  }
+
   const materialSession = engine.createSession();
   try {
     materialSession.eval('a = box(1,1,1) | mat("wood", color=(1,0,0))');
