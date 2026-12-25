@@ -499,6 +499,8 @@ fn grammar_and_parser_agree_on_comments_strings_and_comprehensions() {
         "xs = [i * 2 for i in range(6) if i < 4 and i != 1]\nv = 1 if not(0 <= 3 < 5) else 2\np = box(1,1,2) | deform(\"shear\", axis=z, angle=15, dir=-y)",
         "ys = [(i, j) for i in range(3) if i > 0\n  for j in [1, 2] if j != i]\nok = not (1 < 2) or 1 < 2 <= 3",
         "xs = [1, 2, 3]\na = xs[1:]\nb = xs[::-1]\nc = xs[:2] + xs[0 : 3 : 2]\nd = \"abc\"[1]\np = [box(1,1,1), sphere(1, at=(3,0,0))] | hull()\nq = p | hull()",
+        "def tint(p, n) = (0.5, 0.5 + 0.5 * n[2], 1)\nf = (p, n) -> (p[0], p[2])\na = box(1,1,1) | uv(fn=f) | vcolor(fn=tint)\nb = box(1,1,1) | vcolor(fn=p -> (1, 0, 0) if p[2] > 0 else (0, 0, 1), faces=top)\nc = box(4,1,1) | box_uv(scale=0.5, axis=x, rect=(0, 0, 0.5, 1))",
+        "a = box(1,1,1) | uv(fn=(p, n) ->\n  (p[0] + n[0],\n   p[1]))",
     ] {
         eval_script(&mut Scene::new(), Dialect::Pipe, script)
             .unwrap_or_else(|err| panic!("{script:?}: {err}"));
@@ -515,6 +517,7 @@ fn grammar_and_parser_agree_on_comments_strings_and_comprehensions() {
         "x = [i for (i,,j) in pairs]",
         "p = box(1, # ignored ; 2, 3)",
         "xs = [i for i in range(3) if i > 0 else 1]",
+        "a = box(1,1,1) | uv(fn=(p, 1) -> (0, 0))",
     ] {
         assert!(eval_script(&mut Scene::new(), Dialect::Pipe, invalid).is_err());
         assert!(

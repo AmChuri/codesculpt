@@ -279,7 +279,7 @@ move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(bas
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false,map="x.jpg") color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
 Check: expect(lid, fits=base, clearance="slip"), expect(p, size=(x,y,z), printable="a1") -> EXPECT n/n ok | FAIL+fix
 More: w = param("w", 60, min=40, max=120) + --set w=80; camera("hero") lights("product") world("white"); animate() + t (s), out x.gif
-Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print,lithophane,emboss,split_for_bed,layer_colors,chord_tol) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep,hull,nurbs_surface,ellipse,superellipse,lens) uv(unwrap,decimate,vcolor,map) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world) expect params anim"#;
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print,lithophane,emboss,split_for_bed,layer_colors,chord_tol) deform(solidify,deform) curves(bezier,nurbs,spline,sweep,hull,nurbs_surface,ellipse,superellipse,lens) uv(unwrap,decimate,vcolor,map,box_uv) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world) expect params anim"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -294,8 +294,9 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "ellipse" => Some("ellipse(rx, ry=rx, segs=32, at=(x,y)) -> [(x,y),...]; topic curves"),
         "superellipse" => Some("superellipse(a, b=a, n=4, segs=64, at=(x,y)) -> [(x,y),...]; topic curves"),
         "lens" => Some("lens(a, b, segs=32, at=(x,y)) -> [(x,y),...] with b <= a; topic curves"),
-        "unwrap" | "uv" => Some("unwrap(angle=45, margin=0.01)"),
-        "vcolor" | "bake_color" => Some("vcolor(color=(r,g,b), low=, high=, axis=z, sun=(x,y,z), shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false)"),
+        "unwrap" | "uv" => Some("unwrap(angle=45, margin=0.01) or uv(fn=(p, n) -> (u, v), faces=); topic uv"),
+        "box_uv" => Some("box_uv(scale=1, axis=x|y|z, rect=(u0, v0, u1, v1)); topic uv"),
+        "vcolor" | "bake_color" => Some("vcolor(color=(r,g,b), low=, high=, axis=z, sun=(x,y,z), shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false) or vcolor(fn=(p, n) -> (r, g, b), faces=, multiply=false)"),
         "decimate" | "lod" => Some("decimate(ratio=0.5, faces=)"),
         "remesh" => Some("remesh(voxel_size=0.0)"),
         "repair" => Some("repair(tol=, holes=true, max_hole=500, min_part=0)"),
@@ -385,7 +386,9 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `smooth(angle=35, weighted=true)` / `flat()` — auto-smooth & area/angle-weighted normals in GLB\n\
              - Bare `smooth(50)` or bare `flat()` (no part) changes the default for every part that never calls `smooth()`/`flat()`\n\
              - `unwrap(angle=45, margin=0.01)` — pure-Rust LSCM conformal UV unwrap + MaxRects atlas pack into [0,1]^2\n\
-             - `vcolor(color=, low=, high=, axis=z, sun=, shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false)` — bake per-corner vertex colors (gradients, directional/toon ramps, base/underside AO) exported as glTF 2.0 `COLOR_0`\n\
+             - `vcolor(color=, low=, high=, axis=z, sun=, shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false)` — bake per-corner vertex colors (gradients, directional/toon ramps, base/underside AO) exported as glTF 2.0 `COLOR_0`
+- your own mapping, once per face corner: `uv(fn=(p, n) -> (p[0] / 20, p[2] / 20), faces=)` sets UVs, `vcolor(fn=(p, n) -> (r, g, b), faces=, multiply=false)` sets colours; `p` and `n` are the corner's position and face normal as (x, y, z); `fn=` also takes `p -> ...` or a def (`def shade(p, n) = ...`, then `fn=shade`)
+- `box_uv(scale=1, axis=x|y|z, rect=(u0, v0, u1, v1))` — box (triplanar) UVs at world scale (then `mat(..., map=, project=\"uv\")`); `axis=` is a board's grain direction (V along it), `rect=` fits every face into that tile of a texture atlas while V along the grain keeps world scale, so a long board repeats the tile\n\
              - `decimate(ratio=0.5, faces=)` — Link-Condition QEM LOD reduction keeping WT=ok NM=0\n\
              - `mat(\"oak\", map=\"oak.jpg\", rough_map=, bump_map=, normal_map=, maps=\"oak\", bump=1, tile=auto, project=\"box\"|\"uv\")` — photo textures (JPEG/PNG), box-projected from the part size or on `unwrap()` UVs; drawn by .studio.png, .png and .glb"
         ),

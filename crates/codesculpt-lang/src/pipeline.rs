@@ -41,6 +41,8 @@ enum Tok {
     Pipe,
     Plus,
     Minus,
+    /// `->` of a function value: `(p, n) -> expr`, `p -> expr`.
+    Arrow,
     Star,
     Percent,
     Slash,
@@ -73,6 +75,7 @@ impl Tok {
             | Tok::Ge
             | Tok::EqEq
             | Tok::Ne
+            | Tok::Arrow
             | Tok::Eq => true,
             Tok::Ident(w) => matches!(w.as_str(), "and" | "or" | "not" | "if" | "else"),
             _ => false,
@@ -94,6 +97,7 @@ impl Tok {
             Tok::Pipe => "'|'".into(),
             Tok::Plus => "'+'".into(),
             Tok::Minus => "'-'".into(),
+            Tok::Arrow => "'->'".into(),
             Tok::Lt => "'<'".into(),
             Tok::Gt => "'>'".into(),
             Tok::Le => "'<='".into(),
@@ -208,6 +212,7 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             '>' => { out.push((Tok::Gt, line)); i += 1; }
             '|' => { out.push((Tok::Pipe, line)); i += 1; }
             '+' => { out.push((Tok::Plus, line)); i += 1; }
+            '-' if chars.get(i + 1) == Some(&'>') => { out.push((Tok::Arrow, line)); i += 2; }
             '-' => { out.push((Tok::Minus, line)); i += 1; }
             '*' => { out.push((Tok::Star, line)); i += 1; }
             '/' if chars.get(i + 1) == Some(&'/') => { out.push((Tok::SlashSlash, line)); i += 2; }
@@ -307,6 +312,16 @@ pub(crate) enum Val {
     /// Shared with the scene part and the variable it came from, so reading a part into a
     /// boolean costs no copy of its mesh.
     Mesh(Arc<PolyMesh>),
+    /// A function for `fn=`: `(p, n) -> expr`, `p -> expr` or the name of a `def`.
+    Lambda(Arc<Lambda>),
+}
+
+/// A function value. Its body is a token range of the running script (as a `def` body is), so it
+/// lives for one run; `name` is the `def` it came from, or "fn" for an inline one.
+#[derive(Debug)]
+pub(crate) struct Lambda {
+    name: String,
+    def: MacroDef,
 }
 
 impl Val {
@@ -439,7 +454,7 @@ fn mesh_list(items: Vec<Val>, ctx: &str) -> Result<Vec<PolyMesh>, String> {
 }
 // Keep repeated string joins bounded across loops and macro calls in one evaluation.
 const MAX_JOIN_BYTES: usize = 16 * 1024 * 1024;
-const MAX_COMP_ITERS: usize = 512;
+const MAX_COMP_ITERS: usize = 2048;
 // Guards against runaway scripts (a playground or server runs untrusted code). The counts are
 // generous: a 200 x 200 grid built through two `def`s is 40,200 comprehension steps and 80,000
 // calls (3 M tokens of work, about half a second). What bounds the time is `MAX_EVAL_WORK`: the
@@ -447,6 +462,8 @@ const MAX_COMP_ITERS: usize = 512;
 // is deterministic, unlike a clock. 50 M is about 5 s (some 10 M tokens a second).
 const MAX_TOTAL_COMP_STEPS: usize = 1_000_000;
 const MAX_MACRO_DEPTH: usize = 16;
+/// Most face corners a `fn=` function runs on in one call (one call per corner).
+const MAX_FN_CORNERS: usize = 262_144;
 const MAX_MACRO_CALLS: usize = 1_000_000;
 const MAX_EVAL_WORK: usize = 50_000_000;
 const MACRO_CALL_WORK: usize = 16;
@@ -587,6 +604,7 @@ fn axis_letter(v: Option<&Val>, ctx: &str) -> Result<char, String> {
         Some(Val::Bool(b)) => b.to_string(),
         Some(Val::List(_)) => "a list".to_string(),
         Some(Val::Mesh(_)) => "a mesh".to_string(),
+        Some(Val::Lambda(_)) => "a function".to_string(),
     };
     Err(format!("{ctx}: invalid axis: got {got}, not x, y or z (quote the axis if a variable or part has that name)"))
 }
@@ -613,6 +631,7 @@ fn shear_dir(v: Option<&Val>, axis: char, ctx: &str) -> Result<(char, f64), Stri
         Some(Val::Bool(b)) => b.to_string(),
         Some(Val::List(_)) => "a list".to_string(),
         Some(Val::Mesh(_)) => "a mesh".to_string(),
+        Some(Val::Lambda(_)) => "a function".to_string(),
     };
     Err(format!("{ctx}: invalid shear dir: got {got}, not x, y or z (quote the axis if a variable or part has that name)"))
 }
@@ -884,7 +903,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "flat" | "lay_flat" | "hull" => 0,
         "print" => 0,
         "pivot" => 1,
-        "smooth" | "unwrap" | "uv" => 2,
+        "smooth" | "unwrap" | "uv" | "box_uv" => 2,
         "vcolor" | "bake_color" => 1,
         "solidify" | "bisect" => 3,
         "deform" => 4,
@@ -959,7 +978,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "subdiv", "move", "translate", "rot", "rotate", "scale", "align_z0", "align", "on", "place_on", "mat", "material",
     "color", "mirror", "pattern_linear", "array", "pattern_radial", "radial", "decimate", "lod", "smooth", "flat",
     "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "repair", "fillet", "chamfer", "displace", "lay_flat",
-    "print", "emboss", "deboss", "hull",
+    "print", "emboss", "deboss", "hull", "box_uv",
 ];
 
 /// Names an agent reaches for to set up a shot; a near-miss suggestion for them (`sun` -> `sin`) would mislead.
@@ -1189,8 +1208,9 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "pivot" => &["mode", "at"],
         "solidify" => &["t", "thickness", "offset", "open_top"],
         "deform" => &["mode", "axis", "dir", "path", "corners", "angle", "factor", "subdivs"],
-        "unwrap" | "uv" => &["angle", "margin"],
-        "vcolor" | "bake_color" => &["color", "low", "high", "axis", "sun", "shadow", "ambient", "steps", "ao", "faces", "multiply"],
+        "unwrap" | "uv" => &["angle", "margin", "fn", "faces"],
+        "box_uv" => &["scale", "axis", "rect"],
+        "vcolor" | "bake_color" => &["color", "low", "high", "axis", "sun", "shadow", "ambient", "steps", "ao", "faces", "multiply", "fn"],
         "remesh" => &["voxel_size", "size"],
         "bisect" => &["normal", "offset", "clear_inner"],
         "group" => &["path", "name"],
@@ -1199,7 +1219,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct MacroParam {
     name: String,
     default_range: Option<(usize, usize)>,
@@ -1214,7 +1234,7 @@ struct CompClause {
     filters: Vec<(usize, usize)>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct MacroDef {
     params: Vec<MacroParam>,
     body_start: usize,
@@ -1836,6 +1856,8 @@ impl<'a> Parser<'a> {
                     if_at = Some(k);
                     break;
                 }
+                // `p -> a if c else b`: the conditional is the function's body
+                Tok::Arrow if depth == 0 => break,
                 _ => {}
             }
         }
@@ -2040,6 +2062,7 @@ impl<'a> Parser<'a> {
                             Val::BareAxis(s) => format!("axis name '{s}'"),
                             Val::List(_) => "a list".into(),
                             Val::Mesh(_) => "a mesh".into(),
+                            Val::Lambda(_) => "a function".into(),
                             Val::Bool(_) => unreachable!(),
                         }
                     ))
@@ -2348,6 +2371,10 @@ impl<'a> Parser<'a> {
             Tok::Num(n) => Ok(Val::Num(n)),
             Tok::Str(s) => Ok(Val::Str(s)),
             Tok::LParen => {
+                // `(p, n) -> expr`: a function value for fn=
+                if let Some((params, body_start)) = self.paren_lambda_params() {
+                    return Ok(self.inline_lambda(params, body_start));
+                }
                 if matches!(self.peek(), Tok::RParen) {
                     self.bump();
                     return Ok(Val::List(Vec::new()));
@@ -2386,6 +2413,12 @@ impl<'a> Parser<'a> {
                 Ok(Val::List(items))
             }
             Tok::Ident(id) => {
+                // `p -> expr`
+                if matches!(self.peek(), Tok::Arrow) {
+                    self.bump();
+                    let body_start = self.pos;
+                    return Ok(self.inline_lambda(vec![id], body_start));
+                }
                 if matches!(self.peek(), Tok::LParen) {
                     let is_bool = is_boolean_op(&id);
                     if is_bool {
@@ -2420,6 +2453,9 @@ impl<'a> Parser<'a> {
                                 self.consumed_reads.push(id.clone());
                             }
                             Ok(Val::Mesh(Arc::clone(m)))
+                        } else if let Some(def) = self.macros.get(&id) {
+                            // a def named without a call is a function value: uv(fn=shade)
+                            Ok(Val::Lambda(Arc::new(Lambda { name: id.clone(), def: def.clone() })))
                         } else if matches!(id.as_str(), "x" | "y" | "z") {
                             Ok(Val::BareAxis(id))
                         } else if is_bare_selector_kw(id.as_str()) {
@@ -2453,6 +2489,103 @@ impl<'a> Parser<'a> {
             }
             other => Err(format!("line {line}: unexpected {}", other.describe())),
         }
+    }
+
+    /// Just after `(`: the parameter names and body start of `(a, b) -> body`, if that is what
+    /// follows.
+    fn paren_lambda_params(&self) -> Option<(Vec<String>, usize)> {
+        let mut k = self.pos;
+        let mut params = Vec::new();
+        loop {
+            match self.toks.get(k).map(|t| &t.0) {
+                Some(Tok::RParen) => {
+                    return matches!(self.toks.get(k + 1), Some((Tok::Arrow, _))).then_some((params, k + 2));
+                }
+                Some(Tok::Ident(name)) => {
+                    params.push(name.clone());
+                    k += 1;
+                    match self.toks.get(k).map(|t| &t.0) {
+                        Some(Tok::Comma) => k += 1,
+                        Some(Tok::RParen) => {}
+                        _ => return None,
+                    }
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// A function value whose body starts at `body_start` and runs to the `,`, `)`, `]`, `|` or
+    /// line end that closes it. The body is checked when the function is called.
+    fn inline_lambda(&mut self, params: Vec<String>, body_start: usize) -> Val {
+        let mut k = body_start;
+        let mut depth = 0usize;
+        while let Some((tok, _)) = self.toks.get(k) {
+            match tok {
+                Tok::LParen | Tok::LBracket => depth += 1,
+                Tok::RParen | Tok::RBracket if depth == 0 => break,
+                Tok::RParen | Tok::RBracket => depth -= 1,
+                Tok::Comma | Tok::Pipe if depth == 0 => break,
+                Tok::Newline | Tok::Eof => break,
+                _ => {}
+            }
+            k += 1;
+        }
+        self.pos = k;
+        let params = params.into_iter().map(|name| MacroParam { name, default_range: None }).collect();
+        Val::Lambda(Arc::new(Lambda { name: "fn".into(), def: MacroDef { params, body_start, body_end: k } }))
+    }
+
+    /// The function a `fn=` argument names: an inline `(p, n) -> ...`, a def, or a def's name
+    /// as a string.
+    fn fn_arg(&self, v: &Val, ctx: &str) -> Result<Arc<Lambda>, String> {
+        match v {
+            Val::Lambda(l) => Ok(Arc::clone(l)),
+            Val::Str(name) => match self.macros.get(name) {
+                Some(def) => Ok(Arc::new(Lambda { name: name.clone(), def: def.clone() })),
+                None => Err(format!(
+                    "{ctx}: fn=\"{name}\" is not a def; pass fn=(p, n) -> ... or define `def {name}(p, n) = ...` first"
+                )),
+            },
+            _ => Err(format!("{ctx}: fn= takes a function, `(p, n) -> ...` or the name of a def (topic uv)")),
+        }
+    }
+
+    /// Call `f` once per face corner of `mesh` (or of the faces `sel` picks) with the corner's
+    /// position `p` and flat normal `n` as `(x, y, z)` lists, in face order.
+    fn per_corner<T>(
+        &mut self,
+        mesh: &PolyMesh,
+        f: &Lambda,
+        sel: Option<&FaceSelector>,
+        line: usize,
+        ctx: &str,
+        mut convert: impl FnMut(&Val) -> Result<T, String>,
+    ) -> Result<Vec<(usize, Vec<T>)>, String> {
+        let corners: usize = mesh.faces.iter().map(|face| face.verts.len()).sum();
+        if corners > MAX_FN_CORNERS {
+            return Err(format!(
+                "{ctx}: fn= runs once per face corner and this part has {corners} (limit {MAX_FN_CORNERS}); decimate() it or pick faces="
+            ));
+        }
+        let picked: Option<Vec<usize>> = sel.map(|s| s.select(mesh));
+        let faces: Vec<usize> = picked.unwrap_or_else(|| (0..mesh.faces.len()).collect());
+        let (normals, offsets) = mesh.compute_corner_normals_flat();
+        let mut out = Vec::with_capacity(faces.len());
+        for fi in faces {
+            let face_n = mesh.face_normal(fi);
+            let mut vals = Vec::with_capacity(mesh.faces[fi].verts.len());
+            for (ci, &vi) in mesh.faces[fi].verts.iter().enumerate() {
+                let p = mesh.verts[vi];
+                let n = normals.get(offsets[fi] + ci).copied().unwrap_or(face_n);
+                let xyz = |v: Vec3| Val::List(vec![Val::Num(v.x), Val::Num(v.y), Val::Num(v.z)]);
+                let args = vec![xyz(p), xyz(n)].into_iter().take(f.def.params.len()).collect();
+                let r = self.eval_macro_call(&f.name, f.def.clone(), args, HashMap::new(), line)?;
+                vals.push(convert(&r)?);
+            }
+            out.push((fi, vals));
+        }
+        Ok(out)
     }
 
     /// Look ahead from just after `[` for a top-level `for` keyword before any depth-0 `,` or `]`.
@@ -5061,8 +5194,11 @@ impl<'a> Parser<'a> {
             "smooth" => {
                 let angle = kw.get("angle").or_else(|| pos.first()).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(35.0);
                 let weighted = kw.get("weighted").or_else(|| pos.get(1)).map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(true);
-                mesh.smooth_angle_deg = Some(angle.clamp(0.0, 180.0));
-                mesh.weighted_normals = weighted;
+                // smooth(0) smooths nothing: it is flat(), so a part that asks for it is never
+                // given the scene's default smoothing at export
+                let angle = angle.clamp(0.0, 180.0);
+                mesh.smooth_angle_deg = (angle > 0.0).then_some(angle);
+                mesh.weighted_normals = angle > 0.0 && weighted;
                 Ok(mesh)
             }
             "flat" => {
@@ -5159,7 +5295,57 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+            "box_uv" => {
+                // box_uv(scale=1, axis=, rect=(u0, v0, u1, v1)): each face projected onto its main
+                // plane; axis= keeps a grain running along that axis at world scale
+                let scale = kw.get("scale").or_else(|| pos.first()).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(1.0);
+                let axis = match kw.get("axis") {
+                    Some(v) => Some(match v.as_str(&ctx)?.to_ascii_lowercase().as_str() {
+                        "x" => 0,
+                        "y" => 1,
+                        "z" => 2,
+                        other => return Err(format!("{ctx}: axis must be x, y or z (got '{other}')")),
+                    }),
+                    None => None,
+                };
+                let rect = match kw.get("rect").or_else(|| pos.get(1)) {
+                    Some(Val::List(r)) if r.len() == 4 => {
+                        Some([r[0].as_num(&ctx)?, r[1].as_num(&ctx)?, r[2].as_num(&ctx)?, r[3].as_num(&ctx)?])
+                    }
+                    Some(_) => return Err(format!("{ctx}: rect= is (u0, v0, u1, v1), a corner pair of the atlas tile")),
+                    None => None,
+                };
+                codesculpt_core::uv::box_uv(&mut mesh, scale, axis, rect).map_err(|e| format!("{ctx}: {e}"))?;
+                Ok(mesh)
+            }
             "unwrap" | "uv" => {
+                let faces = kw.get("faces").map(|v| v.as_str(&ctx)).transpose()?;
+                if let Some(fv) = kw.get("fn") {
+                    // uv(fn=(p, n) -> (u, v)): the script's own mapping, once per face corner
+                    if kw.contains_key("angle") || kw.contains_key("margin") || !pos.is_empty() {
+                        return Err(format!("{ctx}: fn= sets every UV itself; angle= and margin= belong to the automatic unwrap() (topic uv)"));
+                    }
+                    let f = self.fn_arg(fv, &ctx)?;
+                    let sel = faces.map(|s| FaceSelector::parse_simple(s).map_err(|e| format!("{ctx}: {e}"))).transpose()?;
+                    let uvs = self.per_corner(&mesh, &f, sel.as_ref(), line, &ctx, |r| match r {
+                        Val::List(uv) if uv.len() == 2 => {
+                            let (u, v) = (uv[0].as_num(&ctx)?, uv[1].as_num(&ctx)?);
+                            if u.is_finite() && v.is_finite() {
+                                Ok([u as f32, v as f32])
+                            } else {
+                                Err(format!("{ctx}: fn= gave a UV that is not finite ({u}, {v})"))
+                            }
+                        }
+                        _ => Err(format!("{ctx}: fn= must give a (u, v) pair for each corner")),
+                    })?;
+                    for (fi, uv) in uvs {
+                        mesh.faces[fi].uvs = uv;
+                    }
+                    return Ok(mesh);
+                }
+                if faces.is_some() {
+                    return Err(format!("{ctx}: faces= goes with fn=; the automatic unwrap() covers the whole part (topic uv)"));
+                }
                 let angle = kw.get("angle").or_else(|| pos.first()).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(45.0);
                 let margin = kw.get("margin").or_else(|| pos.get(1)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.01) as f32;
                 let stats = codesculpt_core::uv::unwrap_lscm(&mut mesh, angle, margin).map_err(|e| format!("{ctx}: {e}"))?;
@@ -5170,6 +5356,40 @@ impl<'a> Parser<'a> {
                 Ok(mesh)
             }
             "vcolor" | "bake_color" => {
+                if let Some(fv) = kw.get("fn") {
+                    // vcolor(fn=(p, n) -> (r, g, b)): the script's own colour, once per face corner
+                    let others = ["color", "low", "high", "axis", "sun", "shadow", "ambient", "steps", "ao"];
+                    if !pos.is_empty() || others.iter().any(|k| kw.contains_key(*k)) {
+                        return Err(format!("{ctx}: fn= gives every colour itself; it takes only faces= and multiply= (topic uv)"));
+                    }
+                    let f = self.fn_arg(fv, &ctx)?;
+                    let sel = kw
+                        .get("faces")
+                        .map(|v| v.as_str(&ctx))
+                        .transpose()?
+                        .map(|s| FaceSelector::parse_simple(s).map_err(|e| format!("{ctx}: {e}")))
+                        .transpose()?;
+                    let multiply = kw.get("multiply").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
+                    let cols = self.per_corner(&mesh, &f, sel.as_ref(), line, &ctx, |r| {
+                        let c = r.as_rgba(&ctx).map_err(|_| format!("{ctx}: fn= must give an (r, g, b) or (r, g, b, a) colour for each corner"))?;
+                        if c.iter().any(|ch| !ch.is_finite()) {
+                            return Err(format!("{ctx}: fn= gave a colour that is not finite"));
+                        }
+                        Ok(c.map(|ch| ch.clamp(0.0, 1.0)))
+                    })?;
+                    for (fi, mut c) in cols {
+                        let old = &mesh.faces[fi].colors;
+                        if multiply && old.len() == c.len() {
+                            for (new, was) in c.iter_mut().zip(old) {
+                                for k in 0..4 {
+                                    new[k] *= was[k];
+                                }
+                            }
+                        }
+                        mesh.faces[fi].colors = c;
+                    }
+                    return Ok(mesh);
+                }
                 let mut params = codesculpt_core::ops::VColorParams::default();
                 if let Some(cv) = kw.get("color").or_else(|| pos.first()) {
                     params.color = Some(self.checked_colour_arg(cv, &ctx, line, op_name, "color")?);

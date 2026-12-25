@@ -1874,3 +1874,90 @@ fn unwrap_lscm_inner(
         texel_cv,
     })
 }
+
+/// Box (triplanar) UVs: every face is projected onto the plane of its main normal axis, at
+/// `scale` UV units per model unit, so a texture tiles at the same size on every side and the
+/// sides keep "up" along +Z.
+///
+/// `grain` (`0`, `1`, `2` for x, y, z) is the direction a board's grain runs: faces lying along
+/// it get V along the grain and U across it, so a strip of wood texture runs the length of the
+/// board. `rect = [u0, v0, u1, v1]` puts every face into that tile of a texture atlas: U (and V
+/// on faces without a grain) is stretched over the tile, while V along a grain stays at world
+/// scale from `v0`, so a long board repeats the tile instead of stretching it.
+pub fn box_uv(mesh: &mut PolyMesh, scale: f64, grain: Option<usize>, rect: Option<[f64; 4]>) -> Result<(), String> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(format!("box_uv: scale must be a number above 0 (got {scale})"));
+    }
+    if grain.is_some_and(|g| g > 2) {
+        return Err("box_uv: axis must be x, y or z".into());
+    }
+    if let Some([u0, v0, u1, v1]) = rect {
+        if ![u0, v0, u1, v1].iter().all(|c| c.is_finite()) || u1 <= u0 || v1 <= v0 {
+            return Err(format!(
+                "box_uv: rect=(u0, v0, u1, v1) needs u1 > u0 and v1 > v0 (got ({u0}, {v0}, {u1}, {v1}))"
+            ));
+        }
+    }
+    if mesh.faces.is_empty() {
+        return Err("box_uv: the part has no faces".into());
+    }
+    let verts = &mesh.verts;
+    for face in &mut mesh.faces {
+        let n = face.verts.len();
+        if n < 3 {
+            continue;
+        }
+        // Newell normal: steady for any planar polygon
+        let mut nrm = Vec3::ZERO;
+        for i in 0..n {
+            let (a, b) = (verts[face.verts[i]], verts[face.verts[(i + 1) % n]]);
+            nrm.x += (a.y - b.y) * (a.z + b.z);
+            nrm.y += (a.z - b.z) * (a.x + b.x);
+            nrm.z += (a.x - b.x) * (a.y + b.y);
+        }
+        let (ax, ay, az) = (nrm.x.abs(), nrm.y.abs(), nrm.z.abs());
+        let main = if az >= ax && az >= ay { 2 } else if ax >= ay { 0 } else { 1 };
+        // A face whose normal is not the grain axis lies along the grain.
+        let along_grain = grain.filter(|&g| g != main);
+        let raw: Vec<(f64, f64)> = face
+            .verts
+            .iter()
+            .map(|&vi| {
+                let p = verts[vi];
+                let c = [p.x, p.y, p.z];
+                let (u, v) = match along_grain {
+                    // U across the grain (the face's other in-plane axis), V along it
+                    Some(g) => (c[3 - g - main], c[g]),
+                    None => match main {
+                        2 => (if nrm.z >= 0.0 { p.x } else { -p.x }, p.y),
+                        0 => (if nrm.x >= 0.0 { p.y } else { -p.y }, p.z),
+                        _ => (if nrm.y >= 0.0 { -p.x } else { p.x }, p.z),
+                    },
+                };
+                (u * scale, v * scale)
+            })
+            .collect();
+        face.uvs = match rect {
+            Some([u0, v0, u1, v1]) => {
+                let (mut lo_u, mut hi_u, mut lo_v, mut hi_v) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+                for &(u, v) in &raw {
+                    lo_u = lo_u.min(u);
+                    hi_u = hi_u.max(u);
+                    lo_v = lo_v.min(v);
+                    hi_v = hi_v.max(v);
+                }
+                let du = (hi_u - lo_u).max(1e-9);
+                let dv = (hi_v - lo_v).max(1e-9);
+                raw.iter()
+                    .map(|&(u, v)| {
+                        let nu = u0 + (u - lo_u) / du * (u1 - u0);
+                        let nv = if along_grain.is_some() { v0 + v } else { v0 + (v - lo_v) / dv * (v1 - v0) };
+                        [nu as f32, nv as f32]
+                    })
+                    .collect()
+            }
+            None => raw.iter().map(|&(u, v)| [u as f32, v as f32]).collect(),
+        };
+    }
+    Ok(())
+}

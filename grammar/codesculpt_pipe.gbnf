@@ -8,7 +8,7 @@
 # breaks are free (the `n...` rules).
 
 root       ::= ([ \t]* "//" [^\n]*)? ws-nl (stmt (nl stmt)*)? ws-nl ("#" [^\n]*)?
-stmt       ::= def-stmt | assert-stmt | ident ws "=" ws-nl expr | multi-assign | bare-expr
+stmt       ::= def-stmt | assert-stmt | ident ws "=" ws-nl (lambda | expr) | multi-assign | bare-expr
 assert-stmt ::= "assert" [ \t]+ expr (ws "," ws expr)?
 multi-assign ::= ident (ws "," ws ident)+ ws "=" ws-nl expr
 def-stmt   ::= "def" [ \t]+ ident ws "(" ws-nl param-list? ws-nl ")" ws "=" ws expr
@@ -61,7 +61,10 @@ atom       ::= call
 
 call       ::= ident "(" ws-nl arg-list? ws-nl ")"
 arg-list   ::= arg (ws-nl "," ws-nl arg)* (ws-nl ",")?
-arg        ::= (ident ws "=" ws)? nexpr
+arg        ::= (ident ws "=" ws)? (lambda | nexpr)
+# A function value for fn= (uv, vcolor): `p -> expr` or `(p, n) -> expr`; its body runs to the
+# `,` or `)` that ends the argument.
+lambda     ::= (ident | "(" ws-nl (ident (ws-nl "," ws-nl ident)*)? ws-nl ")") ws "->" ws-nl nexpr
 
 tuple-or-paren ::= "(" ws-nl (nexpr (ws-nl "," ws-nl nexpr)* (ws-nl ",")?)? ws-nl ")"
 list-lit       ::= "[" ws-nl (list-comp | nexpr (ws-nl "," ws-nl nexpr)* (ws-nl ",")?)? ws-nl "]"
@@ -80,7 +83,7 @@ pipe-op    ::= "add" | "union" | "cut" | "sub" | "diff" | "intersect"
              | "mat" | "material" | "color"
              | "decimate" | "lod" | "smooth" | "flat" | "solidify" | "deform" | "displace" | "repair"
              | "unwrap" | "uv" | "vcolor" | "bake_color" | "remesh" | "bisect" | "pivot" | "group" | "print" | "emboss" | "deboss"
-             | "hull"
+             | "hull" | "box_uv"
 
 ident      ::= [a-zA-Z_] [a-zA-Z0-9_]*
 number     ::= ([0-9]+ ("." [0-9]*)? | "." [0-9]+) ([eE] [+-]? [0-9]+)?

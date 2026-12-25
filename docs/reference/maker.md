@@ -1568,6 +1568,7 @@ These make one parametric script cover several variants.
 | Indexing | `xs[0]`, `xs[-1]`, `"abc"[0]` | Negative counts from the end. Out of range is an error. A string gives one character. |
 | Slicing | `xs[1:]`, `xs[:-1]`, `xs[::2]`, `xs[::-1]` | As in Python: up to but not including the end bound; out-of-range bounds are clipped. Works on strings too. |
 | List equality | `xs == [0, 0]` | `==` and `!=` compare lists item by item; `<` and `>` on lists are an error. |
+| Function value | `uv(fn=(p, n) -> (p[0], p[2]))`, `vcolor(fn=shade)` | For `fn=` only: called once per face corner with its position and normal. See [Function values](language-and-formats.md#function-values). |
 | Destructuring | `a, b = [x, y]` | The counts must match. Recipes that return pairs use this. |
 | `len(xs)` | `len([1, 2, 3])`, `len("abc")` | Lists and strings. |
 | `sum(xs)` | `sum([10, 20, 30])` | Lists of numbers. |
