@@ -62,6 +62,14 @@ pub fn parse_colour(s: &str) -> Result<[f64; 3], String> {
         .ok_or_else(|| format!("unknown colour \"{s}\" (names: {}; or \"#RRGGBB\", or (r, g, b) in 0..1)", NAMES.iter().map(|n| n.0).filter(|n| *n != "gray").collect::<Vec<_>>().join(", ")))
 }
 
+/// The colour's name when it is one of the named colours, else its `#RRGGBB`.
+fn label(hex_colour: &str) -> String {
+    NAMES
+        .iter()
+        .find(|(n, c)| *n != "gray" && hex(c.map(|v| f64::from(v) / 255.0)).eq_ignore_ascii_case(hex_colour))
+        .map_or_else(|| hex_colour.to_string(), |(n, _)| (*n).to_string())
+}
+
 /// `#RRGGBB` of a 0..1 colour.
 pub fn hex(c: [f64; 3]) -> String {
     let b = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
@@ -156,14 +164,14 @@ impl LayerColors {
             Ok(p) => {
                 let mut items: Vec<String> = Vec::new();
                 if let Some(s) = &p.start {
-                    items.push(format!("{s} from the bed"));
+                    items.push(format!("{} from the bed", label(s)));
                 }
                 for s in &p.swaps {
                     let moved = if (s.asked - s.z).abs() > 1e-6 { format!(", asked {}", num(s.asked)) } else { String::new() };
-                    items.push(format!("{} from z={} (layer {}{moved})", s.colour, num(s.z), s.layer_no));
+                    items.push(format!("{} from z={} (layer {}{moved})", label(&s.colour), num(s.z), s.layer_no));
                 }
                 format!(
-                    "layer_colors: {}; {} mm layers, first {}: Bambu Studio/OrcaSlicer filament swaps on the layer slider (AMS, or the printer asks for the spool), PrusaSlicer M600",
+                    "layer_colors: {}; {} mm layers, first {}; .bambu.3mf: Bambu/Orca filament changes (AMS, or the printer asks for the spool), PrusaSlicer M600",
                     items.join(", "),
                     num(p.layer),
                     num(p.first)

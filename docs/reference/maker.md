@@ -548,6 +548,53 @@ Gotchas:
 - `text3d` does not shape text. Scripts that need shaping (Devanagari, Arabic and similar) should
   be laid out in a drawing program, exported as SVG paths and extruded with `outline()`.
 
+### `| emboss(text, on="side", at=, height=, depth=0.6, font=)` and `| deboss(...)`
+
+Raised (`emboss`) or sunk (`deboss`) text on a part's surface, in one call. On `on="side"` (the
+default) the letters wrap round a cylinder, cone, pot or vase: each letter follows the curve,
+reads left to right from outside and stands upright. On `front`, `back`, `left`, `right`, `top`
+or `bottom` the text is projected onto whatever surface the part has there (curved or flat),
+reading as seen from that side. The text is the `text3d` outline font (or `font="x.ttf"`), joined
+to the part with a boolean, so the result stays one watertight part.
+
+- `at`: on the side, `(angle, z)` or just `angle`, in degrees from the front (-y) counter-clockwise
+  seen from above (90 = the +x side); `z` defaults to the middle of the part. On a face, the text
+  centre in world coordinates: `(x, z)` on front/back, `(y, z)` on left/right, `(x, y)` on
+  top/bottom, or a point `(x, y, z)`. Default: the middle of the face.
+- `height`: capital letter height; default a third of the part's height, 4 to 10 mm.
+- `depth`: how far the letters stand out (or sink in), 0.6 mm by default.
+- The letters reach a little into the surface so they join it without gaps.
+
+Keywords: `text` (positional), `on, at, height` (aliases `size`, `h`), `depth, font, index, tol`.
+
+```python
+units("mm")
+cup = cyl(30, 80, segs=128, z0=0) | emboss("ADA", height=12)
+mug = cup | deboss("2026", at=(180, 15), height=6)
+tag = plaque(60, 25, t=4) | emboss("HI", on="top", height=10, depth=1) | move(0, 80, 0)
+```
+
+```text
+OK [83.67ms] parts=3 unit=mm
+- cup ok size=[60,60.6,80] at=[-30,-30.6,0] vol=226205.593
+- mug ok size=[60,60.6,80] at=[-30,-30.6,0] vol=226175.939
+- tag ok size=[60,25,5] at=[-30,67.5,0] vol=6027.197
+diff: +cup (vol=226205.593); +mug (vol=226175.939); +tag (vol=6027.197)
+query: emboss: text 36.57x12 mm wrapped on the side (r 30) at 0deg, z=40, raised 0.6 mm
+query: deboss: text 19.15x6.03 mm wrapped on the side (r 30) at 180deg, z=15, sunk 0.6 mm
+query: emboss: text 12.5x10 mm on the top at (0, 0), raised 1 mm
+```
+
+Gotchas:
+
+- Text longer than the way round the part fails with
+  `the text is ... mm long, more than the ... mm round the part: make height= smaller`.
+- Text that runs off a face fails and says where; move it with `at=` or make it smaller.
+- The side axis is the part's vertical centre line. For a part that is not round about it, use
+  `on="front"` (or another face) instead.
+- Embossed letters on a side print best at 0.6 mm or more and 6 mm or taller; sunk letters
+  under 5 mm high fill in at 0.2 mm layers.
+
 ## Drawings and pictures
 
 ### `outline(path, z0=0, z1=1, scale=1, width=, height=, center=true, tol=0.02 mm)`
@@ -736,6 +783,61 @@ Gotchas:
   is traced at 2016 x 1512).
 - `stroke` measures one line width for the whole drawing: lines drawn much thicker or thinner
   than the rest keep that difference.
+
+### `lithophane(path, width=, t_min=0.8, t_max=3, shape="flat", border=3, invert=false, stand=true)`
+
+A backlit picture panel: thin where the picture is bright, thick where it is dark, so it shows the
+picture when a lamp shines through it. The part stands upright the way it prints: the smooth face
+looks at -y (towards you), the relief is on the +y side (towards the lamp), and the picture's top
+is up. Reads the same pictures as `heightmap` (PNG, PGM/PPM; transparent pixels count as white).
+
+- `width` (or `height`): the overall size in mm, border included; the other side follows the
+  picture. For `shape="cylinder"`, `width` is the circumference, or give `d=` (diameter).
+- `t_min`, `t_max`: thickness of the brightest and darkest pixels. Brightness goes to thickness
+  through `gamma=0.7`, which keeps mid-tones even (light falls off quickly in thick PLA).
+- `shape`: `"flat"`, `"curved"` (bent round the z axis by `angle=120` degrees, smooth face
+  outside) or `"cylinder"` (a closed ring, a lamp shade: relief inside).
+- `border`: a `t_max` frame round the picture (top and bottom only on a cylinder).
+- `stand`: a foot under a flat panel so it stands on a shelf (default on for flat; not for
+  curved or cylinder shapes, which stand on their own).
+- `invert=true`: bright pixels thick.
+- Resolution: one sample every 0.2 mm (`pitch=`), never finer than the picture's own pixels, at
+  most `res=600` along the longer side, and within the part face budget. Samples are area-averaged,
+  so the relief has no stair steps.
+
+Keywords: `path` (alias `file`), `width, height, d, t_min, t_max, shape, angle, border, invert,
+gamma, stand, res, pitch, rot, at, z0`.
+
+Returns: one solid. The run adds a print note.
+
+```python
+units("mm")
+panel = lithophane("moon.png", width=100)
+shade = lithophane("moon.png", shape="cylinder", d=70, t_max=2.6) | move(120, 0, 0)
+arc = lithophane("moon.png", width=100, shape="curved", angle=90) | move(0, 90, 0)
+```
+
+```text
+OK [1299.20ms] parts=3 unit=mm
+- arc ok size=[90.03,20.77,76.5] at=[-45.02,79.62,0] vol=17017.951
+- panel ok size=[100,12,79.5] at=[-50,-6,0] vol=20945.705
+- shade ok size=[70,70,170.93] at=[85,-35,0] vol=70443.936 g=1
+diff: +arc (vol=17017.951); +panel (vol=20945.705); +shade (vol=70443.936)
+query: lithophane: 100x79.5 mm flat, 214x164 samples (0.47 mm), 0.8-3 mm thick; print it standing as placed, layer 0.12, infill 100% (`| print(layer=0.12, infill=100)`), white PLA, light behind
+query: lithophane: 219.91x170.93 mm cylinder d70, 200x157 samples (1.1 mm), 0.8-2.6 mm thick; print it standing as placed, layer 0.12, infill 100% (`| print(layer=0.12, infill=100)`), white PLA, light behind
+query: lithophane: 100x76.5 mm curved 90deg r63.66, 214x164 samples (0.47 mm), 0.8-3 mm thick; print it standing as placed, layer 0.12, infill 100% (`| print(layer=0.12, infill=100)`), white PLA, light behind
+```
+
+`moon.png` is [examples/maker/moon.png](../../examples/maker/moon.png), made by
+`examples/maker/make_lithophane_png.py`.
+
+Gotchas:
+
+- Print it standing as placed, with 100% infill (or at least 3 walls), 0.12 mm layers and white
+  PLA: `panel = panel | print(layer=0.12, infill=100)`.
+- `shape="heart"` and other outlines are not built in: make a flat panel and `| intersect()` it
+  with an extruded outline.
+- A small picture limits the detail: the panel never has more samples than pixels.
 
 ### `polyhedron(points, faces)`
 
@@ -941,6 +1043,53 @@ Gotchas:
   slot 1. See
   [Control which colour goes to which filament](../how-to/print-and-share.md#control-which-colour-goes-to-which-filament).
 
+### `layer_colors(changes, layer=, first_layer=)`
+
+Statement for one-nozzle colour printing by height: the whole plate starts in the first colour and
+the filament is swapped at each height. `changes` is a list of `(z, colour)`: a colour is a name
+(`white black red green blue yellow orange purple pink magenta cyan teal navy brown beige gold
+silver grey lime maroon`), `"#RRGGBB"`, or `(r, g, b)` in 0..1. A change at `z = 0` names the
+colour from the bed.
+
+Unlike `color_change`, the part is not split: the swaps are written into the `.bambu.3mf` the way
+the slicers store their own layer-slider changes, so they show (and can be moved) on the slider.
+Bambu Studio and OrcaSlicer get a filament change to slot 2, 3 ... (the AMS swaps it, or the
+printer stops and asks for the spool); PrusaSlicer gets `M600` colour changes.
+
+- Heights snap to layer boundaries: the first layer is 0 to 0.2 mm, then every `layer` mm (the
+  parts' `| print(layer=)` when they agree, else 0.2). The note says where each colour starts,
+  with the layer number, and the height you asked for when it moved.
+- `z` is where the new colour starts (the bottom of its first layer).
+
+Keywords: `changes` (positional; alias `colors`), `layer, first_layer` (mm).
+
+```python
+units("mm")
+sign = plaque(90, 40, t=3) | union(text3d("HELLO", height=16, depth=4) | move(0, 0, 2.99))
+layer_colors([(0, "white"), (3, "red"), (6.25, "black")])
+```
+
+```text
+OK [16.47ms] parts=1 unit=mm
+- sign ok size=[90,40,6.99] at=[-45,-20,0] vol=12510.511
+diff: +sign (vol=12510.511)
+query: layer_colors: white from the bed, red from z=3 (layer 16), black from z=6.2 (layer 32, asked 6.25); 0.2 mm layers, first 0.2; .bambu.3mf: Bambu/Orca filament changes (AMS, or the printer asks for the spool), PrusaSlicer M600
+```
+
+Sliced with `codesculpt slice sign.sculpt --slicer orca`:
+
+```text
+print 30m19s, 11.77 g: slot1 9.47 g PLA #FFFFFF, slot2 1.82 g PLA #DC1E1E, slot3 0.48 g PLA #000000, 2 colour changes (flush 0.13 g), 35 layers
+```
+
+Gotchas:
+
+- It only affects `.bambu.3mf` output; the viewer and renders show the parts' own colour.
+- All parts must have one colour (the swaps apply to the whole plate). Two part colours fail with
+  `... give them one colour, or swap per part with color_change(z, slot)`. Do not combine it with
+  `color_change()`.
+- Two heights on the same layer fail with `space them at least one layer apart`.
+
 ### `group(path)`
 
 Two forms:
@@ -1055,6 +1204,53 @@ tile = plaque(40, 40, t=3) | color(0.9, 0.2, 0.2)
 copies(tile, 8)
 arrange(printer="a1_mini")
 ```
+
+### `split_for_bed(part, printer="a1", pegs=true, clearance="slip", max_parts=, peg_d=5, gap=5, label=true)`
+
+Statement for parts too big for the printer: cuts `part` with the fewest straight cuts (equal
+pieces along x, y and z) so every piece fits the bed less `gap` at each edge and the printer's
+height, drills matching dowel holes into both sides of every cut, numbers the pieces, and lays
+them out on plates with `arrange()`. Pieces keep the part's orientation, so they print the way it
+was drawn. The part is replaced by `<part>_1`, `<part>_2` ... and `<part>_pin` (with copies: one
+pin per hole pair).
+
+- `printer`: any `arrange()` printer (bed and height); or `bed=(w, d, h)` in mm.
+- `pegs=false`: no holes or pins (glue the faces).
+- `clearance`: per side between pin and hole, a `fit()` name or mm. The default `"slip"` (0.25 mm)
+  is what measured A1 PLA prints need for a pin you can push in by hand; `"snug"` is tighter.
+- Pins: `peg_d` mm round dowels with chamfered ends, printed standing, 1 mm shorter than the two
+  holes. Two to four per cut face, where the face has at least 2 mm of material round the hole and
+  away from other cuts; thinner faces get pins down to 3 mm (all pins one size), or none. Holes
+  across a vertical cut are teardrops (point up) so they print without support. Glue the pins in.
+- `label`: each piece's number is sunk 0.6 mm into one of its cut faces.
+- `max_parts`: fail instead of cutting into more pieces.
+- Returns the number of pieces.
+
+```python
+units("mm")
+big = plaque(380, 300, t=12, r=20)
+split_for_bed(big, printer="a1")
+```
+
+```text
+OK [488.91ms] parts=5 insts=13 unit=mm
+- big_1 ok size=[190,150,12] at=[181,-75,0] vol=339877.200
+- big_2 ok size=[190,150,12] at=[457,-75,0] vol=339876.600
+- big_3 ok size=[190,150,12] at=[-120,-75,0] vol=339876.381
+- big_4 ok size=[190,150,12] at=[733,-75,0] vol=339876.368
+- big_pin ok size=[5,5,11] at=[75,-75,0] vol=212.996
+instances: 13 (1 proto: big_pin_copies x13)
+diff: +big_1 (vol=339877.200); +big_2 (vol=339876.600); +big_3 (vol=339876.381); +big_4 (vol=339876.368); +big_pin (vol=212.996)
+query: split_for_bed: 'big' 380x300x12 mm -> 4 pieces (2x2x1) big_1..big_4 for a1 256x256x256, 14 dowel pins d5x11 (part big_pin; holes 6 deep, 0.25/side clearance), numbered on a cut face; arrange: 18 parts on 4 plates (a1 256x256): plate 1 15 parts 44%, plate 2 1 part 43%, plate 3 1 part 43%, plate 4 1 part 43%
+```
+
+Gotchas:
+
+- A part that already fits is left as it is (`nothing cut`).
+- More than 64 pieces (or more than `max_parts`) fails: scale the part down or use a bigger printer.
+- Faces less than about 10 mm thick get no pins (`faces too thin for pins`); glue them flat.
+- The cuts are straight and even; cut by hand with `bisect()` when a seam must sit somewhere
+  particular.
 
 ### `| print(layer=, infill=, walls=, top=, bottom=, ironing=, support=, brim=, pattern=)`
 

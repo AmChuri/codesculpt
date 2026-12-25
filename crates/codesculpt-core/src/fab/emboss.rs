@@ -304,7 +304,22 @@ pub fn emboss(part: &PolyMesh, rings: &[Vec<Pt>], o: &EmbossOpts, op_id: u32) ->
     if o.on == On::Side {
         let theta0 = -FRAC_PI_2 + o.at.0.unwrap_or(0.0).to_radians();
         let zc = o.at.1.unwrap_or(centre.z);
-        let (ax, ay) = (centre.x, centre.y);
+        // the axis: the part's box centre, leaving out text added by an earlier emboss()
+        let (ax, ay) = {
+            let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+            for f in part.faces.iter().filter(|f| !f.tags.iter().any(|t| t.as_str() == "text")) {
+                for &i in &f.verts {
+                    let p = part.verts[i];
+                    lo = (lo.0.min(p.x), lo.1.min(p.y));
+                    hi = (hi.0.max(p.x), hi.1.max(p.y));
+                }
+            }
+            if lo.0 <= hi.0 {
+                ((lo.0 + hi.0) / 2.0, (lo.1 + hi.1) / 2.0)
+            } else {
+                (centre.x, centre.y)
+            }
+        };
         let grid = side_grid(&tri, ax, ay, theta0, (bb.min.z - pad, bb.max.z + pad), 1e-9 * diag);
         let tri = &tri;
         let cast = move |phi: f64, z: f64| -> Option<(Vec3, Vec3)> {

@@ -386,6 +386,12 @@ pub fn split_for_bed(scene: &mut Scene, name: &str, o: &SplitOpts) -> Result<Spl
     }
     cells.sort_by_key(|(c, _)| (c[2], c[1], c[0]));
     let index_of = |c: [usize; 3]| cells.iter().position(|(k, _)| *k == c);
+    // holes reach up to 6 mm into a piece: a spot on one cut face keeps `margin` from the other
+    // cuts, so holes (and labels) from two faces of a piece never run into each other
+    let clear_of_cuts = |a: usize, p: (f64, f64), margin: f64| {
+        let (sa, ta) = plane_axes(a);
+        cuts[sa].iter().all(|c| (p.0 - c).abs() >= margin) && cuts[ta].iter().all(|c| (p.1 - c).abs() >= margin)
+    };
     // dowels: every face two pieces share
     let mut dowels: Vec<Dowel> = Vec::new();
     let mut thin_faces = 0usize;
@@ -406,7 +412,7 @@ pub fn split_for_bed(scene: &mut Scene, name: &str, o: &SplitOpts) -> Result<Spl
                 continue;
             }
             let face = cut_face(piece, a, cut, 1.0);
-            let spots = face.spots(1.0 * mm);
+            let spots: Vec<_> = face.spots(1.0 * mm).into_iter().filter(|s| clear_of_cuts(a, s.0, (7.0 + o.peg_d / 2.0 + o.clearance) * mm + wall)).collect();
             let (lo, hi) = spots.iter().fold(((f64::MAX, f64::MAX), (f64::MIN, f64::MIN)), |(lo, hi), s| ((lo.0.min(s.0 .0), lo.1.min(s.0 .1)), (hi.0.max(s.0 .0), hi.1.max(s.0 .1))));
             let extent = (hi.0 - lo.0).max(hi.1 - lo.1).max(0.0);
             let most = (2 + (extent / (80.0 * mm)) as usize).min(4);
@@ -480,6 +486,7 @@ pub fn split_for_bed(scene: &mut Scene, name: &str, o: &SplitOpts) -> Result<Spl
             for &(a, c, sign) in &faces_of[k] {
                 let face = cut_face(&cells[k].1, a, c, sign);
                 let spots = face.spots(1.0 * mm);
+                let margin = if dowels.is_empty() { 0.0 } else { (7.0 + o.peg_d / 2.0 + o.clearance) * mm };
                 let deepest = spots.first().map_or(0.0, |s| s.1);
                 let h = (5.0 * mm).min(deepest * 0.8);
                 if h < 2.5 * mm {
@@ -487,7 +494,7 @@ pub fn split_for_bed(scene: &mut Scene, name: &str, o: &SplitOpts) -> Result<Spl
                 }
                 let half = 0.5 * (0.7 * h * tag.len() as f64).hypot(h) + 0.5 * mm;
                 let holes: Vec<(f64, f64, f64)> = dowels.iter().filter(|w| w.axis == a && (w.c - c).abs() < 1e-9 && (w.low == k || w.high == k)).map(|w| (w.at.0, w.at.1, w.d / 2.0 + clear)).collect();
-                let spot = spots.iter().find(|(p, d)| *d >= half && holes.iter().all(|h| (p.0 - h.0).hypot(p.1 - h.1) >= half + h.2 + 1.0 * mm));
+                let spot = spots.iter().find(|(p, d)| *d >= half && clear_of_cuts(a, *p, half + margin) && holes.iter().all(|h| (p.0 - h.0).hypot(p.1 - h.1) >= half + h.2 + 1.0 * mm));
                 let Some(&(p, _)) = spot else { continue };
                 let on = match (a, sign > 0.0) {
                     (0, true) => On::Right,

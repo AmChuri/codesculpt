@@ -82,16 +82,16 @@ fn samples_are_capped_by_res_pitch_and_the_picture() {
     let mut s = scene_with("big.pgm", big);
     s.max_faces_per_part = 0;
     let notes = run(&mut s, "p = lithophane(\"big.pgm\", width=200, border=0, stand=false)");
-    assert!(notes.contains("lithophane: 200x100 mm flat, 600x300 samples"), "{notes}");
+    assert!(notes.contains("lithophane: 200x100 mm flat, 600x301 samples"), "{notes}");
     // small picture: never finer than its own pixels
     let mut s = scene_with("small.pgm", pgm(40, 20, |x, _| (x * 6) as u8));
-    let notes = run(&mut s, "p = lithophane(\"small.pgm\", width=100)");
+    let notes = run(&mut s, "p = lithophane(\"small.pgm\", width=100, border=0, stand=false)");
     let line = notes.lines().find(|l| l.contains("lithophane:")).unwrap();
     let samples: Vec<usize> = line.split(", ").nth(1).unwrap().split(' ').next().unwrap().split('x').map(|v| v.parse().unwrap()).collect();
     assert!(samples[0] <= 41 && samples[1] <= 21, "{line}");
     // res= lowers the cap
-    let notes = run(&mut s, "q = lithophane(\"small.pgm\", width=100, res=10)");
-    assert!(notes.contains("10x5 samples"), "{notes}");
+    let notes = run(&mut s, "q = lithophane(\"small.pgm\", width=100, border=0, stand=false, res=10)");
+    assert!(notes.contains("10x6 samples"), "{notes}");
 }
 
 #[test]

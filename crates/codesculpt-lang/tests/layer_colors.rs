@@ -23,7 +23,7 @@ const SIGN: &str = "sign = plaque(80, 40, t=3) | union(text3d(\"HI\", height=20,
 fn swaps_snap_to_layers_and_say_so() {
     let (_, notes) = run(&format!("{SIGN}layer_colors([(0, \"white\"), (3.25, \"red\"), (6, \"black\")])\n"));
     assert!(
-        notes.contains("layer_colors: #FFFFFF from the bed, #DC1E1E from z=3.2 (layer 17, asked 3.25), #000000 from z=6 (layer 31); 0.2 mm layers, first 0.2"),
+        notes.contains("layer_colors: white from the bed, red from z=3.2 (layer 17, asked 3.25), black from z=6 (layer 31); 0.2 mm layers, first 0.2"),
         "{notes}"
     );
 }
@@ -48,7 +48,7 @@ fn bambu_3mf_carries_the_swaps_as_filament_changes() {
     assert!(p.contains("CodeSculpt"));
     // a part printed at 0.12 mm moves the layer grid
     let (s, notes) = run(&format!("{SIGN}sign = sign | print(layer=0.12)\nlayer_colors([(0, \"white\"), (3.25, \"red\")])\n"));
-    assert!(notes.contains("#DC1E1E from z=3.2 (layer 27, asked 3.25); 0.12 mm layers"), "{notes}");
+    assert!(notes.contains("red from z=3.2 (layer 27, asked 3.25); 0.12 mm layers"), "{notes}");
     assert!(project(&s).contains("<layer top_z=\"3.32\" type=\"2\" extruder=\"2\""));
 }
 
