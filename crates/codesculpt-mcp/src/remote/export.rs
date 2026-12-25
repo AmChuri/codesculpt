@@ -15,6 +15,10 @@ use std::time::Instant;
 
 const MAX_NAME: usize = 100;
 
+/// Most bytes of frames an animated output may hold while it is drawn here (a clip of 48
+/// frames at 480 x 480 holds 32 MB).
+pub(crate) const MAX_CLIP_BYTES: usize = 256 << 20;
+
 /// A client path becomes a plain file name: the last path component, with only
 /// `A-Z a-z 0-9 . _ -` (anything else becomes `_`). Remote exports never touch the disk.
 pub(crate) fn file_name(raw: &str) -> Result<String, String> {
@@ -56,6 +60,7 @@ pub(crate) fn mime_for(name: &str) -> &'static str {
         "svg" => "image/svg+xml",
         "html" | "htm" => "text/html",
         "png" => "image/png",
+        "gif" => "image/gif",
         _ => "application/octet-stream",
     }
 }
@@ -77,8 +82,18 @@ impl Delivery {
         std::mem::take(&mut self.resources)
     }
 
+    /// This server's face limit per session, which every frame of a clip keeps to as well.
+    pub(crate) fn max_faces(&self) -> usize {
+        self.srv.cfg.max_faces
+    }
+
+    /// This server's time limit per call, as words (`30 s`).
+    pub(crate) fn call_limit(&self) -> String {
+        human_duration(self.srv.cfg.call_timeout)
+    }
+
     /// Store `bytes` behind a new link; returns the line that tells the agent where it is.
-    fn deliver(&mut self, name: &str, bytes: Vec<u8>) -> Result<String, String> {
+    pub(crate) fn deliver(&mut self, name: &str, bytes: Vec<u8>) -> Result<String, String> {
         let cfg = &self.srv.cfg;
         if bytes.len() > cfg.max_export {
             return Err(format!(

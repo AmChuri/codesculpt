@@ -877,6 +877,138 @@ pub unsafe extern "C" fn codesculpt_session_export_studio_png(
     })
 }
 
+/// Evaluate `code` on `scene` and draw it as an animation (`fmt` = `gif`, `y4m`, `studio.gif`,
+/// `studio.y4m`). Empty `code` turns the scene as it is (a turntable). Frames run on one core.
+#[expect(clippy::too_many_arguments, reason = "mirrors the C ABI export")]
+fn animate_session(
+    scene: &mut Scene,
+    code: &str,
+    fmt: &str,
+    all: bool,
+    size: u32,
+    view: &str,
+    spp: u32,
+    cli: codesculpt_core::anim::Request,
+) -> Result<Vec<u8>, String> {
+    use codesculpt_core::anim::{self, Plan};
+    let path = format!("clip.{}", fmt.trim().trim_start_matches('.').to_lowercase());
+    let (format, renderer) = anim::output_kind(std::path::Path::new(&path), true)
+        .filter(|(f, _)| *f != anim::Format::PngSequence)
+        .ok_or_else(|| format!("animation format '{fmt}' is not gif, y4m, studio.gif or studio.y4m"))?;
+    let base = scene.clone();
+    let mut text = String::new();
+    let mut warnings = Vec::new();
+    let (script, plan) = if code.trim().is_empty() {
+        let plan = Plan::resolve(&anim::Request { turntable: true, ..cli }, None)?;
+        (None, plan)
+    } else {
+        let used = anim::Clock { frames: cli.frames.unwrap_or(1), fps: cli.fps.unwrap_or(anim::DEFAULT_FPS), frame: 0 };
+        let script = codesculpt_lang::anim::Script { src: code, dialect: Dialect::Pipe, unit: None };
+        let run = |clock: anim::Clock, scene: &mut Scene| {
+            scene.anim.clock = clock;
+            let res = codesculpt_lang::eval_script(scene, Dialect::Pipe, code);
+            // later evals of the session are stills again
+            scene.anim.clock = anim::Clock::default();
+            res
+        };
+        let mut obs = run(used, scene)?;
+        let plan = Plan::resolve(&cli, scene.anim.request.as_ref())?;
+        if codesculpt_lang::anim::frame0_needs_rerun(&script, used, &plan) {
+            *scene = base.clone();
+            obs = run(plan.clock(0), scene)?;
+        }
+        text.push_str(&obs.text);
+        text.push('\n');
+        warnings = obs.warnings;
+        (Some(script), plan)
+    };
+    let view = codesculpt_lang::anim::anim_view(Some(view).filter(|v| !v.trim().is_empty()));
+    let studio = (renderer == anim::Renderer::Studio).then(|| {
+        let width = (size > 0).then_some(size as usize);
+        let spp = (spp > 0).then_some(spp as usize);
+        codesculpt_lang::anim::studio_frame_opts(&codesculpt_core::studio::StudioOpts::default(), width, if view == "quad" { "iso" } else { &view }, spp)
+    });
+    let extra = studio.as_ref().map(|so| format!("studio {} spp", so.spp)).unwrap_or_default();
+    let opts = codesculpt_lang::anim::FrameOpts {
+        all,
+        raster: renderer == anim::Renderer::Raster,
+        view,
+        size: if size > 0 { size as usize } else { anim::DEFAULT_SIZE },
+        mode: codesculpt_core::render::RenderMode::Default,
+        camera: None,
+        studio,
+        max_bytes: 0,
+        max_faces: 0,
+    };
+    let frames = codesculpt_lang::anim::render_clip(&base, scene, script, &plan, &opts, &warnings, &|_| {})?;
+    let drawn = if renderer == anim::Renderer::Studio { &frames.studio } else { &frames.raster };
+    let bytes = anim::encode(format, drawn, plan.fps, renderer == anim::Renderer::Studio)?;
+    scene.mark_rendered();
+    let written = [anim::Written { label: path, bytes: bytes.len() as u64 }];
+    text.push_str(&anim::anim_line(&plan, &extra, &written, None));
+    for w in frames.warnings.iter().take(3) {
+        text.push_str(&format!("\nWARN: later frames: {w}"));
+    }
+    for n in &frames.notes {
+        text.push_str(&format!("\nNOTE: {n}"));
+    }
+    let mut out = Vec::with_capacity(4 + text.len() + bytes.len());
+    out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    out.extend_from_slice(text.as_bytes());
+    out.extend_from_slice(&bytes);
+    Ok(out)
+}
+
+/// Animation (`fmt` = `gif`, `y4m`, `studio.gif`, `studio.y4m`) of `code` run once per frame
+/// (`animate(...)` in the code; `frames`/`fps_milli`/`turntable` override it when non-zero). Empty
+/// code turns the current scene. Result: u32 LE text length, the text (frame 0 summary and one
+/// `ANIM:` line), then the file bytes. One core under WASM: keep size, frames and spp modest.
+///
+/// # Safety
+///
+/// Each non-null pointer must be valid for reads of its length.
+#[no_mangle]
+pub unsafe extern "C" fn codesculpt_session_animate(
+    id: u32,
+    code_ptr: *const u8,
+    code_len: usize,
+    fmt_ptr: *const u8,
+    fmt_len: usize,
+    is_scene: u32,
+    size: u32,
+    view_ptr: *const u8,
+    view_len: usize,
+    spp: u32,
+    frames: u32,
+    fps_milli: u32,
+    turntable: u32,
+    strict: u32,
+) -> u32 {
+    // SAFETY: Caller upholds the `# Safety` contract for each pointer/length pair.
+    let read = |p: *const u8, l: usize| unsafe { read_utf8(p, l) };
+    let (code, fmt, view) = match (read(code_ptr, code_len), read(fmt_ptr, fmt_len), read(view_ptr, view_len)) {
+        (Ok(c), Ok(f), Ok(v)) => (c, f, v),
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    let cli = codesculpt_core::anim::Request {
+        frames: (frames > 0).then_some(frames),
+        fps: (fps_milli > 0).then_some(f64::from(fps_milli) / 1000.0),
+        seconds: None,
+        turntable: turntable != 0,
+    };
+    STATE.with(|st| {
+        let mut s = st.borrow_mut();
+        let Some(scene) = s.sessions.get_mut(&id) else {
+            return s.set_err(format!("invalid session id {id}"));
+        };
+        scene.strict_manifold = strict != 0;
+        match animate_session(scene, &code, &fmt, is_scene != 0, size, &view, spp, cli) {
+            Ok(bytes) => s.set_ok_bytes(bytes),
+            Err(e) => s.set_err(e),
+        }
+    })
+}
+
 /// Token-lean observations (`on != 0`): healthy parts print one short line, like CLI `--terse`.
 #[no_mangle]
 pub extern "C" fn codesculpt_session_set_terse(id: u32, on: u32) -> u32 {

@@ -5,6 +5,7 @@
 //! - `compact` (`CodeSculpt-DSL`): Positional line-oriented notation
 //!   (`new f box 4 2 .4` / `sub f cyl .5 1 @ ...`).
 
+pub mod anim;
 mod arrange_ops;
 mod bare_expr;
 pub mod compact;
@@ -169,6 +170,8 @@ fn eval_script_core(
         }
         sc.take_notes();
         sc.take_warnings();
+        // `animate(...)` belongs to this run only, not to later evals of a session
+        sc.anim.request = None;
         match dialect {
             Dialect::Pipe => pipeline::eval_pipe_typed(sc, src),
             Dialect::Compact => compact::eval_compact(sc, src).map_err(|e| {
@@ -212,8 +215,8 @@ pub fn is_invariant_violation_err(err: &str) -> bool {
 /// Formal GBNF grammar for zero-syntax-error constrained decoding (llama.cpp / XGrammar / vLLM).
 pub const SPEC_PIPE_GBNF: &str = include_str!("../../../grammar/codesculpt_pipe.gbnf");
 
-/// Concise reference for CodeSculpt-Pipe (~830 o200k tokens).
-/// It is part of the MCP `eval` tool description (the four tools are ~1,280 o200k tokens in all), so it
+/// Concise reference for CodeSculpt-Pipe (~980 o200k tokens).
+/// It is part of the MCP `eval` tool description (the four tools are ~1,450 o200k tokens in all), so it
 /// stays short; advanced topics load on demand via `spec_topic`.
 pub const SPEC_PIPE: &str = r#"CodeSculpt-Pipe (Z-up, watertight, default m; scalars persist):
 name = expr | op (multi-line: leading |, trailing op or ( ); _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n)], [e for x in xs for y in range(x)], [e for (x, z) in pairs] (a mesh list pipes as its union; add/cut/union([..])); # or line-start // comments; math +-*/ // % sqrt sin cos tan asin acos atan atan2 abs pi; a if c else b (lazy), < > <= >= == != and or not; list+list, str+str or str+num ("tile_"+i), xs[i], a, b = [..], len sum; assert cond[, "msg"] fails the run (assert clearance(lid, base) >= 0.25); last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
@@ -228,6 +231,7 @@ bevel(edges,w,segs=1) fillet(edges,r) chamfer(edges,w) [vertical|top_rim|bottom_
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false,map="wood.jpg"|maps="oak",bump=1,tile=) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
 Shot: camera("hero"|iso|front|top) or camera(at, look, fov=35); lights("studio"|product|rim|outdoor|night); light("area"|point|spot|sun, at=, power=W); world("white"|dark|sky, hdri="x.hdr")
+Animate: animate(frames=48,fps=24,seconds=,turntable=false); per frame t(s) frame frames fps; lerp(a,b,x) ease(x) pingpong(x) wave(period); out x.gif|x.studio.gif|x.y4m.
 Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.

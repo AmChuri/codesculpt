@@ -76,6 +76,10 @@ the same handlers, so answers read the same. In a remote session:
   (`curl -sS -T part.stl '<url>'`), which costs an agent with a shell far fewer tokens than base64.
   Uploads stay for the whole session, also across `tx reset` and a stopped call.
 - `.blend` export is refused (it needs Blender on the server); export `.glb` instead.
+- **Clips** (`out: ["clip.gif"]` or `.y4m` after `animate()`; `export` of a `.gif` turns the scene)
+  are encoded in memory and come back as one link, like any file. Every frame keeps the
+  `--max-faces` limit and the whole clip the `--call-timeout`. Numbered `.png` frames and the
+  path-traced `.studio.gif` / `.studio.y4m` are refused; use the CLI for those.
 - **Customizer pages:** `eval` with an `.html` in `out` of a script with `param()`s returns a page
   with a slider or field per param that runs the script again in the browser. The Docker image
   below builds the server with `--features customizer`; a server you build yourself needs

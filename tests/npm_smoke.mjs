@@ -351,6 +351,15 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   assert.ok(isZip(ms.exportSceneBytes("bambu.3mf")));
   assert.match(ms.syncStatus().text, /export=r\d+/, "bambu export marks the scene exported");
   assert.throws(() => ms.exportStudioPngBytes({ part: "nope", size: 40, spp: 1 }), /nope/);
+  // animation through WASM: a turntable of the session scene, and code run once per frame
+  const spin = ms.animate("", { size: 128, frames: 6 });
+  assert.equal(Buffer.from(spin.bytes.subarray(0, 6)).toString(), "GIF89a");
+  assert.match(spin.text, /^ANIM: 6 frames @ 24 fps \(0\.25 s, turntable\) -> clip\.gif \d+ KB$/, spin.text);
+  const clip = ms.animate("animate(frames=4)\nslide = box(10, 10, 10) | move(5 * frame, 0, 0)", { size: 128, format: "y4m" });
+  assert.match(clip.text, /\nANIM: 4 frames @ 24 fps \(0\.17 s\) -> clip\.y4m/, clip.text);
+  assert.equal(Buffer.from(clip.bytes.subarray(0, 10)).toString(), "YUV4MPEG2 ");
+  assert.equal(clip.bytes.length, "YUV4MPEG2 W128 H128 F24:1 Ip A1:1 C420jpeg\n".length + 4 * (6 + 128 * 128 * 3 / 2));
+  assert.match(ms.eval("probe = box(1, 1, 1, at=(frames, 0, 0))").text, /\[0\.50,-0\.50/, "later evals are stills (frames = 1)");
   // terse observations (CLI --terse parity) stay terse across tx reset
   ms.setTerse(true);
   const terseText = ms.eval("t = box(10, 10, 10)", { strict: true }).text;

@@ -25,7 +25,7 @@ mod export;
 mod store;
 
 pub(crate) use config::{Config, HELP};
-pub(crate) use export::{deliver_made, export_one, file_names, Delivery};
+pub(crate) use export::{deliver_made, export_one, file_names, Delivery, MAX_CLIP_BYTES};
 
 use crate::http::{self, Request, Response};
 use crate::ToolCallResult;
@@ -1082,5 +1082,54 @@ mod tests {
         let page = base64_decode(ok.resources[0]["resource"]["blob"].as_str().unwrap()).unwrap();
         let page = String::from_utf8(page).unwrap();
         assert!(page.contains("id=\"cs-custom\"") && page.contains("id=\"cs-engine\"") && page.contains("\"file\":\"plate\""));
+    }
+
+    /// Clips on a hosted server are encoded in memory and handed out as links, never written to
+    /// its disk; path-traced clips and one-file-per-frame sequences are refused.
+    #[test]
+    fn remote_clips_are_links_and_slow_or_many_file_clips_are_refused() {
+        let cfg = |extra: &[&str]| {
+            let mut args: Vec<String> = vec!["--http".into(), "--inline-max".into(), "100M".into()];
+            args.extend(extra.iter().map(|s| s.to_string()));
+            Arc::new(Server::new(Config::from_args(&args, |_| None).unwrap().unwrap(), "127.0.0.1:1".parse().unwrap()))
+        };
+        let srv = cfg(&[]);
+        let call = |srv: &Arc<Server>, tool: &str, args: Value| {
+            let mut scene = codesculpt_core::Scene::new();
+            let mut delivery = Delivery::new(Arc::clone(srv), "s".into(), "http://h".into());
+            crate::handle_tool_call_in(&mut scene, tool, &args, &mut crate::Sink::Remote(&mut delivery))
+        };
+        let code = "animate(frames=4)\nb = box(10, 10, 5 + 5 * t)";
+        let name = format!("clip-{}.gif", std::process::id());
+        let r = call(&srv, "eval", json!({ "code": code, "out": [&name], "size": 128 }));
+        assert!(!r.is_error, "{}", r.text);
+        assert!(r.text.contains("ANIM: 4 frames"), "{}", r.text);
+        assert!(r.text.contains(&format!("file '{name}': http://h/dl/")), "{}", r.text);
+        assert!(!std::path::Path::new(&name).exists(), "a hosted clip is never written to disk");
+        assert_eq!(r.png_blocks.len(), 1, "frame 0 inline");
+        assert_eq!(r.resources.len(), 1, "{}", r.text);
+        assert_eq!(r.resources[0]["resource"]["mimeType"], "image/gif");
+        let gif = base64_decode(r.resources[0]["resource"]["blob"].as_str().unwrap()).unwrap();
+        assert!(gif.starts_with(b"GIF89a"));
+        // export turns the scene as it is
+        let mut scene = codesculpt_core::Scene::new();
+        assert!(!crate::handle_tool_call(&mut scene, "eval", &json!({ "code": "b = box(10, 10, 5)" })).is_error);
+        let mut delivery = Delivery::new(Arc::clone(&srv), "s".into(), "http://h".into());
+        let r = crate::handle_tool_call_in(&mut scene, "export", &json!({ "paths": ["spin.y4m"], "size": 128 }), &mut crate::Sink::Remote(&mut delivery));
+        assert!(!r.is_error && r.text.contains("ANIM: 48 frames") && r.text.contains("file 'spin.y4m': http://h/dl/"), "{}", r.text);
+        assert!(!std::path::Path::new("spin.y4m").exists());
+        // refused: path-traced clips (minutes, over the per-call limit) and PNG sequences
+        let r = call(&srv, "eval", json!({ "code": code, "out": ["c.studio.gif"] }));
+        assert!(r.is_error && r.text.contains("path-traced clip") && r.text.contains("30 s limit per call"), "{}", r.text);
+        let r = call(&srv, "eval", json!({ "code": code, "out": ["f.png"] }));
+        assert!(r.is_error && r.text.contains("one file per frame"), "{}", r.text);
+        // a frame over the face limit fails, though frame 0 is small
+        let small = cfg(&["--max-faces", "300"]);
+        let r = call(&small, "eval", json!({ "code": "animate(frames=3)\nb = sphere(5, segs=8 + 16 * frame)", "out": ["s.gif"] }));
+        assert!(r.is_error && r.text.contains("over the limit of 300 per frame"), "{}", r.text);
+        // the per-file limit still holds, with advice for clips
+        let tiny = cfg(&["--max-export", "1k"]);
+        let r = call(&tiny, "eval", json!({ "code": code, "out": ["big.gif"], "size": 512 }));
+        assert!(r.is_error && r.text.contains("limit per file") && r.text.contains("fewer frames"), "{}", r.text);
     }
 }

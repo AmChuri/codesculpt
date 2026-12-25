@@ -253,6 +253,9 @@ pub struct Scene {
     /// Customizer parameters: caller overrides and what the last evaluation declared.
     /// Boxed to keep `Scene` compact in enums.
     pub params: Box<crate::params::ParamState>,
+    /// Time the script runs at (`t`, `frame`, `frames`, `fps`) and its `animate(...)` request
+    /// (boxed, so the scene stays small where it sits in enums).
+    pub anim: Box<crate::anim::AnimState>,
 }
 
 impl Default for Scene {
@@ -307,6 +310,7 @@ impl Scene {
             query_notes: Vec::new(),
             eval_warnings: Vec::new(),
             params: Box::default(),
+            anim: Box::default(),
         }
     }
 
@@ -1058,6 +1062,10 @@ impl Scene {
         out.eval_warnings = self.eval_warnings.clone();
         out.unit = self.unit;
         out.unit_set = self.unit_set;
+        // camera, lights and world stay where they are in the world (a turntable turns the parts
+        // under them); the clock and animate() request carry over too
+        out.stage = self.stage.clone();
+        out.anim = self.anim.clone();
 
         for node in self.placed_nodes() {
             let mut mesh = node.world_mesh().into_owned();
@@ -1220,6 +1228,19 @@ impl Scene {
     /// Path-traced studio render of the scene (`all`) or one part (`*.studio.png`).
     /// A scene of only instances is rendered whole either way.
     pub fn render_studio_png_bytes(&self, all: bool, part: Option<&str>, opts: &crate::studio::StudioOpts) -> Result<Vec<u8>, SceneError> {
+        self.render_studio_png_bytes_framed(all, part, opts, None)
+    }
+
+    /// [`Scene::render_studio_png_bytes`] for an animation frame: with `opts.fit` set, a scene
+    /// `camera()` frames `framing` (all the vertices of every frame) in place of the fit box, so
+    /// a camera that orbits keeps the parts the same size (the box grows at its corners).
+    pub fn render_studio_png_bytes_framed(
+        &self,
+        all: bool,
+        part: Option<&str>,
+        opts: &crate::studio::StudioOpts,
+        framing: Option<&PolyMesh>,
+    ) -> Result<Vec<u8>, SceneError> {
         let meshes: Vec<(String, std::borrow::Cow<'_, PolyMesh>)> = if self.exports_whole_scene(all, part) {
             self.collect_scene_meshes()?
         } else {
@@ -1231,9 +1252,29 @@ impl Scene {
         if self.stage.is_empty() {
             return crate::studio::render_png(&refs, opts).map_err(SceneError::OpFailed);
         }
-        let mut st = self.resolve_stage(&refs, opts.width as f64 / opts.height.max(1) as f64)?;
+        let aspect = opts.width as f64 / opts.height.max(1) as f64;
+        // an animation frame places camera and lights for the box every frame fits in (its 8
+        // corners), so they do not move as parts move; a camera(part=) still frames its part
+        let mut st = match opts.fit {
+            Some((lo, hi)) if self.stage.camera.as_ref().is_none_or(|c| c.part.is_none()) => match framing {
+                Some(all) => self.stage.resolve(&[all], None, self.unit.meters_per_unit(), aspect),
+                None => {
+                    let mut corners = PolyMesh::new();
+                    corners.verts = crate::anim::box_corners(lo, hi).to_vec();
+                    self.stage.resolve(&[&corners], None, self.unit.meters_per_unit(), aspect)
+                }
+            },
+            _ => self.resolve_stage(&refs, aspect)?,
+        };
         if !opts.use_camera {
             st.camera = None;
+        }
+        if let (Some(c), true) = (st.camera.as_mut(), opts.turn != 0.0) {
+            let (lo, hi) = match opts.fit {
+                Some(b) => b,
+                None => crate::anim::bounds_of_meshes(&refs),
+            };
+            crate::anim::orbit_camera(c, opts.turn, ((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5));
         }
         crate::studio::render_png_with(&refs, opts, &st).map_err(SceneError::OpFailed)
     }
