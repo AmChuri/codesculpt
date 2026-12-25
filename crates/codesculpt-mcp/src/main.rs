@@ -4,7 +4,8 @@
 //!   1. `eval`    — Execute transactional CodeSculpt-Pipe code; returns compact state & spatial diff
 //!   2. `inspect` — Return scene invariants/tags or a domain topic spec without mutating state
 //!   3. `tx`      — Copy-on-write snapshot control (`checkpoint`, `rollback`, `undo`, `reset`)
-//!   4. `export`  — Export `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via Blender bridge), or 4-view `.png`
+//!   4. `export`  — Export `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.ply`, `.off`, `.amf`, `.x3d`, `.dae`, `.usda`,
+//!      `.usdz`, `.svg`, `.blend` (via Blender bridge), or 4-view `.png`
 //!
 //! `--http [ADDR]` serves the same tools as a remote MCP server (Streamable HTTP, see `remote.rs`).
 
@@ -200,7 +201,7 @@ fn tools_schema() -> Value {
         },
         {
             "name": "export",
-            "description": "Export .glb/.step/.3mf/.stl/.obj/.svg/.html/.bambu.3mf/.blend/.png/.studio.png (PNGs return inline).",
+            "description": "Export .glb/.step/.3mf/.stl/.obj/.ply/.off/.amf/.x3d/.dae/.usda/.usdz/.svg/.html/.bambu.3mf/.blend/.png/.studio.png (PNGs return inline).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
