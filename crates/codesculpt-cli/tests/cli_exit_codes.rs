@@ -300,12 +300,12 @@ fn render_and_draw_paths_with_the_wrong_extension_are_rejected() {
     let dir = std::env::temp_dir().join(format!("codesculpt_render_draw_ext_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = |name: &str| dir.join(name).to_string_lossy().into_owned();
-    // --render always writes PNG and --draw always writes SVG, so any other name is a usage error.
+    // --render always writes PNG and --draw SVG or PDF, so any other name is a usage error.
     let cases: Vec<(Vec<String>, &str, &str)> = vec![
         (vec!["eval".into(), "--render".into(), p("shot.jpg")], "--render expects a .png path", "shot.jpg"),
         (vec!["eval".into(), "--render".into(), p("shot")], "--render expects a .png path", "shot"),
         (vec!["eval".into(), "--draw".into(), p("sheet.png")], "--draw expects a .svg path", "sheet.png"),
-        (vec!["eval".into(), "--scene".into(), "--draw".into(), p("scene.pdf")], "--draw expects a .svg path", "scene.pdf"),
+        (vec!["eval".into(), "--scene".into(), "--draw".into(), p("scene.dxf")], "--draw expects a .svg path (or .pdf", "scene.dxf"),
         (vec!["render".into(), "--out".into(), p("r.jpg")], "--out expects a .png path", "r.jpg"),
         (vec!["draw".into(), "--out".into(), p("d.png")], "--out expects a .svg path", "d.png"),
     ];
@@ -325,6 +325,15 @@ fn render_and_draw_paths_with_the_wrong_extension_are_rejected() {
     assert_eq!(code, 0, "stderr={stderr}");
     assert!(std::fs::read(dir.join("ok.PNG")).unwrap().starts_with(b"\x89PNG"));
     assert!(std::fs::read_to_string(dir.join("ok.Svg")).unwrap().contains("<svg"));
+    // and .pdf gives the same drawing on an A4 page, for one part or the scene
+    for (args, file) in [(vec!["eval", "--draw"], "one.pdf"), (vec!["eval", "--scene", "--draw"], "all.PDF"), (vec!["draw", "--out"], "d.pdf")] {
+        let path = p(file);
+        let args: Vec<&str> = args.into_iter().chain([path.as_str(), "-"]).collect();
+        let (code, _, stderr) = run_codesculpt(&args, "a = box(1, 1, 1)\nb = sphere(0.5) | move(2, 0, 0)\n");
+        assert_eq!(code, 0, "{args:?}: stderr={stderr}");
+        let pdf = std::fs::read(dir.join(file)).unwrap();
+        assert!(pdf.starts_with(b"%PDF-1.4") && pdf.ends_with(b"%%EOF\n"), "{file}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

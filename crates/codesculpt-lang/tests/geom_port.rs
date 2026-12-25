@@ -1,5 +1,6 @@
-//! Ported from upstream Sculta 0.5 (058d7f4): `ellipsoid()`, `capsule()`, `merge()` and
-//! `| box_uv()`, plus the compressed-GLB import diagnostic (#473).
+//! Ported from upstream Sculta 0.5 (058d7f4, 12e53c6): `ellipsoid()`, `capsule()`, `merge()`,
+//! `| box_uv()`, `| offset()`, `conform()`, the data readers and PDF blueprints, plus the
+//! compressed-GLB import diagnostic (#473).
 
 use codesculpt_core::{MeshInvariants, Scene};
 use codesculpt_lang::{eval_script, Dialect};
@@ -132,4 +133,108 @@ fn compressed_glb_import_names_the_extension_and_the_fix() {
     glb.extend_from_slice(&0x004E_4942u32.to_le_bytes());
     let e = codesculpt_core::import::read_glb_bytes(&glb).expect_err("a Draco GLB is refused");
     assert!(e.contains("KHR_draco_mesh_compression") && e.contains("gltf-transform copy"), "{e}");
+}
+
+// ---- upstream 12e53c6: data import, offset/conform, PDF blueprints ----
+
+fn sandboxed() -> Scene {
+    let mut s = strict_scene();
+    s.allow_fs_import = false;
+    s
+}
+
+#[test]
+fn load_csv_and_load_json_read_attached_assets_only() {
+    let mut s = sandboxed();
+    s.insert_asset("t.csv", b"w,d\n# a comment\n10, 4\n\"12\",5.5\n".to_vec());
+    s.insert_asset("cfg.json", br#"{"box": {"w": 12, "d": 7}, "holes": [1.5, 2.5]}"#.to_vec());
+    run(
+        &mut s,
+        "rows = load_csv(\"t.csv\", header=true)\nw = load_json(\"cfg.json\", key=\"box.w\")\nh = load_json(\"cfg.json\", key=\"holes.1\")\nb = box(rows[0][0], w, h)",
+    );
+    let bb = s.get_part("b").unwrap().aabb();
+    assert!((bb.max.x - bb.min.x - 10.0).abs() < 1e-9, "{bb:?}");
+    assert!((bb.max.y - bb.min.y - 12.0).abs() < 1e-9, "{bb:?}");
+    assert!((bb.max.z - bb.min.z - 2.5).abs() < 1e-9, "{bb:?}");
+    // A quoted number stays text, so it cannot size a box.
+    let e = eval_script(&mut s, Dialect::Pipe, "rows = load_csv(\"t.csv\", header=true)\nx = box(rows[1][0], 1, 1)").unwrap_err();
+    assert!(e.contains("number"), "{e}");
+    // A key that is not there names the keys that are.
+    let e = eval_script(&mut s, Dialect::Pipe, "v = load_json(\"cfg.json\", key=\"box.h\")").unwrap_err();
+    assert!(e.contains("keys here: d, w"), "{e}");
+    // No file access without an attached asset.
+    let e = eval_script(&mut s, Dialect::Pipe, "r = load_csv(\"/etc/hosts\")").unwrap_err();
+    assert!(e.contains("load_csv()"), "{e}");
+}
+
+#[test]
+fn heightfield_builds_a_closed_relief_from_a_grid_or_an_asc_file() {
+    let mut s = sandboxed();
+    run(&mut s, "h = heightfield([[1, 2, 3], [2, 3, 4]], cell=2, base=0)");
+    let h = s.get_part("h").unwrap();
+    assert!(MeshInvariants::compute(h).is_valid_solid());
+    let bb = h.aabb();
+    assert!((bb.max.x - bb.min.x - 4.0).abs() < 1e-9 && (bb.max.y - bb.min.y - 2.0).abs() < 1e-9, "{bb:?}");
+    assert!((bb.max.z - 4.0).abs() < 1e-9 && bb.min.z.abs() < 1e-9, "{bb:?}");
+    s.insert_asset(
+        "dem.asc",
+        b"ncols 3\nnrows 2\nxllcorner 0\nyllcorner 0\ncellsize 5\nNODATA_value -9999\n1 2 -9999\n4 5 6\n".to_vec(),
+    );
+    run(&mut s, "d = heightfield(\"dem.asc\", z_scale=2)");
+    let d = s.get_part("d").unwrap();
+    assert!(MeshInvariants::compute(d).is_valid_solid());
+    let bb = d.aabb();
+    assert!((bb.max.x - bb.min.x - 10.0).abs() < 1e-9, "cell size comes from the file: {bb:?}");
+    assert!((bb.max.z - 12.0).abs() < 1e-9, "{bb:?}");
+    let e = err("h = heightfield([[1, 2], [3]])");
+    assert!(e.contains("heightfield"), "{e}");
+}
+
+#[test]
+fn offset_grows_and_shrinks_and_refuses_to_turn_inside_out() {
+    let mut s = strict_scene();
+    run(&mut s, "a = box(2, 2, 2) | offset(0.25)\nb = box(2, 2, 2) | offset(-0.25)\nc = offset(box(2, 2, 2), d=0.25)");
+    let va = MeshInvariants::compute(s.get_part("a").unwrap()).volume;
+    let vb = MeshInvariants::compute(s.get_part("b").unwrap()).volume;
+    let vc = MeshInvariants::compute(s.get_part("c").unwrap()).volume;
+    assert!((va - 2.5f64.powi(3)).abs() < 1e-6, "{va}");
+    assert!((vb - 1.5f64.powi(3)).abs() < 1e-6, "{vb}");
+    assert!((vc - va).abs() < 1e-9);
+    assert!(MeshInvariants::compute(s.get_part("a").unwrap()).is_valid_solid());
+    let e = err("a = box(2, 2, 2) | offset(-1.5)");
+    assert!(e.contains("inside out"), "{e}");
+    let e = err("a = box(2, 2, 2) | offset()");
+    assert!(e.contains("offset("), "{e}");
+}
+
+#[test]
+fn conform_lays_a_badge_onto_a_sphere() {
+    let mut s = strict_scene();
+    run(&mut s, "ball = sphere(3, 48)\nbadge = conform(rrect(2, 1.2, 0.3), onto=ball, t=0.2)");
+    let badge = s.get_part("badge").unwrap();
+    assert!(MeshInvariants::compute(badge).is_valid_solid());
+    let bb = badge.aabb();
+    assert!(bb.max.z > 2.8 && bb.max.z < 3.4, "badge sits on the top of the sphere: {bb:?}");
+    // the walls follow the surface normals, so the top flares a little past 2 x 1.2
+    assert!((bb.max.x - bb.min.x - 2.0).abs() < 0.2 && (bb.max.y - bb.min.y - 1.2).abs() < 0.2, "{bb:?}");
+    let e = err("ball = sphere(1)\nb = conform(rrect(5, 5, 0.3), onto=ball)");
+    assert!(e.contains("conform"), "{e}");
+    let e = err("b = conform(rrect(1, 1, 0.1))");
+    assert!(e.contains("onto"), "{e}");
+}
+
+#[test]
+fn blueprint_pdf_is_a_one_page_document() {
+    let mut s = strict_scene();
+    run(&mut s, "b = box(20, 10, 5)");
+    let pdf = codesculpt_core::export::export_mesh_bytes_with_unit(s.get_part("b").unwrap(), "pdf", codesculpt_core::Unit::Millimeter)
+        .expect("pdf export");
+    assert!(pdf.starts_with(b"%PDF-1.4"));
+    assert!(pdf.ends_with(b"%%EOF\n"));
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/Type /Page ").count(), 1, "one page");
+    assert!(text.contains("/Producer (CodeSculpt)"));
+    // Deterministic: the same part gives the same bytes.
+    let again = codesculpt_core::export::export_mesh_bytes_with_unit(s.get_part("b").unwrap(), "pdf", codesculpt_core::Unit::Millimeter).unwrap();
+    assert_eq!(pdf, again);
 }

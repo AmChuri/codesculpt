@@ -2490,6 +2490,7 @@ pub fn export_mesh_bytes_with_unit(mesh: &PolyMesh, ext: &str, unit: Unit) -> Re
         "stl" => write_stl_binary_bytes(mesh),
         "3mf" => write_3mf_bytes_with_unit(mesh, unit),
         "step" | "stp" => write_step_bytes_with_unit(mesh, unit),
+        "pdf" => crate::render::render_blueprint_pdf_bytes_with_unit(mesh, "codesculpt_part", unit),
         "html" | "htm" => {
             // The viewer draws material colours only, so textured parts show their maps' mean colour.
             let plain = crate::texture::without_textures(mesh);

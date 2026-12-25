@@ -738,6 +738,10 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "sphere" => 2,
         "ellipsoid" => 5,
         "capsule" => 4,
+        "conform" => 5,
+        "heightfield" => 4,
+        "load_csv" => 3,
+        "load_json" => 2,
         "icosphere" => 2,
         "torus" => 3,
         "revolve" => 2,
@@ -791,6 +795,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "pivot" => 1,
         "smooth" | "unwrap" | "uv" => 2,
         "box_uv" => 1,
+        "offset" => 1,
         "vcolor" | "bake_color" => 1,
         "solidify" | "deform" | "bisect" => 3,
         _ => return None,
@@ -1001,6 +1006,10 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "ellipsoid" => crate::geom_ops::ELLIPSOID_KW,
         "capsule" => crate::geom_ops::CAPSULE_KW,
         "merge" => crate::geom_ops::MERGE_KW,
+        "conform" => crate::geom_ops::CONFORM_KW,
+        "heightfield" => crate::geom_ops::HEIGHTFIELD_KW,
+        "load_csv" => crate::geom_ops::LOAD_CSV_KW,
+        "load_json" => crate::geom_ops::LOAD_JSON_KW,
         "icosphere" => &["r", "radius", "subdiv", "subdivisions", "level", "levels", "rot", "rotate", "at", "center", "z0"],
         "torus" => &["R", "major", "r", "minor", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
         "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
@@ -1085,6 +1094,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "deform" => &["mode", "axis", "path", "corners", "angle", "factor", "subdivs"],
         "unwrap" | "uv" => &["angle", "margin"],
         "box_uv" => crate::geom_ops::BOX_UV_KW,
+        "offset" => crate::geom_ops::OFFSET_KW,
         "merge" => &["parts"],
         "vcolor" | "bake_color" => &["color", "low", "high", "axis", "sun", "shadow", "ambient", "steps", "ao", "faces", "multiply"],
         "remesh" => &["voxel_size", "size"],
@@ -1573,7 +1583,12 @@ impl<'a> Parser<'a> {
                 ))
             }
         };
-        if is_builtin_name(&macro_name) && !SHADOWABLE_CALLS.contains(&macro_name.as_str()) {
+        // names added after scripts were written (animation helpers, the ported geometry calls)
+        // may still be defined by a script for itself
+        let shadowable = SHADOWABLE_CALLS.contains(&macro_name.as_str())
+            || crate::geom_ops::CALLS.contains(&macro_name.as_str())
+            || crate::geom_ops::PIPE_OPS.contains(&macro_name.as_str());
+        if is_builtin_name(&macro_name) && !shadowable {
             return Err(format!("line {def_line}: cannot redefine built-in '{macro_name}'"));
         }
         self.expect(&Tok::LParen)?;
@@ -3302,8 +3317,10 @@ impl<'a> Parser<'a> {
                 let out = self.apply_pipe_op(base, name, rest, kw, line)?;
                 return Ok(Val::Mesh(Arc::new(out)));
             }
-            // functional form of the ported pipe ops: box_uv(part, 0.5)
-            "box_uv" => {
+            "load_csv" => return crate::geom_ops::eval_load_csv(self.scene, &pos, &kw, &ctx),
+            "load_json" => return crate::geom_ops::eval_load_json(self.scene, &pos, &kw, &ctx),
+            // functional form of the ported pipe ops: box_uv(part, 0.5), offset(part, 1)
+            "box_uv" | "offset" => {
                 let mut rest = pos;
                 if rest.is_empty() {
                     return Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)"));
@@ -3464,6 +3481,8 @@ impl<'a> Parser<'a> {
             "ellipsoid" => crate::geom_ops::eval_ellipsoid(self.scene, &pos, &kw, op_id, &ctx)?,
             "capsule" => crate::geom_ops::eval_capsule(self.scene, &pos, &kw, op_id, &ctx)?,
             "merge" => crate::geom_ops::merge_parts(None, &pos, &kw, &ctx)?,
+            "conform" => crate::geom_ops::eval_conform(&pos, &kw, op_id, &ctx)?,
+            "heightfield" => crate::geom_ops::eval_heightfield(self.scene, &pos, &kw, op_id, &ctx)?,
             "icosphere" => {
                 let r = get_num_any(0, &["r", "radius"], None)?;
                 let level = get_num_any(1, &["subdiv", "subdivisions", "level", "levels"], Some(1.0))?;
@@ -4839,6 +4858,7 @@ impl<'a> Parser<'a> {
                 }
             }
             "box_uv" => crate::geom_ops::pipe_box_uv(mesh, &pos, &kw, &ctx),
+            "offset" => crate::geom_ops::pipe_offset(&mesh, &pos, &kw, op_id, &ctx),
             "unwrap" | "uv" => {
                 let angle = kw.get("angle").or_else(|| pos.first()).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(45.0);
                 let margin = kw.get("margin").or_else(|| pos.get(1)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.01) as f32;

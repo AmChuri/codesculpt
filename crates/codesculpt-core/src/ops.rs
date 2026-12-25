@@ -5086,3 +5086,261 @@ pub fn op_vcolor(mesh: &PolyMesh, params: &VColorParams) -> Result<PolyMesh, Str
 
     Ok(out)
 }
+
+/// Grow (`distance > 0`) or shrink (`< 0`) a part: every vertex moves along its angle-weighted
+/// normal, lengthened at edges and corners so flat faces move by `distance` (a box stays a box,
+/// `distance` bigger on every side; the stretch is capped at 2.2x for very sharp corners).
+/// Refuses a shrink that turns the part inside out.
+pub fn offset_mesh(mesh: &PolyMesh, distance: f64, _op_id: u32) -> Result<PolyMesh, String> {
+    if !distance.is_finite() {
+        return Err(format!("offset: distance must be finite (got {distance})"));
+    }
+    if mesh.verts.is_empty() || mesh.faces.is_empty() {
+        return Err("offset: empty mesh".into());
+    }
+    let nv = mesh.verts.len();
+    let mut v_norm = vec![Vec3::ZERO; nv];
+    let mut min_dot_src: Vec<SmallVec<[Vec3; 6]>> = vec![SmallVec::new(); nv];
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        let fnrm = mesh.face_normal(fi);
+        if fnrm.len_sq() < 1e-12 {
+            continue;
+        }
+        let k = f.verts.len();
+        for ci in 0..k {
+            let vi = f.verts[ci];
+            let p = mesh.verts[vi];
+            let e1 = (mesh.verts[f.verts[(ci + k - 1) % k]] - p).normalized();
+            let e2 = (mesh.verts[f.verts[(ci + 1) % k]] - p).normalized();
+            let ang = e1.dot(e2).clamp(-1.0, 1.0).acos().max(1e-4);
+            v_norm[vi] += fnrm * ang;
+            if !min_dot_src[vi].iter().any(|n| n.dot(fnrm) > 1.0 - 1e-9) {
+                min_dot_src[vi].push(fnrm);
+            }
+        }
+    }
+    let mut out = mesh.clone();
+    out.surfaces.clear();
+    for f in &mut out.faces {
+        f.surface = None;
+    }
+    for (vi, v) in out.verts.iter_mut().enumerate() {
+        let n = v_norm[vi].normalized();
+        if n.len_sq() < 1e-12 {
+            continue;
+        }
+        let min_dot = min_dot_src[vi].iter().map(|f| n.dot(*f)).filter(|d| *d > 0.1).fold(1.0f64, f64::min);
+        let miter = (1.0 / min_dot.max(0.45)).clamp(1.0, 2.2);
+        *v += n * (distance * miter);
+    }
+    let (before, after) = (mesh.signed_volume(), out.signed_volume());
+    if distance < 0.0 && (after <= 0.0 || after.signum() != before.signum()) {
+        return Err(format!("offset: d={distance} turns the part inside out (it is thinner than 2*|d| somewhere); use a smaller |d|"));
+    }
+    Ok(out)
+}
+
+/// A raised patch of `profile2d` laid onto `target`: the outline (seen along `ray_dir`, centred on
+/// the target's middle, x to the right and y up as seen from where the rays come from) is
+/// projected along `ray_dir` onto the first surface it meets, and thickened `thickness` along the
+/// surface normal, starting `offset` off the surface. The patch is refined so it follows a curved
+/// surface inside the outline too. A point that misses the target is an error.
+pub fn conform_profile_onto_mesh(
+    profile2d: &[(f64, f64)],
+    target: &PolyMesh,
+    ray_dir: Vec3,
+    thickness: f64,
+    offset: f64,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    let mut poly = profile2d.to_vec();
+    if poly.len() > 3 && poly.first() == poly.last() {
+        poly.pop();
+    }
+    if poly.len() < 3 {
+        return Err("conform: the 2D profile needs at least 3 points".into());
+    }
+    if poly.iter().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
+        return Err("conform: profile points must be finite".into());
+    }
+    if !thickness.is_finite() || thickness <= 1e-9 {
+        return Err(format!("conform: t must be finite and > 0 (got {thickness})"));
+    }
+    if !offset.is_finite() {
+        return Err(format!("conform: offset must be finite (got {offset})"));
+    }
+    if !(ray_dir.x.is_finite() && ray_dir.y.is_finite() && ray_dir.z.is_finite()) || ray_dir.len_sq() < 1e-18 {
+        return Err("conform: dir must be a non-zero direction".into());
+    }
+    let dir = ray_dir.normalized();
+    let bb = target.aabb();
+    if !bb.is_valid() || target.faces.is_empty() {
+        return Err("conform: onto= part is empty".into());
+    }
+    // Frame of the profile plane as seen by someone looking along `dir`: u right, v up.
+    let toward_viewer = -dir;
+    let up_hint = if toward_viewer.z.abs() < 0.9 { Vec3::Z } else { Vec3::Y };
+    let u_ax = up_hint.cross(toward_viewer).normalized();
+    let v_ax = toward_viewer.cross(u_ax).normalized();
+    let diag = bb.size().len().max(1e-9);
+    let start = bb.center() - dir * (2.0 * diag);
+
+    // Normals smoothed across soft edges (under 30 degrees) and kept sharp at real corners, so the
+    // patch does not fold where it crosses the facets of a faceted curve.
+    let mut soft = target.clone();
+    soft.smooth_angle_deg = Some(30.0);
+    let (corner_n, corner_off) = soft.compute_corner_normals_flat();
+    drop(soft);
+    let mut target_tris: Vec<([Vec3; 3], [Vec3; 3])> = Vec::with_capacity(target.faces.len() * 2);
+    for fi in 0..target.faces.len() {
+        let fv = &target.faces[fi].verts;
+        for [i, j, k] in target.triangulate_face_corners(fi) {
+            let (a, b, c) = (target.verts[fv[i]], target.verts[fv[j]], target.verts[fv[k]]);
+            if (b - a).cross(c - a).len() > 1e-15 {
+                let o = corner_off[fi];
+                target_tris.push(([a, b, c], [corner_n[o + i], corner_n[o + j], corner_n[o + k]]));
+            }
+        }
+    }
+    if target_tris.is_empty() {
+        return Err("conform: onto= part has no triangles".into());
+    }
+    // first surface along `dir` from `orig`, with the (interpolated) surface normal facing back up
+    // the ray
+    let ray_hit = |orig: Vec3| -> Option<(Vec3, Vec3)> {
+        let mut best_t = f64::INFINITY;
+        let mut best_n = toward_viewer;
+        for &([a, b, c], [na, nb, nc]) in &target_tris {
+            let e1 = b - a;
+            let e2 = c - a;
+            let h = dir.cross(e2);
+            let det = e1.dot(h);
+            if det.abs() < 1e-15 {
+                continue;
+            }
+            let inv = 1.0 / det;
+            let s = orig - a;
+            let u = inv * s.dot(h);
+            if !(-1e-9..=1.0 + 1e-9).contains(&u) {
+                continue;
+            }
+            let q = s.cross(e1);
+            let v = inv * dir.dot(q);
+            if v < -1e-9 || u + v > 1.0 + 1e-9 {
+                continue;
+            }
+            let t = inv * e2.dot(q);
+            if t > 0.0 && t < best_t {
+                let mut n = (na * (1.0 - u - v) + nb * u + nc * v).normalized();
+                if n.len_sq() < 0.5 {
+                    n = e1.cross(e2).normalized();
+                }
+                best_t = t;
+                best_n = if n.dot(toward_viewer) >= 0.0 { n } else { -n };
+            }
+        }
+        best_t.is_finite().then(|| (orig + dir * best_t, best_n))
+    };
+
+    if crate::curves::poly_area_2d(&poly) < 0.0 {
+        poly.reverse();
+    }
+    let n0 = poly.len();
+    let idx: Vec<usize> = (0..n0).collect();
+    let mut tris = crate::curves::triangulate_polygon_with_holes_2d(&poly, &idx, &[]);
+    // every outline edge must be a triangle edge, or the walls would not close the patch
+    let mut directed: HashSet<(usize, usize)> = HashSet::new();
+    for t in &tris {
+        for k in 0..3 {
+            directed.insert((t[k], t[(k + 1) % 3]));
+        }
+    }
+    if tris.is_empty() || (0..n0).any(|i| !directed.contains(&(i, (i + 1) % n0))) {
+        return Err("conform: could not triangulate the profile (remove repeated, collinear or crossing points)".into());
+    }
+
+    let miss = |(px, py): (f64, f64)| {
+        format!("conform: profile point ({px:.4}, {py:.4}) misses the onto= part along dir (profile points are relative to its middle)")
+    };
+    let cast = |p: (f64, f64)| ray_hit(start + u_ax * p.0 + v_ax * p.1).ok_or_else(|| miss(p));
+    let mut pts = poly.clone();
+    let mut hits: Vec<(Vec3, Vec3)> = pts.iter().map(|&p| cast(p)).collect::<Result<_, _>>()?;
+
+    // Refine by splitting every triangle into four while the surface under the patch still bends
+    // (an edge midpoint lands off the chord, or its normal turns) and edges are long next to the
+    // target; a patch on a flat face keeps the plain outline triangulation.
+    let max_edge = tris
+        .iter()
+        .flat_map(|t| (0..3).map(move |k| (t[k], t[(k + 1) % 3])))
+        .map(|(a, b)| (poly[a].0 - poly[b].0).hypot(poly[a].1 - poly[b].1))
+        .fold(0.0f64, f64::max);
+    let want = diag / 48.0;
+    let mut levels = 0usize;
+    while levels < 5 && max_edge / f64::from(1u32 << levels) > want {
+        levels += 1;
+    }
+    // at most ~16k top triangles, and a bounded amount of brute-force ray work
+    while levels > 0 && ((tris.len() << (2 * levels)) > 16_384 || (tris.len() << (2 * levels)).saturating_mul(target_tris.len()) > 200_000_000) {
+        levels -= 1;
+    }
+    let sag_tol = 1e-5 * diag;
+    let mut boundary: Vec<usize> = idx;
+    for _ in 0..levels {
+        let mut mid: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut bends = false;
+        for &[a, b, c] in &tris {
+            for (p, q) in [(a, b), (b, c), (c, a)] {
+                let key = (p.min(q), p.max(q));
+                if mid.contains_key(&key) {
+                    continue;
+                }
+                let m = (0.5 * (pts[p].0 + pts[q].0), 0.5 * (pts[p].1 + pts[q].1));
+                let h = cast(m)?;
+                let chord = (hits[p].0 + hits[q].0) * 0.5;
+                if (h.0 - chord).len() > sag_tol || h.1.dot(hits[p].1) < 1.0 - 1e-9 || h.1.dot(hits[q].1) < 1.0 - 1e-9 {
+                    bends = true;
+                }
+                pts.push(m);
+                hits.push(h);
+                mid.insert(key, pts.len() - 1);
+            }
+        }
+        if !bends {
+            pts.truncate(hits.len() - mid.len());
+            hits.truncate(pts.len());
+            break;
+        }
+        let midpoint = |a: usize, b: usize| mid[&(a.min(b), a.max(b))];
+        let mut next = Vec::with_capacity(tris.len() * 4);
+        for &[a, b, c] in &tris {
+            let (ab, bc, ca) = (midpoint(a, b), midpoint(b, c), midpoint(c, a));
+            next.extend_from_slice(&[[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]);
+        }
+        tris = next;
+        let mut ring = Vec::with_capacity(boundary.len() * 2);
+        for i in 0..boundary.len() {
+            let (a, b) = (boundary[i], boundary[(i + 1) % boundary.len()]);
+            ring.push(a);
+            ring.push(midpoint(a, b));
+        }
+        boundary = ring;
+    }
+
+    let mut out = PolyMesh::new();
+    let mut bot = Vec::with_capacity(pts.len());
+    let mut top = Vec::with_capacity(pts.len());
+    for &(hit, n) in &hits {
+        bot.push(out.add_vert(hit + n * offset));
+        top.push(out.add_vert(hit + n * (offset + thickness)));
+    }
+    for &[a, b, c] in &tris {
+        out.add_face(smallvec![top[a], top[b], top[c]], op_id, Some("top"));
+        out.add_face(smallvec![bot[a], bot[c], bot[b]], op_id, Some("bottom"));
+    }
+    for i in 0..boundary.len() {
+        let (a, b) = (boundary[i], boundary[(i + 1) % boundary.len()]);
+        out.add_face(smallvec![bot[a], bot[b], top[b], top[a]], op_id, Some("side"));
+    }
+    out.ensure_outward_winding();
+    Ok(out)
+}

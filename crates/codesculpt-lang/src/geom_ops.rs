@@ -1,5 +1,6 @@
 //! Geometry calls ported from upstream Sculta 0.5 (kept out of `pipeline.rs` so the parser stays
-//! small): `ellipsoid()`, `capsule()`, `merge()` and `| box_uv()`.
+//! small): `ellipsoid()`, `capsule()`, `merge()`, `| box_uv()`, `| offset()`, `conform()` and the
+//! data readers `heightfield()`, `load_csv()` and `load_json()`.
 
 use crate::pipeline::{warn_if_clamped, whole_count, Val};
 use codesculpt_core::mesh::PolyMesh;
@@ -7,9 +8,9 @@ use codesculpt_core::Scene;
 use std::collections::HashMap;
 
 /// Calls this module evaluates (listed with the built-in names for suggestions and part names).
-pub(crate) const CALLS: &[&str] = &["ellipsoid", "capsule", "merge"];
+pub(crate) const CALLS: &[&str] = &["ellipsoid", "capsule", "merge", "conform", "heightfield", "load_csv", "load_json"];
 /// Pipe ops this module evaluates.
-pub(crate) const PIPE_OPS: &[&str] = &["merge", "box_uv"];
+pub(crate) const PIPE_OPS: &[&str] = &["merge", "box_uv", "offset"];
 
 /// Keywords of `ellipsoid()`.
 pub(crate) const ELLIPSOID_KW: &[&str] = &["rx", "ry", "rz", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"];
@@ -19,6 +20,16 @@ pub(crate) const CAPSULE_KW: &[&str] = &["r", "radius", "h", "height", "len", "l
 pub(crate) const MERGE_KW: &[&str] = &["parts", "rot", "rotate", "at", "center", "z0"];
 /// Keywords of `| box_uv()`.
 pub(crate) const BOX_UV_KW: &[&str] = &["scale", "s"];
+/// Keywords of `| offset()`.
+pub(crate) const OFFSET_KW: &[&str] = &["d", "dist", "distance"];
+/// Keywords of `conform()`.
+pub(crate) const CONFORM_KW: &[&str] = &["profile", "points", "onto", "t", "thickness", "dir", "offset", "rot", "rotate", "at", "center", "z0"];
+/// Keywords of `heightfield()`.
+pub(crate) const HEIGHTFIELD_KW: &[&str] = &["source", "path", "file", "grid", "cell", "cell_x", "cell_y", "base", "z_scale", "rot", "rotate", "at", "center", "z0"];
+/// Keywords of `load_csv()`.
+pub(crate) const LOAD_CSV_KW: &[&str] = &["path", "file", "header", "sep"];
+/// Keywords of `load_json()`.
+pub(crate) const LOAD_JSON_KW: &[&str] = &["path", "file", "key"];
 
 fn text(v: &Val) -> Option<&str> {
     match v {
@@ -105,4 +116,142 @@ pub(crate) fn pipe_box_uv(mut mesh: PolyMesh, pos: &[Val], kw: &HashMap<String, 
     let scale = num(pos, kw, 0, &["scale", "s"], Some(1.0), ctx)?;
     codesculpt_core::uv::box_uv_project(&mut mesh, scale).map_err(|e| format!("{ctx}: {e}"))?;
     Ok(mesh)
+}
+
+/// `| offset(d)`: grow (d > 0) or shrink (d < 0) the part by `d` on every side.
+pub(crate) fn pipe_offset(mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, op_id: u32, ctx: &str) -> Result<PolyMesh, String> {
+    let d = num(pos, kw, 0, &["d", "dist", "distance"], None, ctx)?;
+    codesculpt_core::ops::offset_mesh(mesh, d, op_id).map_err(|e| format!("{ctx}: {e}"))
+}
+
+fn vec3(v: &Val, ctx: &str) -> Result<codesculpt_core::math::Vec3, String> {
+    match v {
+        Val::List(p) if p.len() == 3 => Ok(codesculpt_core::math::Vec3::new(p[0].as_num(ctx)?, p[1].as_num(ctx)?, p[2].as_num(ctx)?)),
+        _ => Err(format!("{ctx}: dir= is a direction (x, y, z)")),
+    }
+}
+
+/// `conform(profile2d, onto=part, t=0.05, dir=(0,0,-1), offset=0)`: a raised patch of the outline
+/// laid onto the part's surface (badges and labels on curved parts).
+pub(crate) fn eval_conform(pos: &[Val], kw: &HashMap<String, Val>, op_id: u32, ctx: &str) -> Result<PolyMesh, String> {
+    let prof = kw
+        .get("profile")
+        .or_else(|| kw.get("points"))
+        .or_else(|| pos.first())
+        .ok_or_else(|| format!("{ctx}: missing 2D outline: conform([(x, y), ...], onto=part)"))?
+        .as_vec2_list(ctx)?;
+    let target = match kw.get("onto").or_else(|| pos.get(1)) {
+        Some(Val::Mesh(m)) => m.clone(),
+        Some(_) => return Err(format!("{ctx}: onto= is the part to lay the outline on")),
+        None => return Err(format!("{ctx}: missing onto=part")),
+    };
+    let t = num(pos, kw, 2, &["t", "thickness"], Some(0.05), ctx)?;
+    let dir = match kw.get("dir").or_else(|| pos.get(3)) {
+        Some(v) => vec3(v, ctx)?,
+        None => codesculpt_core::math::Vec3::new(0.0, 0.0, -1.0),
+    };
+    let offset = num(pos, kw, 4, &["offset"], Some(0.0), ctx)?;
+    codesculpt_core::ops::conform_profile_onto_mesh(&prof, &target, dir, t, offset, op_id).map_err(|e| format!("{ctx}: {e}"))
+}
+
+/// The file a data reader names (`path=`, `file=` or the first argument).
+fn data_path<'a>(pos: &'a [Val], kw: &'a HashMap<String, Val>, what: &str, ctx: &str) -> Result<&'a str, String> {
+    let v = kw.get("path").or_else(|| kw.get("file")).or_else(|| pos.first()).ok_or_else(|| format!("{ctx}: missing {what} file name"))?;
+    text(v).ok_or_else(|| format!("{ctx}: the {what} file name is a string"))
+}
+
+fn read_data(scene: &Scene, path: &str, ctx: &str) -> Result<String, String> {
+    let bytes = scene.load_asset_bytes_max(path, codesculpt_core::data_import::MAX_DATA_BYTES).map_err(|e| format!("{ctx}: {e}"))?;
+    String::from_utf8(bytes).map_err(|_| format!("{ctx}: '{path}' is not UTF-8 text"))
+}
+
+fn data_val(v: codesculpt_core::data_import::DataValue) -> Val {
+    use codesculpt_core::data_import::DataValue;
+    match v {
+        DataValue::Num(n) => Val::Num(n),
+        DataValue::Bool(b) => Val::Bool(b),
+        DataValue::Str(s) => Val::Str(s),
+        DataValue::List(items) => Val::List(items.into_iter().map(data_val).collect()),
+    }
+}
+
+/// `load_csv("t.csv", header=false, sep=",")`: the table as a list of rows (numbers stay numbers).
+pub(crate) fn eval_load_csv(scene: &Scene, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+    let path = data_path(pos, kw, "CSV", ctx)?;
+    let header = match kw.get("header").or_else(|| pos.get(1)) {
+        Some(v) => v.as_bool(ctx)?,
+        None => false,
+    };
+    let sep = match kw.get("sep").or_else(|| pos.get(2)) {
+        Some(v) => {
+            let s = text(v).ok_or_else(|| format!("{ctx}: sep= is one character, such as \",\" or \"\\t\""))?;
+            let mut chars = s.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) => c,
+                _ => return Err(format!("{ctx}: sep= is one character (got \"{s}\")")),
+            }
+        }
+        None => ',',
+    };
+    let text = read_data(scene, path, ctx)?;
+    let rows = codesculpt_core::data_import::parse_csv(&text, sep, header).map_err(|e| format!("{ctx}: {e}"))?;
+    Ok(Val::List(rows.into_iter().map(|r| Val::List(r.into_iter().map(data_val).collect())).collect()))
+}
+
+/// `load_json("cfg.json", key="box.w")`: a value of a JSON file (objects as `[key, value]` pairs).
+pub(crate) fn eval_load_json(scene: &Scene, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+    let path = data_path(pos, kw, "JSON", ctx)?;
+    let key = match kw.get("key").or_else(|| pos.get(1)) {
+        Some(v) => Some(text(v).ok_or_else(|| format!("{ctx}: key= is a dotted path string, such as \"box.w\" or \"holes.0\""))?),
+        None => None,
+    };
+    let bytes = scene.load_asset_bytes_max(path, codesculpt_core::data_import::MAX_DATA_BYTES).map_err(|e| format!("{ctx}: {e}"))?;
+    let v = codesculpt_core::data_import::parse_json(&bytes, key).map_err(|e| format!("{ctx}: {e} (in '{path}')"))?;
+    Ok(data_val(v))
+}
+
+/// `heightfield("dem.asc" | "grid.csv" | [[z, ...], ...], cell=1, base=0, z_scale=1)`: a relief
+/// block from a grid of heights.
+pub(crate) fn eval_heightfield(scene: &Scene, pos: &[Val], kw: &HashMap<String, Val>, op_id: u32, ctx: &str) -> Result<PolyMesh, String> {
+    use codesculpt_core::primitives::{make_heightfield_from_grid, parse_esri_ascii_grid, parse_height_rows};
+    let src = ["source", "path", "file", "grid"]
+        .iter()
+        .find_map(|k| kw.get(*k))
+        .or_else(|| pos.first())
+        .ok_or_else(|| format!("{ctx}: missing heights: heightfield(\"dem.asc\") or heightfield([[z, ...], ...])"))?;
+    let (grid, file_cell) = match src {
+        Val::Str(path) => {
+            let text = read_data(scene, path, ctx)?;
+            if text.lines().take(8).any(|l| l.trim_start().to_ascii_lowercase().starts_with("ncols")) {
+                let (g, c) = parse_esri_ascii_grid(&text).map_err(|e| format!("{ctx}: {e}"))?;
+                (g, Some(c))
+            } else {
+                (parse_height_rows(&text).map_err(|e| format!("{ctx}: {e}"))?, None)
+            }
+        }
+        Val::List(rows) => {
+            let mut grid = Vec::with_capacity(rows.len());
+            for (r, row) in rows.iter().enumerate() {
+                match row {
+                    Val::List(cols) => grid.push(cols.iter().map(|v| v.as_num(ctx)).collect::<Result<Vec<f64>, String>>()?),
+                    _ => return Err(format!("{ctx}: row {r} of the grid is not a list of heights (grid = [[z, ...], ...])")),
+                }
+            }
+            (grid, None)
+        }
+        _ => return Err(format!("{ctx}: heights are a file name or a 2D list [[z, ...], ...]")),
+    };
+    let cell = match kw.get("cell").or_else(|| pos.get(1)) {
+        Some(v) => Some(v.as_num(ctx)?),
+        None => None,
+    };
+    let base = num(pos, kw, 2, &["base"], Some(0.0), ctx)?;
+    let z_scale = num(pos, kw, 3, &["z_scale"], Some(1.0), ctx)?;
+    let pick = |k: &str| -> Result<f64, String> {
+        match kw.get(k) {
+            Some(v) => v.as_num(ctx),
+            None => Ok(cell.or(file_cell).unwrap_or(1.0)),
+        }
+    };
+    make_heightfield_from_grid(&grid, pick("cell_x")?, pick("cell_y")?, base, z_scale, op_id).map_err(|e| format!("{ctx}: {e}"))
 }

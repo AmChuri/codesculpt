@@ -468,6 +468,23 @@ impl Scene {
         std::fs::read(&p).map_err(|e| format!("cannot read '{path_or_key}': {e}"))
     }
 
+    /// [`Scene::load_asset_bytes`] refusing anything over `max` bytes (a file is read no further).
+    pub fn load_asset_bytes_max(&self, path_or_key: &str, max: usize) -> Result<Vec<u8>, String> {
+        let too_big = || format!("'{path_or_key}' is larger than {max} bytes");
+        if let Some(bytes) = self.assets.get(path_or_key) {
+            return if bytes.len() > max { Err(too_big()) } else { Ok(bytes.clone()) };
+        }
+        let p = self.resolve_import_path(path_or_key)?;
+        let file = std::fs::File::open(&p).map_err(|e| format!("cannot read '{path_or_key}': {e}"))?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, max as u64 + 1), &mut bytes)
+            .map_err(|e| format!("cannot read '{path_or_key}': {e}"))?;
+        if bytes.len() > max {
+            return Err(too_big());
+        }
+        Ok(bytes)
+    }
+
     /// File names in `dir` (`""` = the current folder, else ending in `/`) for `mat(maps=...)`:
     /// attached asset keys under that prefix, plus the folder's files when file access is allowed
     /// (inside the `--root` folders).
@@ -901,6 +918,30 @@ impl Scene {
             .map_err(SceneError::OpFailed)
     }
 
+    /// The blueprint of one part (or the last part) as `.svg` or `.pdf`, by `path`'s extension.
+    pub fn export_blueprint(&self, path: &Path, part_opt: Option<&str>) -> Result<(), SceneError> {
+        if !Self::is_pdf(path) {
+            return self.export_blueprint_svg(path, part_opt);
+        }
+        let mesh = self.merged_mesh(part_opt)?;
+        let title = part_opt.or_else(|| self.last_part_name()).unwrap_or("codesculpt_part");
+        let pdf = crate::render::render_blueprint_pdf_bytes_with_unit(&mesh, title, self.unit).map_err(SceneError::OpFailed)?;
+        std::fs::write(path, pdf).map_err(|e| SceneError::OpFailed(format!("create {}: {e}", path.display())))
+    }
+
+    /// The blueprint of every named part as `.svg` or `.pdf`, by `path`'s extension.
+    pub fn export_blueprint_scene(&self, path: &Path) -> Result<(), SceneError> {
+        if !Self::is_pdf(path) {
+            return self.export_blueprint_svg_scene(path);
+        }
+        let pdf = self.export_scene_bytes("pdf")?;
+        std::fs::write(path, pdf).map_err(|e| SceneError::OpFailed(format!("create {}: {e}", path.display())))
+    }
+
+    fn is_pdf(path: &Path) -> bool {
+        path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+    }
+
     /// Render a 1200x900 engineering SVG blueprint of ALL named parts in the scene as a String.
     pub fn export_blueprint_svg_scene_string(&self) -> Result<String, SceneError> {
         let mesh = self.merged_scene_mesh()?;
@@ -1204,6 +1245,10 @@ impl Scene {
             "svg" => self
                 .export_blueprint_svg_scene_string()
                 .map(String::into_bytes),
+            "pdf" => {
+                let mesh = self.merged_scene_mesh()?;
+                crate::render::render_blueprint_pdf_bytes_with_unit(&mesh, "codesculpt_scene", self.unit).map_err(SceneError::OpFailed)
+            }
             other => Err(SceneError::OpFailed(format!(
                 "unsupported scene export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .html){}",
                 crate::export::export_route_hint(other)
@@ -1326,7 +1371,7 @@ impl Scene {
                 let len = std::fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0);
                 Ok(len)
             }
-            "glb" | "obj" | "3mf" | "stl" | "step" | "stp" | "png" | "svg" | "html" | "htm" => {
+            "glb" | "obj" | "3mf" | "stl" | "step" | "stp" | "png" | "svg" | "pdf" | "html" | "htm" => {
                 let bytes = self.export_scene_bytes(&ext)?;
                 std::fs::write(path, &bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
                 Ok(bytes.len())
@@ -2384,9 +2429,9 @@ impl Scene {
             std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
             return Ok(written());
         }
-        if path.to_string_lossy().to_lowercase().ends_with(".svg") {
+        if path.to_string_lossy().to_lowercase().ends_with(".svg") || Self::is_pdf(path) {
             // the engineering blueprint, as `--draw`, MCP export and the npm CLI write it
-            self.export_blueprint_svg(path, part_opt)?;
+            self.export_blueprint(path, part_opt)?;
             return Ok(written());
         }
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();

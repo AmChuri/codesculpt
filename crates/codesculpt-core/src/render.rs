@@ -15,6 +15,7 @@ use std::path::Path;
 
 mod camera;
 mod checksum;
+mod pdf;
 pub use camera::Camera;
 use camera::Frame;
 
@@ -2724,6 +2725,13 @@ pub fn render_blueprint_svg_string_with_unit(
         sz.x, sz.y, sz.z, inv.volume, inv.genus, inv.verts, inv.faces
     ));
     Ok(svg)
+}
+
+/// The blueprint of [`render_blueprint_svg_string_with_unit`] as a one-page vector PDF (A4
+/// landscape), for printing at a known scale or sending to a workshop.
+pub fn render_blueprint_pdf_bytes_with_unit(mesh: &PolyMesh, title: &str, unit: crate::units::Unit) -> Result<Vec<u8>, String> {
+    let svg = render_blueprint_svg_string_with_unit(mesh, title, unit)?;
+    Ok(pdf::blueprint_svg_to_pdf(&svg, title))
 }
 
 /// Export a crisp vector 1200x900 orthographic + isometric SVG technical blueprint to disk (in metres).
