@@ -86,8 +86,21 @@
 - Print MCP replies are compact JSON (about 30% fewer bytes), and `top_candidates` lists up to 5
   runner-up orientations by score without repeating `best` (upstream #797).
 
+- `codesculpt doctor [--json]`: version, platform, MCP roots, slicers and Blender found, customizer
+  build. It only checks files; it runs nothing and uses no network (upstream #757).
+- MCP prompts (`print-part`, `fit-parts`, `review-model`) and the spec as resources
+  (`codesculpt://spec` and `codesculpt://spec/<topic>`), in the native, npm and hosted servers.
+  Resources are fixed text: no URI reads a file (upstream #859).
+- codesculpt-print: `--placement fixed|auto` (export keeps your coordinates by default, check
+  can report the bed pose), `--spec` bore/size contracts verified on the mesh, `--calibration`
+  measured bore corrections, and a `fit` command for the bore of a shaft with a named clearance
+  (default `slip`, 0.25 mm per side, the same presets as `fit()` and `expect()`).
+
 ### Fixed
 
+- codesculpt-print never writes over a `.3mf` that a slicer saved or another program wrote
+  (CLI and MCP export, orient and prep, and heatmap PNGs), the same rule as `codesculpt` itself.
+  It was the one writer without the check.
 - Cutting a sphere from a cylinder of the same radius on its axis no longer fails strict mode
   with "self-intersecting surface" (upstream #802).
 - `bend()` (and other deforms) on a part with several shells no longer turns an outer shell
