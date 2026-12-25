@@ -126,6 +126,56 @@ pub fn viewer_html(title: &str, models: &[ViewerModel]) -> String {
         .replace("/*__MODELS__*/[]", &format!("[{}]", items.join(",")))
 }
 
+const CUSTOMIZER_CSS: &str = include_str!("viewer/customizer.css");
+const CUSTOMIZER_JS: &str = include_str!("viewer/customizer.js");
+
+/// What a customizer page needs to run its script again in the browser when a value changes.
+pub struct Customizer<'a> {
+    /// The CodeSculpt-Pipe script.
+    pub script: &'a str,
+    /// Its parameters as the page opens (`Observation::params` of the evaluation that made it).
+    pub params: &'a [crate::params::Param],
+    /// A unit given outside the script (`--unit mm`), applied before it runs.
+    pub unit: Option<crate::Unit>,
+    /// Show and download every part (`--scene`), not only the last one.
+    pub scene: bool,
+    /// The WebAssembly engine (`wasm/codesculpt.wasm`); the page carries it packed with deflate.
+    pub engine: &'a [u8],
+    /// Base name of downloads: `tag` gives `tag.stl`, `tag-width-80.stl`.
+    pub file_stem: &'a str,
+}
+
+/// The viewer page for one model plus a customizer: a control per parameter, live updates by
+/// the embedded engine, STL / 3MF / Bambu downloads and share links (`#p.width=80`).
+/// Without parameters this is [`viewer_html`] unchanged.
+pub fn customizer_html(title: &str, model: &ViewerModel, c: &Customizer) -> String {
+    let page = viewer_html(title, std::slice::from_ref(model));
+    if c.params.is_empty() {
+        return page;
+    }
+    let params: Vec<String> = c
+        .params
+        .iter()
+        .map(|p| serde_json::to_string(p).unwrap_or_default())
+        .collect();
+    let cfg = format!(
+        "{{\"script\":{},\"unit\":{},\"scene\":{},\"file\":{},\"params\":[{}]}}",
+        json_str(c.script),
+        c.unit.map_or_else(|| "null".to_string(), |u| json_str(u.symbol())),
+        c.scene,
+        json_str(c.file_stem),
+        // serde_json leaves `<` as is: keep `</script>` in a label or choice from ending the tag
+        params.join(",").replace('<', "\\u003c")
+    );
+    let tail = format!(
+        "<script type=\"application/json\" id=\"cs-custom\">{cfg}</script>\n\
+         <script type=\"application/octet-stream\" id=\"cs-engine\">{}</script>\n\
+         <script>\n{CUSTOMIZER_JS}</script>\n</body>",
+        base64(&crate::deflate::deflate_raw(c.engine))
+    );
+    page.replacen("</style>", &format!("{CUSTOMIZER_CSS}</style>"), 1).replacen("</body>", &tail, 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +197,48 @@ mod tests {
         assert!(html.contains("\"badges\":[{\"t\":\"\\u003c/script> ok\",\"ok\":true}]"));
         assert!(!html.contains("x</script>"));
         assert_eq!(html.matches("</script>").count(), 1);
+    }
+
+    #[test]
+    fn customizer_page_adds_controls_and_engine_only_with_params() {
+        use crate::params::{Param, ParamValue};
+        let model = ViewerModel { name: "tag", glb: b"glTF", unit: "mm", meters_per_unit: 0.001, badges: Vec::new() };
+        let engine = b"\0asm\x01\0\0\0 engine engine engine engine";
+        let script = "w = param(\"w\", 60, label=\"</script>\")\nb = box(w, 1, 1)";
+        let mut c = Customizer { script, params: &[], unit: None, scene: false, engine, file_stem: "tag" };
+        // no params: the plain viewer, byte for byte
+        let plain = viewer_html("T", std::slice::from_ref(&model));
+        assert_eq!(customizer_html("T", &model, &c), plain);
+
+        let params = [Param {
+            name: "w".into(),
+            value: ParamValue::Num(80.0),
+            default: Some(ParamValue::Num(60.0)),
+            min: Some(40.0),
+            max: Some(120.0),
+            step: None,
+            choices: Vec::new(),
+            label: Some("</script>".into()),
+            group: None,
+        }];
+        c.params = &params;
+        c.unit = Some(Unit::Millimeter);
+        let page = customizer_html("T", &model, &c);
+        assert!(page.starts_with(&plain[..plain.find("</style>").unwrap()]), "the viewer is kept as is up to its style");
+        assert!(page.contains("\"unit\":\"mm\",\"scene\":false,\"file\":\"tag\""));
+        assert!(page.contains("{\"name\":\"w\",\"value\":80.0,\"default\":60.0,\"min\":40.0,\"max\":120.0,\"label\":\"\\u003c/script>\"}"));
+        assert_eq!(page.matches("</script>").count(), 4, "the viewer, config, engine and customizer blocks only");
+        assert!(page.contains(CUSTOMIZER_CSS) && page.contains(CUSTOMIZER_JS));
+        let start = page.find("id=\"cs-engine\">").unwrap() + "id=\"cs-engine\">".len();
+        let b64 = &page[start..start + page[start..].find('<').unwrap()];
+        let sextet = |c: u8| "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".bytes().position(|x| x == c).unwrap() as u32;
+        let mut packed = Vec::new();
+        for chunk in b64.as_bytes().chunks(4) {
+            let n = chunk.iter().filter(|&&c| c != b'=').fold(0u32, |acc, &c| acc << 6 | sextet(c)) << (6 * chunk.iter().filter(|&&c| c == b'=').count());
+            let keep = 3 - chunk.iter().filter(|&&c| c == b'=').count();
+            packed.extend_from_slice(&n.to_be_bytes()[1..1 + keep]);
+        }
+        assert_eq!(crate::image_io::inflate_raw(&packed, 1 << 16).expect("inflate"), engine);
     }
 
     #[test]

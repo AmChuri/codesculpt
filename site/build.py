@@ -49,6 +49,7 @@ BASE_PATH = "/codesculpt/"  # only the 404 page needs it (it is served at any de
 DOCS = [
     ("docs/tutorials/maker-quickstart.md", "maker-quickstart", "Start here", "Maker quickstart"),
     ("docs/how-to/print-and-share.md", "print-and-share", "Guides", "Print and share"),
+    ("docs/how-to/make-a-customizable-model.md", "make-a-customizable-model", "Guides", "Customizable models"),
     ("docs/reference/maker.md", "maker", "Reference", "Maker toolkit"),
     ("docs/reference/language-and-formats.md", "language-and-formats", "Reference", "Language and formats"),
     ("docs/reference/cli.md", "cli", "Reference", "CLI"),
@@ -71,6 +72,11 @@ EXAMPLES = [
     ("Everyday prints", "cableclip", "Cable clip", PG + "cableclip.sculpt"),
     ("Everyday prints", "honeycomb", "Honeycomb coaster", PG + "honeycomb.sculpt"),
     ("Everyday prints", "magnetbox", "Magnet-lid trinket box", PG + "magnetbox.sculpt"),
+    # scripts with param(): the playground shows a control per param (sliders, choices, text)
+    ("Customizable", "key-holder", "Key holder (text, pegs)", GAL + "home/key-holder.sculpt"),
+    ("Customizable", "earbud-case", "Box with lid (size, fit)", GAL + "gadgets/earbud-case.sculpt"),
+    ("Customizable", "pen-cup", "Ribbed pen cup", GAL + "desk/pen-cup.sculpt"),
+    ("Customizable", "screw-tray", "Screw tray (rows, columns)", GAL + "workshop/screw-tray.sculpt"),
     ("Joints & fits", "joint", "Peg & hole joint", "assets/brand/renders/joint.sculpt"),
     ("Joints & fits", "fitgauge", "Fit test strip", PG + "fitgauge.sculpt"),
     ("Joints & fits", "dovetail", "Sliding dovetail", PG + "dovetail.sculpt"),

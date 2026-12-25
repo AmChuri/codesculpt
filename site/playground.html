@@ -68,6 +68,10 @@
       <span class="seg" role="group" aria-label="Shading"><button type="button" data-shade="smooth" aria-pressed="true" class="on">Smooth</button><button type="button" data-shade="wire" aria-pressed="false">Wireframe</button></span><span class="sep"></span>
       <button type="button" id="edges" aria-pressed="false">Edges</button><button type="button" id="grid" aria-pressed="true" class="on">Grid</button>
     </div>
+    <details class="pg-params" id="params" open hidden>
+      <summary><span>Customize</span><button class="btn tiny" type="button" id="paramsReset" title="Back to the script's values" disabled>Reset</button></summary>
+      <div id="paramsBody"></div>
+    </details>
     <div class="pg-info" id="info"></div>
     <div class="pg-busy" id="busy">Loading the engine…</div>
   </section>

@@ -4,7 +4,7 @@
 import { Engine, assetMap } from "./engine.js";
 import { Viewer } from "./viewer.js";
 import { highlight, esc } from "./highlight.js";
-import { encodeScript, decodeHash } from "./share.js";
+import { encodeScript, encodeParams, decodeHash } from "./share.js";
 
 const $ = (id) => document.getElementById(id);
 const DATA = JSON.parse($("examples").textContent);
@@ -37,8 +37,9 @@ const engine = new Engine();
 const viewer = new Viewer($("gl"));
 if (!viewer.ok) $("busy").textContent = "WebGL2 is not available in this browser. Scripts still run and downloads work.";
 
-const state = { id: null, file: "model.sculpt", errLine: 0, lastOk: false, lastRunCode: null, inflight: null, again: false,
-  againKeep: true, timer: 0, fromHash: false, firstResult: true };
+const state = { id: null, file: "model.sculpt", errLine: 0, lastOk: false, lastRunKey: null, inflight: null, again: false,
+  againKeep: true, timer: 0, fromHash: false, firstResult: true,
+  values: {}, params: [], paramSig: "" }; // values: what the controls set for the script's param()s
 
 // ------------------------------------------------------------------ editor
 function renderEditor() {
@@ -131,6 +132,7 @@ function saveDraft() { store.set(DRAFT_KEY, isEdited() ? src.value : null); }
 
 function load(s, keepView) {
   state.id = s.id; state.file = s.file;
+  state.values = { ...(s.values || {}) };
   $("example").value = s.id;
   $("fname").textContent = s.file;
   src.value = s.code;
@@ -143,8 +145,8 @@ function load(s, keepView) {
 async function fromHash() {
   try {
     const h = await decodeHash(location.hash);
-    if (h.code != null) { state.fromHash = true; return { id: "custom", file: "shared.sculpt", code: h.code }; }
-    if (h.example && EXAMPLES.has(h.example)) return exampleState(h.example);
+    if (h.code != null) { state.fromHash = true; return { id: "custom", file: "shared.sculpt", code: h.code, values: h.params }; }
+    if (h.example && EXAMPLES.has(h.example)) return { ...exampleState(h.example), values: h.params };
   } catch (err) {
     toast("Could not open this share link: " + err.message);
   }
@@ -153,7 +155,7 @@ async function fromHash() {
 window.addEventListener("hashchange", async () => { const s = await fromHash(); if (s) load(s, false); });
 
 $("share").addEventListener("click", async () => {
-  const frag = await encodeScript(src.value);
+  const frag = await encodeScript(src.value) + encodeParams(paramValues(src.value));
   history.replaceState(null, "", "#" + frag);
   state.fromHash = true;
   const url = location.href;
@@ -175,17 +177,17 @@ function runNow() { clearTimeout(state.timer); run(true); }
 async function run(keepView) {
   if (state.inflight) { state.again = true; state.againKeep = keepView; return state.inflight; }
   const job = (async () => {
-    const code = src.value;
+    const code = src.value, values = paramValues(code), key = runKey();
     renderAssets();
     const slow = setTimeout(() => setStatus("Running…", "busy"), 150);
     let r;
     try {
-      r = await engine.run(code, scriptAssets(code));
+      r = await engine.run(code, scriptAssets(code), values);
     } catch (err) {
       r = { ok: false, text: "ERR: " + err.message, parts: {}, ms: 0 };
     }
     clearTimeout(slow);
-    state.lastRunCode = code;
+    state.lastRunKey = key;
     show(r, keepView);
   })();
   state.inflight = job;
@@ -193,9 +195,12 @@ async function run(keepView) {
   if (state.again) { state.again = false; return run(state.againKeep !== false); }
 }
 
+/** The script and the param values a run uses: a download waits until the last run had these. */
+function runKey() { return src.value + "\n\0" + JSON.stringify(paramValues(src.value)); }
+
 /** Wait until the last run matches the editor (downloads must match what is on screen). */
 async function settle() {
-  for (let i = 0; i < 4 && (state.inflight || state.lastRunCode !== src.value); i++) {
+  for (let i = 0; i < 4 && (state.inflight || state.lastRunKey !== runKey()); i++) {
     if (state.inflight) await state.inflight; else { clearTimeout(state.timer); await run(true); }
   }
 }
@@ -255,6 +260,7 @@ function show(r, keepView) {
     state.lastOk = names.length > 0 || r.insts > 0;
     $("main").classList.remove("stale");
     setStatus(`OK · ${r.ms.toFixed(1)} ms in WebAssembly`, "ok");
+    renderParams(r.params || []);
     if (r.glb) {
       const glb = r.glb.buffer.slice(r.glb.byteOffset, r.glb.byteOffset + r.glb.byteLength);
       const v = viewer.setGLB(glb, { keepView: keepView && !first });
@@ -297,6 +303,122 @@ function applyFixes(fixes) {
   }
   runNow();
 }
+
+// ------------------------------------------------------------------ customizer: a control per param()
+const pbox = $("params"), pbody = $("paramsBody"), preset = $("paramsReset");
+const pcontrols = new Map(); // name -> function(value) that shows it
+const pkind = (p) => (p.choices && p.choices.length ? "choice" : typeof p.value === "boolean" ? "bool" : typeof p.value === "number" ? "num" : "text");
+
+/** The values set for params the script still declares (an edit that drops a param drops its value). */
+function paramValues(code) {
+  const out = {};
+  for (const [k, v] of Object.entries(state.values)) {
+    if (new RegExp(`\\bparam\\(\\s*(?:name\\s*=\\s*)?"${k}"`).test(code)) out[k] = v;
+  }
+  return out;
+}
+/** `-width-80-name-BEN` for downloads made with values other than the script's. */
+function paramSuffix() {
+  const s = state.params.filter((p) => p.default !== undefined).map((p) => `-${p.name}-${p.value}`).join("");
+  return s.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80);
+}
+function setParam(p, v, delay) {
+  state.values[p.name] = v;
+  preset.disabled = false;
+  paramsChanged();
+  clearTimeout(state.timer);
+  state.timer = setTimeout(() => run(true), delay);
+}
+function paramsChanged() {
+  // a link that opened this page no longer describes it: an example link keeps its id and gets the new values
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.has("ex") && !isEdited()) history.replaceState(null, "", `#ex=${h.get("ex")}${encodeParams(paramValues(src.value))}`);
+  else if (state.fromHash) { state.fromHash = false; history.replaceState(null, "", location.pathname + location.search); }
+}
+function paramField(p) {
+  const id = "pgp-" + p.name, label = p.label || p.name, k = pkind(p);
+  const wrap = document.createElement("div");
+  wrap.className = "pgp-f"; wrap.dataset.param = p.name;
+  if (k === "bool") {
+    const lab = document.createElement("label"), cb = document.createElement("input");
+    lab.className = "pgp-b"; cb.type = "checkbox"; cb.id = id;
+    cb.addEventListener("change", () => setParam(p, cb.checked, 0));
+    lab.append(cb, label); wrap.append(lab);
+    pcontrols.set(p.name, (v) => { cb.checked = v; });
+    return wrap;
+  }
+  const head = document.createElement("div"), lab = document.createElement("label");
+  head.className = "pgp-l"; lab.htmlFor = id; lab.textContent = label; lab.title = p.name;
+  head.append(lab); wrap.append(head);
+  if (k === "choice") {
+    const sel = document.createElement("select");
+    sel.id = id;
+    for (const c of p.choices) sel.append(new Option(String(c), String(c)));
+    sel.addEventListener("change", () => setParam(p, typeof p.value === "number" ? Number(sel.value) : sel.value, 0));
+    wrap.append(sel);
+    pcontrols.set(p.name, (v) => { sel.value = String(v); });
+  } else if (k === "text") {
+    const t = document.createElement("input");
+    Object.assign(t, { type: "text", id, spellcheck: false, autocomplete: "off" });
+    t.addEventListener("input", () => setParam(p, t.value, 350));
+    wrap.append(t);
+    pcontrols.set(p.name, (v) => { if (document.activeElement !== t) t.value = v; });
+  } else {
+    const num = document.createElement("input");
+    Object.assign(num, { type: "number", id, step: p.step ?? "any" });
+    if (p.min != null) num.min = p.min;
+    if (p.max != null) num.max = p.max;
+    head.append(num);
+    let range = null;
+    if (p.min != null && p.max != null) {
+      range = document.createElement("input");
+      Object.assign(range, { type: "range", min: p.min, max: p.max, step: p.step ?? ((p.max - p.min) / 200 || "any") });
+      range.setAttribute("aria-label", label);
+      range.addEventListener("input", () => { num.value = range.value; setParam(p, Number(range.value), 60); });
+      wrap.append(range);
+    }
+    num.addEventListener("input", () => {
+      const n = Number(num.value);
+      if (num.value !== "" && Number.isFinite(n)) { if (range) range.value = n; setParam(p, n, 300); }
+    });
+    num.addEventListener("blur", showParams); // a clamped value shows once the box is left
+    pcontrols.set(p.name, (v) => {
+      if (document.activeElement !== num) num.value = v;
+      if (range && document.activeElement !== range) range.value = v;
+    });
+  }
+  return wrap;
+}
+function showParams() { for (const p of state.params) pcontrols.get(p.name)?.(p.value); }
+function renderParams(params) {
+  state.params = params;
+  pbox.hidden = !params.length;
+  if (!params.length) { pbody.replaceChildren(); pcontrols.clear(); state.paramSig = ""; return; }
+  const sig = JSON.stringify(params.map((p) => [p.name, pkind(p), p.min, p.max, p.step, p.choices, p.label, p.group]));
+  if (sig !== state.paramSig) {
+    state.paramSig = sig;
+    pbody.replaceChildren(); pcontrols.clear();
+    const groups = new Map();
+    for (const p of params) {
+      const g = p.group || "";
+      if (!groups.has(g)) {
+        const box = document.createElement("div");
+        box.className = "pgp-g";
+        if (g) { const h = document.createElement("h3"); h.textContent = g; box.append(h); }
+        groups.set(g, box); pbody.append(box);
+      }
+      groups.get(g).append(paramField(p));
+    }
+  }
+  showParams();
+  preset.disabled = !Object.keys(paramValues(src.value)).length;
+}
+preset.addEventListener("click", (e) => {
+  e.preventDefault(); // a button in <summary>: do not fold the panel
+  state.values = {};
+  paramsChanged();
+  runNow();
+});
 
 // ------------------------------------------------------------------ files
 function renderAssets() {
@@ -345,9 +467,13 @@ async function download(fmt) {
   if (!state.lastOk) { toast("Fix the script first: there is no part to export"); return; }
   if (fmt === "studio.png") toast("Path-tracing the studio photo in your browser. This takes a few seconds…", 9000);
   try {
-    const bytes = await engine.export(fmt);
-    save(new Blob([bytes], { type: MIME[fmt] }), `${base}.${fmt}`);
+    const { bytes, customizer } = await engine.exportFile(fmt, base);
+    save(new Blob([bytes], { type: MIME[fmt] }), `${base}${paramSuffix()}.${fmt}`);
     if (fmt === "studio.png") toast("Studio photo saved");
+    if (fmt === "html" && state.params.length) {
+      toast(customizer ? "Saved a customizer page: its controls run the model again offline"
+        : "Saved the viewer without controls: the script reads files that a page cannot carry");
+    }
   } catch (err) {
     toast("Export failed: " + err.message);
   }

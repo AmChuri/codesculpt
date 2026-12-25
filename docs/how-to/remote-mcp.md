@@ -80,6 +80,11 @@ the same handlers, so answers read the same. In a remote session:
   are encoded in memory and come back as one link, like any file. Every frame keeps the
   `--max-faces` limit and the whole clip the `--call-timeout`. Numbered `.png` frames and the
   path-traced `.studio.gif` / `.studio.y4m` are refused; use the CLI for those.
+- **Customizer pages:** `eval` with an `.html` in `out` of a script with `param()`s returns a page
+  with a slider or field per param that runs the script again in the browser. The Docker image
+  below builds the server with `--features customizer`; a server you build yourself needs
+  `cargo build --release -p codesculpt-mcp --features customizer`, else it returns the plain viewer
+  and a `NOTE:`.
 - The tools carry MCP annotations (`inspect` is read-only, none of them reach outside the server).
 
 ## Options and defaults
@@ -162,8 +167,8 @@ Most sessions hold a few thousand faces. 1 GB of RAM serves dozens of ordinary s
 
 ## Docker image
 
-[`Dockerfile.mcp`](../../Dockerfile.mcp) builds a static `codesculpt-mcp` into an empty
-(`scratch`) image that runs as user 65532, needs no writable path and listens on `$PORT` or 8787:
+[`Dockerfile.mcp`](../../Dockerfile.mcp) builds a static `codesculpt-mcp` (with customizer pages)
+into an empty (`scratch`) image that runs as user 65532, needs no writable path and listens on `$PORT` or 8787:
 
 ```sh
 docker build -f Dockerfile.mcp -t codesculpt-mcp .

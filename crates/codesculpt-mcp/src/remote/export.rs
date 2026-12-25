@@ -259,6 +259,19 @@ pub(crate) fn export_one(
     Ok((format!("{msg}\n{link}"), None))
 }
 
+/// A file made outside this module (a customizer page): delivered like every other export.
+pub(crate) fn deliver_made(
+    scene: &mut Scene,
+    delivery: &mut Delivery,
+    p: &str,
+    msg: String,
+    bytes: Vec<u8>,
+) -> Result<(String, Option<Vec<u8>>), String> {
+    let link = delivery.deliver(p, bytes)?;
+    scene.mark_exported();
+    Ok((format!("{msg}\n{link}"), None))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

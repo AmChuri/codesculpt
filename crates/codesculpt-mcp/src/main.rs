@@ -45,7 +45,17 @@ struct ExportOptions<'a> {
     is_scene: bool,
     size: usize,
     view: &'a str,
+    /// The eval's code: `.html` outputs of a script with `param()`s become customizer pages.
+    script: Option<&'a str>,
 }
+
+/// The WebAssembly engine a customizer page carries (`npm run build:wasm`).
+#[cfg(feature = "customizer")]
+const ENGINE: &[u8] = include_bytes!("../../../wasm/codesculpt.wasm");
+
+/// Builds without the `customizer` feature: what an `.html` out of a script with `param()`s says.
+const NO_ENGINE_NOTE: &str = "NOTE: plain viewer: customizer pages (controls for the param()s) come from the npm package \
+     (`npx codesculpt eval x.sculpt --out x.html`), the playground, or a build with `--features customizer`";
 
 struct ToolCallResult {
     is_error: bool,
@@ -92,19 +102,18 @@ impl Sink<'_> {
         }
     }
 
-    fn export_one(
-        &mut self,
-        scene: &mut Scene,
-        p: &str,
-        part: Option<&str>,
-        is_scene: bool,
-        size: usize,
-        view: &str,
-    ) -> Result<(String, Option<Vec<u8>>), String> {
-        match self {
-            Sink::Disk => export_single_path(scene, p, part, is_scene, size, view),
-            Sink::Remote(delivery) => remote::export_one(scene, delivery, p, part, is_scene, size, view),
+    fn export_one(&mut self, scene: &mut Scene, p: &str, o: &ExportOptions<'_>) -> Result<(String, Option<Vec<u8>>), String> {
+        let mut done = match self {
+            Sink::Disk => export_single_path(scene, p, o),
+            Sink::Remote(delivery) => match customizer_page(scene, p, o)? {
+                Some((msg, bytes)) => remote::deliver_made(scene, delivery, p, msg, bytes),
+                None => remote::export_one(scene, delivery, p, o.part, o.is_scene, o.size, o.view),
+            },
+        }?;
+        if !cfg!(feature = "customizer") && customizer_script(scene, p, o).is_some() {
+            done.0 = format!("{}\n{NO_ENGINE_NOTE}", done.0);
         }
+        Ok(done)
     }
 
     fn take_resources(&mut self) -> Vec<Value> {
@@ -155,7 +164,8 @@ fn tools_schema() -> Value {
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer" },
                     "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso", "camera"] },
-                    "print": { "type": "string", "description": "Print check of the plate: a1, a1/petg, p1s..." }
+                    "print": { "type": "string", "description": "Print check of the plate: a1, a1/petg, p1s..." },
+                    "params": { "type": "object", "description": "param() values" }
                 },
                 "required": ["code"]
             }
@@ -316,7 +326,7 @@ fn export_options<'a>(args: &'a Value, paths: &[String]) -> Result<ExportOptions
             return Err("ERR: 'view' must name a preview angle: quad, front, back, right, left, top, iso, or camera".into());
         }
     }
-    Ok(ExportOptions { part, is_scene, size: size as usize, view })
+    Ok(ExportOptions { part, is_scene, size: size as usize, view, script: None })
 }
 
 fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -331,11 +341,9 @@ fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 fn export_single_path(
     scene: &mut Scene,
     p: &str,
-    part: Option<&str>,
-    is_scene: bool,
-    size: usize,
-    view: &str,
+    options: &ExportOptions<'_>,
 ) -> Result<(String, Option<Vec<u8>>), String> {
+    let &ExportOptions { part, is_scene, size, view, .. } = options;
     let path = PathBuf::from(p);
     if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| format!("ERR: {e}"))?;
@@ -345,6 +353,12 @@ fn export_single_path(
         .and_then(|s| s.to_str())
         .map(|s| s.to_lowercase())
         .unwrap_or_default();
+    if let Some((msg, bytes)) = customizer_page(scene, p, options)? {
+        codesculpt_core::overwrite_guard::check(&path).map_err(|e| format!("ERR: {e}"))?;
+        std::fs::write(&path, &bytes).map_err(|e| format!("ERR: {e}"))?;
+        scene.mark_exported();
+        return Ok((msg, None));
+    }
 
     if p.to_ascii_lowercase().ends_with(".studio.png") {
         // path-traced still: the script's camera, lights and world unless a view was named
@@ -477,6 +491,38 @@ fn export_single_path(
     }
 }
 
+/// The eval's script when `p` is an `.html` out and the script declared `param()`s.
+fn customizer_script<'a>(scene: &Scene, p: &str, o: &ExportOptions<'a>) -> Option<&'a str> {
+    let html = Path::new(p)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
+    o.script.filter(|_| html && !scene.params.declared.is_empty())
+}
+
+/// Builds without the `customizer` feature have no engine to put in a page: every `.html` out is
+/// the plain viewer (`export_one` adds a NOTE).
+#[cfg(not(feature = "customizer"))]
+fn customizer_page(_scene: &Scene, _p: &str, _o: &ExportOptions<'_>) -> Result<Option<(String, Vec<u8>)>, String> {
+    Ok(None)
+}
+
+/// For an `.html` out of an eval whose script declared `param()`s: the customizer page (the viewer
+/// plus a control per param) and its message; `None` for every other export.
+#[cfg(feature = "customizer")]
+fn customizer_page(scene: &Scene, p: &str, o: &ExportOptions<'_>) -> Result<Option<(String, Vec<u8>)>, String> {
+    let Some(code) = customizer_script(scene, p, o) else {
+        return Ok(None);
+    };
+    let path = Path::new(p);
+    let params = &scene.params.declared;
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "model".into());
+    let c = codesculpt_core::viewer::Customizer { script: code, params, unit: None, scene: o.is_scene, engine: ENGINE, file_stem: &stem };
+    let bytes = scene.customizer_html_bytes(o.is_scene, &c).map_err(|e| format!("ERR: {e}"))?;
+    let names: Vec<&str> = params.iter().map(|q| q.name.as_str()).collect();
+    Ok(Some((format!("OK exported customizer '{p}' ({} bytes, params: {})", bytes.len(), names.join(", ")), bytes)))
+}
+
 fn multi_part_single_export_note(scene: &Scene, part: Option<&str>, is_scene: bool) -> Option<String> {
     if is_scene || part.is_some() {
         return None;
@@ -545,10 +591,10 @@ fn export_paths(
     sink: &mut Sink<'_>,
 ) -> Result<ToolOk, String> {
     let after_eval = !lines.is_empty();
-    let ExportOptions { part, is_scene, size, view } = options;
+    let (part, is_scene) = (options.part, options.is_scene);
     let mut pngs = Vec::new();
     for p in paths {
-        match sink.export_one(scene, p, part, is_scene, size, view) {
+        match sink.export_one(scene, p, &options) {
             Ok((msg, maybe_png)) => {
                 lines.push(msg);
                 if let Some(bytes) = maybe_png {
@@ -704,7 +750,7 @@ fn animate_paths(
 
 /// The argument names of each tool, as in `tools_schema()` (a test keeps the two equal).
 const TOOL_ARGUMENTS: &[(&str, &[&str])] = &[
-    ("eval", &["code", "out", "part", "print", "scene", "size", "strict", "strict_expect", "view"]),
+    ("eval", &["code", "out", "params", "part", "print", "scene", "size", "strict", "strict_expect", "view"]),
     ("inspect", &["lint", "part", "topic"]),
     ("tx", &["action", "tag"]),
     ("export", &["part", "path", "paths", "scene", "size", "view"]),
@@ -740,7 +786,12 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value, sink: &m
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "ERR: missing 'code' string".to_string())?;
             let out_paths = sink.prepare(collect_eval_out_paths(args)?)?;
-            let options = export_options(args, &out_paths)?;
+            let mut options = export_options(args, &out_paths)?;
+            options.script = Some(code);
+            let overrides = match args.get("params") {
+                None | Some(Value::Null) => Default::default(),
+                Some(v) => codesculpt_core::params::overrides_from_json(v).map_err(|e| format!("ERR: {e}"))?,
+            };
             scene.strict_manifold = opt_bool(args, "strict")?.unwrap_or(true);
             // expect() is report-only unless strict_expect; printable= runs the PRINT check
             let opts = EvalOptions {
@@ -748,6 +799,8 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value, sink: &m
                 print_check: Some(|s, spec| codesculpt_print::print_brief(s, spec).map(|b| (b.ok, b.line))),
                 ..EvalOptions::default()
             };
+            // the values hold for this call only (every eval sets them), each frame of a clip included
+            scene.params.overrides = overrides;
             // An animated `out` (.gif, .y4m, a .png sequence) runs `code` once per frame on a
             // copy of the scene as it was before this call (a plain preview.png skips the copy
             // unless the code calls animate()).
@@ -1558,7 +1611,7 @@ mod tests {
         let r = handle_tool_call(&mut scene, "eval", &json!({ "code": "c = box(1, 1, 1)", "stirct": false }));
         assert_eq!(
             r.text,
-            "ERR: eval: unknown argument 'stirct' (valid: code, out, part, print, scene, size, strict, strict_expect, view)"
+            "ERR: eval: unknown argument 'stirct' (valid: code, out, params, part, print, scene, size, strict, strict_expect, view)"
         );
         assert_eq!(scene.part_names().len(), 1);
         let r = handle_tool_call(&mut scene, "inspect", &json!({ "lnit": true }));
@@ -2461,6 +2514,67 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         let mut r = reader(b"0123456789", 4);
         assert!(matches!(read(&mut r, 8), Frame::TooLong));
         assert!(matches!(read(&mut r, 8), Frame::Eof));
+    }
+
+    #[test]
+    fn eval_params_hold_for_one_call() {
+        let code = "units(\"mm\")\nw = param(\"w\", 20, min=10, max=40, label=\"Width\")\nb = box(w, 10, 2)";
+        let mut scene = Scene::new();
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": code, "params": { "w": 30 } }));
+        assert!(!r.is_error, "{}", r.text);
+        assert!(r.text.contains("params: w=30 [10..40]"), "{}", r.text);
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": code, "params": { "w": "99" } }));
+        assert!(r.text.contains("param w=99 clamped to 40"), "{}", r.text);
+        // the next call without params runs the defaults
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": code }));
+        assert!(r.text.contains("params: w=20 [10..40]"), "{}", r.text);
+        let bad = handle_tool_call(&mut scene, "eval", &json!({ "code": code, "params": [1] }));
+        assert!(bad.is_error && bad.text.contains("params"), "{}", bad.text);
+        let bad = handle_tool_call(&mut scene, "eval", &json!({ "code": code, "params": { "w": "wide" } }));
+        assert!(bad.is_error && bad.text.contains("\"wide\" is not a number"), "{}", bad.text);
+    }
+
+    /// Without the engine an `.html` out of a script with params is the plain viewer, with a NOTE.
+    #[cfg(not(feature = "customizer"))]
+    #[test]
+    fn html_out_with_params_is_the_plain_viewer_and_a_note() {
+        let dir = std::env::temp_dir().join(format!("codesculpt_mcp_params_plain_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut scene = Scene::new();
+        let (page, same) = (dir.join("plate.html"), dir.join("same.html"));
+        let code = "units(\"mm\")\nw = param(\"w\", 20, min=10, max=40)\nb = box(w, 10, 2)";
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": code, "params": { "w": 30 }, "out": [page.to_str().unwrap()] }));
+        assert!(!r.is_error, "{}", r.text);
+        assert!(r.text.contains("NOTE: plain viewer: customizer pages") && r.text.contains("--features customizer"), "{}", r.text);
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": "units(\"mm\")\nb = box(30, 10, 2)", "out": [same.to_str().unwrap()] }));
+        assert!(!r.is_error && !r.text.contains("NOTE: plain viewer"), "{}", r.text);
+        assert_eq!(std::fs::read(&page).unwrap(), std::fs::read(&same).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "customizer")]
+    #[test]
+    fn html_out_with_params_is_a_customizer() {
+        let dir = std::env::temp_dir().join(format!("codesculpt_mcp_params_page_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let code = "units(\"mm\")\nw = param(\"w\", 20, min=10, max=40, label=\"Width\")\nb = box(w, 10, 2)";
+        let mut scene = Scene::new();
+        let page = dir.join("plate.html");
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": code, "out": [page.to_str().unwrap()] }));
+        assert!(!r.is_error, "{}", r.text);
+        assert!(r.text.contains("OK exported customizer") && r.text.contains("params: w)"), "{}", r.text);
+        let html = std::fs::read_to_string(&page).unwrap();
+        assert!(html.contains("id=\"cs-custom\"") && html.contains("id=\"cs-engine\""));
+        assert!(html.contains("\"file\":\"plate\"") && html.contains("\"label\":\"Width\""));
+        // a script without params writes the plain viewer
+        let plain = dir.join("plain.html");
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": "b = box(1, 1, 1)", "out": [plain.to_str().unwrap()] }));
+        assert!(!r.is_error, "{}", r.text);
+        let html = std::fs::read_to_string(&plain).unwrap();
+        assert!(!html.contains("cs-custom") && !html.contains("cs-engine"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

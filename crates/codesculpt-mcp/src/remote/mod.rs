@@ -25,7 +25,7 @@ mod export;
 mod store;
 
 pub(crate) use config::{Config, HELP};
-pub(crate) use export::{export_one, file_names, Delivery, MAX_CLIP_BYTES};
+pub(crate) use export::{deliver_made, export_one, file_names, Delivery, MAX_CLIP_BYTES};
 
 use crate::http::{self, Request, Response};
 use crate::ToolCallResult;
@@ -1034,7 +1034,8 @@ mod tests {
                 }
                 let path = dir.join(name);
                 let _ = std::fs::remove_file(&path);
-                let (disk_msg, _) = crate::export_single_path(&mut local, path.to_str().unwrap(), part, is_scene, 64, "iso").unwrap();
+                let opts = crate::ExportOptions { part, is_scene, size: 64, view: "iso", script: None };
+                let (disk_msg, _) = crate::export_single_path(&mut local, path.to_str().unwrap(), &opts).unwrap();
                 let disk = std::fs::read(&path).unwrap();
                 let mut delivery = Delivery::new(Arc::clone(&srv), "s".into(), "http://h".into());
                 let (msg, png) = export_one(&mut remote, &mut delivery, name, part, is_scene, 64, "iso").unwrap();
@@ -1062,6 +1063,25 @@ mod tests {
         let e = export_one(&mut scene, &mut delivery, "b.blend", None, false, 64, "iso").unwrap_err();
         assert!(e.contains("needs Blender on the server"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `eval(out=["x.html"])` of a script with `param()` gives a customizer page here too.
+    #[cfg(feature = "customizer")]
+    #[test]
+    fn remote_html_of_a_script_with_params_is_a_customizer() {
+        let args: Vec<String> = vec!["--http".into(), "--inline-max".into(), "100M".into()];
+        let cfg = Config::from_args(&args, |_| None).unwrap().unwrap();
+        let srv = Arc::new(Server::new(cfg, "127.0.0.1:1".parse().unwrap()));
+        let mut scene = codesculpt_core::Scene::new();
+        let mut delivery = Delivery::new(Arc::clone(&srv), "s".into(), "http://h".into());
+        let code = "units(\"mm\")\nw = param(\"w\", 20, min=10, max=40)\nb = box(w, 10, 2)";
+        let args = json!({ "code": code, "params": { "w": 30 }, "out": ["dir/plate.html"] });
+        let ok = crate::handle_tool_call_result(&mut scene, "eval", &args, &mut crate::Sink::Remote(&mut delivery)).unwrap();
+        assert!(ok.text.contains("OK exported customizer 'plate.html'") && ok.text.contains("params: w=30"), "{}", ok.text);
+        assert_eq!(ok.resources.len(), 1, "{}", ok.text);
+        let page = base64_decode(ok.resources[0]["resource"]["blob"].as_str().unwrap()).unwrap();
+        let page = String::from_utf8(page).unwrap();
+        assert!(page.contains("id=\"cs-custom\"") && page.contains("id=\"cs-engine\"") && page.contains("\"file\":\"plate\""));
     }
 
     /// Clips on a hosted server are encoded in memory and handed out as links, never written to

@@ -16,5 +16,10 @@ codesculpt-lang = { path = "../codesculpt-lang" }
 codesculpt-print = { path = "../codesculpt-print" }
 serde_json = "1.0"
 
+[features]
+# `.html` outputs of scripts with param()s become customizer pages that carry the WebAssembly
+# engine (wasm/codesculpt.wasm). Off by default: without it they are the plain viewer and a NOTE.
+customizer = []
+
 [lints]
 workspace = true

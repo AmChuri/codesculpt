@@ -1022,6 +1022,105 @@ pub extern "C" fn codesculpt_session_set_terse(id: u32, on: u32) -> u32 {
     })
 }
 
+/// Set the session's customizer overrides from a JSON object (`{"width": 80, "name": "BEN"}`);
+/// they replace earlier ones and apply to every following eval (`{}` clears them).
+///
+/// # Safety
+///
+/// When `json_len > 0`, `json_ptr` must be valid for reads of `json_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn codesculpt_session_set_params(id: u32, json_ptr: *const u8, json_len: usize) -> u32 {
+    // SAFETY: Caller upholds the `# Safety` contract for `json_ptr`/`json_len`.
+    let text = match unsafe { read_utf8(json_ptr, json_len) } {
+        Ok(s) => s,
+        Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    let parsed = if text.trim().is_empty() {
+        Ok(Default::default())
+    } else {
+        serde_json::from_str::<serde_json::Value>(&text)
+            .map_err(|e| format!("params: invalid JSON: {e}"))
+            .and_then(|v| codesculpt_core::params::overrides_from_json(&v))
+    };
+    STATE.with(|st| {
+        let mut s = st.borrow_mut();
+        let overrides = match parsed {
+            Ok(o) => o,
+            Err(e) => return s.set_err(e),
+        };
+        let Some(scene) = s.sessions.get_mut(&id) else {
+            return s.set_err(format!("invalid session id {id}"));
+        };
+        scene.params.overrides = overrides;
+        s.set_ok_str("OK")
+    })
+}
+
+/// A customizer page (`.html`) for the session's last eval, which must have declared `param()`s.
+/// `opts_json`: `{"script": "...", "scene": true, "unit": "mm", "file": "tag"}` (script required:
+/// the code of that eval). `engine` is the `codesculpt.wasm` the page carries (this module cannot
+/// read its own bytes).
+///
+/// # Safety
+///
+/// When non-zero, `opts_ptr`/`opts_len` and `engine_ptr`/`engine_len` must be valid for reads of
+/// their respective byte lengths.
+#[no_mangle]
+pub unsafe extern "C" fn codesculpt_session_export_customizer(
+    id: u32,
+    opts_ptr: *const u8,
+    opts_len: usize,
+    engine_ptr: *const u8,
+    engine_len: usize,
+) -> u32 {
+    // SAFETY: Caller upholds the `# Safety` contract for `opts_ptr`/`opts_len`.
+    let opts = match unsafe { read_utf8(opts_ptr, opts_len) }
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|e| format!("options: invalid JSON: {e}")))
+    {
+        Ok(v) => v,
+        Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    // SAFETY: Caller upholds the `# Safety` contract for `engine_ptr`/`engine_len`.
+    let engine = match unsafe { read_bytes(engine_ptr, engine_len) } {
+        Ok(b) => b,
+        Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    STATE.with(|st| {
+        let mut s = st.borrow_mut();
+        let Some(scene) = s.sessions.get(&id) else {
+            return s.set_err(format!("invalid session id {id}"));
+        };
+        let res = customizer_bytes(scene, &opts, &engine);
+        match res {
+            Ok(bytes) => s.set_ok_bytes(bytes),
+            Err(e) => s.set_err(e),
+        }
+    })
+}
+
+fn customizer_bytes(scene: &Scene, opts: &serde_json::Value, engine: &[u8]) -> Result<Vec<u8>, String> {
+    let script = opts.get("script").and_then(|v| v.as_str()).ok_or("options: 'script' (the evaluated code) is required")?;
+    if scene.params.declared.is_empty() {
+        return Err("the last eval declared no param(): export .html for a plain viewer".into());
+    }
+    if !engine.starts_with(b"\0asm") {
+        return Err("engine: expected the codesculpt.wasm bytes".into());
+    }
+    let unit = match opts.get("unit").and_then(|v| v.as_str()) {
+        Some(u) => Some(codesculpt_core::Unit::parse(u)?),
+        None => None,
+    };
+    let c = codesculpt_core::viewer::Customizer {
+        script,
+        params: &scene.params.declared,
+        unit,
+        scene: opts.get("scene").and_then(|v| v.as_bool()).unwrap_or(true),
+        engine,
+        file_stem: opts.get("file").and_then(|v| v.as_str()).unwrap_or("model"),
+    };
+    scene.customizer_html_bytes(c.scene, &c).map_err(|e| e.to_string())
+}
+
 /// Record that the current scene revision has been visually rendered (e.g. after writing a PNG to disk).
 #[no_mangle]
 pub extern "C" fn codesculpt_session_mark_rendered(id: u32) -> u32 {

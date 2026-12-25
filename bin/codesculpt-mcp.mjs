@@ -35,6 +35,7 @@ function buildToolsSchema(specPipe) {
             items: { type: "string" },
             description: "Export/render paths (.png returns inline).",
           },
+          params: { type: "object", description: "param() values" },
           part: { type: "string" },
           scene: { type: "boolean", description: "All parts." },
           size: { type: "integer" },
@@ -289,7 +290,7 @@ function pngDimensions(bytes, fallback) {
   return [fallback, fallback];
 }
 
-async function exportSinglePath(session, p, { part, isScene, size, view }) {
+async function exportSinglePath(session, p, { part, isScene, size, view, script, params }) {
   await checkOverwrite(p); // never overwrite a slicer-saved .3mf
   const parent = dirname(p);
   if (parent && parent !== ".") {
@@ -301,6 +302,13 @@ async function exportSinglePath(session, p, { part, isScene, size, view }) {
     : low.endsWith(".studio.png")
       ? "studio.png"
       : extname(p).replace(/^\./, "").toLowerCase();
+  if (ext === "html" && script && params?.length > 0) {
+    // eval of a script with param(): the viewer plus a customizer that runs it again (this package's engine inside)
+    const engine = readFileSync(new URL("../wasm/codesculpt.wasm", import.meta.url));
+    const bytes = session.exportCustomizerHtml({ script, engine, scene: isScene, file: parse(p).name });
+    await writeFile(p, bytes);
+    return [`OK exported customizer '${p}' (${bytes.length} bytes, params: ${params.map((q) => q.name).join(", ")})`, null];
+  }
   if (ext === "studio.png") {
     // Path-traced still; `size` is its width (512 = keep the studio default of 900).
     const t0 = performance.now();
@@ -472,7 +480,7 @@ async function handleToolCall(engine, session, name, args) {
       const unread = await preloadLocalAssets(session, args.code);
       let obs;
       try {
-        obs = session.eval(args.code, { strict });
+        obs = session.eval(args.code, { strict, params: args.params });
       } catch (err) {
         throw new Error(explainAssetError(err instanceof Error ? err.message : String(err), unread));
       }
@@ -487,7 +495,7 @@ async function handleToolCall(engine, session, name, args) {
       const pngs = [];
       for (const p of outPaths) {
         try {
-          const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view });
+          const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view, script: args.code, params: obs.params });
           lines.push(msg);
           if (pngBytes) pngs.push(pngBytes);
         } catch (exportErr) {

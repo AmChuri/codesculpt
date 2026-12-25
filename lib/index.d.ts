@@ -148,6 +148,25 @@ export interface CodeSculptFileInspection {
   parts?: { name: string; invariants: CodeSculptInvariants }[];
 }
 
+/** A value of a script parameter: number, switch or text. */
+export type CodeSculptParamValue = number | boolean | string;
+
+/** One `param()` a script declared, as the eval ran it. */
+export interface CodeSculptParam {
+  name: string;
+  /** The value used: the default, or the override (numbers held inside `min..max`). */
+  value: CodeSculptParamValue;
+  /** The script's default, present only when an override changed the value. */
+  default?: CodeSculptParamValue;
+  min?: number;
+  max?: number;
+  step?: number;
+  /** A menu of values (numbers or strings). */
+  choices?: CodeSculptParamValue[];
+  label?: string;
+  group?: string;
+}
+
 export interface CodeSculptObservation {
   ok: boolean;
   elapsed_ms: number;
@@ -155,6 +174,8 @@ export interface CodeSculptObservation {
   diff: string;
   warnings: string[];
   text: string;
+  /** The `param()`s this eval declared, in order (absent when none). */
+  params?: CodeSculptParam[];
 }
 
 export interface LoadCodeSculptOptions {
@@ -171,6 +192,8 @@ export interface SessionEvalOptions {
   unit?: CodeSculptUnit | string;
   /** Token-lean observations: healthy parts print one short line (like CLI `--terse`). Sticky per session. */
   terse?: boolean;
+  /** Values for the script's `param()`s in this eval (like CLI `--set`), e.g. `{ width: 80 }`. */
+  params?: Record<string, CodeSculptParamValue>;
 }
 
 export interface EvalOptions extends SessionEvalOptions {
@@ -251,6 +274,14 @@ export class CodeSculptSession {
   insertAsset(name: string, bytes: Uint8Array): string;
   /** Evaluate a modeling script transactionally and return invariants + diff. */
   eval(code: string, opts?: SessionEvalOptions): CodeSculptObservation;
+  /** Values for `param()`s in every following eval until changed (`{}` clears them). */
+  setParams(values: Record<string, CodeSculptParamValue>): string;
+  /**
+   * A customizer page (`.html`) for the last eval, which must have declared `param()`s: the viewer
+   * plus a control per param that runs `script` again in the browser with `engine` (the
+   * `codesculpt.wasm` bytes, carried inside the page).
+   */
+  exportCustomizerHtml(opts: { script: string; engine: Uint8Array; scene?: boolean; unit?: CodeSculptUnit | string; file?: string }): Uint8Array;
   /** Inspect current scene invariants without mutating state. */
   inspect(): CodeSculptObservation;
   /** Inspect a single named part's invariants, tags, and sync status. */

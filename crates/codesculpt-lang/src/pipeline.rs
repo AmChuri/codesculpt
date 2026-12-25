@@ -585,7 +585,7 @@ fn seeded_rand(i: f64, seed: f64) -> f64 {
     (h >> 11) as f64 / (1u64 << 53) as f64
 }
 
-fn edit_distance(a: &str, b: &str) -> usize {
+pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
     let ab: Vec<char> = a.chars().collect();
     let bb: Vec<char> = b.chars().collect();
     let mut prev: Vec<usize> = (0..=bb.len()).collect();
@@ -702,6 +702,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "animate" => 2,
         "len" | "sum" => 1,
         "fit" => 1,
+        "param" => 2,
         "rrect" => 4,
         "pot" => 2,
         "tray" | "lidbox" => 3,
@@ -817,7 +818,7 @@ const CALL_NAMES: &[&str] = &[
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "trace", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "lithophane", "layer_colors", "split_for_bed", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "spline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
-    "arrange", "copies", "print", "obj_up", "camera", "light", "lights", "world", "animate", "lerp", "ease", "pingpong", "wave",
+    "arrange", "copies", "print", "obj_up", "camera", "light", "lights", "world", "animate", "lerp", "ease", "pingpong", "wave", "param",
 ];
 
 /// Animation helpers a script may still define for itself (`def lerp(a, b, x) = ...` predates
@@ -950,6 +951,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "rand" => &["i", "seed"],
         "len" | "sum" => &["xs", "list"],
         "fit" => &["kind"],
+        "param" => crate::param_ops::PARAM_KW,
         "rrect" => &["w", "d", "r", "segs"],
         "pot" => &["h", "d", "base", "neck", "lip", "belly", "wall", "segs", "rim", "rot", "rotate", "at", "z0"],
         "tray" => &["w", "d", "h", "wall", "r", "floor", "rim", "rot", "rotate", "at", "z0"],
@@ -1126,6 +1128,8 @@ struct Parser<'a> {
     expects: Vec<crate::expect::ExpectCheck>,
     /// Runs `expect(..., printable=)` (codesculpt-print, passed in by the CLI and MCP server).
     print_check: Option<crate::expect::PrintCheck>,
+    /// `param()` declarations of this evaluation, in order.
+    declared_params: Vec<codesculpt_core::params::Param>,
     /// Lights named automatically in this run (`light1`, `light2` ...).
     light_seq: usize,
 }
@@ -1239,6 +1243,7 @@ impl<'a> Parser<'a> {
             ));
         }
         self.warn_name_only_mats();
+        crate::param_ops::finish(self.scene, std::mem::take(&mut self.declared_params));
         Ok(())
     }
 
@@ -2779,6 +2784,9 @@ impl<'a> Parser<'a> {
                 let i = rand_arg(get_num(0, "i", None)?, "i", &ctx)?;
                 let seed = rand_arg(get_num(1, "seed", Some(0.0))?, "seed", &ctx)?;
                 return Ok(Val::Num(seeded_rand(i, seed)));
+            }
+            "param" => {
+                return crate::param_ops::eval_param(self.scene, &mut self.declared_params, &pos, &kw, &ctx);
             }
             "fit" => {
                 let k = kw.get("kind").or_else(|| pos.first()).ok_or(format!("{ctx}: missing kind"))?.as_str(&ctx)?;
@@ -4888,6 +4896,7 @@ fn eval_prepared_report(
         name_only_mats: HashMap::new(),
         expects: Vec::new(),
         print_check,
+        declared_params: Vec::new(),
         light_seq: 0,
     };
     p.run().map_err(|msg| p.invariant_err.take().unwrap_or(crate::LangError::Message(msg)))?;
