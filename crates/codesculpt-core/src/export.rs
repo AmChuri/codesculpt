@@ -1241,22 +1241,73 @@ fn write_obj_vertex(out: &mut Vec<u8>, v: Vec3, yup: bool) -> Result<(), String>
     .map_err(|e| e.to_string())
 }
 
-/// Export a mesh to Wavefront `.obj` bytes; `yup` writes it Y-up (`# up: Y`), which Blender's and
-/// three.js's OBJ importers expect by default. `load(..., yup=true)` reads such a file back.
-pub fn write_obj_bytes_yup(mesh: &PolyMesh, yup: bool) -> Result<Vec<u8>, String> {
-    let mut out = Vec::with_capacity(mesh.verts.len() * 32 + mesh.faces.len() * 20);
-    writeln!(out, "# Exported by {}", crate::GENERATOR).map_err(|e| e.to_string())?;
-    writeln!(out, "{}", obj_up_line(yup)).map_err(|e| e.to_string())?;
+/// One object's `v`, `vn` and `f` records (upstream #897). The normals are the corner normals the
+/// `.glb` export uses (the part's `smooth()` angle, or face normals after `flat()`), turned with the
+/// vertices when `yup` is set; equal normals share one `vn` record. Faces are written `v//vn`.
+/// `v_offset` and `vn_offset` count the records written before this object.
+fn write_obj_mesh_records(
+    out: &mut Vec<u8>,
+    mesh: &PolyMesh,
+    yup: bool,
+    v_offset: &mut usize,
+    vn_offset: &mut usize,
+) -> Result<(), String> {
     for v in &mesh.verts {
-        write_obj_vertex(&mut out, *v, yup)?;
+        write_obj_vertex(out, *v, yup)?;
     }
-    for face in &mesh.faces {
+    let (corner_nrms, corner_offs) = mesh.compute_corner_normals_flat();
+    let mut vn_map: std::collections::HashMap<[i64; 3], usize> = std::collections::HashMap::new();
+    let mut vn_list: Vec<Vec3> = Vec::new();
+    let mut corner_vn: Vec<usize> = Vec::with_capacity(corner_nrms.len());
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        let off = corner_offs[fi];
+        for ci in 0..f.verts.len() {
+            let raw = corner_nrms[off + ci];
+            let n = if raw.len_sq() > 1e-18 {
+                raw.normalized()
+            } else {
+                let fnrm = mesh.face_normal(fi);
+                if fnrm.len_sq() > 1e-18 { fnrm.normalized() } else { Vec3::Z }
+            };
+            // the same turn as the vertices
+            let n = if yup { Vec3::new(n.x, n.z, -n.y) } else { n };
+            let key = [(n.x * 1e5).round() as i64, (n.y * 1e5).round() as i64, (n.z * 1e5).round() as i64];
+            let idx = *vn_map.entry(key).or_insert_with(|| {
+                vn_list.push(n);
+                vn_list.len() - 1
+            });
+            corner_vn.push(idx);
+        }
+    }
+    // components that print as zero are written as 0, not -0
+    let c = |x: f64| if x.abs() < 5e-7 { 0.0 } else { x };
+    for n in &vn_list {
+        writeln!(out, "vn {:.6} {:.6} {:.6}", c(n.x), c(n.y), c(n.z)).map_err(|e| e.to_string())?;
+    }
+    let (base_v, base_vn) = (*v_offset, *vn_offset);
+    for (fi, face) in mesh.faces.iter().enumerate() {
         write!(out, "f").map_err(|e| e.to_string())?;
-        for &vi in &face.verts {
-            write!(out, " {}", vi + 1).map_err(|e| e.to_string())?;
+        let off = corner_offs[fi];
+        for (ci, &vi) in face.verts.iter().enumerate() {
+            write!(out, " {}//{}", base_v + vi + 1, base_vn + corner_vn[off + ci] + 1).map_err(|e| e.to_string())?;
         }
         writeln!(out).map_err(|e| e.to_string())?;
     }
+    *v_offset += mesh.verts.len();
+    *vn_offset += vn_list.len();
+    Ok(())
+}
+
+/// Export a mesh to Wavefront `.obj` bytes; `yup` writes it Y-up (`# up: Y`), which Blender's and
+/// three.js's OBJ importers expect by default. `load(..., yup=true)` reads such a file back.
+/// Faces carry corner normals (`vn`) from the part's own smoothing (see
+/// [`crate::export_opts::write_obj_bytes_with_settings`] for the scene defaults).
+pub fn write_obj_bytes_yup(mesh: &PolyMesh, yup: bool) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(mesh.verts.len() * 48 + mesh.faces.len() * 32 + 64);
+    writeln!(out, "# Exported by {}", crate::GENERATOR).map_err(|e| e.to_string())?;
+    writeln!(out, "{}", obj_up_line(yup)).map_err(|e| e.to_string())?;
+    let (mut v_off, mut vn_off) = (0usize, 0usize);
+    write_obj_mesh_records(&mut out, mesh, yup, &mut v_off, &mut vn_off)?;
     Ok(out)
 }
 
@@ -1275,10 +1326,10 @@ pub fn write_scene_obj_bytes_yup(parts: &[(&str, &PolyMesh)], yup: bool) -> Resu
     if total_v == 0 || total_f == 0 {
         return Err("scene had no non-empty meshes to export".into());
     }
-    let mut out = Vec::with_capacity(total_v * 32 + total_f * 20 + parts.len() * 24);
+    let mut out = Vec::with_capacity(total_v * 48 + total_f * 32 + parts.len() * 24 + 64);
     writeln!(out, "# Exported by {} (multi-object scene)", crate::GENERATOR).map_err(|e| e.to_string())?;
     writeln!(out, "{}", obj_up_line(yup)).map_err(|e| e.to_string())?;
-    let mut v_offset = 0usize;
+    let (mut v_offset, mut vn_offset) = (0usize, 0usize);
     for &(name, mesh) in parts {
         if mesh.verts.is_empty() || mesh.faces.is_empty() {
             continue;
@@ -1289,17 +1340,7 @@ pub fn write_scene_obj_bytes_yup(parts: &[(&str, &PolyMesh)], yup: bool) -> Resu
             .collect();
         writeln!(out, "o {}", if clean_name.is_empty() { "part" } else { &clean_name })
             .map_err(|e| e.to_string())?;
-        for v in &mesh.verts {
-            write_obj_vertex(&mut out, *v, yup)?;
-        }
-        for face in &mesh.faces {
-            write!(out, "f").map_err(|e| e.to_string())?;
-            for &vi in &face.verts {
-                write!(out, " {}", v_offset + vi + 1).map_err(|e| e.to_string())?;
-            }
-            writeln!(out).map_err(|e| e.to_string())?;
-        }
-        v_offset += mesh.verts.len();
+        write_obj_mesh_records(&mut out, mesh, yup, &mut v_offset, &mut vn_offset)?;
     }
     Ok(out)
 }

@@ -1597,3 +1597,57 @@ fn issue_838_839_bevel_all_skips_flat_diagonals_and_rim_warns_skipped_holes() {
         );
     }
 }
+
+#[test]
+fn issue_897_obj_export_writes_normals() {
+    use codesculpt_core::export::{write_obj_bytes, write_obj_bytes_yup, write_scene_obj_bytes};
+    use codesculpt_core::import::{read_obj_bytes, read_obj_bytes_with_opts};
+    use codesculpt_core::primitives::{make_box, make_cylinder};
+
+    // A smoothed cylinder writes vn records and `v//vn` faces, and reads back.
+    let mut cyl = make_cylinder(0.3, 0.1, 32, 1);
+    cyl.smooth_angle_deg = Some(35.0);
+    let obj_bytes = write_obj_bytes(&cyl).expect("write_obj_bytes");
+    let text = std::str::from_utf8(&obj_bytes).expect("utf8");
+    assert!(text.contains("\nvn "), "OBJ must emit vn records");
+    assert!(text.contains("//"), "OBJ must emit f v//vn indices");
+    let rt = read_obj_bytes(&obj_bytes).expect("read_obj_bytes roundtrip");
+    assert_eq!(rt.faces.len(), cyl.faces.len());
+    // smooth sides: the normal at the seam vertex (0.3, 0, z) is radial
+    assert!(text.contains("\nvn 1.000000 0.000000 0.000000\n"), "{text}");
+    // flat(): face normals only, so no radial vertex normal
+    cyl.smooth_angle_deg = None;
+    let flat = String::from_utf8(write_obj_bytes(&cyl).expect("flat obj")).expect("utf8");
+    assert!(!flat.contains("\nvn 1.000000 0.000000 0.000000\n"), "{flat}");
+    assert_ne!(text, flat);
+
+    // Y-up export turns the normals with the vertices: +Z -> +Y, +Y -> -Z (no "-0").
+    let bx = make_box(1.0, 2.0, 3.0, 1);
+    let yup = String::from_utf8(write_obj_bytes_yup(&bx, true).expect("yup obj")).expect("utf8");
+    assert!(yup.contains("# up: Y"));
+    assert!(yup.contains("\nvn 0.000000 1.000000 0.000000\n"), "{yup}");
+    assert!(yup.contains("\nvn 0.000000 0.000000 -1.000000\n"), "{yup}");
+    assert!(!yup.contains("-0.000000"), "{yup}");
+    let back = read_obj_bytes_with_opts(yup.as_bytes(), None).expect("Y-up read back");
+    let s = back.aabb().size();
+    assert!((s.x - 1.0).abs() < 1e-9 && (s.y - 2.0).abs() < 1e-9 && (s.z - 3.0).abs() < 1e-9, "{s:?}");
+
+    // Multi-object scene OBJ offsets v and vn per object.
+    let scene_bytes = write_scene_obj_bytes(&[("cyl", &cyl), ("box", &bx)]).expect("scene obj");
+    let scene_text = std::str::from_utf8(&scene_bytes).expect("utf8");
+    assert!(scene_text.contains("o cyl") && scene_text.contains("o box"));
+    let n_v = scene_text.lines().filter(|l| l.starts_with("v ")).count();
+    let n_vn = scene_text.lines().filter(|l| l.starts_with("vn ")).count();
+    let mut max_v = 0;
+    let mut max_vn = 0;
+    for l in scene_text.lines().filter(|l| l.starts_with("f ")) {
+        for c in l.split_whitespace().skip(1) {
+            let (v, vn) = c.split_once("//").expect("v//vn corner");
+            max_v = max_v.max(v.parse::<usize>().unwrap());
+            max_vn = max_vn.max(vn.parse::<usize>().unwrap());
+        }
+    }
+    assert_eq!((max_v, max_vn), (n_v, n_vn));
+    let rt = read_obj_bytes(&scene_bytes).expect("scene roundtrip");
+    assert_eq!(rt.faces.len(), cyl.faces.len() + bx.faces.len());
+}
