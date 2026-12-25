@@ -96,6 +96,10 @@
   measured bore corrections, and a `fit` command for the bore of a shaft with a named clearance
   (default `slip`, 0.25 mm per side, the same presets as `fit()` and `expect()`).
 
+- Render benchmark against Blender 5.2 (`bench/render_bench.py`, results in
+  `bench/results/render_2026-12-25.md` with a contact sheet): studio, lit, HDRI, textured stills,
+  quick previews and turntable GIFs, matched camera, lights, samples and denoising.
+
 ### Fixed
 
 - codesculpt-print never writes over a `.3mf` that a slicer saved or another program wrote

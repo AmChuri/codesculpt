@@ -1,0 +1,19 @@
+{
+  "letter": "f",
+  "title": "Turntable: gallery mug, 48 frames at 480x373, 24 fps, to an animated GIF",
+  "source": "examples/gallery/product/mug.sculpt",
+  "model": "studio_still/codesculpt.sculpt",
+  "params": {"W": 480, "H": 373, "FRAMES": 48, "FPS": 24, "SPP": 16},
+  "codesculpt": [
+    {"name": "raster_gif", "label": "raster GIF", "status": "ready", "vs": "workbench",
+     "cmd": ["eval", "--scene", "--render", "{out}", "{script}"], "out": "out.gif"},
+    {"name": "studio_gif", "label": "studio GIF, 16 spp", "status": "ready", "vs": "cycles",
+     "cmd": ["eval", "--scene", "--render", "{out}", "--spp", "{SPP}", "{script}"], "out": "out.studio.gif"}
+  ],
+  "blender": [
+    {"name": "workbench", "label": "Workbench (GPU) + ffmpeg GIF", "params": {"ENGINE": "BLENDER_WORKBENCH"},
+     "frames": true, "out": "out.gif"},
+    {"name": "cycles", "label": "Cycles CPU 16 spp + OIDN + ffmpeg GIF", "params": {"ENGINE": "CYCLES"},
+     "frames": true, "out": "out.gif"}
+  ]
+}

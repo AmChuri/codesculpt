@@ -170,9 +170,9 @@ fn pipe_rejects_a_second_expression_on_the_same_line() {
         assert!(e.contains("unexpected") && e.contains(tok) && e.contains("end of statement"), "{src:?} -> {e}");
         assert!(e.lines().count() == 1, "one-line message expected: {e}");
     }
-    // CodeSculpt: lists can be indexed (`xs[i]`); a number cannot
+    // CodeSculpt: lists and strings can be indexed (`xs[i]`); a number cannot
     let e = pipe_err("a = box(1,1,1)\nz = 5 [2]");
-    assert!(e.starts_with("line 2:") && e.contains("only lists can be indexed"), "{e}");
+    assert!(e.starts_with("line 2:") && e.contains("only lists and strings can be indexed"), "{e}");
 
     // A newline or ';' still separates statements, and a rejected line rolls back.
     let mut s = Scene::new();
