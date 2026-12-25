@@ -24,7 +24,7 @@ function printHelp() {
       `USAGE:\n` +
       `  codesculpt eval [--scene] [--out FILE]... [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--terse] [--spp N] [--critique] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  codesculpt lint [--unit UNIT] [--strict|--no-strict] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n` +
-      `  codesculpt render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n` +
+      `  codesculpt render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso|camera] --out preview.png [file|-]\n` +
       `  codesculpt draw [--scene] --out blueprint.svg [file|-]\n` +
       `  ${INSPECT_USAGE}\n` +
       `  codesculpt spec [--dialect pipe|compact] [--topic maker|deform|curves|uv|remesh|scene] [--gbnf]\n` +
@@ -38,7 +38,7 @@ function printHelp() {
       `  --render PNG          Render preview PNG (*.studio.png = path-traced still; --scene for full assembly)\n` +
       `  --spp N               Samples per pixel for *.studio.png (default 64; WASM renders on one core)\n` +
       `  --terse               Token-lean observation: healthy parts print one short line\n` +
-      `  --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n` +
+      `  --view VIEW           Preview angle: quad|front|back|right|left|top|iso|camera (default: the script camera(), else quad)\n` +
       `  --size PX             Preview PNG size in pixels (default: 512)\n` +
       `  --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n` +
       `  --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n` +
@@ -323,7 +323,7 @@ async function main() {
       }
       renderSize = parsed;
     } else if (a === "--view") {
-      renderView = requireVal(args, i++, a, "value (quad|front|back|right|left|top|iso)");
+      renderView = requireVal(args, i++, a, "value (quad|front|back|right|left|top|iso|camera)");
     } else if (a === "--strict") {
       strict = true;
     } else if (a === "--no-strict") {
@@ -425,13 +425,16 @@ async function main() {
       session.exportStudioPngBytes({
         scene,
         size: renderSize === 512 ? 0 : renderSize,
-        view: renderView === "quad" ? "iso" : renderView,
+        // "" = the script camera() when there is one, else iso; a named angle wins
+        view: renderView === "quad" || renderView === "camera" ? "" : renderView,
         spp,
       });
     // A plain .png (from --out or --render) is the preview at --size / --view (upstream #518).
+    // the library's "quad" default already shows the script camera() when there is one
+    const previewView = renderView === "camera" ? "quad" : renderView;
     const preview = () => exportScene
-      ? session.exportScenePngBytes(renderSize, renderView)
-      : session.exportBytes("png", { size: renderSize, view: renderView });
+      ? session.exportScenePngBytes(renderSize, previewView)
+      : session.exportBytes("png", { size: renderSize, view: previewView });
     // Never overwrite a slicer-saved .3mf: check every target before writing any.
     for (const outPath of outPaths) await checkOverwrite(outPath);
     for (const outPath of outPaths) {
