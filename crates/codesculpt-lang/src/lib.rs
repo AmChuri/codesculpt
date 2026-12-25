@@ -12,6 +12,7 @@ mod curve_profile;
 mod pipe_expr;
 pub mod pipeline;
 mod repair;
+mod stage_ops;
 
 use codesculpt_core::{Observation, Scene, SceneError};
 use std::fmt;
@@ -215,7 +216,8 @@ add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=
 bevel(edges,w,segs=1) fillet(edges,r) chamfer(edges,w) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst)"#;
+Shot: camera("hero"|iso|front|top) or camera(at, look, fov=35); lights("studio"|product|rim|outdoor|night); light("area"|point|spot|sun, at=, power=W); world("white"|dark|sky, hdri="x.hdr")
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -242,6 +244,10 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "inst" | "instance" => Some("inst(proto, at=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=, group=, name=)"),
         "arrange" => Some("arrange(parts=all, printer=\"a1\" | bed=(w, d), gap=5, plate=1, rotate=true, tower=auto)"),
         "copies" => Some("copies(part_or_group, n, gap=5)"),
+        "camera" => Some("camera(\"iso\"|\"hero\"|\"front\"|\"back\"|\"left\"|\"right\"|\"top\", fov=35, part=) or camera(at, look, fov=35, up=(0,0,1), ortho=false, scale=) or camera(dir=(x,y,z))"),
+        "light" => Some("light(\"area\"|\"point\"|\"spot\"|\"sun\", at=, look=, dir=, power=W, strength=, color=(r,g,b), size=, shape=\"rect\"|\"disc\", angle=, name=)"),
+        "lights" => Some("lights(\"studio\"|\"product\"|\"rim\"|\"outdoor\"|\"night\"|\"none\")"),
+        "world" => Some("world(\"studio\"|\"dark\"|\"white\"|\"sky\", color=, strength=1, hdri=\"x.hdr\", rotate=0, backdrop=true)"),
         "print" => Some("part = part | print(layer=0.12, infill=15, walls=3, top=, bottom=, ironing=true, support=, brim=, pattern=\"gyroid\") or print(part, ...)"),
         _ => None,
     }
@@ -271,7 +277,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - plates: `copies(tile, 12)` prints a part (or group) 12 times; `arrange(printer=\"a1\"|\"a1_mini\"|\"p1s\"..., bed=(w, d), gap=5)` packs every object onto beds (same face down, may turn 90 deg; full -> plate 2, 3 ...; multi-colour keeps the back-left prime tower corner) -> `.bambu.3mf` with real Bambu/Orca plates (PrusaSlicer: one bed); `codesculpt slice` reports each plate, `--plate N` slices one\n\
              - per-object slicer settings: `lid = lid | print(layer=0.12, infill=15, walls=3, top=, bottom=, ironing=true, support=, brim=, pattern=\"gyroid\")` (a prime-tower plate needs one layer height: arrange() splits them)\n\
              - viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`\n\
-             - photoreal still: `--render shot.studio.png --spp 32 --view iso|front|top`"
+             - photoreal still: `--render shot.studio.png --spp 32 --view iso|front|top`; camera(), lights() and world() set the shot (topic scene)"
         ),
         "deform" => Ok(
             "CodeSculpt-Pipe // Deform & Solidify:\n\
@@ -315,6 +321,11 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Automatic O(V) GLB deduplication also collapses identical/translated/rotated/scaled parts into 1 shared glTF mesh automatically.\n\
              - Engine-ready GLB nodes: bare `pivot(\"base\"|\"center\"|\"origin\")` sets every node's origin (geometry is stored relative to it; world placement unchanged); per part `| pivot(\"base\")` or a hinge point `| pivot((x,y,z))` (set last). A scene that uses pivots keeps one mesh per part (no deduplication).\n\
              - Pass `scene: true` to MCP `export` (or `--scene` in `codesculpt eval` / `codesculpt render` / `codesculpt draw`) to export ALL named parts & instances together (`.glb`/`.blend` hierarchy, `.obj` `o <name>` groups, multi-`<object>` `.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg` previews). Without `--scene`, only the last-modified part exports.\n\
+             - Shot (camera, lights, world; used by `.studio.png`, the `.png` preview and `.glb`/`.html`/`.blend`; each call replaces its earlier self, so a re-run never doubles them):\n\
+               `camera(\"hero\"|\"iso\"|\"front\"|\"back\"|\"left\"|\"right\"|\"top\", fov=35, part=)` frames every part (or `part=`) from that side; `camera(dir=(1,-1,0.6))` frames from any side; `camera((x,y,z), look=(x,y,z), fov=35, up=(0,0,1))` places it; `ortho=true, scale=height` for orthographic. An explicit `--view` / `view:` wins; `--view camera` asks for it.\n\
+               `lights(\"studio\"|\"product\"|\"rim\"|\"outdoor\"|\"night\")` — a whole rig sized to the parts (a later lights() replaces it; `\"none\"` removes every light). `light(\"area\"|\"point\"|\"spot\"|\"sun\")` alone is placed and powered from the parts; set `at=`, `look=`, `dir=` (where it sits, seen from the parts), `power=` watts (sun: `strength=` W/m²), `color=`, `size=` (area: s or (w, h); `shape=\"disc\"`), `angle=` (spot cone / sun softness, degrees), `name=` (default light1, light2 ...; the same name replaces). Lights replace the built-in studio lights.\n\
+               `world(\"studio\"|\"dark\"|\"white\"|\"sky\")`, `world(color=(r,g,b), strength=1)`, or `world(hdri=\"studio.hdr\", strength=1, rotate=0)` (Radiance .hdr, equirectangular, Z up; rotate = degrees about Z; not .exr); `backdrop=false` drops the floor (an HDRI then shows behind the parts).\n\
+               Remove: `del(\"light:key\")`, `del(\"light:*\")`, `del(\"camera\")`, `del(\"world\")`.\n\
              - Prefix temporary/helper meshes with `_` (e.g. `_bar = ...`) so they stay local and do not appear in `scene.parts` or `scene: true` exports; remove an existing named part or instance set with `del(\"name\")`."
         ),
         other => Err(format!("unknown spec topic '{other}' (valid: maker, deform, curves, uv, remesh, scene)")),
