@@ -71,8 +71,8 @@ differs from it) and the range, choices, label and group.
 
 ## Change the settings through an AI agent (MCP)
 
-The native `codesculpt-mcp` server takes the values in the `params` argument of `eval`. They hold
-for that call only:
+Both MCP servers (native `codesculpt-mcp` and the npm `codesculpt-mcp`) take the values in the
+`params` argument of `eval`. They hold for that call only:
 
 ```json
 { "code": "...the script...", "scene": true, "params": { "width": 90, "name": "BEN" }, "out": ["ben.bambu.3mf"] }
@@ -83,11 +83,15 @@ make several sizes of one model without editing the script.
 
 ## Share a page with sliders
 
-Write an `.html` file from a script that has `param()`:
+Write an `.html` file from a script that has `param()`, with the npm package:
 
 ```bash
-codesculpt eval --strict --terse --scene --out tag.html tag.sculpt
+npx codesculpt eval --strict --terse --scene --out tag.html tag.sculpt
 ```
+
+The native `codesculpt` writes such pages only when built with `--features customizer`
+(`cargo build --release -p codesculpt-cli --features customizer`); a default build writes the plain
+viewer and a `NOTE:`.
 
 The page is the usual 3D viewer with a **Customize** panel. Each change runs the script again
 inside the page, so the model updates within a moment. The panel also has:
@@ -105,7 +109,7 @@ anywhere. This makes the page about 1.7 MB. A script without `param()` gets the 
 
 A script that reads files (`load()`, `outline()`, `heightmap()`, `trace()`, a `.ttf` font, a
 picture in `displace()`) cannot run again in the page, because the page does not carry those files.
-The CLI prints a `NOTE:` when you write such a page. Keep the settings of such a model to the
+The native CLI prints a `NOTE:` when you write such a page. Keep the settings of such a model to the
 command line or MCP.
 
 ## Use the playground

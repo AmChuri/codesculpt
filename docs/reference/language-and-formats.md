@@ -308,8 +308,13 @@ Reset, Copy link, and STL, 3MF and `.bambu.3mf` downloads of the current values 
 `view=top` still work). It needs a browser with WebAssembly and `DecompressionStream` (Chrome 80+,
 Firefox 113+, Safari 16.4+).
 
+Customizer pages come from the npm CLI and MCP server (`npx codesculpt eval x.sculpt --out
+x.html`), the playground, the hosted MCP Docker image, and native `codesculpt` / `codesculpt-mcp`
+binaries built with `--features customizer`. A default native binary does not carry the engine: it
+writes the plain viewer and a `NOTE:` that says where pages come from.
+
 A script that reads files (`load`, `outline`, `heightmap`, `trace`, a `.ttf` font, a picture in
-`displace`) cannot run again in the page: the CLI prints a `NOTE:`, and the page shows the model as
+`displace`) cannot run again in the page: the native CLI prints a `NOTE:`, and the page shows the model as
 written and an error when a value changes. A script without `param()` gets the plain viewer, byte
 for byte the same as before.
 

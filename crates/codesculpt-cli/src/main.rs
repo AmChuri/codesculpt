@@ -60,6 +60,7 @@ const KEY_OPTIONS: &str = "KEY OPTIONS:\n\
   --set NAME=VALUE      Value for the script's param(\"NAME\", ...) instead of its default; repeat\n\
                         for several (out-of-range numbers are clamped with a WARN). With params,\n\
                         --out x.html writes a customizer page (sliders, live updates, downloads)\n\
+                        in builds with --features customizer (else the plain viewer)\n\
   --out, -o FILE        Export (.glb .obj .stl .3mf .step .blend, .bambu.3mf multi-colour project for Bambu/Orca/Prusa,\n\
                         .html 3D viewer, .studio.png photo, .png preview); repeat for several files\n\
   --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
@@ -999,14 +1000,12 @@ fn main() {
                         }
                         Err(e) => fail_output(format!("export failed: {e}")),
                     }
-                } else if customize::is_html(out) && !obs.params.is_empty() {
+                } else if customize::is_html(out)
+                    && !obs.params.is_empty()
+                    && customize::write_page(&scene, out, &src, &obs.params, unit, export_scene, in_file.as_deref())
+                        .unwrap_or_else(|e| fail_output(format!("export failed: {e}")))
+                {
                     // a script with param(): the viewer plus a customizer that runs it again
-                    if let Err(e) = customize::write(&scene, out, &src, &obs.params, unit, export_scene, in_file.as_deref()) {
-                        fail_output(format!("export failed: {e}"));
-                    }
-                    if let Some(note) = customize::file_note(&src) {
-                        eprintln!("NOTE: {note}");
-                    }
                 } else if export_scene {
                     if let Err(e) = scene.export_scene_path(out) {
                         fail_output(format!("scene export failed: {e}"));

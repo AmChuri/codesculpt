@@ -1043,6 +1043,25 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   });
   assert.equal(instOnly.status, 0, instOnly.stderr);
   assert.ok(!instOnly.stderr.includes("only the last part"), instOnly.stderr);
+  // --set NAME=VALUE (as native) and .html of a script with param(): a customizer page with this package's engine
+  const tagScript = 'units("mm")\nw = param("width", 60, min=40, max=120, label="Width")\nb = box(w, 20, 5)\n';
+  const tagHtml = join(guardDir, "tag.html");
+  const setRun = spawnSync(process.execPath, [cli, "eval", "--json", "--set", "width=80", "--set", "widht=1", "--out", tagHtml, "-"], {
+    input: tagScript,
+    encoding: "utf-8",
+  });
+  assert.equal(setRun.status, 0, setRun.stderr);
+  const setObs = JSON.parse(setRun.stdout);
+  assert.deepEqual(setObs.parts.b.size, [80, 20, 5]);
+  assert.equal(setObs.params[0].value, 80);
+  assert.ok(setObs.warnings.some((w) => w.includes("param 'widht' is not in this script (did you mean 'width'?)")), setRun.stdout);
+  const tagPage = readFileSync(tagHtml, "utf-8");
+  assert.ok(tagPage.includes('id="cs-custom"') && tagPage.includes('id="cs-engine"') && tagPage.includes('"file":"model"'));
+  for (const bad of [["--set", "width"], ["--set", "2x=1"], ["--set", "width=1", "--set", "width=2"], ["--dialect", "compact", "--set", "width=1"]]) {
+    const r = spawnSync(process.execPath, [cli, "eval", ...bad, "-"], { input: tagScript, encoding: "utf-8" });
+    assert.equal(r.status, 2, `${bad.join(" ")}: ${r.stderr}`);
+    assert.match(r.stderr, /--set/);
+  }
   console.log("PASS 3/5: CLI bin/codesculpt.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg, local files, inspect, slicer .3mf guard)");
 
   // 3. Test every recipe inside SKILL.md via npm WASM CLI + verify packaged docs/llms.txt links (#102, #103)
@@ -1423,16 +1442,38 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   const argTexts = argResps.slice(2, 6).map((r) => [r.result.isError, r.result.content[0].text]);
   assert.deepEqual(argTexts, [
     [true, "ERR: export: unknown argument 'camera' (valid: part, path, paths, scene, size, view)"],
-    [true, "ERR: eval: unknown argument 'stirct' (valid: code, out, part, scene, size, strict, view)"],
+    [true, "ERR: eval: unknown argument 'stirct' (valid: code, out, params, part, scene, size, strict, view)"],
     [true, "ERR: inspect: unknown argument 'lnit' (valid: lint, part, topic)"],
     [true, "ERR: tx: unknown argument 'name' (valid: action, tag)"],
   ]);
   assert.ok(!existsSync(argCam), "a refused export must not write");
+  // eval params (same checks and WARNs as native); eval out .html of a script with param() is a customizer page, inside --root only
+  const mcpPage = join(tmp, "mcp-plate.html");
+  const outsidePage = join(dirname(tmp), `codesculpt-outside-${process.pid}.html`);
+  const paramCode = 'units("mm")\nw = param("w", 20, min=10, max=40)\nb = box(w, 10, 2)';
+  const paramRun = spawnSync(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs"), "--root", tmp], {
+    input: [
+      { name: "eval", arguments: { code: paramCode, params: { w: 99 }, out: [mcpPage] } },
+      { name: "eval", arguments: { code: paramCode, params: [1] } },
+      { name: "eval", arguments: { code: paramCode, params: { w: "wide" } } },
+      { name: "eval", arguments: { code: paramCode, out: [outsidePage] } },
+    ].map((params, i) => JSON.stringify({ jsonrpc: "2.0", id: i + 1, method: "tools/call", params })).join("\n") + "\n",
+    encoding: "utf-8",
+  });
+  const paramTexts = paramRun.stdout.trim().split("\n").map((l) => JSON.parse(l).result.content[0].text);
+  assert.match(paramTexts[0], /param w=99 clamped to 40/);
+  assert.match(paramTexts[0], /OK exported customizer '.*mcp-plate\.html' \(\d+ bytes, params: w\)/);
+  const mcpPageText = readFileSync(mcpPage, "utf-8");
+  assert.ok(mcpPageText.includes('id="cs-custom"') && mcpPageText.includes('"file":"mcp-plate"'));
+  assert.match(paramTexts[1], /ERR: params must be an object of name: value, got \[1\]/);
+  assert.match(paramTexts[2], /"wide" is not a number/);
+  assert.match(paramTexts[3], /outside the allowed --root/);
+  assert.ok(!existsSync(outsidePage), "a customizer page outside --root must not be written");
   assert.ok(argResps[6].result.content[0].text.includes("parts=1"), argResps[6].result.content[0].text);
   if (existsSync(nativeMcp)) {
     const nativeArgResps = await runArgMcp(nativeMcp, []);
-    // The native eval also takes params= and print= (--set and the print check are native only).
-    const nativeTexts = argTexts.map(([err, text]) => [err, text.replace("out, part, scene", "out, params, part, print, scene")]);
+    // The native eval also takes print= (the print check is native only).
+    const nativeTexts = argTexts.map(([err, text]) => [err, text.replace("params, part, scene", "params, part, print, scene")]);
     assert.deepEqual(
       nativeArgResps.slice(2, 6).map((r) => [r.result.isError, r.result.content[0].text]),
       nativeTexts

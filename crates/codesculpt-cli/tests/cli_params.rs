@@ -1,4 +1,4 @@
-//! `codesculpt eval --set NAME=VALUE` and `--out x.html` customizer pages.
+//! `codesculpt eval --set NAME=VALUE` and `--out x.html` customizer pages (`--features customizer`).
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -61,6 +61,24 @@ fn set_overrides_params_and_json_lists_them() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// Without the `customizer` feature: the plain viewer (the same bytes as the model without
+/// params) and a NOTE that says where customizer pages come from.
+#[cfg(not(feature = "customizer"))]
+#[test]
+fn html_out_with_params_is_the_plain_viewer_and_a_note() {
+    let d = dir("plain");
+    std::fs::write(d.join("tag.sculpt"), SCRIPT).unwrap();
+    let o = eval(&d, &["--set", "width=90", "--out", "tag.html", "tag.sculpt"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("NOTE: plain viewer: customizer pages") && text(&o).contains("--features customizer"), "{}", text(&o));
+    std::fs::write(d.join("same.sculpt"), "units(\"mm\")\nb = cyl(45, 5)\n").unwrap();
+    let o = eval(&d, &["--out", "same.html", "same.sculpt"]);
+    assert!(o.status.success() && !text(&o).contains("NOTE:"), "{}", text(&o));
+    assert_eq!(std::fs::read(d.join("tag.html")).unwrap(), std::fs::read(d.join("same.html")).unwrap());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[cfg(feature = "customizer")]
 #[test]
 fn html_out_with_params_is_a_customizer() {
     let d = dir("html");

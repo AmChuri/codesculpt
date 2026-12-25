@@ -76,6 +76,11 @@ the same handlers, so answers read the same. In a remote session:
   (`curl -sS -T part.stl '<url>'`), which costs an agent with a shell far fewer tokens than base64.
   Uploads stay for the whole session, also across `tx reset` and a stopped call.
 - `.blend` export is refused (it needs Blender on the server); export `.glb` instead.
+- **Customizer pages:** `eval` with an `.html` in `out` of a script with `param()`s returns a page
+  with a slider or field per param that runs the script again in the browser. The Docker image
+  below builds the server with `--features customizer`; a server you build yourself needs
+  `cargo build --release -p codesculpt-mcp --features customizer`, else it returns the plain viewer
+  and a `NOTE:`.
 - The tools carry MCP annotations (`inspect` is read-only, none of them reach outside the server).
 
 ## Options and defaults
@@ -158,8 +163,8 @@ Most sessions hold a few thousand faces. 1 GB of RAM serves dozens of ordinary s
 
 ## Docker image
 
-[`Dockerfile.mcp`](../../Dockerfile.mcp) builds a static `codesculpt-mcp` into an empty
-(`scratch`) image that runs as user 65532, needs no writable path and listens on `$PORT` or 8787:
+[`Dockerfile.mcp`](../../Dockerfile.mcp) builds a static `codesculpt-mcp` (with customizer pages)
+into an empty (`scratch`) image that runs as user 65532, needs no writable path and listens on `$PORT` or 8787:
 
 ```sh
 docker build -f Dockerfile.mcp -t codesculpt-mcp .

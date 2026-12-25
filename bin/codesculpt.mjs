@@ -22,7 +22,7 @@ function printHelp() {
   process.stdout.write(
     `codesculpt ${VERSION} (WASM) — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\n` +
       `USAGE:\n` +
-      `  codesculpt eval [--scene] [--out FILE]... [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--terse] [--spp N] [--critique] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n` +
+      `  codesculpt eval [--scene] [--set NAME=VALUE]... [--out FILE]... [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--terse] [--spp N] [--critique] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  codesculpt lint [--unit UNIT] [--strict|--no-strict] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  codesculpt render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso|camera] --out preview.png [file|-]\n` +
       `  codesculpt draw [--scene] --out blueprint.svg [file|-]\n` +
@@ -33,6 +33,8 @@ function printHelp() {
       `KEY OPTIONS:\n` +
       `  --scene               Export/render/draw ALL named parts together\n` +
       `                        (default without --scene exports ONLY the last-modified part)\n` +
+      `  --set NAME=VALUE      Value for the script's param("NAME", ...); repeat for several. With params,\n` +
+      `                        --out x.html writes a customizer page (sliders, live updates, downloads)\n` +
       `  --out, -o FILE        Export (.glb, .obj, .stl, .3mf, .step, .html, .bambu.3mf, .studio.png, .blend);\n` +
       `                        repeat for several files: --out a.3mf --out a.html --out a.studio.png\n` +
       `  --render PNG          Render preview PNG (*.studio.png = path-traced still; --scene for full assembly)\n` +
@@ -293,6 +295,7 @@ async function main() {
   let pivot = null;
   let smoothDeg = null;
   const outPaths = [];
+  const setValues = Object.create(null);
   let terse = false;
   let spp = 0;
   let renderPath = null;
@@ -327,6 +330,15 @@ async function main() {
         if (outPaths.includes(p)) usageErr(`--out '${p}' given more than once`);
         outPaths.push(p);
       }
+    } else if (a === "--set") {
+      // as native: the value stays text; the script's param() decides how it is read
+      const raw = requireVal(args, i++, a, "NAME=VALUE (e.g. --set width=80)");
+      const eq = raw.indexOf("=");
+      const name = raw.slice(0, Math.max(eq, 0)).trim();
+      if (eq < 0) usageErr(`--set: expected NAME=VALUE, got '${raw}'`);
+      if (!/^[A-Za-z_]\w{0,63}$/.test(name)) usageErr(`--set: '${name}' is not a parameter name (letters, digits and _, starting with a letter)`);
+      if (name in setValues) usageErr(`--set ${name} given more than once`);
+      setValues[name] = raw.slice(eq + 1);
     } else if (a === "--render") {
       renderPath = setOnce(renderPath, a, requireVal(args, i++, a, "PNG path"));
     } else if (a === "--draw") {
@@ -383,6 +395,10 @@ async function main() {
     }
   }
 
+  const params = Object.keys(setValues).length > 0 ? setValues : undefined;
+  if (params && /^(compact|dsl|codesculpt-dsl|b)$/i.test(dialect.trim())) {
+    usageErr("--set needs a CodeSculpt-Pipe script: the compact dialect has no param()");
+  }
   if (cmd === "render" && !renderPath) {
     usageErr("'codesculpt render' requires '--out preview.png'");
   }
@@ -415,7 +431,7 @@ async function main() {
     if (smoothDeg !== null) exportDefaults.push(smoothDeg > 0 ? `smooth(${Math.min(smoothDeg, 180)})` : "flat()");
     if (exportDefaults.length > 0) session.eval(exportDefaults.join("\n") + "\n", { dialect: "pipe", strict });
     if (!noFs) unreadAssets = await preloadScriptAssets(session, src, inFile);
-    const obs = session.eval(src, { dialect, strict });
+    const obs = session.eval(src, { dialect, strict, params });
 
     const partCount = Object.keys(obs.parts ?? {}).length;
     const instMatch = /\binsts=(\d+)/.exec(obs.text ?? "");
@@ -457,6 +473,11 @@ async function main() {
       const ext = outFormat(outPath);
       if (ext === "studio.png") {
         await writeFile(outPath, studio(exportScene));
+      } else if (ext === "html" && obs.params?.length > 0) {
+        // a script with param(): the viewer plus a customizer that runs it again (this package's engine inside)
+        const wasm = await readFile(new URL("../wasm/codesculpt.wasm", import.meta.url));
+        const file = inFile && inFile !== "-" ? basename(inFile, extname(inFile)) : "model";
+        await writeFile(outPath, session.exportCustomizerHtml({ script: src, engine: wasm, scene: exportScene, unit, file }));
       } else if (ext === "png") {
         await writeFile(outPath, preview());
       } else if (exportScene) {

@@ -1066,6 +1066,7 @@ mod tests {
     }
 
     /// `eval(out=["x.html"])` of a script with `param()` gives a customizer page here too.
+    #[cfg(feature = "customizer")]
     #[test]
     fn remote_html_of_a_script_with_params_is_a_customizer() {
         let args: Vec<String> = vec!["--http".into(), "--inline-max".into(), "100M".into()];
