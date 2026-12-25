@@ -4,7 +4,7 @@ Use this guide to connect an AI coding agent, cloud VM, or local LLM to CodeScul
 
 ## Option A: Connect via MCP (recommended for interactive agents)
 
-CodeSculpt exposes a stdio JSON-RPC 2.0 MCP server (`protocolVersion: "2024-11-05"`) with four tools (`eval`, `inspect`, `tx`, `export`) totaling about 1,400 `o200k` tokens (about 910 of them the language spec in `eval`'s description).
+CodeSculpt exposes a stdio JSON-RPC 2.0 MCP server (`protocolVersion: "2024-11-05"`) with four tools (`eval`, `inspect`, `tx`, `export`) totaling about 1,430 `o200k` tokens (about 940 of them the language spec in `eval`'s description).
 
 To reach the same tools by URL with nothing installed (claude.ai, ChatGPT, Cursor, Claude Code), run `codesculpt-mcp --http` on a server: see [How to run CodeSculpt as a remote MCP server](remote-mcp.md).
 
@@ -17,11 +17,13 @@ Add the following entry to your MCP client configuration (`.mcp.json` for Claude
   "mcpServers": {
     "codesculpt": {
       "command": "npx",
-      "args": ["-y", "-p", "codesculpt", "codesculpt-mcp"]
+      "args": ["-y", "-p", "codesculpt", "codesculpt-mcp", "--root", "/absolute/path/to/project"]
     }
   }
 }
 ```
+
+`--root` (repeatable, or `CODESCULPT_MCP_ROOT=DIR[:DIR]`) limits every file the tools read or write to that folder. Use it whenever the agent may read content you did not write. `codesculpt doctor` (native CLI) says whether `CODESCULPT_MCP_ROOT` names usable folders.
 
 ### Native Rust binary setup (`codesculpt-mcp`)
 
@@ -31,7 +33,8 @@ If you built the native workspace (`cargo build --release`), point the client at
 {
   "mcpServers": {
     "codesculpt": {
-      "command": "/absolute/path/to/codesculpt/target/release/codesculpt-mcp"
+      "command": "/absolute/path/to/codesculpt/target/release/codesculpt-mcp",
+      "args": ["--root", "/absolute/path/to/project"]
     }
   }
 }

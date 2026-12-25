@@ -17,6 +17,7 @@ Maker benchmark (7 print tasks, reference scripts, <a href="https://github.com/A
 the 7 scripts total <a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/three_way_2026-12-15.md">505 tokens</a> against <a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/three_way_2026-12-15.md">7,158</a> for Blender 5.2 bpy (exact <code>o200k_base</code> counts; <a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/three_way_2026-12-15.md">6,186</a> of them are the 78-line helper module each bpy script carries for rounded prisms, booleans, text and colours), and the name-tag task alone is <a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/three_way_2026-12-15.md">110 vs 1,143</a>;
 a median task takes <a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/three_way_2026-12-15.md">10 ms</a> including process start (Blender <a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/three_way_2026-12-15.md">966 ms</a>); CLI binary <a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/three_way_2026-12-15.md">4.6 MB</a> (Blender install <a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/three_way_2026-12-15.md">950 MB</a>).
 The 12 canonical upstream tasks (<a href="https://github.com/AmChuri/codesculpt/blob/main/bench/canonical_three_way.py">bench/canonical_three_way.py</a>) pass <a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/canonical_three_way_2026-12-15.md">12/12</a> in CodeSculpt, Sculta 0.4.6 and Blender against the reference meshes, at a median <a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/canonical_three_way_2026-12-15.md">7 ms</a> per task (Blender <a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/canonical_three_way_2026-12-15.md">868 ms</a>).
+Rendering (<a href="https://github.com/AmChuri/codesculpt/blob/main/bench/render_bench.py">bench/render_bench.py</a>, main after 0.7.0, same resolution, samples and denoising as Blender 5.2 Cycles on the CPU): studio, HDRI and textured stills take about half Cycles' time (<a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/render_2026-12-25.md">2.3×, 1.8×, 2.2×</a>), Cycles is a little faster on a three-light scene (<a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/render_2026-12-25.md">0.9×</a>), and preview images and turntable GIFs take <a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/render_2026-12-25.md">25 ms and 0.12 s</a> against 1.1 s and 6.2 s for Blender's GPU Workbench; the machine was busy, so rows vary by up to ±60%.
 A 100-hole plate cuts <a href="https://github.com/AmChuri/codesculpt/blob/main/bench/results/csg_vs_sculta_2026-12-15.md">13× faster</a> than in Sculta 0.4.6.
 The six parts are <a href="https://github.com/AmChuri/codesculpt/tree/main/assets/brand/renders/">scripts</a> rendered with <code>--out x.studio.png</code> (<code>--bg dark</code> on the dark banner); badges come from <code>eval --print</code> and <code>codesculpt slice --slicer orca</code> (<a href="https://github.com/AmChuri/codesculpt/blob/main/assets/brand/renders/checks.json">checks.json</a>).
 Rebuild: <code>python3 assets/brand/build.py</code> (with <code>tiktoken</code>).</sub></p>
@@ -232,7 +233,8 @@ Other MCP clients (Claude Desktop, Cursor, Windsurf, Codex) take the same comman
 { "mcpServers": { "codesculpt": { "command": "/full/path/to/codesculpt-mcp", "args": ["--root", "/full/path/to/3d", "--terse"] } } }
 ```
 
-No native install? Use `"command": "npx", "args": ["-y", "-p", "codesculpt", "codesculpt-mcp"]`.
+No native install? Use `"command": "npx", "args": ["-y", "-p", "codesculpt", "codesculpt-mcp", "--root", "/full/path/to/3d"]`.
+`codesculpt doctor` checks the setup (the root folder, Blender, slicers, Node.js) without running anything.
 For Claude Code, also install the skill so it knows the language:
 `mkdir -p ~/.claude/skills/codesculpt && curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/SKILL.md -o ~/.claude/skills/codesculpt/SKILL.md`.
 Skill installers that look in a repository's `skills/` folder (`npx skills add`, `mise skills add`) find it in
@@ -276,24 +278,26 @@ Available engines include CodeSculpt for geometry and CAD export, [Hullyeah](htt
 
 ### MCP Server Setup (`codesculpt-mcp` / `npx -p codesculpt codesculpt-mcp`)
 
-Add CodeSculpt's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1,400 `o200k` tokens** total, most of it the language spec in `eval`'s description, with fused `eval(out=[])`, batched `export(paths=[])`, named `view`, `inspect(part/lint)`, delta-first `observe()`, staleness `sync:`, and opt-in `--log` JSONL session journaling across native & WASM) to any MCP client:
+Add CodeSculpt's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1,430 `o200k` tokens** total, most of it the language spec in `eval`'s description, with fused `eval(out=[])`, batched `export(paths=[])`, named `view`, `inspect(part/lint)`, delta-first `observe()`, staleness `sync:`, and opt-in `--log` JSONL session journaling across native & WASM) to any MCP client:
 
 ```json
 {
   "mcpServers": {
     "codesculpt": {
       "command": "npx",
-      "args": ["-y", "-p", "codesculpt", "codesculpt-mcp"]
+      "args": ["-y", "-p", "codesculpt", "codesculpt-mcp", "--root", "/full/path/to/3d"]
     }
   }
 }
 ```
 
+`--root` (repeatable, or `CODESCULPT_MCP_ROOT`) is the only folder the server may read and write; leave it out only if you trust everything the agent reads. Clients that support MCP prompts and resources also get three workflow prompts (`print-part`, `fit-parts`, `review-model`) and the spec topics as `codesculpt://spec/...` resources, at no cost to the tool list.
+
 **Hosted, nothing to install:** `codesculpt-mcp --http` serves the same tools over MCP Streamable HTTP from one URL, for claude.ai and ChatGPT connectors, Cursor and Claude Code (`claude mcp add --transport http codesculpt https://<host>/mcp`). Each session keeps its own scene in memory, exports come back as download links, and a token, rate and time limits keep it cheap to run; [`Dockerfile.mcp`](Dockerfile.mcp) builds a small non-root image. See [How to run CodeSculpt as a remote MCP server](docs/how-to/remote-mcp.md).
 
 Or invoke directly from any shell-capable agent:
 ```bash
-codesculpt spec                                                # ~910-token language reference
+codesculpt spec                                                # ~940-token language reference
 codesculpt eval --strict --critique --out out.glb script.sculpt # transactional eval + 0-tok clean critique
 codesculpt inspect part.stl                                    # invariants + compiled CAD facts (planes, bores, wall thickness)
 codesculpt lint --json script.sculpt                            # Layer A geometric lint + contact graph

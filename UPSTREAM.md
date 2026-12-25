@@ -83,6 +83,28 @@ Not ported: `b2b5e41` (33k lines, 377 unsafe findings, 27 conflicts in boolean.r
 `21d5772` (built on upstream code we do not have), `293f91b` (MCP operation cache: a process-wide cache
 needs a design review for the hosted multi-user MCP first).
 
+
+**MCP, CLI and print features** (merge `ee516d4`, 2026-12-25).
+- `c2c8c92` (print placement, checked 3MF pose, bore spec gate, fit calibration) as `e265c59`; guard
+  REVIEW x2, read in full. Adapted: clearance takes mm or a `fit()` name (default slip 0.25, not
+  upstream's 0.0); spec/calibration paths in MCP go through the roots check. Not taken: the
+  serde_json lock bump.
+- `3fbe916` (doctor, MCP prompts/resources, security defaults) as `d63ed99`; guard 2 BLOCK, 11 REVIEW.
+  Not taken: `.github/workflows/server-release.yml` and `bin/sculta-mcp.mjs` (BLOCK), the agent-facing
+  text, and the CLI spawn of `node --version`/`npm --version` (our doctor runs nothing). Our npm side is
+  our own code (`04842be`): guard BLOCK npm-bin, reviewed line by line on 2026-12-25: fixed text only,
+  no file reads, no spawn, no network; resource URIs map to spec topics only.
+- Ours on top: `685f5d9` puts every codesculpt-print `.3mf` write behind `overwrite_guard::check`.
+
+
+**Language features** (merge `7659bab`, 2026-12-25), author wrong-nebula, committer Amay:
+`7b091fa` as `af59408` (guard REVIEW: upstream grammar; our own GBNF lines written, none taken),
+`e7f914b` as `63f1d4f`, `7aabf02` as `8d1557d`, `88c2e18` as `84d5f6f`. Skipped: things we already
+have (ternary, `and`/`or`/`not`, `lerp`, `rrect`, `smoothstep`, planar revolve), upstream's Catmull-Rom
+`spline()` (we keep ours), CLI `--chord-tol` (no npm parity), open sheets (strict model), #822
+smooth_spans (no spans here), the op-cache bypass (no op cache), and every upstream test file (ours
+are written new).
+
 ---
 
 ## 00000. Upstream issues #792-#801 (filed 2026-12-18)

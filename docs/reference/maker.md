@@ -462,7 +462,7 @@ Gotchas:
   `| rot(180, 0, 0)`: it then reaches from `z = -0.01` up to `h + 0.05`.
 - `magnet` does not take `z0=`; use `move()`.
 
-### `gear(teeth, module=1, h=1, pressure_angle=20, bore=0)`
+### `gear(teeth, module=1, h=1, pressure_angle=20, bore=0, helix=0)`
 
 An involute spur gear around the Z axis, centred on `z = 0` (pass `z0=0` to stand it on the bed),
 tooth 0 on `+X`. The outside diameter is `module * (teeth + 2)`.
@@ -471,9 +471,14 @@ tooth 0 on `+X`. The outside diameter is `module * (teeth + 2)`.
   needs `bore=2.5 + fit("hole")`, not `bore=5`.
 - Two gears of the same module mesh at centre distance `module * (z1 + z2) / 2`; turn the second
   by `180 / z2` degrees when `z2` is even.
+- `helix=deg` (-60 to 60) makes a helical gear: the teeth turn round the axis by
+  `h * tan(helix) / pitch_radius` from bottom to top. Two helical gears on parallel shafts mesh when
+  one takes `helix=a` and the other `helix=-a`. `helix_steps=` sets how many bands the twist is
+  split into (default one per 4 degrees of twist, 4 to 32).
 
 Keywords: `teeth` (aliases `z`, `n`), `module` (`m`), `h` (`height`), `pressure_angle` (`pa`),
-`bore` (`bore_r`), `rot, at, z0`. Positional: `teeth, module, h, pressure_angle, bore`.
+`bore` (`bore_r`), `helix`, `helix_steps`, `rot, at, z0`. Positional: `teeth, module, h,
+pressure_angle, bore, helix, helix_steps`.
 
 Returns: one solid.
 
@@ -1352,8 +1357,33 @@ radius is clamped to that with a `WARN: ... clamped to 0.99 ...` line. Walls tha
 lip, up to about 37 degrees) are followed. A rim also stops at 0.9 of the height to the next
 ledge, such as the floor of a tray for `bottom_rim`.
 
-Keywords: `edges, r` (aliases `radius`, `w`, `width`), `segs` (alias `segments`). Positional:
-`edges, r, segs`.
+`shape=` (default `0.5`, the round quarter circle) bends the profile: lower values pull it in
+towards a straight chamfer, higher values push it out towards a square corner with flat ends (a
+squircle, for a softer look on a box). It must lie strictly between 0 and 1. The shape is drawn
+on `vertical`, `top_rim`, `bottom_rim` and `outer_rim` edges, the rims of hollow parts included;
+other selectors keep the round profile and say so in a `WARN:` line, and so does `fillet(r)`
+without a selector on a box. `bevel(edges, w, segs=, shape=)` takes the same keyword; `chamfer`
+has no profile to shape.
+
+```python
+units("mm")
+soft = box(30, 30, 10) | fillet(vertical, 5, segs=12, shape=0.3)
+round = box(30, 30, 10) | fillet(vertical, 5, segs=12) | move(40, 0, 0)
+squircle = box(30, 30, 10) | fillet(vertical, 5, segs=12, shape=0.8) | move(80, 0, 0)
+lip = tray(60, 40, 15) | fillet(top_rim, 1, shape=0.7) | move(0, 50, 0)
+```
+
+```text
+OK [8.90ms] parts=4 unit=mm
+- lip ok size=[60,40,15] at=[-30,30,0] vol=9583.307
+- round ok size=[30,30,10] at=[25,-15,-5] vol=8783.157
+- soft ok size=[30,30,10] at=[-15,-15,-5] vol=8567.912
+- squircle ok size=[30,30,10] at=[65,-15,-5] vol=8962.950
+diff: +lip (vol=9583.307); +round (vol=8783.157); +soft (vol=8567.912); +squircle (vol=8962.950)
+```
+
+Keywords: `edges, r` (aliases `radius`, `w`, `width`), `segs` (alias `segments`), `shape`
+(`fillet` only). Positional: `edges, r, segs`.
 
 Returns: the modified mesh.
 
@@ -1380,9 +1410,10 @@ diff: +a (vol=3964.233); +b (vol=3914.500); +c (vol=3831.622); +coin (vol=1832.0
 
 Gotchas:
 
-- Bevel supports at most 8 segments. The automatic count for a fillet above about 2.8 mm asks
-  for more, so you get a warning such as `WARN: bevel: segs=9 clamped to 8 (supported range 1..=8)`.
-  The part is still built; pass `segs=8` to silence it.
+- Bevel takes up to 32 segments on `vertical`, `top_rim`, `bottom_rim` and `outer_rim`, and up
+  to 8 on other selectors. A larger `segs=` is clamped with a warning such as
+  `WARN: bevel: segs=12 clamped to 8 (supported range 1..=8)`; the part is still built. The
+  automatic count of `fillet` is at most 8, so pass `segs=` for a smoother large rounding.
 - On other shapes, where neither every edge nor the rims can be rounded, the part is left
   unchanged with a `WARN:` line that says what to use instead.
 - A selector that finds no sharp edge, such as `fillet(vertical, 2)` on a `tray` whose corners
@@ -1390,6 +1421,41 @@ Gotchas:
   (`this part has no sharp vertical edges`). Make the corners rounder with the shape's own `r=`.
 - `tray(60, 40, 20) | fillet(2)` warns twice: the top rim is clamped to 0.99 (half the wall) and
   the bottom edge to 1.8 (0.9 of the 2 mm floor).
+
+## Smooth circles
+
+### `chord_tol(d)`
+
+A statement that sets how far the flat facets of a round part may sit inside its true circle, in
+model units. Every `cyl`, `cone`, `sphere`, `torus`, `pipe` and `revolve` made after it gets as
+many segments as that needs (for a circle of radius `r`, the gap in the middle of each side is
+`r * (1 - cos(180 / segs))`), from the `segs=` you gave up to 1024. `chord_tol(0)` turns it off.
+Without it, `segs=` is used as given, within each call's usual limit.
+
+- The run measures every cylinder wall and bore of every part against the budget. The JSON
+  observation lists them as `chord_features` (`part`, `kind` `"shaft"` or `"bore"`, `radius`,
+  `target_tol`, `achieved_dev`, `met`).
+- A part that misses it, such as one made before the `chord_tol()` line, gets a `WARN:` line, and
+  a strict run (the CLI default) fails with `ERR` and exit code 3.
+- A circle that needs more than 1024 segments is built with 1024 and a warning that gives the
+  deviation it reaches.
+
+```python
+units("mm")
+chord_tol(0.02)
+disc = cyl(40, 4, z0=0)
+plate = box(60, 60, 4, z0=0) | cut(cyl(4, 10)) | move(100, 0, 0)
+```
+
+```text
+OK [1.86ms] parts=2 unit=mm
+- disc ok size=[80,80,4] at=[-40,-40,0] vol=20092.966
+- plate ok size=[60,60,4] at=[70,-30,0] vol=14200.228 g=1
+diff: +disc (vol=20092.966); +plate (vol=14200.228)
+```
+
+With `--json`, the first entry of `chord_features` is
+`{"part": "disc", "kind": "shaft", "radius": 40.0, "target_tol": 0.02, "achieved_dev": 0.0197..., "met": true}`.
 
 ## Surface texture
 
@@ -1494,11 +1560,15 @@ These make one parametric script cover several variants.
 | Feature | Example | Notes |
 | --- | --- | --- |
 | Conditional expression | `W = 80 if SIZE == "large" else 60` | Lazy: only the chosen branch is built. Chains: `a if c1 else b if c2 else c`. `else` is required. |
-| Comparisons | `<  >  <=  >=  ==  !=` | Work on numbers and strings. |
-| Logic | `and`, `or`, `not` | `true` and `false` are literals. |
+| Comparisons | `<  >  <=  >=  ==  !=` | Work on numbers and strings; a bare `x`, `y` or `z` compares as its name (`ax == "z"`). Chains read as in Python: `0 <= i < n` is `0 <= i and i < n`. |
+| Logic | `and`, `or`, `not` | `true` and `false` are literals. Short-circuit: in `x != 0 and 10 / x > 2` the right side is not evaluated when `x` is 0. |
+| Comprehension filter | `[i for i in range(10) if i % 3 != 0]` | One or more `if cond` after a `for ... in ...` clause; an item is kept only when all are true, and the body is not built for the others. A conditional list to walk needs brackets: `for x in (a if c else b)`. |
 | List join | `[10, 20] + [30]` | `+` on two lists makes one list. |
 | String join | `"Size " + SIZE`, `"tile_" + i` | `+` with a string on either side joins strings and numbers, left to right: `"tile_" + 3` is `"tile_3"`, `1 + 2 + "x"` is `"3x"`. Put arithmetic in parentheses: `"tile_" + (i + 1)`. |
-| Indexing | `xs[0]`, `xs[-1]` | Negative counts from the end. Out of range is an error. |
+| Indexing | `xs[0]`, `xs[-1]`, `"abc"[0]` | Negative counts from the end. Out of range is an error. A string gives one character. |
+| Slicing | `xs[1:]`, `xs[:-1]`, `xs[::2]`, `xs[::-1]` | As in Python: up to but not including the end bound; out-of-range bounds are clipped. Works on strings too. |
+| List equality | `xs == [0, 0]` | `==` and `!=` compare lists item by item; `<` and `>` on lists are an error. |
+| Function value | `uv(fn=(p, n) -> (p[0], p[2]))`, `vcolor(fn=shade)` | For `fn=` only: called once per face corner with its position and normal. See [Function values](language-and-formats.md#function-values). |
 | Destructuring | `a, b = [x, y]` | The counts must match. Recipes that return pairs use this. |
 | `len(xs)` | `len([1, 2, 3])`, `len("abc")` | Lists and strings. |
 | `sum(xs)` | `sum([10, 20, 30])` | Lists of numbers. |
@@ -1535,6 +1605,7 @@ Gotchas:
   part (a `WARN` says so; `_tiles` is a quiet helper); pipe it (`[...] | flat()`) or wrap it
   (`union([...])`) to make one.
 - `a if cond` without `else` is an error: `expected 'else' after 'if' condition`.
+- There are no `if` blocks: `if x > 0:` is an error that points to `a if cond else b` and to filters.
 - `a, b = [box(1,1,1)]` is an error: `2 names but the right side has 1 values`.
 
 ## Checks that catch silent mistakes

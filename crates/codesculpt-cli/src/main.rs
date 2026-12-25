@@ -8,11 +8,13 @@
 //!   codesculpt convert IN OUT [--from UNIT] [--to UNIT] [--scene] [--yup|--no-yup] [--force]
 //!   codesculpt spec [--dialect pipe|compact] [--topic TOPIC] [--gbnf]
 //!   codesculpt from-blender FILE.blend [-o OUT.sculpt] [--assets DIR] [--unit mm] [--scale K] [--blender PATH]
+//!   codesculpt doctor [--json]
 //!   codesculpt version | --version | -V
 
 mod blend_script;
 mod convert_cmd;
 mod customize;
+mod doctor;
 mod from_blender;
 mod slice_cmd;
 mod view_cmd;
@@ -54,6 +56,7 @@ const USAGES: &[(&str, &str)] = &[
     ("inspect", "codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] <file.(glb|gltf|3mf|obj|stl|ply|off)>"),
     ("convert", convert_cmd::USAGE),
     ("spec", "codesculpt spec [--dialect pipe|compact] [--topic maker|deform|curves|uv|remesh|scene] [--gbnf]"),
+    ("doctor", doctor::USAGE),
     ("version", "codesculpt version | --version | -V"),
 ];
 
@@ -217,6 +220,7 @@ fn main() {
             write_stdout_line(&format!("codesculpt {VERSION}"));
             return;
         }
+        "doctor" => process::exit(doctor::run(&args[1..])),
         "spec" => {
             let mut dialect = Dialect::Pipe;
             let mut gbnf = false;

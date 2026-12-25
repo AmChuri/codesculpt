@@ -1,0 +1,10 @@
+units("mm")
+# coffee mug on a saucer: glazed ceramic, an arched handle and a cup of coffee
+mug = cyl(40, 95, segs=96, z0=8) | cut(cyl(36.5, 95, segs=96, z0=14)) | fillet(top_rim, 1.5)
+  | add(arc_tube(center=(42, 0, 58), rx=20, rz=27, start=-80, end=80, r=6))
+  | mat("glaze", color=(0.15, 0.36, 0.62), roughness=0.18)
+coffee = cyl(36.6, 2, segs=96, z0=86) | mat("coffee", color=(0.24, 0.13, 0.06), roughness=0.05)
+saucer = revolve([(0, 0), (40, 0), (44, 3), (75, 9), (78, 12), (74, 12), (44, 8), (0, 8)], segs=96)
+  | mat("white_glaze", color=(0.95, 0.94, 0.92), roughness=0.2)
+# lit by the equirect map alone (same map orientation as Blender's Environment Texture)
+world(hdri="studio.hdr")

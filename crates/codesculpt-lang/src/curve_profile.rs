@@ -5,7 +5,7 @@
 //! sketch outline), 3D in gives a 3D path. `revolve()` takes (r, z) pairs or a planar 3D curve in
 //! the (r, z, 0) or (r, 0, z) plane. Ported from upstream Sculta PR #390 (Greg Lum).
 
-use crate::pipeline::{warn_if_clamped, whole_count, Val};
+use crate::pipeline::{circle_segs, warn_if_clamped, whole_count, Val};
 use codesculpt_core::curves::{eval_bezier_3d, eval_catmull_rom_3d, eval_nurbs_3d};
 use codesculpt_core::math::Vec3;
 use codesculpt_core::primitives::make_revolve_with_warning;
@@ -103,7 +103,9 @@ pub(crate) fn revolve(
         .ok_or_else(|| format!("{ctx}: missing profile list"))?;
     let profile = revolve_profile(points, ctx)?;
     let segs = whole_count(get_num(1, &["segs", "segments"], Some(32.0))?, ctx)?;
-    warn_if_clamped(scene, "revolve", "segs", segs, 3, 128);
+    // the widest point of the profile draws the biggest circle
+    let r_max = profile.iter().map(|p| p.0).fold(0.0, f64::max);
+    let segs = circle_segs(scene, "revolve", r_max, segs, 3, 128);
     let (mesh, warning) = make_revolve_with_warning(&profile, segs, op_id).map_err(|e| format!("{ctx}: {e}"))?;
     if let Some(msg) = warning {
         // `ctx` is "line N: revolve()"; warnings start with the line only.

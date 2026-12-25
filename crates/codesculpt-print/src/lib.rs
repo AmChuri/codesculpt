@@ -3,9 +3,11 @@
 
 pub mod brief;
 pub mod bvh;
+pub mod calibration;
 pub mod custom_profiles;
 pub mod dfm;
 pub mod export_3mf;
+pub mod gate;
 pub mod heatmap;
 pub mod mcp;
 pub mod orient;
@@ -14,13 +16,23 @@ pub mod units;
 
 pub use brief::{parse_print_target, print_brief, PrintBrief};
 pub use bvh::{BvhTri, ClosestPointHit, RayHit, TriBvh};
+pub use calibration::{
+    resolve_bore_fit, BoreOrientation, CalibrationStatus, FitCalibrationEntry,
+    FitCalibrationProfile, FitResolution,
+};
 pub use dfm::{
-    audit_mesh, audit_scene, CompactDfmIssue, CompactDfmReport, DfmCheckStatus, DfmIssue,
-    DfmOptions, DfmReport, FaceSeverity, PrintStats, SummaryDfmReport,
+    audit_mesh, audit_scene, compute_checked_pose, CheckedPose, CompactDfmIssue, CompactDfmReport,
+    DfmCheckStatus, DfmIssue, DfmOptions, DfmReport, FaceSeverity, PlacementMode, PrintStats,
+    SummaryDfmReport,
 };
 pub use export_3mf::{
     export_3mf_bytes, export_3mf_scene_bytes, export_step_mm_bytes, export_step_scaled_mm_bytes,
     Export3mfOptions,
+};
+pub use gate::{
+    verify_spec_on_mesh, BboxRequirement, BoreAxis, BoreErrors, BoreKind, BoreRequirement,
+    ExpectedBoreValues, FeatureCheckResult, FeatureCheckStatus, MeasuredBoreValues, SpecContract,
+    SpecEvalContext, SpecReport, UncheckedFeature,
 };
 pub use heatmap::{
     build_heatmap_mesh, build_heatmap_scene_mesh, merge_scene_for_heatmap, render_heatmap_png,
@@ -47,6 +59,28 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_PRINTER_ID: &str = "bambu_p1s";
+
+/// Call before writing a model file (and again just before the write). An existing `.3mf` that
+/// CodeSculpt did not write, or that a slicer has saved, is never replaced:
+/// `codesculpt_core::overwrite_guard` decides, and its message is passed on unchanged. The
+/// print 3MF holds `Metadata/project_settings.config`, so a re-export over an earlier
+/// codesculpt-print 3MF is refused too (new name, or the guard's env override).
+pub fn check_model_out(path: &Path) -> std::result::Result<(), String> {
+    codesculpt_core::overwrite_guard::check(path)
+}
+
+/// Call before writing a heatmap PNG: never over an existing `.3mf`, whoever wrote it (the
+/// overwrite env override does not apply, a PNG is never meant to replace a project).
+pub fn check_heatmap_out(path: &Path) -> std::result::Result<(), String> {
+    let is_3mf = path.to_string_lossy().to_lowercase().ends_with(".3mf");
+    if is_3mf && path.exists() {
+        return Err(format!(
+            "'{}' is an existing .3mf; the heatmap PNG will not be written over it. Give a .png path",
+            path.display()
+        ));
+    }
+    Ok(())
+}
 
 /// Canonical length unit written inside exported file coordinates for a given format extension.
 /// glTF 2.0 (`.glb`/`.gltf`) is metres by specification; slicer/CAD formats (`.3mf`/`.step`/`.stl`/`.obj`) are millimetres.

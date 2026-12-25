@@ -395,3 +395,62 @@ fn preview_options_and_dash_prefixed_scripts() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn doctor_reports_the_install_and_checks_the_mcp_root() {
+    let dir = std::env::temp_dir().join(format!("codesculpt-doctor-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let doctor = |root: Option<&std::path::Path>, path: Option<&str>, json: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_codesculpt"));
+        cmd.env_remove("CODESCULPT_MCP_ROOT").env_remove("BLENDER_BIN");
+        if let Some(r) = root {
+            cmd.env("CODESCULPT_MCP_ROOT", r);
+        }
+        if let Some(p) = path {
+            cmd.env("PATH", p);
+        }
+        let args: &[&str] = if json { &["doctor", "--json"] } else { &["doctor"] };
+        run_command(&mut cmd, args, "")
+    };
+
+    // a good root: text and JSON
+    let (code, stdout, stderr) = doctor(Some(&dir), None, false);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.starts_with("codesculpt doctor (") && stdout.contains("mcp_root:   ok (") && stdout.trim_end().ends_with("OK"), "{stdout}");
+    let (code, stdout, _) = doctor(Some(&dir), None, true);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["mcp_root"]["status"], "ok");
+    assert_eq!(v["cli"]["version"], env!("CARGO_PKG_VERSION"));
+    assert!(v["slicers"].is_object() && v.get("blender").is_some() && v.get("node").is_some(), "{v}");
+
+    // nothing on PATH: optional programs are missing, still ok
+    let (code, stdout, _) = doctor(None, Some(""), true);
+    assert_eq!(code, 0, "{stdout}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["node"], serde_json::Value::Null);
+    assert_eq!(v["mcp_root"]["status"], "unrestricted");
+
+    // a root that is not a folder fails with exit 1 and says why
+    let (code, stdout, _) = doctor(Some(&dir.join("missing")), None, true);
+    assert_eq!(code, 1, "{stdout}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["mcp_root"]["status"], "error");
+    assert!(v["mcp_root"]["error"].as_str().unwrap().contains("not a folder"), "{v}");
+    let (code, stdout, _) = doctor(Some(&dir.join("missing")), None, false);
+    assert_eq!(code, 1);
+    assert!(stdout.contains("mcp_root:   ERROR") && stdout.contains("ERR: doctor"), "{stdout}");
+
+    // an unknown flag is a usage error; --help prints the usage
+    let (code, _, stderr) = run_codesculpt(&["doctor", "--bogus"], "");
+    assert_eq!(code, 2);
+    assert!(stderr.contains("codesculpt doctor [--json]"), "{stderr}");
+    let (code, stdout, _) = run_codesculpt(&["doctor", "--help"], "");
+    assert_eq!(code, 0);
+    assert!(stdout.contains("codesculpt doctor [--json]"), "{stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

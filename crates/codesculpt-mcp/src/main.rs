@@ -1,4 +1,4 @@
-//! codesculpt-mcp: Compact stdio JSON-RPC 2.0 MCP server (~1,400 o200k tokens across 4 tools).
+//! codesculpt-mcp: Compact stdio JSON-RPC 2.0 MCP server (~1,430 o200k tokens across 4 tools).
 //!
 //! Tools:
 //!   1. `eval`    — Execute transactional CodeSculpt-Pipe code; returns compact state & spatial diff
@@ -7,9 +7,14 @@
 //!   4. `export`  — Export `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.ply`, `.off`, `.amf`, `.x3d`, `.dae`, `.usda`,
 //!      `.usdz`, `.svg`, `.blend` (via Blender bridge), or 4-view `.png`
 //!
+//! Prompts (`print-part`, `fit-parts`, `review-model`) and the spec as resources
+//! (`codesculpt://spec`, `codesculpt://spec/<topic>`) come from `prompts.rs`; they add nothing to
+//! `tools/list`.
+//!
 //! `--http [ADDR]` serves the same tools as a remote MCP server (Streamable HTTP, see `remote.rs`).
 
 mod http;
+mod prompts;
 mod remote;
 
 use codesculpt_core::anim;
@@ -1219,11 +1224,21 @@ fn main() {
                 "id": id,
                 "result": {
                     "protocolVersion": "2024-11-05",
-                    "capabilities": { "tools": {} },
+                    "capabilities": { "tools": {}, "prompts": {}, "resources": {} },
                     "serverInfo": { "name": "codesculpt-mcp", "version": env!("CARGO_PKG_VERSION") }
                 }
             }),
             "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+            "prompts/list" => json!({ "jsonrpc": "2.0", "id": id, "result": prompts::prompts_list() }),
+            "prompts/get" => match prompts::prompt_get(req.get("params").unwrap_or(&Value::Null)) {
+                Ok(res) => json!({ "jsonrpc": "2.0", "id": id, "result": res }),
+                Err(msg) => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": prompts::INVALID_PARAMS, "message": msg } }),
+            },
+            "resources/list" => json!({ "jsonrpc": "2.0", "id": id, "result": prompts::resources_list() }),
+            "resources/read" => match prompts::resource_read(req.get("params").unwrap_or(&Value::Null)) {
+                Ok(res) => json!({ "jsonrpc": "2.0", "id": id, "result": res }),
+                Err((code, msg)) => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": msg } }),
+            },
             "tools/list" => json!({
                 "jsonrpc": "2.0",
                 "id": id,

@@ -1,0 +1,10 @@
+units("mm")
+# box-projected photo texture (colour, roughness and bump maps, one repeat per 40 mm) on a crate and a column
+floor = box(400, 300, 4, at=(0, 0, -2)) | mat("floor", color=(0.6, 0.6, 0.6), roughness=0.8)
+crate = box(70, 70, 70, at=(-40, 0, 35))
+  | mat("brick", map="brick.png", rough_map="brick_rough.png", bump_map="brick_bump.png", tile=40)
+column = cyl(28, 110, segs=64, z0=0) | move(50, 20, 0)
+  | mat("brick", map="brick.png", rough_map="brick_rough.png", bump_map="brick_bump.png", tile=40)
+camera((250, -330, 200), (5, 5, 45), fov=30)
+light("area", at=(250, -150, 300), look=(0, 0, 0), power=5, size=200, name="key")
+world(color=(0.381, 0.381, 0.381), backdrop=false)

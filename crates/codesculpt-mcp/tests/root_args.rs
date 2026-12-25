@@ -149,3 +149,44 @@ fn relative_paths_land_in_the_root_when_started_outside_it() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Prompts and resources over stdio: compiled-in text, so a `--root` server serves them and
+/// still reads no file for a resource URI.
+#[test]
+fn prompts_and_resources_read_no_files() {
+    use std::io::Write;
+    let base = std::env::temp_dir().join(format!("codesculpt_mcp_resources_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(base.join("secret.txt"), "secret").unwrap();
+    let secret = base.join("secret.txt");
+    let requests = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"codesculpt://spec/expect"}}"#.to_string(),
+        format!(r#"{{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{{"uri":"file://{}"}}}}"#, secret.display()),
+        format!(r#"{{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{{"uri":"{}"}}}}"#, secret.display()),
+        r#"{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"print-part","arguments":{"part":"a hook"}}}"#.to_string(),
+    ];
+    let mut child = Command::new(env!("CARGO_BIN_EXE_codesculpt-mcp"))
+        .args(["--root", base.to_str().unwrap()])
+        .env_remove("CODESCULPT_MCP_ROOT")
+        .env_remove("CODESCULPT_MCP_LOG")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn codesculpt-mcp");
+    child.stdin.take().unwrap().write_all(format!("{}\n", requests.join("\n")).as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let lines: Vec<serde_json::Value> = String::from_utf8_lossy(&out.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    let caps = &lines[0]["result"]["capabilities"];
+    assert!(caps["prompts"].is_object() && caps["resources"].is_object(), "{caps}");
+    assert!(lines[1]["result"]["contents"][0]["text"].as_str().unwrap().contains("expect("));
+    for l in &lines[2..4] {
+        assert_eq!(l["error"]["code"], -32002, "{l}");
+        assert!(!l.to_string().contains("\"secret\""), "{l}");
+    }
+    assert!(lines[4]["result"]["messages"][0]["content"]["text"].as_str().unwrap().starts_with("Make a hook for 3D printing"));
+    let _ = std::fs::remove_dir_all(&base);
+}

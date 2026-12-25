@@ -551,6 +551,42 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
     encoding: "utf-8",
   });
   assert.equal(JSON.parse(mcpInit.stdout).result.serverInfo.version, cargoVersion, mcpInit.stdout + mcpInit.stderr);
+  assert.deepEqual(Object.keys(JSON.parse(mcpInit.stdout).result.capabilities), ["tools", "prompts", "resources"]);
+
+  // MCP prompts and spec resources (as native): compiled-in text, no file is read for a URI
+  const secretFile = join(tmp, "secret.txt");
+  writeFileSync(secretFile, "secret");
+  const mcpPrompts = spawnSync(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs"), "--root", tmp], {
+    input:
+      [
+        { jsonrpc: "2.0", id: 1, method: "prompts/list" },
+        { jsonrpc: "2.0", id: 2, method: "prompts/get", params: { name: "fit-parts", arguments: { parts: "a lid for a 50 mm box", fit: "snug" } } },
+        { jsonrpc: "2.0", id: 3, method: "prompts/get", params: { name: "nope" } },
+        { jsonrpc: "2.0", id: 4, method: "resources/list" },
+        { jsonrpc: "2.0", id: 5, method: "resources/read", params: { uri: "codesculpt://spec/expect" } },
+        { jsonrpc: "2.0", id: 6, method: "resources/read", params: { uri: `file://${secretFile}` } },
+        { jsonrpc: "2.0", id: 7, method: "resources/read", params: { uri: secretFile } },
+        { jsonrpc: "2.0", id: 8, method: "resources/read", params: { uri: "codesculpt://spec" } },
+        { jsonrpc: "2.0", id: 9, method: "tools/list" },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    encoding: "utf-8",
+  });
+  const pr = new Map(mcpPrompts.stdout.trim().split("\n").map((l) => JSON.parse(l)).map((r) => [r.id, r]));
+  assert.deepEqual(pr.get(1).result.prompts.map((p) => p.name), ["print-part", "fit-parts", "review-model"]);
+  const fitText = pr.get(2).result.messages[0].content.text;
+  assert.ok(fitText.startsWith("Make a lid for a 50 mm box so they fit") && fitText.includes('clearance="snug"'), fitText);
+  assert.equal(pr.get(3).error.code, -32602);
+  const uris = pr.get(4).result.resources.map((r) => r.uri);
+  assert.deepEqual(uris, ["codesculpt://spec", ...["maker", "deform", "curves", "uv", "remesh", "scene", "expect", "params", "anim"].map((t) => `codesculpt://spec/${t}`)]);
+  assert.ok(pr.get(5).result.contents[0].text.includes("expect("), JSON.stringify(pr.get(5)));
+  for (const id of [6, 7]) {
+    assert.equal(pr.get(id).error.code, -32002, JSON.stringify(pr.get(id)));
+    assert.ok(!JSON.stringify(pr.get(id)).includes('"secret"'));
+  }
+  assert.ok(pr.get(9).result.tools[0].description.endsWith(pr.get(8).result.contents[0].text), "codesculpt://spec is eval's spec");
+  assert.equal(pr.get(9).result.tools.length, 4);
 
   const boxInput = { input: "p = box(1,1,1)\n", encoding: "utf-8" };
   const critique = execFileSync(process.execPath, [cli, "eval", "--critique", "--raw-box"], boxInput);

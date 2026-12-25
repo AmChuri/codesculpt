@@ -123,8 +123,8 @@ fn comprehension_iterates_any_list() {
 
     let e = err("xs = [x for x in 123]");
     assert!(e.contains("expected 'range(...)' or list after 'in'") && e.contains("123"), "{e}");
-    let big = format!("[{}]", vec!["0"; 513].join(", "));
-    assert!(err(&format!("xs = [x for x in {big}]")).contains("exceeds limit (512)"));
+    let big = format!("[{}]", vec!["0"; 2049].join(", "));
+    assert!(err(&format!("xs = [x for x in {big}]")).contains("exceeds limit (2048)"));
     assert!(err("xs = [x for x in]").contains("expected 'range(...)' or list after 'in'"));
 }
 

@@ -86,8 +86,33 @@
 - Print MCP replies are compact JSON (about 30% fewer bytes), and `top_candidates` lists up to 5
   runner-up orientations by score without repeating `best` (upstream #797).
 
+- `codesculpt doctor [--json]`: version, platform, MCP roots, slicers and Blender found, customizer
+  build. It only checks files; it runs nothing and uses no network (upstream #757).
+- MCP prompts (`print-part`, `fit-parts`, `review-model`) and the spec as resources
+  (`codesculpt://spec` and `codesculpt://spec/<topic>`), in the native, npm and hosted servers.
+  Resources are fixed text: no URI reads a file (upstream #859).
+- codesculpt-print: `--placement fixed|auto` (export keeps your coordinates by default, check
+  can report the bed pose), `--spec` bore/size contracts verified on the mesh, `--calibration`
+  measured bore corrections, and a `fit` command for the bore of a shaft with a named clearance
+  (default `slip`, 0.25 mm per side, the same presets as `fit()` and `expect()`).
+
+- Render benchmark against Blender 5.2 (`bench/render_bench.py`, results in
+  `bench/results/render_2026-12-25.md` with a contact sheet): studio, lit, HDRI, textured stills,
+  quick previews and turntable GIFs, matched camera, lights, samples and denoising.
+
+- Language features from upstream Sculta 0.5: comprehension filters (`[e for x in xs if c]`),
+  chained comparisons, list and string slicing, `exp`/`log`/`sign`/`hypot`/`linspace`,
+  `deform("shear")`, `hull()`, `ellipse`/`superellipse`/`lens` outlines, `nurbs_surface()`, helical
+  gears (`gear(..., helix=)`), bevel and fillet profile `shape=`, `chord_tol()` (round parts get
+  enough segments for a chord error you choose), function values (`(p, n) -> expr`) for
+  `uv(fn=)` and `vcolor(fn=)`, and `box_uv()` grain and atlas UVs. Example:
+  `examples/maker/gear-stand.sculpt`.
+
 ### Fixed
 
+- codesculpt-print never writes over a `.3mf` that a slicer saved or another program wrote
+  (CLI and MCP export, orient and prep, and heatmap PNGs), the same rule as `codesculpt` itself.
+  It was the one writer without the check.
 - Cutting a sphere from a cylinder of the same radius on its axis no longer fails strict mode
   with "self-intersecting surface" (upstream #802).
 - `bend()` (and other deforms) on a part with several shells no longer turns an outer shell

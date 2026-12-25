@@ -16,7 +16,7 @@ Authoritative specification for CodeSculpt's two modeling dialects, semantic sel
 
 | Dialect | CLI `--dialect` values | Structure | Formal grammar |
 | --- | --- | --- | --- |
-| `CodeSculpt-Pipe` (default) | `pipe`, `codesculpt-pipe`, `a`, `default` | Expression pipeline: `name = prim \| op \| op` with multi-line `\|` (see [Line breaks](#line-breaks)), macros (`def name(p1, p2=default) = expr`), list comprehensions (`[expr for i in range(n)]`, 1/2/3-arg `range`), arithmetic (`+ - * / % sqrt sin cos tan asin acos atan atan2 abs deg rad floor ceil round min max clamp pow rand len sum pi`, see [Expression maths](#expression-maths)), keyword arguments, and coordinate lists `at=[(x,y,z), ...]`. | `grammar/codesculpt_pipe.gbnf` (`spec --gbnf`) |
+| `CodeSculpt-Pipe` (default) | `pipe`, `codesculpt-pipe`, `a`, `default` | Expression pipeline: `name = prim \| op \| op` with multi-line `\|` (see [Line breaks](#line-breaks)), macros (`def name(p1, p2=default) = expr`), list comprehensions (`[expr for i in range(n)]`, 1/2/3-arg `range`, `if cond` filters), [function values](#function-values) for `fn=` (`(p, n) -> expr`), arithmetic (`+ - * / % sqrt sin cos tan asin acos atan atan2 abs exp log hypot sign deg rad floor ceil round min max clamp pow rand len sum linspace pi`, slices `xs[a:b:c]`, see [Expression maths](#expression-maths)), keyword arguments, and coordinate lists `at=[(x,y,z), ...]`. | `grammar/codesculpt_pipe.gbnf` (`spec --gbnf`) |
 | `CodeSculpt-DSL` (compact) | `compact`, `dsl`, `codesculpt-dsl`, `b` | Line-oriented imperative statements (`new`, `add`, `sub`, `int`, `bev`, `shl`, `ext`, `ins`, `subdiv`, `mov`, `rot`, `scl`, `z0`, `mir`, `del`, `ckpt`, `rb`, `undo`, `units`). | Built-in EBNF (`spec --dialect compact`) |
 
 ## Line breaks
@@ -47,7 +47,7 @@ A script runs under limits that stop a runaway loop in the playground or on a se
 | --- | --- | --- |
 | `def` calls inside one another | 16 | Build repeated values with a list comprehension, not recursion. |
 | `def` calls | 1,000,000 | Call a `def` once per row (`def row(y) = [(x, y, h) for x in range(n)]`) or write the expression inline. |
-| Items in one `range()` or list a comprehension walks | 512 | Use a coarser grid or `array()`/`radial()`/`inst()`. |
+| Items in one `range()` or list a comprehension walks | 2,048 | Use a coarser grid or `array()`/`radial()`/`inst()`. |
 | Comprehension steps, all comprehensions together | 1,000,000 | Use a coarser grid or `array()`/`radial()`/`inst()`. |
 | Evaluation work (tokens stepped through, plus 16 per `def` call) | 50,000,000 (about 5 s) | Fewer or coarser points, shorter `def` bodies. |
 
@@ -68,6 +68,11 @@ Every expression in `CodeSculpt-Pipe` can use these, inside `at=[...]` comprehen
 | `len(xs)` | Count the top-level items in a list or the Unicode scalar values in a string. | The input is neither a list nor a string |
 | `sum(xs)` | Add the numbers in a list from left to right. An empty list gives zero. | The input is not a numeric list or the total is non-finite |
 | `pow(base, exp)` | `base` raised to `exp`. | A result that is not finite, such as `pow(-8, 1/3)` |
+| `exp(x)`, `log(x)` | `e` raised to `x`; natural logarithm. | `log` of `x <= 0`; a result that is not finite |
+| `hypot(x, y)` | Length of `(x, y)`, `sqrt(x*x + y*y)` without overflow. | - |
+| `sign(x)` | `-1`, `0` or `1`. | - |
+| `linspace(start, stop, n)` | A list of `n` evenly spaced numbers from `start` to `stop`, both included (`n = 1` gives `[start]`). Use it in a comprehension: `[cyl(1, 5, at=(x, 0, 0)) for x in linspace(-20, 20, 5)]`. | `n` is not a whole number from 1 to 2,048 |
+| `xs[a:b]`, `xs[a:b:c]` | Slice of a list or string, as in Python: from `a` up to but not including `b`, every `c`th item. Bounds may be left out (`xs[1:]`, `xs[:-1]`) and count from the end when negative; `xs[::-1]` reverses. Out-of-range bounds are clipped. A string also takes a single index (`s[0]` is its first character). | A bound or step that is not a whole number, or a step of `0` |
 | `rand(i, seed=0)` | A number in `[0, 1)` fixed by `i` and `seed`. It has no state, so the same whole-number arguments give the same number on every run, platform and call order; use the loop index and a literal seed, as in `rand(i, 7)`. | `i` or `seed` is not a whole number from `-2^32` to `2^32` |
 
 A zero result is always `0`, never `-0`, and a result that is not finite is an error.
@@ -140,6 +145,46 @@ A frame that fails stops the run and names the frame, its time and the fix, for 
 
 Frames are evaluated and drawn on every core in the native CLI and MCP server. The npm package's WebAssembly session has `session.animate(code, { format: "gif" })`, which runs on one core; the npm CLI and npm MCP server render frame 0 only.
 
+## Function values
+
+`uv(fn=...)` and `vcolor(fn=...)` take a function and call it once for every corner of every face
+(or of the faces `faces=` picks), with the corner's position `p` and its face's normal `n`, each
+an `(x, y, z)` list. Write the function inline as `(p, n) -> expr` or `p -> expr`, keep it in a
+variable (`f = (p, n) -> ...`, then `fn=f`), or name a `def` (`fn=shade` or `fn="shade"`).
+
+- `uv(fn=...)` gives a `(u, v)` pair. It sets those UVs and nothing else: `angle=` and `margin=`
+  belong to the automatic `unwrap()`.
+- `vcolor(fn=...)` gives `(r, g, b)` or `(r, g, b, a)` from 0 to 1 (larger and smaller values are
+  held to that range). `multiply=true` multiplies the colours already on the face.
+- A conditional is part of the body: `p -> (1, 0, 0) if p[2] > 0 else (0, 0, 1)`. The body ends
+  at the `,` or `)` that ends the argument.
+- One call runs the function at most 262,144 times (corners); `decimate()` a dense part or pick
+  `faces=`. The calls count towards the run's `def` call limit.
+
+```python
+units("mm")
+def shade(p, n) = (0.4 + 0.6 * n[2], 0.3, 0.2)
+tile = box(40, 40, 4) | uv(fn=(p, n) -> (p[0] / 40, p[1] / 40), faces=top)
+dish = cyl(20, 6) | vcolor(fn=shade) | move(60, 0, 0)
+cone_top = cone(10, 0, 20) | vcolor(fn=p -> (1, 0.8, 0) if p[2] > 0 else (0.2, 0.2, 0.2)) | move(110, 0, 0)
+```
+
+## Box UVs
+
+`part | box_uv(scale=1, axis=, rect=)` projects every face onto the plane of its main normal axis,
+`scale` UV units per model unit, so a texture tiles at the same size on every side (follow it with
+`mat(..., map="wood.jpg", project="uv")`).
+
+- `axis=x|y|z` is the direction of a board's grain: faces that run along it get V along the grain
+  and U across it.
+- `rect=(u0, v0, u1, v1)` fits every face into that tile of a texture atlas. Along a grain, V stays
+  at world scale from `v0`, so a long board repeats the tile instead of stretching it.
+
+```python
+units("mm")
+plank = box(400, 30, 8) | box_uv(scale=0.005, axis=x, rect=(0, 0, 0.25, 1))
+```
+
 ## Core `CodeSculpt-Pipe` primitives
 
 | Primitive | Signature | Notes |
@@ -156,7 +201,10 @@ Frames are evaluated and drawn on every core in the native CLI and MCP server. T
 | `tube` | `tube([(x, y, z), ...], r=0.08)` | Circular tube along a 3D polyline or `bezier()`/`nurbs()` path. |
 | `extrude2d` | `extrude2d([(x, y), ...], z0, z1, holes=)` | Watertight 2D polygon extrusion with optional inner hole loops (up to 32), each strictly inside the outline and apart from the others, with walls of at least 1e-6 of the part's size. |
 | `pipe` | `pipe(ro, ri, h)` | Hollow cylinder (outer radius `ro`, inner radius `ri`); `segs=32`, range 3-128. |
-| `gear` | `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0)` | Involute spur gear; `bore` is the shaft hole's radius (0 = none; a 5 mm shaft is `bore=2.5 + fit("hole")`). Tooth 0 on `+X`; meshing pair at center distance `m*(z1+z2)/2` with gear 2 rotated `180/z2` degrees when `z2` is even, `0` degrees when `z2` is odd). |
+| `gear` | `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0, helix=0, helix_steps=)` | Involute spur gear; `bore` is the shaft hole's radius (0 = none; a 5 mm shaft is `bore=2.5 + fit("hole")`). Tooth 0 on `+X`; meshing pair at center distance `m*(z1+z2)/2` with gear 2 rotated `180/z2` degrees when `z2` is even, `0` degrees when `z2` is odd). `helix=deg` (-60 to 60) twists the teeth into a helical gear; its mate takes `-helix`. `helix_steps` sets the number of twist bands (default one per 4 degrees of twist, 4-32). |
+| `hull` | `hull(a, b, ...)`, `[a, b] \| hull()`, `part \| hull()` | Convex hull of parts and `(x, y, z)` points (lists of them too), as one watertight solid. Two cylinders give a rounded slot; spheres give a capsule. Up to 50,000 points: `decimate()` large parts first. Points that all lie in one plane are an error. |
+| `nurbs_surface` | `nurbs_surface(grid, degree_u=3, degree_v=3, tol=, t=0.02, wrap_u=false, weights=)` | Smooth NURBS surface through a control grid (rows of `(x, y, z)` of equal length, up to 4,096 points), refined until the chord error is below `tol` (default 1/500 of the grid's size), then thickened `t` into a solid like `sheet`. `wrap_u=true` (alias `closed`) closes each row into a loop, for a vase wall. `weights` is a grid of positive numbers of the same shape. |
+| `ellipse`, `superellipse`, `lens` | `ellipse(rx, ry=rx, segs=32, at=(x, y))`, `superellipse(a, b=a, n=4, segs=64, at=)`, `lens(a, b, segs=32, at=)` | 2D outlines `[(x, y), ...]` for `extrude2d`, `loft` and `sweep`, centred on `at`. `superellipse` with `n=2` is an ellipse, a bigger `n` is squarer (`n` from 0.1 to 64). `lens` is an almond `a` long and `b` wide, pointed at both ends; `b` may not exceed `a`. |
 | `loft` | `loft([(z, [(x, y), ...]), ...])` | Lofted solid between planar cross-sections at heights `z`. Equal-size profiles connect their original corners directly. With different vertex counts, `segs` (default 24, range 8-128) sets the ring size: shorter profiles gain points along edges, longer ones are resampled by perimeter and may lose corners. |
 | `thread` | `thread(r0, r1, pitch, turns)` | Helical screw thread solid (`r0`/`r_minor`, `r1`/`r_major`). |
 | `sweep` | `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` | Parallel-transport 3D rail sweep with optional taper and twist. `closed=true` joins the last point to the first; on a path that does not lie in a plane (a knot) the frame's turn round the loop is spread evenly, so the seam does not pinch. A path that repeats its first point at the end is closed. |
@@ -168,11 +216,11 @@ Frames are evaluated and drawn on every core in the native CLI and MCP server. T
 | --- | --- |
 | Booleans | `add(b, at=)`, `cut(b, at=)`, `intersect(b)` (`at` accepts `(x,y,z)` or `[(x,y,z), ...]`; `fillet=r, segs=6` rounds the seam where the two solids meet) |
 | Patterns and symmetry | `mirror(x\|y\|z)`, `array(n, step)` / `pattern_linear(n, step)`, `radial(n, r=, axis=z)` / `pattern_radial(n, r=, axis=z)` |
-| Topology modifiers | `shell(t, open_top=true)`, `subsurf(levels=1, crease=false)`, `bevel(edges, w, segs=1)`, `extrude(faces, d)`, `inset(faces, amt, depth=0)` (a border `amt` wide, the inner part moved `depth` along the normal; selected faces that share edges in one plane, such as a cap a boolean split into triangles, are inset as one region: one border along its outer edge and round each hole, and an edge that shrinks to nothing on the way drops out) |
+| Topology modifiers | `shell(t, open_top=true)`, `subsurf(levels=1, crease=false)`, `bevel(edges, w, segs=1, shape=0.5)` (`shape` bends the round profile: lower is flatter, higher is squarer; see [Edges](maker.md#edges)), `extrude(faces, d)`, `inset(faces, amt, depth=0)` (a border `amt` wide, the inner part moved `depth` along the normal; selected faces that share edges in one plane, such as a cap a boolean split into triangles, are inset as one region: one border along its outer edge and round each hole, and an edge that shrinks to nothing on the way drops out) |
 | Transforms and placement | `move(x, y, z)`, `rot(rx, ry, rz)`, `scale(sx, sy, sz)`, `align(x\|y\|z, min\|center\|max, val)`, `on(base, gap=0)`, `align_z0(z)` |
 | Materials | `mat(name, color=(r, g, b[, a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r, g, b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)`, `color(r, g, b[, a], alpha=)` (display sRGB converted to linear RGB in glTF `.glb` export; channels are `0..1`, so divide 0-255 values by 255, and out-of-range values are clamped with a `WARN`). Photo maps: `mat(name, map=, rough_map=, bump_map=, normal_map=, maps=, bump=, tile=, project=)`, see [Photo textures](#photo-textures). |
-| Export pivots & smoothing | `pivot("origin"\|"center"\|"base")` and `smooth(50)` / `flat()` as bare statements set scene export defaults (parts are auto-smoothed at 35 degrees otherwise); `part \| pivot("base")` or `part \| pivot((x, y, z))` sets one part's glTF node origin; bare `obj_up("y"\|"z")` sets the up axis of `.obj` exports (default `"z"`) |
-| Queries, state, and units | `clearance(a, b)`, `section(part, z)`, `units("m\|cm\|mm\|um\|in\|ft")`, `checkpoint(tag)`, `rollback(tag)`, `undo()`, `del(name)` |
+| Export pivots & smoothing | `pivot("origin"\|"center"\|"base")` and `smooth(50)` / `flat()` as bare statements set scene export defaults (parts are auto-smoothed at 35 degrees otherwise); `part \| smooth(0)` is `part \| flat()`, so that part stays flat whatever the scene default; `part \| pivot("base")` or `part \| pivot((x, y, z))` sets one part's glTF node origin; bare `obj_up("y"\|"z")` sets the up axis of `.obj` exports (default `"z"`) |
+| Queries, state, and units | `clearance(a, b)`, `section(part, z)`, `units("m\|cm\|mm\|um\|in\|ft")`, `chord_tol(d)` (round parts made after it get facets at most `d` inside the circle; see [Smooth circles](maker.md#smooth-circles)), `checkpoint(tag)`, `rollback(tag)`, `undo()`, `del(name)` |
 | Camera | `camera("iso"\|"hero"\|"front"\|"back"\|"left"\|"right"\|"top", fov=35, part=)` frames every rendered part (or the part `part=`) from that side; `camera(dir=(x, y, z))` frames from any direction (where the camera sits, seen from the parts); `camera(at, look, fov=35, up=(0, 0, 1))` places it (`at` and `look` positional or keyword; `look` defaults to the middle of the parts); `ortho=true` and `scale=` (view height, model units; implies `ortho`) for an orthographic view. `fov` is the vertical angle in degrees, as in glTF and three.js. |
 | Lights | `light("area"\|"point"\|"spot"\|"sun", at=, look=, dir=, power=, strength=, color=(1, 1, 1), size=, shape="rect"\|"disc", angle=, name=)`. Only the kind is needed: a light without `at=` is placed above and in front of the parts (`dir=` picks the side, in the same terms as `camera(dir=)`), aims at their middle (or `look=`), and gets the power that lights the parts like the default studio key; such power shows as `~` in the scene line. `power=` is watts for area, point and spot lights; `strength=` (or `power=`) is W/m² for the sun. `size=` is the area light's side (`s` or `(w, h)`; the diameter with `shape="disc"`) or the soft radius of a point or spot light. `angle=` is the spot's full cone (default 40) or the sun's angular diameter (default 1; larger = softer shadows). Lights without `name=` are `light1`, `light2` ... in script order; a light with an existing name replaces it. |
 | Light rigs | `lights("studio"\|"product"\|"rim"\|"outdoor"\|"night")` adds a rig sized to the parts: `studio` key, fill and rim area lights; `product` a key and two tall strip lights; `rim` two back lights and a dim fill; `outdoor` a warm sun plus a cool sky fill; `night` a dim cool moon and a warm lamp. A later `lights()` replaces the earlier rig and keeps hand-made lights; `lights("none")` removes every light. |
@@ -317,10 +365,10 @@ Query via `codesculpt spec --topic <name>`, `npx codesculpt spec --topic <name>`
 
 | Topic | Aliases | Exposed operators / behavior |
 | --- | --- | --- |
-| `maker` | `maker`, `recipes` | Printable parts in mm, on z=0 and centred: `pot`, `tray`, `lidbox`, `plaque`, `star`, `teardrop`, `rrect`, `polyhedron`; joints `peg`, `dovetail`, `snap_hook`, `magnet` and `fit("press"\|"snug"\|"slip"\|"loose"\|"magnet"\|"hole")`; `text3d` fonts; `outline("f.svg", ...)`, `heightmap("img.png", ...)`, `trace("img.png", z0, z1, ...)`; `lithophane("photo.png", ...)`; `\| emboss(...)` / `\| deboss(...)` text on curved faces; `\| displace(...)`, `\| lay_flat()`; `.bambu.3mf` filament slots, `group()` objects, `color_change(z, slot)` and `layer_colors([(z, colour), ...])`; `split_for_bed(part, printer=)`; print plates `copies(part, n)`, `arrange(printer=, bed=, gap=)`, per-object `\| print(layer=, infill=, ...)`; `.html` viewer and `.studio.png` still. Full reference: [Maker toolkit](maker.md), plates in [Print plates](maker.md#print-plates). |
-| `deform` | `deform` | `solidify(t, offset=-1.0, open_top=false)`, `deform("bend"\|"twist"\|"taper", axis=, angle=, factor=, subdivs=)`, `deform("curve", path=, axis=)`, `deform("lattice", corners=[8 Vec3 points in (x,y,z) bit order])` |
-| `curves` | `curves` | `bezier([(x,y,z), ...], segs=24)`, `nurbs([(x,y,z), ...], degree=3, segs=32, weights=)` (alias `bspline`, `spline`; passes through the end points only, `interp=true` through every point), `extrude2d(outer, z0, z1, holes=...)`, `outline(...)`, `heightmap(...)`, `trace(...)`, `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` |
-| `uv` | `uv`, `normals` | `smooth(angle=35, weighted=true)`, `flat()`, `unwrap(angle=45, margin=0.01)`, `vcolor(color=, low=, high=, axis=z, sun=, ...)` (glTF `COLOR_0`), `decimate(ratio=0.5, faces=)` |
+| `maker` | `maker`, `recipes` | Printable parts in mm, on z=0 and centred: `pot`, `tray`, `lidbox`, `plaque`, `star`, `teardrop`, `rrect`, `polyhedron`; joints `peg`, `dovetail`, `snap_hook`, `magnet` and `fit("press"\|"snug"\|"slip"\|"loose"\|"magnet"\|"hole")`; `text3d` fonts; `outline("f.svg", ...)`, `heightmap("img.png", ...)`, `trace("img.png", z0, z1, ...)`; `lithophane("photo.png", ...)`; `\| emboss(...)` / `\| deboss(...)` text on curved faces; `\| displace(...)`, `\| lay_flat()`; `.bambu.3mf` filament slots, `group()` objects, `color_change(z, slot)` and `layer_colors([(z, colour), ...])`; `split_for_bed(part, printer=)`; print plates `copies(part, n)`, `arrange(printer=, bed=, gap=)`, per-object `\| print(layer=, infill=, ...)`; `.html` viewer and `.studio.png` still; `chord_tol(d)` circle accuracy; `fillet(..., shape=)` / `bevel(..., shape=)` profile. Full reference: [Maker toolkit](maker.md), plates in [Print plates](maker.md#print-plates). |
+| `deform` | `deform` | `solidify(t, offset=-1.0, open_top=false)`, `deform("bend"\|"twist"\|"taper", axis=, angle=, factor=, subdivs=)`, `deform("shear", axis=z, factor=0.5 \| angle=, dir=x\|-x\|y\|-y)` (lean with the low end of `axis` kept in place; volume unchanged), `deform("curve", path=, axis=)`, `deform("lattice", corners=[8 Vec3 points in (x,y,z) bit order])` |
+| `curves` | `curves` | `bezier([(x,y,z), ...], segs=24)`, `nurbs([(x,y,z), ...], degree=3, segs=32, weights=)` (alias `bspline`, `spline`; passes through the end points only, `interp=true` through every point), `extrude2d(outer, z0, z1, holes=...)`, `outline(...)`, `heightmap(...)`, `trace(...)`, `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)`, `ellipse`, `superellipse`, `lens` outlines, `hull(...)`, `nurbs_surface(grid, ...)`, `gear(..., helix=)` |
+| `uv` | `uv`, `normals` | `smooth(angle=35, weighted=true)`, `flat()`, `unwrap(angle=45, margin=0.01)`, `vcolor(color=, low=, high=, axis=z, sun=, ...)` (glTF `COLOR_0`), `decimate(ratio=0.5, faces=)`, your own mapping with a [function value](#function-values) `uv(fn=(p, n) -> (u, v), faces=)` and `vcolor(fn=(p, n) -> (r, g, b), faces=, multiply=false)`, `box_uv(scale=1, axis=x\|y\|z, rect=(u0, v0, u1, v1))` (see [Box UVs](#box-uvs)) |
 | `remesh` | `remesh` | `repair(tol=, holes=true, max_hole=500, min_part=0)`, `remesh(voxel_size=0.0)` (`0` = auto `diag/28`), `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)`, `load("path.glb\|3mf\|obj\|stl", yup=, plate=)`, `load("x.blend")` (native, local Blender), `features(part)` |
 | `scene` | `scene` | `camera()`, `light()`, `lights()`, `world()` (the shot, see below), `group("a/b")` parent nodes, `inst(proto, at=[...], rot=, scale=, group=)` shared-mesh copies, `pivot("base"\|"center"\|"origin")`. Multi-object export & rendering (`--scene` in CLI, `scene: true` in MCP `eval`/`export`, for `.glb`, `.blend`, `.obj`, `.3mf`, `.bambu.3mf`, `.stl`, `.step`, `.html`, `.png`, `.studio.png`, and `.svg`; `exportSceneBytes(format)` in JS/TS); `_`-prefixed locals and `del("name")`. |
 | `expect` | `expect`, `checks`, `requirements` | Every `expect()` key with its tolerance and the report-only / strict behaviour (see [Requirements: `expect()`](#requirements-expect)). Not listed in the spec's `Topics` line; the spec's `Check:` line points to it. |
