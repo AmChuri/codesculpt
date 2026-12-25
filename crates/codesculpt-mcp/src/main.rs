@@ -103,7 +103,7 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer" },
-                    "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso"] },
+                    "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso", "camera"] },
                     "print": { "type": "string", "description": "Print check of the plate: a1, a1/petg, p1s..." }
                 },
                 "required": ["code"]
@@ -148,7 +148,7 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer", "description": "PNG px." },
-                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso" }
+                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso|camera" }
                 }
             }
         }
@@ -253,15 +253,16 @@ fn export_options<'a>(args: &'a Value, paths: &[String]) -> Result<ExportOptions
     // JSON numbers like 256.0 are integers too. Only PNG output uses the u32 size.
     let size = opt_arg(args, "size", "an integer", |v| v.as_f64().filter(|n| n.fract() == 0.0))?
         .unwrap_or(512.0);
-    let view = opt_arg(args, "view", "a string", Value::as_str)?.unwrap_or("quad").trim();
+    // no view: the script's camera() when it has one, else the quad sheet
+    let view = opt_arg(args, "view", "a string", Value::as_str)?.unwrap_or("auto").trim();
     if paths.iter().any(|p| Path::new(p).extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))) {
         if !(0.0..=u32::MAX as f64).contains(&size) {
             return Err(format!("ERR: 'size' must be a non-negative 32-bit integer, got {size}"));
         }
         if !matches!(view.to_ascii_lowercase().as_str(),
-            "quad" | "all" | "front" | "f" | "back" | "b" | "right" | "r" | "left" | "l" | "top" | "t" | "iso" | "hero"
+            "quad" | "all" | "front" | "f" | "back" | "b" | "right" | "r" | "left" | "l" | "top" | "t" | "iso" | "hero" | "auto" | "camera"
         ) {
-            return Err("ERR: 'view' must name a preview angle: quad, front, back, right, left, top, or iso".into());
+            return Err("ERR: 'view' must name a preview angle: quad, front, back, right, left, top, iso, or camera".into());
         }
     }
     Ok(ExportOptions { part, is_scene, size: size as usize, view })
@@ -294,6 +295,50 @@ fn export_single_path(
         .map(|s| s.to_lowercase())
         .unwrap_or_default();
 
+    if p.to_ascii_lowercase().ends_with(".studio.png") {
+        // path-traced still: the script's camera, lights and world unless a view was named
+        let t0 = Instant::now();
+        let mut opts = codesculpt_core::studio::StudioOpts::from_env();
+        if size != 512 {
+            opts.set_size(&size.clamp(16, 4096).to_string());
+        }
+        let label = scene.preview_view_label(view).to_string();
+        if !matches!(label.as_str(), "camera" | "quad" | "all") {
+            opts.view = match label.to_ascii_lowercase().as_str() {
+                "f" => "front",
+                "b" => "back",
+                "r" => "right",
+                "l" => "left",
+                "t" => "top",
+                "front" => "front",
+                "back" => "back",
+                "right" => "right",
+                "left" => "left",
+                "top" => "top",
+                _ => "iso",
+            }
+            .to_string();
+            opts.use_camera = false;
+        }
+        let bytes = scene
+            .render_studio_png_bytes(is_scene, part, &opts)
+            .and_then(|bytes| {
+                std::fs::write(&path, &bytes)
+                    .map(|()| bytes)
+                    .map_err(|e| SceneError::OpFailed(e.to_string()))
+            })
+            .map_err(|e| format!("ERR: {e}"))?;
+        scene.mark_rendered();
+        let (w, h) = png_dimensions(&bytes).unwrap_or((opts.width as u32, opts.height as u32));
+        let shown = if label == "camera" { "camera" } else { opts.view.as_str() };
+        let msg = format!(
+            "OK rendered {w}x{h} studio {shown} '{p}' (spp={}) [{:.0}ms]",
+            opts.spp,
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+        return Ok((msg, Some(bytes)));
+    }
+    let note = scene.stage_export_note(&path).map(|n| format!("\nWARN: {n}")).unwrap_or_default();
     if is_scene {
         if ext == "png" {
             let t0 = Instant::now();
@@ -308,7 +353,8 @@ fn export_single_path(
             scene.mark_rendered();
             let (w, h) = png_dimensions(&bytes).unwrap_or((size as u32, size as u32));
             let msg = format!(
-                "OK rendered {w}x{h} scene {view} preview '{p}' (parts={}) [{:.2}ms]",
+                "OK rendered {w}x{h} scene {} preview '{p}' (parts={}) [{:.2}ms]",
+                scene.preview_view_label(view),
                 scene.part_names().len(),
                 t0.elapsed().as_secs_f64() * 1000.0
             );
@@ -331,7 +377,7 @@ fn export_single_path(
                 .map_err(|e| format!("ERR: {e}"))?;
             scene.mark_exported();
             let msg = format!(
-                "OK exported multi-node scene '{p}' ({byte_len} bytes, parts={})",
+                "OK exported multi-node scene '{p}' ({byte_len} bytes, parts={}){note}",
                 scene.part_names().len()
             );
             Ok((msg, None))
@@ -349,7 +395,8 @@ fn export_single_path(
         scene.mark_rendered();
         let (w, h) = png_dimensions(&bytes).unwrap_or((size as u32, size as u32));
         let msg = format!(
-            "OK rendered {w}x{h} {view} preview '{p}' [{:.2}ms]",
+            "OK rendered {w}x{h} {} preview '{p}' [{:.2}ms]",
+            scene.preview_view_label(view),
             t0.elapsed().as_secs_f64() * 1000.0
         );
         Ok((msg, Some(bytes)))
@@ -368,7 +415,7 @@ fn export_single_path(
         let inv = scene.export(&path, part).map_err(|e| format!("ERR: {e}"))?;
         scene.mark_exported();
         let msg = format!(
-            "OK exported '{p}' V={} F={} WT={} NM={} vol={}",
+            "OK exported '{p}' V={} F={} WT={} NM={} vol={}{note}",
             inv.verts,
             inv.faces,
             if inv.watertight { "ok" } else { "BAD" },
@@ -1754,7 +1801,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         assert!(eval_tool["inputSchema"]["properties"]["out"]["description"].as_str().is_some());
         assert_eq!(
             eval_tool["inputSchema"]["properties"]["view"]["enum"],
-            json!(["quad", "front", "back", "right", "left", "top", "iso"])
+            json!(["quad", "front", "back", "right", "left", "top", "iso", "camera"])
         );
 
         let tmp_dir = std::env::temp_dir().join(format!("codesculpt-mcp-ax-{}", std::process::id()));
