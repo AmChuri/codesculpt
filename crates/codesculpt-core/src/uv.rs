@@ -13,6 +13,9 @@ use crate::uv_policy::{
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 
+mod islands;
+pub use islands::indexed_islands;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct UvStats {
     pub charts: usize,

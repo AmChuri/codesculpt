@@ -19,6 +19,9 @@ use smallvec::{smallvec, SmallVec};
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
+mod inset_each;
+pub use inset_each::inset_individual_faces;
+
 /// Extrude selected faces along their average normal (or explicit offset vector),
 /// replacing the selected patch with clean side walls and an extruded cap.
 pub fn extrude_faces(

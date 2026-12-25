@@ -108,6 +108,14 @@
   `uv(fn=)` and `vcolor(fn=)`, and `box_uv()` grain and atlas UVs. Example:
   `examples/maker/gear-stand.sculpt`.
 
+- Core mesh APIs for Rust users from upstream Sculta 0.5: `boundary::winding_plan`,
+  `box_grid::box_frame`/`sharp_box_grid`, `bridge_loops`, `split_edge_fans`, soft-selection
+  weights (`influence`), quad-ring cuts, per-face inset, island and topology reports, weld,
+  dissolve, bisect and unsubdivide plans.
+- codesculpt-cad: workplanes, joints, analytic trimmed solids (exact volume only where it is
+  exact) and a 2D sketch constraint solver, with MCP tools `cad_resolve_workplane` and
+  `cad_solve_sketch`.
+
 ### Fixed
 
 - codesculpt-print never writes over a `.3mf` that a slicer saved or another program wrote

@@ -1,22 +1,33 @@
 #!/usr/bin/env node
 /**
  * codesculpt CLI — cross-platform pure-WASM headless 3D polyhedral modeling engine.
- * Supports: eval, lint, render, draw, inspect, spec, mcp, version, --help
+ * Supports: eval, lint, render, draw, inspect, convert, spec, mcp, version, --help
  */
 
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, resolve } from "node:path";
 import { loadCodeSculpt } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
 import { checkOverwrite } from "./overwrite-guard.mjs";
-import { expandAssetSet, explainAssetError, findAssetSets, findLocalAssets, readAssetFile, readFailure } from "./local-assets.mjs";
+import {
+  expandAssetSet,
+  explainAssetError,
+  findAssetSets,
+  findLocalAssets,
+  gltfBufferPaths,
+  gltfSiblingKey,
+  readAssetFile,
+  readFailure,
+} from "./local-assets.mjs";
 
 const VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
 ).version;
 
-const INSPECT_USAGE = "codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] FILE.(glb|3mf|obj|stl)";
+const INSPECT_USAGE = "codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] FILE.(glb|gltf|3mf|obj|stl|ply|off)";
+const CONVERT_USAGE =
+  "codesculpt convert IN.(glb|gltf|3mf|obj|stl|ply|off) OUT.(glb|obj|stl|3mf|bambu.3mf|step|ply|off|amf|x3d|dae|usda|usdz|html) [--from mm|cm|m|um|in|ft] [--to UNIT] [--scene] [--yup|--no-yup] [--force]";
 
 function printHelp() {
   process.stdout.write(
@@ -27,6 +38,7 @@ function printHelp() {
       `  codesculpt render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso|camera] --out preview.png [file|-]\n` +
       `  codesculpt draw [--scene] --out blueprint.svg|.pdf [file|-]\n` +
       `  ${INSPECT_USAGE}\n` +
+      `  ${CONVERT_USAGE}\n` +
       `  codesculpt spec [--dialect pipe|compact] [--topic maker|deform|curves|uv|remesh|scene] [--gbnf]\n` +
       `  codesculpt mcp\n` +
       `  codesculpt version | --version | -V\n\n` +
@@ -35,7 +47,8 @@ function printHelp() {
       `                        (default without --scene exports ONLY the last-modified part)\n` +
       `  --set NAME=VALUE      Value for the script's param("NAME", ...); repeat for several. With params,\n` +
       `                        --out x.html writes a customizer page (sliders, live updates, downloads)\n` +
-      `  --out, -o FILE        Export (.glb, .obj, .stl, .3mf, .step, .html, .bambu.3mf, .studio.png, .blend);\n` +
+      `  --out, -o FILE        Export (.glb, .obj, .stl, .3mf, .step, .html, .bambu.3mf, .studio.png, .blend,\n` +
+      `                        .ply, .off, .amf, .x3d, .dae, .usda, .usdz);\n` +
       `                        repeat for several files: --out a.3mf --out a.html --out a.studio.png\n` +
       `  --render PNG          Render preview PNG (*.studio.png = path-traced still; --scene for full assembly)\n` +
       `  --spp N               Samples per pixel for *.studio.png (default 64; WASM renders on one core)\n` +
@@ -50,6 +63,7 @@ function printHelp() {
       `EXAMPLES:\n` +
       `  codesculpt eval --scene --out scene.glb --render preview.png scene.sculpt\n` +
       `  codesculpt inspect --unit mm part.stl\n` +
+      `  codesculpt convert part.stl part.usdz --to m\n` +
       `  codesculpt spec --topic deform   # also: curves, uv, remesh, scene\n\n` +
       `EXIT CODES:\n` +
       `  0  Success\n` +
@@ -111,7 +125,9 @@ async function preloadScriptAssets(session, src, inFile) {
     let firstErr = null;
     for (const [i, dir] of tryDirs.entries()) {
       try {
-        session.insertAsset(key, await readAssetFile(resolve(dir, key)));
+        const bytes = await readAssetFile(resolve(dir, key));
+        session.insertAsset(key, bytes);
+        await insertGltfBuffers(session, key, bytes, dir, unread);
         fromCwd ||= i > 0;
         firstErr = null;
         break;
@@ -149,6 +165,25 @@ async function preloadScriptAssets(session, src, inFile) {
 }
 
 /**
+ * The buffer files of the `.gltf` attached as `key` (read from `dir`, the folder `key` is relative
+ * to), attached next to it as the engine looks them up. Files it cannot read go in `unread` when
+ * given, else throw.
+ */
+async function insertGltfBuffers(session, key, bytes, dir, unread = null) {
+  if (!/\.gltf$/i.test(key)) return;
+  for (const rel of gltfBufferPaths(bytes)) {
+    const sib = gltfSiblingKey(key, rel);
+    try {
+      session.insertAsset(sib, await readAssetFile(resolve(dir, sib)));
+    } catch (err) {
+      const why = readFailure(err, `'${resolve(dir)}'`);
+      if (!unread) throw new Error(`cannot read glTF buffer '${rel}': ${why}`);
+      unread.set(sib, why);
+    }
+  }
+}
+
+/**
  * `codesculpt inspect`: a mesh file's invariants and features, as the native CLI prints them.
  * The file is read here (at most MAX_ASSET_BYTES) and handed to the WASM engine by its file name.
  */
@@ -182,7 +217,7 @@ async function runInspect(args) {
       usageErr(`unexpected extra argument '${a}' for 'codesculpt inspect'`);
     }
   }
-  if (file === null) usageErr("'codesculpt inspect' requires a mesh file (.glb, .3mf, .obj, or .stl)");
+  if (file === null) usageErr("'codesculpt inspect' requires a mesh file (.glb, .gltf, .3mf, .obj, .stl, .ply, .off)");
 
   const engine = await loadCodeSculpt();
   const session = engine.createSession();
@@ -204,6 +239,7 @@ async function runInspect(args) {
       }
       const key = basename(file);
       session.insertAsset(key, bytes);
+      await insertGltfBuffers(session, key, bytes, dirname(file));
       report = session.inspectAsset(key, { yup, full });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -213,6 +249,107 @@ async function runInspect(args) {
       return;
     }
     process.stdout.write((asJson ? JSON.stringify(report) : report.text) + "\n");
+  } finally {
+    session.free();
+  }
+}
+
+const CONVERT_OUTPUTS = ".glb, .obj, .stl, .3mf, .bambu.3mf, .step, .ply, .off, .amf, .x3d, .dae, .usda, .usdz, .html";
+
+/** The format `convert` writes to `path` (core `convert::output_format`), or a usage error. */
+function convertFormat(path) {
+  if (path.toLowerCase().endsWith(".bambu.3mf")) return "bambu.3mf";
+  const ext = extname(path).replace(/^\./, "").toLowerCase();
+  if (["glb", "obj", "stl", "3mf", "step", "stp", "html", "ply", "off", "amf", "x3d", "dae", "usda", "usdz"].includes(ext)) return ext;
+  if (!ext) return { err: `convert: '${path}' has no extension; the output format comes from it (${CONVERT_OUTPUTS})` };
+  return { err: `convert: cannot write '.${ext}' (supported: ${CONVERT_OUTPUTS}); render pictures with \`codesculpt render\`` };
+}
+
+/** A unit name as core `Unit::parse` reads it, or a usage error. */
+function convertUnit(name) {
+  const units = {
+    m: ["m", "meter", "meters", "metre", "metres"],
+    mm: ["mm", "millimeter", "millimeters", "millimetre", "millimetres"],
+    cm: ["cm", "centimeter", "centimeters", "centimetre", "centimetres"],
+    um: ["um", "micron", "microns", "micrometer", "micrometers", "micrometre", "micrometres"],
+    in: ["in", "inch", "inches"],
+    ft: ["ft", "foot", "feet"],
+  };
+  const low = name.trim().toLowerCase();
+  const hit = Object.keys(units).find((u) => units[u].includes(low));
+  return hit ?? { err: `unknown unit '${low}' (valid: m, cm, mm, um, in, ft)` };
+}
+
+/**
+ * `codesculpt convert IN OUT`: read a mesh file and write it in the format of OUT's extension,
+ * as the native CLI does. An existing OUT is kept unless `--force`; an existing `.3mf` that
+ * CodeSculpt did not write (or a slicer saved since) is never replaced, `--force` or not.
+ */
+async function runConvert(args) {
+  if (args.some((a) => a === "--help" || a === "-h")) {
+    process.stdout.write(`USAGE:\n  ${CONVERT_USAGE}\n\nRun 'codesculpt --help' for every subcommand.\n`);
+    return;
+  }
+  const convertErr = (msg) => usageErr(`${msg}. Usage: ${CONVERT_USAGE}`);
+  let from = "mm";
+  let to = null;
+  let scene = false;
+  let yup = null;
+  let force = false;
+  const files = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--from" || a === "--to") {
+      const v = args[i + 1];
+      if (v === undefined || v.startsWith("--")) convertErr(`${a} requires a unit (mm, cm, m, um, in, ft)`);
+      const unit = convertUnit(v);
+      if (unit.err) convertErr(unit.err);
+      if (a === "--from") from = unit;
+      else to = unit;
+      i++;
+    } else if (a === "--scene") {
+      scene = true;
+    } else if (a === "--yup") {
+      yup = true;
+    } else if (a === "--no-yup") {
+      yup = false;
+    } else if (a === "--force" || a === "-f") {
+      force = true;
+    } else if (a.startsWith("-") && a !== "-") {
+      convertErr(`unknown flag '${a}' for \`codesculpt convert\``);
+    } else {
+      files.push(a);
+    }
+  }
+  if (files.length !== 2) convertErr("`codesculpt convert` takes an input file and an output file");
+  const [input, output] = files;
+  const format = convertFormat(output);
+  if (format.err) convertErr(format.err);
+  if (/\.(stl|3mf|ply|off|blend)$/i.test(input) && yup !== null) {
+    const kind = { stl: "STL", "3mf": "3MF", ply: "PLY", off: "OFF", blend: ".blend" }[extname(input).slice(1).toLowerCase()];
+    process.stderr.write(
+      `WARN: --yup/--no-yup has no effect on ${kind} files, which are read as written (Z-up); it applies to .glb, .gltf and .obj\n`
+    );
+  }
+  await checkOverwrite(output);
+  if (!force && existsSync(output)) throw new Error(`'${output}' exists; pass --force to replace it`);
+
+  const engine = await loadCodeSculpt();
+  const session = engine.createSession();
+  try {
+    let bytes;
+    try {
+      bytes = await readAssetFile(input);
+    } catch (err) {
+      const why = readFailure(err, "");
+      throw new Error(why.includes(input) ? why : `cannot read '${input}': ${why}`);
+    }
+    const key = basename(input);
+    session.insertAsset(key, bytes);
+    await insertGltfBuffers(session, key, bytes, dirname(input));
+    const result = session.convertAsset(key, output, { from, to, scene, yup, input });
+    await writeFile(output, result.bytes);
+    process.stdout.write(result.report.text + "\n");
   } finally {
     session.free();
   }
@@ -246,6 +383,11 @@ async function main() {
 
   if (cmd === "inspect") {
     await runInspect(args.slice(1));
+    return;
+  }
+
+  if (cmd === "convert") {
+    await runConvert(args.slice(1));
     return;
   }
 

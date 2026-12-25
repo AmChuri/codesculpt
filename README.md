@@ -62,8 +62,8 @@ adds the maker toolkit on top. See [NOTICE.md](NOTICE.md) and [CHANGELOG.md](CHA
   measured on real FDM prints, not guesses.
 - **Everything out in one call.** Several `--out` files at once: `.bambu.3mf`, `.stl`, `.3mf`,
   `.glb`, `.step` (`group()` paths become nested assemblies), a self-contained `.html` viewer and a
-  path-traced `.studio.png`. The same script gives the same bytes on every run, and a `.3mf` your
-  slicer saved is never overwritten.
+  path-traced `.studio.png`, plus `.usdz` / `.usda`, `.dae`, `.x3d`, `.amf`, `.ply` and `.off`. The
+  same script gives the same bytes on every run, and a `.3mf` your slicer saved is never overwritten.
 
 ## 30-second example
 
@@ -115,6 +115,7 @@ letters on two filaments,
 | Will it print? | `eval --print` (or `--print p1s/petg`): one `PRINT` line with overhangs, bridges, thin walls, bed fit, floating parts; `\| lay_flat()` puts a part on its best face |
 | Slice it | `codesculpt slice x.sculpt [--printer P1S] [--filament PETG]`: runs OrcaSlicer, Bambu Studio or PrusaSlicer headless and reports time, grams per colour, colour changes and flush |
 | Show it | `--out x.html` or `codesculpt view a.sculpt b.stl -o gallery.html` (offline WebGL viewer), `--out x.studio.png` (path-traced still) |
+| Convert files | `codesculpt convert scan.ply scan.3mf` or `codesculpt convert part.stl part.usdz --from in --to m`: reads `.glb`, `.gltf`, `.3mf`, `.obj`, `.stl`, `.ply`, `.off`, writes any export format, changes units |
 | Product shots | `camera("hero")`, `lights("product")` and `world("white")` (or `world(hdri="studio.hdr")`) set the shot in three lines; the `.glb` carries the camera and lights |
 | Photo textures | `mat("oak", map="oak.jpg")` or `maps="oak"` for a downloaded set (colour, roughness, normal, bump; JPEG or PNG), drawn in `.studio.png`, the preview and `.glb` |
 | Animation | one `animate()` line, then move parts with `t`: `\| rot(0, 0, 180 * t)`; `--render clip.gif` (or `.studio.gif`, `.y4m`), `--turntable` for a spin |

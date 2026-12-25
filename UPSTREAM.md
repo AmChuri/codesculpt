@@ -105,6 +105,15 @@ have (ternary, `and`/`or`/`not`, `lerp`, `rrect`, `smoothstep`, planar revolve),
 smooth_spans (no spans here), the op-cache bypass (no op cache), and every upstream test file (ours
 are written new).
 
+
+**Core APIs and CAD** (merge `74b4a69`, 2026-12-25), author wrong-nebula, committer Amay:
+`6450cdc` as `346ecc1` (our `repair()` hunk and the taper refactor skipped), `86ea55b` as `c99f5ab`
+(#901 `CornerSample` skipped: type absent), `3035ff4` as `a2f5408` (upstream's bounding-box "exact"
+volume replaced: it was wrong for L-brackets and crossing bores), `f761697` as `4947b89` with the
+sketch solver only: guard BLOCK `.github/workflows/server-release.yml` and REVIEW spawn in `python/`
+not taken, nor `flake.nix`, `packaging/` or `python/`.
+Not ported (BLOCK, needs a decision): `be371b8` (new crates sculta-sheet and sculta-fem).
+
 ---
 
 ## 00000. Upstream issues #792-#801 (filed 2026-12-18)
