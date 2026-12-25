@@ -1,4 +1,4 @@
-import bpy
+import bpy, math
 from mathutils import Vector
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -41,11 +41,12 @@ bpy.ops.mesh.primitive_cylinder_add(radius=0.028, depth=0.11, vertices=64, locat
 bpy.ops.object.shade_auto_smooth()
 bpy.context.object.data.materials.append(brick)
 
-# camera (50 mm lens), one soft key light, grey world
+# camera (30 degree vertical field of view), one soft key light, grey world
 cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
 s.collection.objects.link(cam)
 s.camera = cam
-cam.data.lens = 50
+cam.data.sensor_fit = 'VERTICAL'
+cam.data.angle_y = math.radians(30)
 cam.location = (0.25, -0.33, 0.2)
 aim(cam, (0.005, 0.005, 0.045))
 key = bpy.data.objects.new("key", bpy.data.lights.new("key", 'AREA'))

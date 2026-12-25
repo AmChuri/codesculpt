@@ -4,8 +4,7 @@
   "assets": ["textures"],
   "params": {"W": 900, "H": 700, "SPP": 64, "DENOISE": true},
   "codesculpt": [
-    {"name": "studio", "label": "studio path tracer", "status": "pending", "vs": "cycles",
-     "needs": "mat(map=, rough_map=, bump_map=, tile=) box projection (branch photo-textures) and camera() / light() (branch scene-lights-camera)",
+    {"name": "studio", "label": "studio path tracer", "status": "ready", "vs": "cycles",
      "cmd": ["eval", "--scene", "--render", "{out}", "--spp", "{SPP}", "--size", "{W}", "{script}"],
      "out": "out.studio.png"}
   ],

@@ -32,11 +32,12 @@ bpy.ops.mesh.primitive_torus_add(major_radius=0.028, minor_radius=0.008, major_s
 bpy.ops.object.shade_smooth()
 mat("gold", (1.0, 0.554, 0.095), metal=1, rough=0.25)
 
-# camera: 50 mm lens
+# camera: 30 degree vertical field of view
 cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
 s.collection.objects.link(cam)
 s.camera = cam
-cam.data.lens = 50
+cam.data.sensor_fit = 'VERTICAL'
+cam.data.angle_y = math.radians(30)
 cam.location = (0.26, -0.38, 0.21)
 aim(cam, (0.01, 0, 0.035))
 

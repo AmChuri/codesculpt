@@ -589,6 +589,8 @@ class Variant:
             rec.update({
                 "wall_ms_median": round(statistics.median(walls), 1),
                 "wall_ms_min": min(walls), "wall_ms_max": max(walls),
+                # run-to-run noise: standard deviation over mean of the timed runs
+                "wall_cv": round(statistics.stdev(walls) / statistics.mean(walls), 3) if len(walls) > 1 else None,
                 "cpu_s_median": med("cpu_s"),
                 "peak_rss_mb": max(r["rss_mb"] for r in runs),
                 "load_1m_max": max(r["load_1m"] for r in runs),
@@ -623,7 +625,7 @@ def bench_task(task: Dict[str, Any], arms: List[str], tools: Dict[str, Optional[
     for i in range(max(1, args.repeat)):
         for v in (live if i % 2 == 0 else live[::-1]):
             if v.runnable:
-                cpu, waited = wait_idle(args.max_other_cpu, args.load_timeout)
+                cpu, waited = wait_idle(args.max_other_cpu, args.idle_timeout)
                 v.timed(args.timeout, cpu, waited)
     return [v.finish(outputs, gate) for v in vs]
 
@@ -674,6 +676,12 @@ def _secs(ms: Optional[float]) -> str:
     return f"{ms:.0f} ms" if ms < 1000 else f"{ms / 1000:.2f} s"
 
 
+def _wall(r: Dict[str, Any]) -> str:
+    """Median wall time plus the run-to-run noise (coefficient of variation) when there are several runs."""
+    s = _secs(r.get("wall_ms_median"))
+    return s + (f" (±{100 * r['wall_cv']:.0f}%)" if r.get("wall_cv") is not None else "")
+
+
 def three_way_reference() -> Optional[Dict[str, Any]]:
     """Task g: the modelling + export numbers from the newest three_way_<date>.json (not re-run)."""
     files = sorted(RESULTS_DIR.glob("three_way_*.json"))
@@ -720,33 +728,36 @@ def markdown_report(doc: Dict[str, Any]) -> str:
     by = {(r["task"], r["arm"], r["variant"]): r for r in recs}
     L.append("## Summary")
     L.append("")
-    L.append("| Task | CodeSculpt | wall | RSS MB | tokens (script + cmd) | Blender | wall | RSS MB | tokens (script + cmd), of which helper | Blender / CodeSculpt wall |")
-    L.append("|---|---|---|---|---|---|---|---|---|---|")
+    L.append("| Task | CodeSculpt | wall (noise) | RSS MB | tokens (script + cmd) | Blender | wall (noise) | RSS MB | tokens (script + cmd), of which helper | Blender / CodeSculpt: wall | CPU s | tokens |")
+    L.append("|---|---|---|---|---|---|---|---|---|---|---|---|")
     for t in doc["tasks"]:
         csv = [r for r in recs if r["task"] == t["id"] and r["arm"] == "codesculpt"]
         pairs = [(c, by.get((t["id"], "blender", v))) for c in csv for v in ([c["vs"]] if isinstance(c.get("vs"), str) else c.get("vs") or [])]
         for c, b in pairs:
             if b is None:
                 continue
-            ratio = "-"
+            ratio = cpu_ratio = tok_ratio = "-"
             if c.get("status") == "ok" and b.get("status") == "ok":
                 ratio = f"**{b['wall_ms_median'] / c['wall_ms_median']:.1f}x**"
-            cwall = "pending feature" if c.get("status") == "pending" else _secs(c.get("wall_ms_median"))
+                if c.get("cpu_s_median") and b.get("cpu_s_median"):
+                    cpu_ratio = f"{b['cpu_s_median'] / c['cpu_s_median']:.1f}x"
+                tok_ratio = f"{b['total_tokens'] / c['total_tokens']:.1f}x"
+            cwall = "pending feature" if c.get("status") == "pending" else _wall(c)
             ctok = "-" if c.get("status") == "pending" else f"{c['script_tokens']} + {c['command_tokens']}"
             L.append(f"| {t.get('letter')}. {t['id']} | {c['label']} | {cwall} | {_f(c.get('peak_rss_mb'), 1)} | {ctok} | "
-                     f"{b['label']} | {_secs(b.get('wall_ms_median')) if b.get('status') == 'ok' else b.get('status')} | {_f(b.get('peak_rss_mb'), 1)} | "
-                     f"{b['script_tokens']} + {b['command_tokens']}, {b['helper_tokens']} | {ratio} |")
+                     f"{b['label']} | {_wall(b) if b.get('status') == 'ok' else b.get('status')} | {_f(b.get('peak_rss_mb'), 1)} | "
+                     f"{b['script_tokens']} + {b['command_tokens']}, {b['helper_tokens']} | {ratio} | {cpu_ratio} | {tok_ratio} |")
     g = doc.get("three_way")
     if g and g["arms"].get("codesculpt") and g["arms"].get("blender"):
         c, b = g["arms"]["codesculpt"], g["arms"]["blender"]
         L.append(f"| g. modelling + export (reference, not re-run) | 7 maker tasks, {c['passed']} passed | {_secs(c['median_task_wall_ms'])} median task | "
                  f"{_f(c['max_rss_mb'], 1)} | {c['script_tokens']} (sum) | bpy, {b['passed']} passed | {_secs(b['median_task_wall_ms'])} | "
                  f"{_f(b['max_rss_mb'], 1)} | {b['script_tokens']} (sum), {b['helper_tokens']} | "
-                 f"**{b['median_task_wall_ms'] / c['median_task_wall_ms']:.0f}x** |")
+                 f"**{b['median_task_wall_ms'] / c['median_task_wall_ms']:.0f}x** | - | {b['script_tokens'] / c['script_tokens']:.1f}x |")
     L.append("")
     L.append("## All runs")
     L.append("")
-    L.append("| Task | Arm | Variant | Status | Wall median | min .. max | CPU s | Cores used | Render step | Peak RSS MB | Output | Script tok | helper | cmd tok | Max load / other CPU % |")
+    L.append("| Task | Arm | Variant | Status | Wall median (noise) | min .. max | CPU s | Cores used | Render step | Peak RSS MB | Output | Script tok | helper | cmd tok | Max load / other CPU % |")
     L.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for r in recs:
         if r.get("status") in ("pending", "skipped"):
@@ -761,7 +772,7 @@ def markdown_report(doc: Dict[str, Any]) -> str:
                 step += f" (glTF import {_secs(r['import_ms_median'])})"
         elif r.get("eval_ms_median") is not None:
             step = f"eval {_secs(r['eval_ms_median'])}"
-        L.append(f"| {r['task']} | {r['arm']} | {r['label']} | {r['status']} | {_secs(r.get('wall_ms_median'))} | "
+        L.append(f"| {r['task']} | {r['arm']} | {r['label']} | {r['status']} | {_wall(r)} | "
                  f"{_secs(r.get('wall_ms_min'))} .. {_secs(r.get('wall_ms_max'))} | {_f(r.get('cpu_s_median'), 2 if (r.get('cpu_s_median') or 0) < 1 else 1)} | {_f(r.get('cores_used'), 1)} | {step} | "
                  f"{_f(r.get('peak_rss_mb'), 1)} | {out} | {r['script_tokens']} | {r['helper_tokens']} | {r['command_tokens']} | {_f(r.get('load_1m_max'), 1)} / {_f(r.get('other_cpu_pct_max'), 0)} |")
     L.append("")
@@ -814,14 +825,37 @@ NOTES = [
     "mesh and sets up the render. `helper` = the blender.py blocks between `# helper:` and `# end helper` (auto-framing "
     "camera, studio floor and lights) that CodeSculpt does by itself; they are counted in the script tokens too. The "
     "harness header (paths, size, spp, engine constants and timing hooks) is not counted, like three_way's OUT_PATH.",
-    "Lighting and framing are matched by eye, not identical: Blender's studio is a floor plane, a light grey world and a "
-    "soft sun; the camera uses the same direction and 28 degree field of view as `.studio.png` with an 8% margin "
-    "(camera_fit_coords), or ortho along the raster preview's iso direction.",
+    "Studio still, HDRI still and turntable: CodeSculpt frames the shot itself; Blender's helper uses the same camera "
+    "direction and 28 degree vertical field of view with an 8% margin (camera_fit_coords), or ortho along the raster "
+    "preview's iso direction. Blender's studio is a floor plane, a light grey world and a soft sun, matched by eye to "
+    "CodeSculpt's built-in studio, not identical.",
+    "Lit scene and textured still: both sides set the same camera (position, aim point, 30 degree vertical field of view) "
+    "and the same area lights (position, aim, size, watts; CodeSculpt's light units are Blender's: an area light of P W "
+    "gives P / (pi d^2) W/m^2 facing it). Colours are the same values (CodeSculpt takes sRGB, bpy takes linear; the bpy "
+    "scripts hold the converted numbers). The world colour is the same; CodeSculpt's `backdrop=false` drops its floor so "
+    "the stage / floor parts are the only ground on both sides.",
+    "Photo texture: the same three generated pictures (colour, roughness, height) box-projected with one repeat per 40 mm. "
+    "Relief strength is not comparable one to one (CodeSculpt `bump=1` default vs a Blender Bump node at 2 mm), and the "
+    "box-projection blend differs (Blender `projection_blend` 0.2).",
+    "HDRI still: both sides light the mug with the same generated .hdr in the same orientation (checked by the sun's "
+    "shadow direction). CodeSculpt's default `backdrop=true` shows a plain backdrop behind the floor; Blender shows the "
+    "map itself behind its floor plane.",
+    "Tone mapping differs: CodeSculpt uses an ACES-fitted curve, Blender 5.2 AgX (its default view transform), so the "
+    "same scene reads with different contrast and saturation.",
     "Quick preview: Workbench is the Blender path compared, because it is what CodeSculpt's `--render x.png` is: a "
     "z-buffer raster with fixed studio lighting, flat material colours and an outline, no shadows or bounce light, "
     "and Blender's fastest engine. EEVEE (16 samples) is shown for reference; it adds shadows and reflections.",
-    "The Blender turntable renders PNG frames (persistent data on for Cycles) and ffmpeg turns them into the GIF; the "
-    "ffmpeg step is included in the wall time and shown in the Render step column.",
+    "Turntable: CodeSculpt writes the GIF itself (`--render x.gif` raster, `x.studio.gif` path traced at 16 spp), its "
+    "frames evaluated and drawn on every core. Because the script sets a camera, CodeSculpt circles the camera round the "
+    "mug while Blender turns the mug in front of a fixed camera: the same 48 views of the model, but the light moves "
+    "relative to the model differently. The Blender turntable renders PNG frames (persistent data on for Cycles) and "
+    "ffmpeg turns them into the GIF; the ffmpeg step is included in the wall time and shown in the Render step column. "
+    "GIF palettes differ (CodeSculpt's own quantiser vs ffmpeg palettegen), so file sizes are not a quality measure.",
+    "Noise: the numbers in brackets are the run-to-run spread (standard deviation / mean of the timed runs). The machine "
+    "was shared with other jobs (load and other processes' CPU per run are in the JSON and the full table), so wall "
+    "times can move by tens of percent between runs; CPU seconds are steadier under load than wall time for CPU-bound "
+    "rows, which is why the summary also gives the CPU-time ratio (it means little for the GPU rows, Workbench / EEVEE).",
+    "Script tokens are o200k_base counts from tiktoken when it imports, otherwise bytes/4 (the header says which). "
     "Task g (modelling + export) is the three_way suite's numbers from its own run, on its own date and power state; it "
     "was not re-run here.",
 ]
@@ -857,6 +891,7 @@ def main() -> int:
     ap.add_argument("--load-timeout", type=float, default=4 * 3600, help="seconds to wait for a quiet machine per block")
     ap.add_argument("--max-other-cpu", type=float, default=150.0,
                     help="before every timed run wait until other processes use less than this CPU percent (0 = off)")
+    ap.add_argument("--idle-timeout", type=float, default=120, help="seconds to wait for --max-other-cpu before each run")
     ap.add_argument("--timeout", type=float, default=3600, help="seconds per run before the child is stopped")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="override a task parameter on both sides (smoke tests)")
     ap.add_argument("--build-note", default=os.environ.get("CODESCULPT_BUILD_NOTE", "unknown (pass --build-note)"))
@@ -899,7 +934,7 @@ def main() -> int:
     bver = _out([str(bl_exe), "--version"]) if bl_exe else ""
     doc: Dict[str, Any] = {
         "date": date, "run_id": run_id, "host": host_info(), "token_method": TOKEN_METHOD,
-        "repeat": args.repeat, "warmup": args.warmup, "max_load": args.max_load, "max_other_cpu": args.max_other_cpu, "sets": sets,
+        "repeat": args.repeat, "warmup": args.warmup, "max_load": args.max_load, "max_other_cpu": args.max_other_cpu, "idle_timeout_s": args.idle_timeout, "load_timeout_s": args.load_timeout, "sets": sets,
         "load_avg_start": [round(x, 2) for x in os.getloadavg()],
         "codesculpt": {"exe": portable(cs_exe), "version": _out([str(cs_exe), "version"]) if cs_exe else None,
                        "git": git_sha(), "build_note": args.build_note,

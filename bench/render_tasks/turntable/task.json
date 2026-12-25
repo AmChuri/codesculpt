@@ -1,15 +1,13 @@
 {
   "letter": "f",
-  "title": "Turntable: gallery mug, 48 frames at 480x360, 24 fps, to an animated GIF",
+  "title": "Turntable: gallery mug, 48 frames at 480x373, 24 fps, to an animated GIF",
   "source": "examples/gallery/product/mug.sculpt",
   "model": "studio_still/codesculpt.sculpt",
-  "params": {"W": 480, "H": 360, "FRAMES": 48, "FPS": 24, "SPP": 16},
+  "params": {"W": 480, "H": 373, "FRAMES": 48, "FPS": 24, "SPP": 16},
   "codesculpt": [
-    {"name": "raster_gif", "label": "raster GIF", "status": "pending", "vs": "workbench",
-     "needs": "animate(frames=, fps=, turntable=) and --render x.gif (branch animation)",
+    {"name": "raster_gif", "label": "raster GIF", "status": "ready", "vs": "workbench",
      "cmd": ["eval", "--scene", "--render", "{out}", "{script}"], "out": "out.gif"},
-    {"name": "studio_gif", "label": "studio GIF, 16 spp", "status": "pending", "vs": "cycles",
-     "needs": "animate(...) and --render x.studio.gif (branch animation)",
+    {"name": "studio_gif", "label": "studio GIF, 16 spp", "status": "ready", "vs": "cycles",
      "cmd": ["eval", "--scene", "--render", "{out}", "--spp", "{SPP}", "{script}"], "out": "out.studio.gif"}
   ],
   "blender": [
