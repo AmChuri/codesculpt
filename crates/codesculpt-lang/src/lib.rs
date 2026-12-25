@@ -5,6 +5,7 @@
 //! - `compact` (`CodeSculpt-DSL`): Positional line-oriented notation
 //!   (`new f box 4 2 .4` / `sub f cyl .5 1 @ ...`).
 
+pub mod anim;
 mod arrange_ops;
 mod bare_expr;
 pub mod compact;
@@ -167,6 +168,8 @@ fn eval_script_core(
         }
         sc.take_notes();
         sc.take_warnings();
+        // `animate(...)` belongs to this run only, not to later evals of a session
+        sc.anim.request = None;
         match dialect {
             Dialect::Pipe => pipeline::eval_pipe_typed(sc, src),
             Dialect::Compact => compact::eval_compact(sc, src).map_err(|e| {
@@ -215,6 +218,7 @@ add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=
 bevel(edges,w,segs=1) fillet(edges,r) chamfer(edges,w) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
+Animate: animate(frames=48,fps=24,seconds=,turntable=false); per frame t(s) frame frames fps; lerp(a,b,x) ease(x) pingpong(x) wave(period); out x.gif|x.studio.gif|x.y4m.
 Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.

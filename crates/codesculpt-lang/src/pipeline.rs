@@ -697,7 +697,9 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "atan2" => 2,
         "floor" | "ceil" | "round" => 1,
         "pow" | "rand" => 2,
-        "clamp" => 3,
+        "clamp" | "lerp" => 3,
+        "ease" | "pingpong" | "wave" => 1,
+        "animate" => 2,
         "len" | "sum" => 1,
         "fit" => 1,
         "rrect" => 4,
@@ -808,8 +810,33 @@ const CALL_NAMES: &[&str] = &[
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "trace", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "spline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
-    "arrange", "copies", "print", "obj_up",
+    "arrange", "copies", "print", "obj_up", "animate", "lerp", "ease", "pingpong", "wave",
 ];
+
+/// Animation helpers a script may still define for itself (`def lerp(a, b, x) = ...` predates
+/// them): a `def` of one of these names shadows the built-in instead of being refused.
+const SHADOWABLE_CALLS: &[&str] = &["animate", "lerp", "ease", "pingpong", "wave"];
+
+/// Time variables every run defines (a still: `t = 0`, `frame = 0`, `frames = 1`, `fps = 24`).
+/// A script's own assignment, a saved scalar or a part of the same name wins.
+pub const TIME_VARS: [&str; 4] = ["t", "frame", "frames", "fps"];
+
+/// Variables a run starts with: the clock's time variables, then the scene's saved scalars.
+fn seed_vars(scene: &Scene) -> HashMap<String, Val> {
+    let mut vars = HashMap::new();
+    let c = scene.anim.clock;
+    let values = [c.t(), f64::from(c.frame), f64::from(c.frames), c.fps];
+    for (name, v) in TIME_VARS.iter().zip(values) {
+        // a part called `frame` (a picture frame) keeps its name
+        if scene.get_part(name).is_err() {
+            vars.insert((*name).to_string(), Val::Num(v));
+        }
+    }
+    for (k, &v) in scene.scalars() {
+        vars.insert(k.clone(), Val::Num(v));
+    }
+    vars
+}
 
 const PIPE_OP_NAMES: &[&str] = &[
     "add", "union", "cut", "sub", "diff", "intersect", "bevel", "shell", "extrude", "inset", "subsurf",
@@ -904,6 +931,10 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "floor" | "ceil" | "round" => &["x"],
         "min" | "max" => &[],
         "clamp" => &["x", "lo", "hi"],
+        "lerp" => &["a", "b", "x"],
+        "ease" | "pingpong" => &["x"],
+        "wave" => &["period"],
+        "animate" => &["frames", "fps", "seconds", "turntable"],
         "pow" => &["base", "exp"],
         "rand" => &["i", "seed"],
         "len" | "sum" => &["xs", "list"],
@@ -1038,7 +1069,7 @@ struct NameOnlyMaterial {
 }
 
 struct Parser<'a> {
-    toks: Vec<(Tok, usize)>,
+    toks: &'a [(Tok, usize)],
     pos: usize,
     depth: usize,
     stmts: usize,
@@ -1484,7 +1515,7 @@ impl<'a> Parser<'a> {
                 ))
             }
         };
-        if is_builtin_name(&macro_name) {
+        if is_builtin_name(&macro_name) && !SHADOWABLE_CALLS.contains(&macro_name.as_str()) {
             return Err(format!("line {def_line}: cannot redefine built-in '{macro_name}'"));
         }
         self.expect(&Tok::LParen)?;
@@ -2132,7 +2163,9 @@ impl<'a> Parser<'a> {
                         } else if is_bare_selector_kw(id.as_str()) {
                             Ok(Val::Str(id))
                         } else {
-                            let mut candidates: Vec<String> = self.vars.keys().cloned().collect();
+                            // a stray `f` should not be pointed at the time variable `t`
+                            let mut candidates: Vec<String> =
+                                self.vars.keys().filter(|k| !TIME_VARS.contains(&k.as_str())).cloned().collect();
                             for p in self.scene.part_names() {
                                 if !self.vars.contains_key(&p) {
                                     candidates.push(p);
@@ -2648,6 +2681,61 @@ impl<'a> Parser<'a> {
                 // max/min rather than f64::clamp, which panics on a NaN bound.
                 return finite_result(x.max(lo).min(hi), &ctx);
             }
+            "lerp" => {
+                let a = get_num(0, "a", None)?;
+                let b = get_num(1, "b", None)?;
+                let x = get_num(2, "x", None)?;
+                return finite_result(a + (b - a) * x, &ctx);
+            }
+            "ease" => {
+                // smoothstep: 0 before 0, 1 after 1, gentle at both ends
+                let x = get_num(0, "x", None)?.clamp(0.0, 1.0);
+                return finite_result(x * x * (3.0 - 2.0 * x), &ctx);
+            }
+            "pingpong" => {
+                // 0 -> 1 -> 0 every 2 units of x
+                let x = get_num(0, "x", None)?;
+                let m = floored_rem(x, 2.0).ok_or_else(|| format!("{ctx}: x must be finite"))?;
+                return finite_result(if m <= 1.0 { m } else { 2.0 - m }, &ctx);
+            }
+            "wave" => {
+                // sine of the clip time: one period (default: the whole clip) from -1 to 1 and back
+                let clock = self.scene.anim.clock;
+                let period = get_num(0, "period", Some(clock.length()))?;
+                if !(period.is_finite() && period > 0.0) {
+                    return Err(format!("{ctx}: period must be a positive number of seconds, got {period}"));
+                }
+                return finite_result((2.0 * PI * clock.t() / period).sin(), &ctx);
+            }
+            "animate" => {
+                let mut req = self.scene.anim.request.unwrap_or_default();
+                let whole = |v: f64, what: &str| -> Result<u32, String> {
+                    if v.fract() != 0.0 || v < 1.0 || v > f64::from(codesculpt_core::anim::MAX_FRAMES) {
+                        return Err(format!("{ctx}: {what}={v} must be a whole number of frames (1..{})", codesculpt_core::anim::MAX_FRAMES));
+                    }
+                    Ok(v as u32)
+                };
+                if let Some(v) = kw.get("frames").or_else(|| pos.first()) {
+                    req.frames = Some(whole(v.as_num(&ctx)?, "frames")?);
+                    req.seconds = None;
+                }
+                if let Some(v) = kw.get("fps").or_else(|| pos.get(1)) {
+                    req.fps = Some(v.as_num(&ctx)?);
+                }
+                if let Some(v) = kw.get("seconds") {
+                    req.seconds = Some(v.as_num(&ctx)?);
+                    if kw.contains_key("frames") || !pos.is_empty() {
+                        return Err(format!("{ctx}: give frames= or seconds=, not both"));
+                    }
+                    req.frames = None;
+                }
+                if let Some(v) = kw.get("turntable") {
+                    req.turntable = v.as_bool(&ctx)?;
+                }
+                req.validate().map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.anim.request = Some(req);
+                return Ok(Val::Bool(true));
+            }
             "pow" => {
                 let base = get_num(0, "base", None)?;
                 let exp = get_num(1, "exp", None)?;
@@ -2822,10 +2910,7 @@ impl<'a> Parser<'a> {
             "rollback" => {
                 let tag = pos.first().or_else(|| kw.get("name")).or_else(|| kw.get("tag")).ok_or(format!("{ctx}: missing tag"))?.as_str(&ctx)?;
                 self.scene.rollback(tag).map_err(|e| format!("{ctx}: {e}"))?;
-                self.vars.clear();
-                for (k, &v) in self.scene.scalars() {
-                    self.vars.insert(k.clone(), Val::Num(v));
-                }
+                self.vars = seed_vars(self.scene);
                 return Ok(Val::Bool(true));
             }
             "units" | "unit" => {
@@ -2842,10 +2927,7 @@ impl<'a> Parser<'a> {
                     ),
                     e => format!("{ctx}: {e}"),
                 })?;
-                self.vars.clear();
-                for (k, &v) in self.scene.scalars() {
-                    self.vars.insert(k.clone(), Val::Num(v));
-                }
+                self.vars = seed_vars(self.scene);
                 return Ok(Val::Bool(true));
             }
             "del" | "remove" => {
@@ -4601,13 +4683,42 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
 }
 
 pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangError> {
-    let toks = tokenize(src).map_err(crate::LangError::Message)?;
-    let mut vars = HashMap::new();
-    for (k, &v) in scene.scalars() {
-        vars.insert(k.clone(), Val::Num(v));
+    let prepared = Prepared::new(src).map_err(crate::LangError::Message)?;
+    eval_prepared(scene, &prepared)
+}
+
+/// A tokenized script, so an animation reads its text once and evaluates it once per frame.
+pub struct Prepared {
+    toks: Vec<(Tok, usize)>,
+}
+
+impl Prepared {
+    pub fn new(src: &str) -> Result<Self, String> {
+        tokenize(src).map(|toks| Self { toks })
     }
+
+    /// The script reads the clock (`t`, `frame`, `frames`, `fps`, `wave()`); one that does not
+    /// draws the same geometry every frame, so a clip evaluates it once.
+    pub fn reads_time(&self) -> bool {
+        self.toks.windows(2).any(|w| {
+            matches!(&w[0].0, Tok::Ident(n) if TIME_VARS.contains(&n.as_str()) || n == "wave") && !matches!(w[1].0, Tok::Eq)
+        })
+    }
+
+    /// The script reads `frames` or `fps`, whose values at frame 0 depend on `animate(...)`
+    /// (`t`, `frame` and `wave()` are 0 at frame 0 whatever the clip).
+    pub fn reads_clip_length(&self) -> bool {
+        self.toks.windows(2).any(|w| {
+            matches!(&w[0].0, Tok::Ident(n) if n == "frames" || n == "fps") && !matches!(w[1].0, Tok::Eq)
+        })
+    }
+}
+
+/// Evaluate a [`Prepared`] script against `scene` (no transaction; see `eval_script_*`).
+pub fn eval_prepared(scene: &mut Scene, prepared: &Prepared) -> Result<(), crate::LangError> {
+    let vars = seed_vars(scene);
     let mut p = Parser {
-        toks,
+        toks: &prepared.toks,
         pos: 0,
         depth: 0,
         stmts: 0,
