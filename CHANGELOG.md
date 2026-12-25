@@ -28,6 +28,12 @@
   script replaces them instead of adding more; `del("light:*")`, `del("camera")`, `del("world")`
   remove them. A script without them renders exactly as before. Example:
   `examples/scene/lit_product.sculpt`.
+- `expect(part, ...)`: requirements checked in the same run, so an agent states what it wants and
+  reads one line per failure with the fix (`size=`, `min_size=`, `max_size=`, `fits=` with
+  `clearance=`, `touches=`, `no_overlap=`, `min_wall=`, `volume=`, `mass=`, `watertight=`,
+  `bodies=`, `on_bed=`, `centered=`, `holes=`, `printable="a1"`). Report-only by default
+  (`EXPECT: 4/5 ok` plus `EXPECT FAIL` lines); `eval --strict-expect` (exit 4, nothing written) and
+  MCP `strict_expect: true` roll the run back. `bench/expect_turns.py` measures the saved turns.
 - Maker features: `lithophane("photo.png", width=100)` (backlit photo panel, dark = thick; flat,
   curved or cylinder lamp shade, stands on its own foot); `| emboss("ADA")` and `| deboss(...)`
   wrap text round a cylinder, cone or vase side or project it onto a face; `split_for_bed(part,
