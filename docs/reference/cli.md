@@ -20,6 +20,7 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `inspect` | Yes | Yes | Print the size, volume, watertightness and features of a `.glb`, `.3mf`, `.obj` or `.stl` file (see [`inspect`](#inspect)). |
 | `from-blender` | Yes | No | Convert a Blender `.blend` scene into a readable `.sculpt` script using a local Blender (see [`from-blender`](#from-blender)). |
 | `slice` | Yes | No | Slice a `.sculpt`, `.3mf` or `.stl` with an installed OrcaSlicer, Bambu Studio or PrusaSlicer, headless, and print the time, grams per filament slot, colour changes and layers (see [`slice`](#slice)). |
+| `doctor` | Yes | No | Check this install offline: version, customizer pages, `CODESCULPT_MCP_ROOT`, and where Blender, a slicer and Node.js are (see [`doctor`](#doctor)). |
 | `mcp` | Separate binary (`codesculpt-mcp`) | Yes (`codesculpt mcp` / `codesculpt-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
 | `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`codesculpt 0.7.0`). |
 | `help` / `--help` / `-h` | Yes | Yes | Print usage summary. |
@@ -138,6 +139,14 @@ The default `quad` shows front, right, top and isometric views. When a projected
 - Prints a summary line such as `print 25m17s, 6.78 g: slot1 6.17 g PLA #EDE6D1, slot2 0.61 g PLA #D4A338, 5 colour changes (flush 0.63 g), 21 layers`, then the slicer and presets used.
 - Exit codes: `0` sliced, `1` script, preset or slicer error (including a timeout), `2` usage error or missing file, `3` no slicer found (or `--slicer cura`).
 - Full guide: [Slice and read the print time](../how-to/print-and-share.md#slice-and-read-the-print-time-codesculpt-slice).
+
+### `doctor`
+
+- Native only: `codesculpt doctor [--json]`
+- Prints what this install can do: version and platform, whether `.html` outputs of scripts with `param()`s become customizer pages (`--features customizer`), whether `CODESCULPT_MCP_ROOT` names usable folders (checked with the rules `codesculpt-mcp` uses), and where Blender (`.blend` export, `from-blender`), each slicer (`slice`) and Node.js (the npm package, `npx codesculpt-mcp`) are.
+- Programs are found by looking at the usual install folders and `PATH` (and `BLENDER_BIN`); doctor runs none of them and uses no network. A missing program is reported, not an error.
+- `--json` prints one object: `ok`, `cli` (`version`, `os`, `arch`, `exe`, `customizer`), `mcp_root` (`status` `unrestricted`, `ok` or `error`, `roots`, `error`), `blender`, `slicers` (`orca`, `prusa`, `bambu`: a path or `null`), `node`.
+- Exit codes: `0` ok, `1` `CODESCULPT_MCP_ROOT` is set but names no usable folder, `2` usage error.
 
 ### `codesculpt-print` placement, spec and fit (opt-in crate)
 

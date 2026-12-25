@@ -162,6 +162,12 @@ fn locate(kind: Kind) -> Option<PathBuf> {
     fixed.into_iter().chain(names.iter().flat_map(|n| std::env::split_paths(&path).map(move |d| d.join(n)))).find(|p| p.is_file())
 }
 
+/// The slicers `slice --slicer auto` can find, in its order of preference, with where each one is
+/// (`None`: not installed). Only looks at files: nothing is run. For `codesculpt doctor`.
+pub(crate) fn installed_slicers() -> Vec<(&'static str, Option<PathBuf>)> {
+    [Kind::Orca, Kind::Prusa, Kind::Bambu].into_iter().map(|k| (k.id(), locate(k))).collect()
+}
+
 /// True when the Bambu Studio GUI is running (a CLI run next to it is avoided in `auto`).
 fn bambu_gui_running() -> bool {
     ["BambuStudio", "bambu-studio"].iter().any(|n| Command::new("pgrep").args(["-x", n]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success()))

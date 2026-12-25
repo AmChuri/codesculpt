@@ -17,11 +17,13 @@ Add the following entry to your MCP client configuration (`.mcp.json` for Claude
   "mcpServers": {
     "codesculpt": {
       "command": "npx",
-      "args": ["-y", "-p", "codesculpt", "codesculpt-mcp"]
+      "args": ["-y", "-p", "codesculpt", "codesculpt-mcp", "--root", "/absolute/path/to/project"]
     }
   }
 }
 ```
+
+`--root` (repeatable, or `CODESCULPT_MCP_ROOT=DIR[:DIR]`) limits every file the tools read or write to that folder. Use it whenever the agent may read content you did not write. `codesculpt doctor` (native CLI) says whether `CODESCULPT_MCP_ROOT` names usable folders.
 
 ### Native Rust binary setup (`codesculpt-mcp`)
 
@@ -31,7 +33,8 @@ If you built the native workspace (`cargo build --release`), point the client at
 {
   "mcpServers": {
     "codesculpt": {
-      "command": "/absolute/path/to/codesculpt/target/release/codesculpt-mcp"
+      "command": "/absolute/path/to/codesculpt/target/release/codesculpt-mcp",
+      "args": ["--root", "/absolute/path/to/project"]
     }
   }
 }

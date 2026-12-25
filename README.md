@@ -231,7 +231,8 @@ Other MCP clients (Claude Desktop, Cursor, Windsurf, Codex) take the same comman
 { "mcpServers": { "codesculpt": { "command": "/full/path/to/codesculpt-mcp", "args": ["--root", "/full/path/to/3d", "--terse"] } } }
 ```
 
-No native install? Use `"command": "npx", "args": ["-y", "-p", "codesculpt", "codesculpt-mcp"]`.
+No native install? Use `"command": "npx", "args": ["-y", "-p", "codesculpt", "codesculpt-mcp", "--root", "/full/path/to/3d"]`.
+`codesculpt doctor` checks the setup (the root folder, Blender, slicers, Node.js) without running anything.
 For Claude Code, also install the skill so it knows the language:
 `mkdir -p ~/.claude/skills/codesculpt && curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/SKILL.md -o ~/.claude/skills/codesculpt/SKILL.md`.
 Skill installers that look in a repository's `skills/` folder (`npx skills add`, `mise skills add`) find it in
@@ -282,11 +283,13 @@ Add CodeSculpt's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1
   "mcpServers": {
     "codesculpt": {
       "command": "npx",
-      "args": ["-y", "-p", "codesculpt", "codesculpt-mcp"]
+      "args": ["-y", "-p", "codesculpt", "codesculpt-mcp", "--root", "/full/path/to/3d"]
     }
   }
 }
 ```
+
+`--root` (repeatable, or `CODESCULPT_MCP_ROOT`) is the only folder the server may read and write; leave it out only if you trust everything the agent reads. Clients that support MCP prompts and resources also get three workflow prompts (`print-part`, `fit-parts`, `review-model`) and the spec topics as `codesculpt://spec/...` resources, at no cost to the tool list.
 
 **Hosted, nothing to install:** `codesculpt-mcp --http` serves the same tools over MCP Streamable HTTP from one URL, for claude.ai and ChatGPT connectors, Cursor and Claude Code (`claude mcp add --transport http codesculpt https://<host>/mcp`). Each session keeps its own scene in memory, exports come back as download links, and a token, rate and time limits keep it cheap to run; [`Dockerfile.mcp`](Dockerfile.mcp) builds a small non-root image. See [How to run CodeSculpt as a remote MCP server](docs/how-to/remote-mcp.md).
 
