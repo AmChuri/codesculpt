@@ -573,19 +573,28 @@ impl PolyMesh {
                 } else {
                     1.0
                 };
-                for ci in 0..k {
-                    let mut w = w_base;
-                    if k >= 3 {
-                        let p = self.verts[f.verts[ci]];
-                        let prev = self.verts[f.verts[(ci + k - 1) % k]];
-                        let next = self.verts[f.verts[(ci + 1) % k]];
-                        let e1 = (prev - p).normalized();
-                        let e2 = (next - p).normalized();
-                        let ang = e1.dot(e2).clamp(-1.0, 1.0).acos().max(1e-4);
-                        w *= ang;
+                if k < 3 {
+                    for ci in 0..k {
+                        corner_weighted_n[base + ci] = fn0 * w_base;
                     }
-                    corner_weighted_n[base + ci] = fn0 * w;
+                    continue;
                 }
+                // Each outgoing unit edge becomes the reversed incoming edge at the next corner.
+                let weighted = |incoming: Vec3, outgoing: Vec3| {
+                    let angle = incoming.dot(outgoing).clamp(-1.0, 1.0).acos().max(1e-4);
+                    fn0 * (w_base * angle)
+                };
+                let mut p = self.verts[f.verts[0]];
+                let closing = (p - self.verts[f.verts[k - 1]]).normalized();
+                let mut incoming = -closing;
+                for (ci, &next) in f.verts[1..].iter().enumerate() {
+                    let q = self.verts[next];
+                    let outgoing = (q - p).normalized();
+                    corner_weighted_n[base + ci] = weighted(incoming, outgoing);
+                    incoming = -outgoing;
+                    p = q;
+                }
+                corner_weighted_n[base + k - 1] = weighted(incoming, closing);
             }
         }
 
