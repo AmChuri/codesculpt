@@ -16,8 +16,17 @@ CodeSculpt forked, and what is worth bringing over.
 
 **Guard allows (reviewed, used by the CI `--tree` scan):**
 `secret-env:crates/codesculpt-mcp/src/remote/config.rs`. The hosted MCP server (`codesculpt-mcp --http`) reads its own
-optional bearer token from `CODESCULPT_MCP_TOKEN`. Reviewed 2026-12-25 in merge `9205966`. Any new `--allow` in
+optional bearer token from `CODESCULPT_MCP_TOKEN`. Reviewed 2026-12-25 in merge `9205966`. `blob:crates/codesculpt-cli/tests/cli_convert_formats.rs` and
+`blob:tests/npm_smoke.mjs`: each builds one `data:application/octet-stream;base64,` URI at run time from a
+168-byte test cube (glTF inline buffers); no encoded payload is stored. Reviewed 2026-12-25 in merge
+`5a6f9ee`. Any new `--allow` in
 `.github/workflows/ci.yml` gets a line here.
+
+**Own-code BLOCK reviews (not upstream):** formats merge `5a6f9ee`, 2026-12-25: npm-bin on
+`bin/codesculpt.mjs` (`convert`), `bin/codesculpt-mcp.mjs` and `bin/local-assets.mjs` (glTF buffer
+files) read line by line: no network, no spawn, no new dependency; buffer paths refuse schemes,
+absolute paths and `..`, and MCP checks each against `--root`. The two `blob` findings are test-only
+`data:` URIs built from a 168-byte cube.
 
 Next check: `git fetch upstream && git log --oneline --first-parent 1c43ab1..upstream/main`, then
 issues numbered above #929 (`gh issue list -R wrong-nebula/sculta --state all`). Upstream takes

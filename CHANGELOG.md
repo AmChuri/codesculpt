@@ -116,6 +116,14 @@
   exact) and a 2D sketch constraint solver, with MCP tools `cad_resolve_workplane` and
   `cad_solve_sketch`.
 
+- More file formats: export `.ply` (with vertex colours), `.off`, `.amf`, `.x3d`, `.dae`, `.usda` and
+  `.usdz` (passes `usdchecker --arkit`, opens in AR Quick Look) from the CLI, both MCP servers and
+  the JS API; `load()`, `load_scene()` and `inspect` read `.ply`, `.off` and `.gltf` (with its
+  buffer files, kept below the `.gltf`'s folder and inside `--root`).
+- `codesculpt convert IN OUT [--from UNIT] [--to UNIT] [--scene] [--force]` (native and npm): any
+  mesh file we read to any format we write. An existing OUT needs `--force`, and a `.3mf` that a
+  slicer saved or another program wrote is never replaced, even with `--force`.
+
 ### Fixed
 
 - codesculpt-print never writes over a `.3mf` that a slicer saved or another program wrote
