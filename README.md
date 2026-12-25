@@ -137,6 +137,12 @@ re-renders them into [gallery.json](examples/gallery/gallery.json).
 CodeSculpt is two programs: `codesculpt` (the command line) and `codesculpt-mcp` (the server your
 coding agent talks to). Pick one way to get them.
 
+> **Official downloads only.** CodeSculpt comes only from this repository and its
+> [releases](https://github.com/AmChuri/codesculpt/releases), the npm package `codesculpt`, the
+> `AmChuri/codesculpt` Homebrew tap and <https://amchuri.github.io/codesculpt/>. There is no Windows
+> installer and no other website. Copies elsewhere can contain malware; see
+> [SECURITY.md](SECURITY.md#official-downloads) for how to check a download.
+
 ### 1. Install script (macOS, Linux) — recommended
 
 ```bash
