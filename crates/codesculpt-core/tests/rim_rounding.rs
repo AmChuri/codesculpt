@@ -78,12 +78,13 @@ fn top_rim_fillet_on_a_tray_is_a_real_rounding() {
 
 #[test]
 fn tube_pot_and_lidbox_rims() {
-    // a tube: the outer and the bore edge of the top both round
+    // a tube: the outer edge of the top rounds; the bore rim is left sharp, and the warning says so
+    // (upstream #839)
     let tube = boolean_op(&make_cylinder(10.0, 20.0, 64, 1), &make_cylinder(8.0, 30.0, 64, 1), BoolOp::Difference, None, 1)
         .unwrap();
     let before = clean(&tube).volume;
     let (m, warn) = bevel_edges_with_warning(&tube, &EdgeSelector::TopRim, 0.9, 4, 1).unwrap();
-    assert!(warn.is_none(), "{warn:?}");
+    assert!(warn.as_deref().is_some_and(|w| w.contains("top_rim skipped 1 hole rim")), "{warn:?}");
     assert!(clean(&m).volume < before);
     // a pot's flared lip: the walls lean, the rounding follows them
     let o = PotOpts { h: 40.0, d: 45.0, base: 27.0, neck: 29.25, lip: 2.0, belly: 0.45, wall: 2.0, segs: 64, rim: 0.0 };

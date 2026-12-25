@@ -616,3 +616,108 @@ fn curved_step_roundtrips_preserve_topology_and_volume() {
         assert!(drift < 0.02, "{shape}: volume drift {drift}");
     }
 }
+
+#[test]
+fn issue_682_step_import_rejects_hostile_bspline_knot_counts() {
+    use codesculpt_cad::nurbs::{NurbsSurface, MAX_NURBS_DEGREE};
+    use codesculpt_cad::step_import::import_step_bytes;
+    use codesculpt_core::math::Vec3;
+
+    // 1. Direct NurbsSurface::from_step_knots rejects giant multiplicities, overflow, and excessive degree
+    //    before allocating.
+    let net = vec![
+        vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
+        vec![Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0)],
+    ];
+    let err = NurbsSurface::from_step_knots(
+        1,
+        1,
+        &[1_000_000_000, 2],
+        &[0.0, 1.0],
+        &[2, 2],
+        &[0.0, 1.0],
+        net.clone(),
+        None,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("expected knot count"), "{err}");
+
+    let err_ov = NurbsSurface::from_step_knots(
+        1,
+        1,
+        &[usize::MAX, 1],
+        &[0.0, 1.0],
+        &[2, 2],
+        &[0.0, 1.0],
+        net,
+        None,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err_ov.contains("overflow"), "{err_ov}");
+
+    let big_n = MAX_NURBS_DEGREE + 2;
+    let big_net: Vec<Vec<Vec3>> = (0..big_n)
+        .map(|i| vec![Vec3::new(i as f64, 0.0, 0.0), Vec3::new(i as f64, 1.0, 0.0)])
+        .collect();
+    let err_deg = NurbsSurface::from_step_knots(
+        MAX_NURBS_DEGREE + 1,
+        1,
+        &[MAX_NURBS_DEGREE + 2, MAX_NURBS_DEGREE + 2],
+        &[0.0, 1.0],
+        &[2, 2],
+        &[0.0, 1.0],
+        big_net,
+        None,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err_deg.contains("max degree"), "{err_deg}");
+
+    // 2. Standalone hostile STEP file fails cleanly without allocating ~8 GB.
+    let hostile_step = "\
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('hostile'),'2;1');
+FILE_NAME('hostile.step','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));
+ENDSEC;
+DATA;
+#1=CARTESIAN_POINT('',(0.,0.,0.));
+#2=CARTESIAN_POINT('',(0.,1.,0.));
+#3=CARTESIAN_POINT('',(1.,0.,0.));
+#4=CARTESIAN_POINT('',(1.,1.,0.));
+#10=B_SPLINE_SURFACE_WITH_KNOTS('',1,1,((#1,#2),(#3,#4)),.UNSPECIFIED.,.F.,.F.,.F.,(1000000000,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.);
+#20=ADVANCED_FACE('',(),#10,.T.);
+#30=CLOSED_SHELL('',(#20));
+#40=MANIFOLD_SOLID_BREP('hostile_solid',#30);
+ENDSEC;
+END-ISO-10303-21;
+";
+    assert!(import_step_bytes(hostile_step.as_bytes()).is_err());
+
+    // 3. Valid box STEP with one hostile B-spline face skips that face cleanly without OOM.
+    let mut box_scene = codesculpt_core::Scene::new();
+    box_scene.add_box("b", 10.0, 10.0, 10.0, Vec3::ZERO).unwrap();
+    let good = String::from_utf8(box_scene.export_scene_bytes("step").unwrap()).unwrap();
+    let at = good.find("=PLANE(").expect("exported box STEP has a PLANE entity");
+    let end = at + good[at..].find(';').expect("statement end");
+    let hostile_box = format!(
+        "{}=B_SPLINE_SURFACE_WITH_KNOTS('',1,1,((#990001,#990002),(#990003,#990004)),.UNSPECIFIED.,.F.,.F.,.F.,(1000000000,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.){}",
+        &good[..at],
+        &good[end..]
+    )
+    .replace(
+        "ENDSEC;\nEND-ISO-10303-21;",
+        "#990001=CARTESIAN_POINT('',(0.,0.,0.));\n#990002=CARTESIAN_POINT('',(0.,1.,0.));\n#990003=CARTESIAN_POINT('',(1.,0.,0.));\n#990004=CARTESIAN_POINT('',(1.,1.,0.));\nENDSEC;\nEND-ISO-10303-21;",
+    );
+    let res = import_step_bytes(hostile_box.as_bytes()).expect("hostile face skipped cleanly");
+    assert_eq!(
+        res.skipped_faces.get("BSplineSurface").copied(),
+        Some(1),
+        "{:?}",
+        res.skipped_faces
+    );
+    assert!(!res.is_watertight());
+}

@@ -23,7 +23,7 @@ export type CodeSculptUnit = "m" | "cm" | "mm" | "um" | "in" | "ft";
 /** `html` = self-contained viewer page, `bambu.3mf` = Bambu Studio project, `studio.png` = path-traced still. */
 export type CodeSculptExportFormat =
   | "glb" | "step" | "stp" | "3mf" | "stl" | "obj" | "svg" | "png" | "html" | "htm" | "bambu.3mf" | "studio.png";
-export type CodeSculptView = "quad" | "front" | "back" | "right" | "left" | "top" | "iso";
+export type CodeSculptView = "quad" | "front" | "back" | "right" | "left" | "top" | "iso" | "camera";
 export type CodeSculptRenderView = CodeSculptView;
 
 export interface CodeSculptSyncStatus {
@@ -185,10 +185,29 @@ export interface ExportOptions extends EvalOptions {
   scene?: boolean;
   /** Render resolution in pixels for PNG exports (default `512`; `.studio.png`: width, default `900`). */
   size?: number;
-  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`; `.studio.png` default `iso`). */
+  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso|camera`, default `"quad"`; `.studio.png` default `iso`). With a script `camera()`, the default (`quad` for `.png`, `iso` or no view for `.studio.png`) shows that camera; `front|back|right|left|top|iso` still win over it. */
   view?: CodeSculptRenderView | string;
   /** Samples per pixel for `.studio.png` (default `64`; WASM renders on one core). */
   spp?: number;
+}
+
+export interface AnimateOptions {
+  /** `gif` (default), `y4m`, `studio.gif` or `studio.y4m` (path-traced). */
+  format?: "gif" | "y4m" | "studio.gif" | "studio.y4m";
+  /** Draw all named scene parts (default: the last part). */
+  scene?: boolean;
+  /** Frame width in pixels (default `480`). */
+  size?: number;
+  /** `iso` (default), `front`, `back`, `left`, `right`, `top`, or `quad`. */
+  view?: CodeSculptView | string;
+  /** Samples per pixel of studio frames (default `16`). */
+  spp?: number;
+  /** Override the code's `animate(frames=)` / `animate(fps=)`. */
+  frames?: number;
+  fps?: number;
+  /** Spin everything one full turn over the clip. */
+  turntable?: boolean;
+  strict?: boolean;
 }
 
 export interface StudioPngOptions {
@@ -251,6 +270,8 @@ export class CodeSculptSession {
   exportSceneBytes(format?: CodeSculptExportFormat, opts?: { size?: number; view?: CodeSculptView | string; spp?: number }): Uint8Array;
   /** Path-traced studio still (`.studio.png`) of a part or the whole scene. */
   exportStudioPngBytes(opts?: StudioPngOptions): Uint8Array;
+  /** Animation of `code` run once per frame (empty code: turntable of the scene); single-threaded. */
+  animate(code?: string, opts?: AnimateOptions): { text: string; bytes: Uint8Array };
   /** Render a studio PNG preview (`quad|front|back|right|left|top|iso`) of all named scene parts combined. */
   exportScenePngBytes(size?: number, view?: CodeSculptView | string): Uint8Array;
   /** Render a named view (`quad|front|back|right|left|top|iso`) PNG for a part or the full scene. */

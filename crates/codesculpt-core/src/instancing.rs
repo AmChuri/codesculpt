@@ -247,6 +247,7 @@ impl Trs {
         for v in &mut out.verts {
             *v = v.mul_mat3(&l) + t;
         }
+        out.textures_follow(&l, t);
         if self.scale[0] * self.scale[1] * self.scale[2] < 0.0 {
             out.flip_winding();
         }
@@ -413,6 +414,9 @@ fn compute_mesh_signature(mesh: &PolyMesh) -> MeshSignature {
         mat_hash = fnv_mix(mat_hash, m.transmission.to_bits() as u64);
         mat_hash = fnv_mix(mat_hash, m.ior.to_bits() as u64);
         mat_hash = fnv_mix(mat_hash, m.double_sided as u64);
+        if let Some(tx) = &m.tex {
+            tx.hash_into(|x| mat_hash = fnv_mix(mat_hash, x));
+        }
     }
 
     let mut topo_uv_hash = FNV_OFFSET;
@@ -771,6 +775,9 @@ pub struct GlbSceneOptions {
     pub gpu_instancing: bool,
     /// Force per-instance named glTF nodes (prevents collapsing into GPU batches).
     pub preserve_node_names: bool,
+    /// Embed `mat(map=...)` photo textures (default `true`). `false` writes each textured
+    /// material with its maps' mean colour, which is what the HTML viewer draws.
+    pub textures: bool,
 }
 
 impl Default for GlbSceneOptions {
@@ -780,6 +787,7 @@ impl Default for GlbSceneOptions {
             deduplicate: true,
             gpu_instancing: false,
             preserve_node_names: false,
+            textures: true,
         }
     }
 }
@@ -792,6 +800,7 @@ impl GlbSceneOptions {
             deduplicate: true,
             gpu_instancing: true,
             preserve_node_names: false,
+            textures: true,
         }
     }
 }

@@ -697,7 +697,9 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "atan2" => 2,
         "floor" | "ceil" | "round" => 1,
         "pow" | "rand" => 2,
-        "clamp" => 3,
+        "clamp" | "lerp" => 3,
+        "ease" | "pingpong" | "wave" => 1,
+        "animate" => 2,
         "len" | "sum" => 1,
         "fit" => 1,
         "rrect" => 4,
@@ -746,6 +748,9 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "smooth" => 3,
         "flat" => 1,
         "obj_up" => 1,
+        "camera" => 2,
+        "light" => 3,
+        "lights" | "world" => 1,
         _ => return None,
     })
 }
@@ -810,8 +815,33 @@ const CALL_NAMES: &[&str] = &[
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "trace", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "lithophane", "layer_colors", "split_for_bed", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "spline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
-    "arrange", "copies", "print", "obj_up",
+    "arrange", "copies", "print", "obj_up", "camera", "light", "lights", "world", "animate", "lerp", "ease", "pingpong", "wave",
 ];
+
+/// Animation helpers a script may still define for itself (`def lerp(a, b, x) = ...` predates
+/// them): a `def` of one of these names shadows the built-in instead of being refused.
+const SHADOWABLE_CALLS: &[&str] = &["animate", "lerp", "ease", "pingpong", "wave"];
+
+/// Time variables every run defines (a still: `t = 0`, `frame = 0`, `frames = 1`, `fps = 24`).
+/// A script's own assignment, a saved scalar or a part of the same name wins.
+pub const TIME_VARS: [&str; 4] = ["t", "frame", "frames", "fps"];
+
+/// Variables a run starts with: the clock's time variables, then the scene's saved scalars.
+fn seed_vars(scene: &Scene) -> HashMap<String, Val> {
+    let mut vars = HashMap::new();
+    let c = scene.anim.clock;
+    let values = [c.t(), f64::from(c.frame), f64::from(c.frames), c.fps];
+    for (name, v) in TIME_VARS.iter().zip(values) {
+        // a part called `frame` (a picture frame) keeps its name
+        if scene.get_part(name).is_err() {
+            vars.insert((*name).to_string(), Val::Num(v));
+        }
+    }
+    for (k, &v) in scene.scalars() {
+        vars.insert(k.clone(), Val::Num(v));
+    }
+    vars
+}
 
 const PIPE_OP_NAMES: &[&str] = &[
     "add", "union", "cut", "sub", "diff", "intersect", "bevel", "shell", "extrude", "inset", "subsurf",
@@ -823,10 +853,10 @@ const PIPE_OP_NAMES: &[&str] = &[
 
 /// Names an agent reaches for to set up a shot; a near-miss suggestion for them (`sun` -> `sin`) would mislead.
 const RENDER_SCENE_NAMES: &[&str] = &[
-    "camera", "light", "lamp", "sun", "spot", "point_light", "spot_light", "sun_light", "area_light", "env", "sky", "world",
+    "lamp", "sun", "spot", "point_light", "spot_light", "sun_light", "area_light", "env", "sky", "environment", "hdri", "cam",
 ];
-const RENDER_SCENE_HINT: &str = " (scripts build geometry: frame a picture with `codesculpt render --camera frame.json`, \
-     or make a lit photo with `--render x.studio.png`; cameras and lights belong to the render step)";
+const RENDER_SCENE_HINT: &str = " (lights: `light(\"area\"|\"point\"|\"spot\"|\"sun\", at=, power=)` or a rig `lights(\"studio\")`; \
+     camera: `camera(\"hero\")` or `camera(at, look)`; background: `world(\"sky\")` or `world(hdri=\"x.hdr\")`)";
 
 /// " — did you mean 'x'?" for the closest known name, plus the full list of accepted names.
 fn unknown_name_hint(name: &str, known: &[&str]) -> String {
@@ -840,6 +870,10 @@ fn unknown_name_hint(name: &str, known: &[&str]) -> String {
     let best = known.iter().map(|k| (edit_distance(&lower, k), *k)).min();
     let suggestion = match best {
         _ if RENDER_SCENE_NAMES.contains(&lower.as_str()) => RENDER_SCENE_HINT.to_string(),
+        // `p | light()`: the stage calls are statements, not pipe ops
+        _ if matches!(lower.as_str(), "camera" | "light" | "lights" | "world") => {
+            format!(" ({lower}() sets the scene on its own line, it does not change a part: write `{lower}(...)` as a statement)")
+        }
         Some((d, k)) if d <= 2.max(name.len() / 3) => format!(" (did you mean '{k}'?)"),
         _ => String::new(),
     };
@@ -906,6 +940,10 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "floor" | "ceil" | "round" => &["x"],
         "min" | "max" => &[],
         "clamp" => &["x", "lo", "hi"],
+        "lerp" => &["a", "b", "x"],
+        "ease" | "pingpong" => &["x"],
+        "wave" => &["period"],
+        "animate" => &["frames", "fps", "seconds", "turntable"],
         "pow" => &["base", "exp"],
         "rand" => &["i", "seed"],
         "len" | "sum" => &["xs", "list"],
@@ -967,6 +1005,10 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "smooth" => &["angle", "weighted"],
         "flat" => &[],
         "obj_up" => &["axis"],
+        "camera" => crate::stage_ops::CAMERA_KW,
+        "light" => crate::stage_ops::LIGHT_KW,
+        "lights" => crate::stage_ops::LIGHTS_KW,
+        "world" => crate::stage_ops::WORLD_KW,
         _ => return None,
     })
 }
@@ -1003,6 +1045,14 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
             "double_sided",
             "faces",
             "tag",
+            "map",
+            "rough_map",
+            "bump_map",
+            "normal_map",
+            "maps",
+            "bump",
+            "tile",
+            "project",
         ],
         "mirror" => &["axis", "union"],
         "pattern_linear" | "array" => &["count", "n", "step", "union"],
@@ -1044,7 +1094,7 @@ struct NameOnlyMaterial {
 }
 
 struct Parser<'a> {
-    toks: Vec<(Tok, usize)>,
+    toks: &'a [(Tok, usize)],
     pos: usize,
     depth: usize,
     stmts: usize,
@@ -1069,6 +1119,8 @@ struct Parser<'a> {
     invariant_err: Option<crate::LangError>,
     /// First name-only assignment for each material in this evaluation.
     name_only_mats: HashMap<String, NameOnlyMaterial>,
+    /// Lights named automatically in this run (`light1`, `light2` ...).
+    light_seq: usize,
 }
 
 #[inline]
@@ -1490,7 +1542,7 @@ impl<'a> Parser<'a> {
                 ))
             }
         };
-        if is_builtin_name(&macro_name) {
+        if is_builtin_name(&macro_name) && !SHADOWABLE_CALLS.contains(&macro_name.as_str()) {
             return Err(format!("line {def_line}: cannot redefine built-in '{macro_name}'"));
         }
         self.expect(&Tok::LParen)?;
@@ -2138,7 +2190,9 @@ impl<'a> Parser<'a> {
                         } else if is_bare_selector_kw(id.as_str()) {
                             Ok(Val::Str(id))
                         } else {
-                            let mut candidates: Vec<String> = self.vars.keys().cloned().collect();
+                            // a stray `f` should not be pointed at the time variable `t`
+                            let mut candidates: Vec<String> =
+                                self.vars.keys().filter(|k| !TIME_VARS.contains(&k.as_str())).cloned().collect();
                             for p in self.scene.part_names() {
                                 if !self.vars.contains_key(&p) {
                                     candidates.push(p);
@@ -2654,6 +2708,61 @@ impl<'a> Parser<'a> {
                 // max/min rather than f64::clamp, which panics on a NaN bound.
                 return finite_result(x.max(lo).min(hi), &ctx);
             }
+            "lerp" => {
+                let a = get_num(0, "a", None)?;
+                let b = get_num(1, "b", None)?;
+                let x = get_num(2, "x", None)?;
+                return finite_result(a + (b - a) * x, &ctx);
+            }
+            "ease" => {
+                // smoothstep: 0 before 0, 1 after 1, gentle at both ends
+                let x = get_num(0, "x", None)?.clamp(0.0, 1.0);
+                return finite_result(x * x * (3.0 - 2.0 * x), &ctx);
+            }
+            "pingpong" => {
+                // 0 -> 1 -> 0 every 2 units of x
+                let x = get_num(0, "x", None)?;
+                let m = floored_rem(x, 2.0).ok_or_else(|| format!("{ctx}: x must be finite"))?;
+                return finite_result(if m <= 1.0 { m } else { 2.0 - m }, &ctx);
+            }
+            "wave" => {
+                // sine of the clip time: one period (default: the whole clip) from -1 to 1 and back
+                let clock = self.scene.anim.clock;
+                let period = get_num(0, "period", Some(clock.length()))?;
+                if !(period.is_finite() && period > 0.0) {
+                    return Err(format!("{ctx}: period must be a positive number of seconds, got {period}"));
+                }
+                return finite_result((2.0 * PI * clock.t() / period).sin(), &ctx);
+            }
+            "animate" => {
+                let mut req = self.scene.anim.request.unwrap_or_default();
+                let whole = |v: f64, what: &str| -> Result<u32, String> {
+                    if v.fract() != 0.0 || v < 1.0 || v > f64::from(codesculpt_core::anim::MAX_FRAMES) {
+                        return Err(format!("{ctx}: {what}={v} must be a whole number of frames (1..{})", codesculpt_core::anim::MAX_FRAMES));
+                    }
+                    Ok(v as u32)
+                };
+                if let Some(v) = kw.get("frames").or_else(|| pos.first()) {
+                    req.frames = Some(whole(v.as_num(&ctx)?, "frames")?);
+                    req.seconds = None;
+                }
+                if let Some(v) = kw.get("fps").or_else(|| pos.get(1)) {
+                    req.fps = Some(v.as_num(&ctx)?);
+                }
+                if let Some(v) = kw.get("seconds") {
+                    req.seconds = Some(v.as_num(&ctx)?);
+                    if kw.contains_key("frames") || !pos.is_empty() {
+                        return Err(format!("{ctx}: give frames= or seconds=, not both"));
+                    }
+                    req.frames = None;
+                }
+                if let Some(v) = kw.get("turntable") {
+                    req.turntable = v.as_bool(&ctx)?;
+                }
+                req.validate().map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.anim.request = Some(req);
+                return Ok(Val::Bool(true));
+            }
             "pow" => {
                 let base = get_num(0, "base", None)?;
                 let exp = get_num(1, "exp", None)?;
@@ -2848,10 +2957,7 @@ impl<'a> Parser<'a> {
             "rollback" => {
                 let tag = pos.first().or_else(|| kw.get("name")).or_else(|| kw.get("tag")).ok_or(format!("{ctx}: missing tag"))?.as_str(&ctx)?;
                 self.scene.rollback(tag).map_err(|e| format!("{ctx}: {e}"))?;
-                self.vars.clear();
-                for (k, &v) in self.scene.scalars() {
-                    self.vars.insert(k.clone(), Val::Num(v));
-                }
+                self.vars = seed_vars(self.scene);
                 return Ok(Val::Bool(true));
             }
             "units" | "unit" => {
@@ -2868,10 +2974,7 @@ impl<'a> Parser<'a> {
                     ),
                     e => format!("{ctx}: {e}"),
                 })?;
-                self.vars.clear();
-                for (k, &v) in self.scene.scalars() {
-                    self.vars.insert(k.clone(), Val::Num(v));
-                }
+                self.vars = seed_vars(self.scene);
                 return Ok(Val::Bool(true));
             }
             "del" | "remove" => {
@@ -2881,6 +2984,10 @@ impl<'a> Parser<'a> {
                     .or_else(|| kw.get("tag"))
                     .ok_or(format!("{ctx}: missing part name"))?
                     .as_str(&ctx)?;
+                if let Some(res) = crate::stage_ops::del_stage(self.scene, target) {
+                    res.map_err(|e| format!("{ctx}: {e}"))?;
+                    return Ok(Val::Bool(true));
+                }
                 self.scene.remove_part(target).map_err(|e| format!("{ctx}: {e}"))?;
                 self.vars.remove(target);
                 return Ok(Val::Bool(true));
@@ -2930,6 +3037,10 @@ impl<'a> Parser<'a> {
                 };
                 return Ok(Val::Bool(true));
             }
+            "camera" => return crate::stage_ops::eval_camera(self.scene, &pos, &kw, &ctx),
+            "light" => return crate::stage_ops::eval_light(self.scene, &pos, &kw, &ctx, &mut self.light_seq),
+            "lights" => return crate::stage_ops::eval_lights(self.scene, &pos, &kw, &ctx),
+            "world" => return crate::stage_ops::eval_world(self.scene, &pos, &kw, &ctx),
             "group" => {
                 let path = pos
                     .first()
@@ -4354,16 +4465,60 @@ impl<'a> Parser<'a> {
                 ] {
                     self.warn_clamped_once(line, msg);
                 }
+                // photo maps: map=, rough_map=, bump_map=, normal_map=, maps= (a whole set), bump=, tile=, project=
+                let kstr = |k: &str| -> Result<Option<String>, String> { kw.get(k).map(|v| v.as_str(&ctx).map(str::to_string)).transpose() };
+                let knum = |k: &str| -> Result<Option<f64>, String> { kw.get(k).map(|v| v.as_num(&ctx)).transpose() };
+                let tex_args = codesculpt_core::texture::TexArgs {
+                    map: kstr("map")?,
+                    rough_map: kstr("rough_map")?,
+                    bump_map: kstr("bump_map")?,
+                    normal_map: kstr("normal_map")?,
+                    maps: kstr("maps")?,
+                    bump: knum("bump")?,
+                    tile: knum("tile")?,
+                    project: kstr("project")?,
+                    tint: colour_arg.is_some().then_some([rgba[0], rgba[1], rgba[2]]),
+                    roughness: kw.get("roughness").or_else(|| kw.get("r")).or_else(|| pos.get(3)).is_some().then_some(roughness.clamp(0.0, 1.0)),
+                };
+                let tex = if tex_args.any() {
+                    let scene = &self.scene;
+                    let has_uvs = mesh.faces.iter().any(|f| f.uvs.len() == f.verts.len() && !f.uvs.is_empty());
+                    let (maps, note) = codesculpt_core::texture::build(
+                        &tex_args,
+                        mesh.aabb(),
+                        has_uvs,
+                        &|p| scene.load_asset_bytes(p),
+                        &|d| scene.list_asset_dir(d),
+                    )
+                    .map_err(|e| format!("{ctx}: {e}"))?;
+                    self.scene.push_note(format!("line {line}: mat(\"{mname}\") {note}"));
+                    Some(Box::new(maps))
+                } else if let Some(k) = ["bump", "tile", "project"].into_iter().find(|k| kw.contains_key(*k)) {
+                    return Err(format!("{ctx}: {k}= needs a picture: add map=\"photo.jpg\" (or maps=\"set_name\" for a downloaded set)"));
+                } else {
+                    None
+                };
+                // the maps' mean colour and roughness stand in where textures are not drawn (3MF, slicer slots)
+                let (mut base_rgb, mut base_rough) = ([rgba[0], rgba[1], rgba[2]], roughness.clamp(0.0, 1.0));
+                if let Some(t) = &tex {
+                    if let Some(c) = t.mean_srgb() {
+                        base_rgb = c;
+                    }
+                    if let Some(r) = t.mean_rough() {
+                        base_rough = r;
+                    }
+                }
                 let mat = codesculpt_core::Material {
                     name: mname,
-                    color: rgba,
+                    color: [base_rgb[0], base_rgb[1], base_rgb[2], rgba[3]],
                     metallic: metallic.clamp(0.0, 1.0),
-                    roughness: roughness.clamp(0.0, 1.0),
+                    roughness: base_rough,
                     emissive,
                     emissive_strength: emissive_strength.max(0.0),
                     transmission: transmission.clamp(0.0, 1.0),
                     ior: ior.clamp(1.0, 3.0),
                     double_sided,
+                    tex,
                 };
                 if (pos.len() == 1 || (pos.is_empty() && kw.contains_key("name")))
                     && kw
@@ -4629,13 +4784,42 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
 }
 
 pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangError> {
-    let toks = tokenize(src).map_err(crate::LangError::Message)?;
-    let mut vars = HashMap::new();
-    for (k, &v) in scene.scalars() {
-        vars.insert(k.clone(), Val::Num(v));
+    let prepared = Prepared::new(src).map_err(crate::LangError::Message)?;
+    eval_prepared(scene, &prepared)
+}
+
+/// A tokenized script, so an animation reads its text once and evaluates it once per frame.
+pub struct Prepared {
+    toks: Vec<(Tok, usize)>,
+}
+
+impl Prepared {
+    pub fn new(src: &str) -> Result<Self, String> {
+        tokenize(src).map(|toks| Self { toks })
     }
+
+    /// The script reads the clock (`t`, `frame`, `frames`, `fps`, `wave()`); one that does not
+    /// draws the same geometry every frame, so a clip evaluates it once.
+    pub fn reads_time(&self) -> bool {
+        self.toks.windows(2).any(|w| {
+            matches!(&w[0].0, Tok::Ident(n) if TIME_VARS.contains(&n.as_str()) || n == "wave") && !matches!(w[1].0, Tok::Eq)
+        })
+    }
+
+    /// The script reads `frames` or `fps`, whose values at frame 0 depend on `animate(...)`
+    /// (`t`, `frame` and `wave()` are 0 at frame 0 whatever the clip).
+    pub fn reads_clip_length(&self) -> bool {
+        self.toks.windows(2).any(|w| {
+            matches!(&w[0].0, Tok::Ident(n) if n == "frames" || n == "fps") && !matches!(w[1].0, Tok::Eq)
+        })
+    }
+}
+
+/// Evaluate a [`Prepared`] script against `scene` (no transaction; see `eval_script_*`).
+pub fn eval_prepared(scene: &mut Scene, prepared: &Prepared) -> Result<(), crate::LangError> {
+    let vars = seed_vars(scene);
     let mut p = Parser {
-        toks,
+        toks: &prepared.toks,
         pos: 0,
         depth: 0,
         stmts: 0,
@@ -4656,6 +4840,7 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         refined_reads: Vec::new(),
         invariant_err: None,
         name_only_mats: HashMap::new(),
+        light_seq: 0,
     };
     p.run().map_err(|msg| p.invariant_err.take().unwrap_or(crate::LangError::Message(msg)))
 }

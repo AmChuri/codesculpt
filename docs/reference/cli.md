@@ -41,10 +41,14 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `--scene` | Disabled | Yes | Yes | Export/render/draw ALL named parts together (`.glb`/`.blend` nodes, multi-object `.obj`/`.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg`). Without `--scene`, only the last-modified part exports (a stderr `NOTE:` warns when `parts > 1`); a scene of only `inst()` instances exports all of them. |
 | `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge), a multi-colour slicer project for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura (`.bambu.3mf`, prints `NOTE: bambu slots: ...` on stderr), a self-contained HTML viewer (`.html`), a path-traced studio photo (`.studio.png`), a preview (`.png`) or the engineering blueprint (`.svg`, as `--draw`). Repeat `--out` to write several files in one run; the same path twice is an error (exit `2`). |
 | `--render <path.png>` | None | Yes | Yes | Render PNG preview alongside `eval`. Edges sharper than 30.5 deg get a crease line (22 deg on `flat()` parts), the same from every view. A path ending in `.studio.png` renders a path-traced studio still instead. Give `--render` once. |
-| `--spp <N>` | `64` | Yes | Yes | Samples per pixel for `.studio.png` renders (from `--render` or `--out`). Also `CODESCULPT_SPP`. |
-| `--bg <light\|dark>` | `light` | Yes | No | Studio backdrop for `.studio.png` renders: the white sweep, or a near-black studio with a rim light. Anything else is exit `2`. Also `CODESCULPT_STUDIO_BG`. |
-| `--view <view>` | `quad` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. For `.studio.png` the camera is `iso`, `front`, `back`, `left`, `right` or `top` (other names, including `quad`, give `iso`). |
-| `--size <px>` | `512` | Yes | Yes | Output PNG dimension in pixels (`quad` renders 4-view preview at `size`). For `.studio.png` it sets the width; the height is 7/9 of it (default 900 x 700). |
+| `--render <path.gif\|path.y4m>` | None | Yes | No | For an [animated script](language-and-formats.md#animation) (`animate()`, `--frames` or `--turntable`), write the clip: `.gif` is a looping GIF from the preview renderer, `.studio.gif` a path-traced GIF, `.y4m` / `.studio.y4m` uncompressed YUV4MPEG2 4:2:0 video, and `.png` / `.studio.png` numbered frames (`x_0000.png`, ...). `--out` takes the same paths. Prints frame 0's summary and one `ANIM: 48 frames @ 24 fps (2.0 s) -> clip.gif 110 KB in 0.3 s` line; model files from `--out` hold frame 0. A failing frame stops the run with `ERR: animation: frame N (t=... s): ...` (exit `1`). |
+| `--frames <N>` | Script's `animate()`, else `1` | Yes | No | Frames in the clip (1-3000). Wins over `animate(frames=)`. `--frames` alone animates a script without `animate()`; the time variables `t`, `frame`, `frames`, `fps` move with it. |
+| `--fps <F>` | Script's `animate()`, else `24` | Yes | No | Frames per second (above 0, at most 120). Wins over `animate(fps=)`. GIF frame delays add up to the clip length; above 50 fps a GIF plays at 50. |
+| `--turntable` | Off | Yes | No | Turn the whole scene once about the vertical axis over the clip (48 frames at 24 fps unless `--frames` / `--fps` or the script say otherwise), as `animate(turntable=true)`. Works on any still script: `codesculpt eval chair.sculpt --scene --turntable --render chair.gif`. |
+| `--spp <N>` | `64` | Yes | Yes | Samples per pixel for `.studio.png` renders (from `--render` or `--out`); `16` for `.studio.gif` / `.studio.y4m` clips. Also `CODESCULPT_SPP`. |
+| `--bg <light\|dark>` | `light` | Yes | No | Studio backdrop for `.studio.png` renders: the white sweep, or a near-black studio with a rim light. Anything else is exit `2`. Also `CODESCULPT_STUDIO_BG`. A script's `world("studio"\|"dark")` wins; other `world()`s replace the studio. |
+| `--view <view>` | `auto` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`, or `camera` (the script's `camera()`). The default `auto` is the script's `camera()` when it has one, else `quad`. For `.studio.png` the camera is `iso`, `front`, `back`, `left`, `right` or `top` (other names, including `quad`, give `iso`); without `--view` a script `camera()` is used. A named `--view` always wins over the script's camera. The `.png` through a camera is one `size` x 7/9 `size` picture. Clips (`.gif`, `.y4m`, numbered `.png`) use the script's `camera()` too, else `iso` (`quad` gives `iso`). |
+| `--size <px>` | `512` | Yes | Yes | Output PNG dimension in pixels (`quad` renders 4-view preview at `size`). For `.studio.png` it sets the width; the height is 7/9 of it (default 900 x 700). Clips default to 480 (`.gif`: 480 x 480, `.studio.gif`: 480 x 373). |
 | `--mode <section\|wire\|scale>` | None | Yes | No | Native PNG critique mode. `section` cuts at the view bounding-box mid-plane, `wire` renders clay plus hidden-line edges with a density guard, and `scale` draws an orthographic ruler with model-unit labels. |
 | `--draw <path.svg>` | None | Yes | Yes | Emit 3-view orthographic SVG engineering drawing. |
 | `--print [PRINTER[/MATERIAL]]` | Off; `a1/pla` when given without a value | Yes | No | Append one `PRINT` line that checks every part on the plate for printing: overhangs, unsupported ceilings, long bridges, thin walls, bed fit, floating parts and gaps that may fuse. Also `--print=p1s/petg`. With `--json` the result is a `print` object (`ok`, `line`, `issues`, `notes`). A script with no `units()` and no `--unit` (so 1.0 = 1 m) gets `fix: no units() set, so 1.0 = 1 m; add units("mm") (or --unit mm) for print parts` at the start of the line and as `fix` in the JSON. Only for `eval`; an unknown printer or material is exit `2`. See [Check that a model will print](../how-to/print-and-share.md#check-that-a-model-will-print---print). |
@@ -57,7 +61,8 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 
 The default `quad` shows front, right, top and isometric views. When a projected bounding box is more than 8 times as wide as it is tall or vice versa, that panel switches to an alternate isometric view (`ISO-B`, `ISO-L`, then `ISO-F` in panel order). To inspect a thin edge directly, request a single view such as `--view front`.
 
-- Native: `codesculpt render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] [--mode section|wire|scale] --out preview.png [file|-]`
+- Native: `codesculpt render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso|camera] [--size 512] [--mode section|wire|scale] --out preview.png [file|-]`
+- A script's `camera()` (see [Camera, lights and world](language-and-formats.md#camera-lights-and-world)) is the default view; its first `light()` sets the preview's key light. `--camera frame.json` and a named `--view` win over it.
 - Native `codesculpt eval --render preview.png --mode section|wire|scale` uses the same modes.
 - `section` cuts each selected view at its bounding-box mid-plane and renders the capped far half.
 - `wire` uses clay shading plus Z-buffer hidden-line edges and suppresses overlays that would obscure dense meshes.
@@ -71,6 +76,7 @@ The default `quad` shows front, right, top and isometric views. When a projected
   Each image dimension accepts 1 through 2048 pixels. The near plane is 0.0001 times
   the eye-to-target distance. These frames can be stored in a list for a camera path.
 - WASM: `codesculpt render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
+- Native clips: `codesculpt render --out clip.gif [--frames N] [--fps F] [--turntable] [--scene] [--size 480] [--view iso] [file|-]` writes an animated GIF (also `.y4m`, `.studio.gif`, or a numbered `.png` sequence), as `eval --render clip.gif`. Every frame is drawn with one camera fitted to all frames, so moving parts do not change the framing; `--camera frame.json` fixes the camera yourself. `--mode` is refused for path-traced clips.
 
 ### `draw`
 
@@ -175,7 +181,7 @@ The printability check [`eval --print`](../how-to/print-and-share.md) (and the o
 | `CODESCULPT_TERSE` | Native and WASM `eval`, `codesculpt-mcp` | Unset | `1` turns on `--terse` output. |
 | `CODESCULPT_SPP` | `.studio.png` renders | `64` | Samples per pixel. `--spp` wins. |
 | `CODESCULPT_STUDIO_SIZE` | `.studio.png` renders | `900x700` | Image size as `WxH`, or `W` (height 7/9 of it). `--size` wins. |
-| `CODESCULPT_STUDIO_VIEW` | `.studio.png` renders | `iso` | Camera: `iso`, `front`, `back`, `left`, `right`, `top`. `--view` wins. |
+| `CODESCULPT_STUDIO_VIEW` | `.studio.png` renders | `iso` | Camera: `iso`, `front`, `back`, `left`, `right`, `top`. `--view` wins; when set, it also wins over a script's `camera()`. |
 | `CODESCULPT_STUDIO_BG` | Native `.studio.png` renders (CLI and MCP) | `light` | Studio backdrop: `light` or `dark`. `--bg` wins; other values are ignored. |
 | `CODESCULPT_SLICER` | `slice` | Unset (search) | Path to the slicer program. Add `--slicer bambu\|orca\|prusa` if the path does not say which one it is. |
 | `CODESCULPT_SLICER_PROFILES` | `slice` | The slicer's bundled `profiles` folder | Folder of vendor profile folders to read presets from, when the slicer keeps them somewhere unusual. |
@@ -191,13 +197,15 @@ The printability check [`eval --print`](../how-to/print-and-share.md) (and the o
 | `CodeSculpt-Pipe` and `CodeSculpt-DSL` evaluation | Yes | Yes | Identical `codesculpt-lang` and `codesculpt-core` code. |
 | In-script `units("mm")` declaration | Yes | Yes | Portable across every runtime surface. |
 | CLI `--unit` / `-u` flag | Yes | Yes | Sets initial unit before evaluating the script. |
-| CLI `--view` single-angle PNG flag | Yes | Yes | Both CLIs support `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. |
+| CLI `--view` single-angle PNG flag | Yes | Yes | Both CLIs support `quad`, `front`, `back`, `right`, `left`, `top`, `iso`; the native CLI also `camera`. |
+| Script `camera()`, `light()`, `lights()`, `world()` | Yes | Yes | The same renderers and `.glb` writer. `world(hdri="x.hdr")` reads the file like `load()` (WASM: a quoted path in the call). |
 | CLI `--mode section\|wire\|scale` PNG critique modes | Yes | No | Native CLI only; MCP, WASM, and server APIs remain unchanged. |
 | `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.png`, `.svg` | Yes | Yes | Identical exporters and software rasterizer. |
 | `.bambu.3mf`, `.html`, `.studio.png` outputs | Yes | Yes | Same exporters. The WASM studio render runs on one core, so it is slower. |
 | Several `--out` files, `--terse`, `--spp` | Yes | Yes | |
 | Local files a script names: `load`/`import`/`load_scene`/`load_solid`, `trace`, `outline`, `heightmap`, `displace("x.png")`, `text3d(font=)` | Yes | Yes (Node CLI/MCP) | Relative paths start from the script's folder (stdin: the current folder); the MCP server reads inside `--root` only. WASM reads a path only when it is a quoted string in the call, not one held in a variable. `--no-fs` reads none. |
 | `view` subcommand | Yes | No | Native CLI only. |
+| Animation: `--frames`, `--fps`, `--turntable`, `.gif` / `.y4m` / numbered `.png` clips | Yes (CLI and `codesculpt-mcp` `out: ["clip.gif"]`) | Library only | The npm session API has `session.animate(code, { format: "gif" \| "y4m", frames, fps, turntable, size, view, spp })`, which returns `{ text, bytes }` and runs on one core. The npm CLI and npm MCP server evaluate `animate()` scripts as stills (frame 0). |
 | `eval --print` print check, `slice` subcommand | Yes | No | Native CLI only (MCP: native `codesculpt-mcp` `eval(print=...)`). |
 | `.blend` stock-Blender bridge export | Yes | Yes (Node CLI/MCP) | Uses local Blender (`BLENDER_BIN` or `blender` on `PATH`). |
 | Built-in `mcp` subcommand | Separate binary (`codesculpt-mcp`) | Yes (`codesculpt mcp`) | Native builds separate `codesculpt` and `codesculpt-mcp` binaries. |

@@ -20,6 +20,15 @@ pub fn validate_mode(path: &Path, mode: RenderMode) -> Result<(), String> {
     Ok(())
 }
 
+/// Read a `--camera` JSON frame.
+pub fn load(path: &Path) -> Result<Camera, SceneError> {
+    serde_json::from_slice(
+        &fs::read(path)
+            .map_err(|e| SceneError::OpFailed(format!("read {}: {e}", path.display())))?,
+    )
+    .map_err(|e| SceneError::OpFailed(format!("camera {}: {e}", path.display())))
+}
+
 pub fn render(
     scene: &Scene,
     all: bool,
@@ -27,11 +36,7 @@ pub fn render(
     png: &Path,
     mode: RenderMode,
 ) -> Result<(), SceneError> {
-    let camera: Camera = serde_json::from_slice(
-        &fs::read(path)
-            .map_err(|e| SceneError::OpFailed(format!("read {}: {e}", path.display())))?,
-    )
-    .map_err(|e| SceneError::OpFailed(format!("camera {}: {e}", path.display())))?;
+    let camera = load(path)?;
     let mesh = if all {
         scene.merged_scene_mesh()?
     } else {

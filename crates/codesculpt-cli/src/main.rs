@@ -2,7 +2,7 @@
 //!
 //! Usage:
 //!   codesculpt eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--out FILE] [--render PNG] [--mode section|wire|scale] [--draw SVG] [file|-]
-//!   codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] --out preview.png [file|-]
+//!   codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso|camera] [--mode section|wire|scale] --out preview.png [file|-]
 //!   codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]
 //!   codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] <file.(glb|3mf|obj|stl)>
 //!   codesculpt spec [--dialect pipe|compact] [--topic TOPIC] [--gbnf]
@@ -41,9 +41,9 @@ fn write_stdout_line(line: &str) -> bool {
 
 /// One usage line per subcommand: `codesculpt --help` lists them all, `codesculpt CMD --help` prints one.
 const USAGES: &[(&str, &str)] = &[
-    ("eval", "codesculpt eval [--scene] [--terse] [--out FILE]... [--render PNG] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--print [PRINTER[/MATERIAL]]] [--json] [--dialect pipe|compact] [file|-]"),
+    ("eval", "codesculpt eval [--scene] [--terse] [--out FILE]... [--render PNG|GIF|Y4M] [--frames N] [--fps F] [--turntable] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--print [PRINTER[/MATERIAL]]] [--json] [--dialect pipe|compact] [file|-]"),
     ("lint", "codesculpt lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--min-wall LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]"),
-    ("render", "codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] [--camera FILE] --out preview.png [file|-]"),
+    ("render", "codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso|camera] [--mode section|wire|scale] [--camera FILE] [--frames N] [--fps F] [--turntable] --out preview.png|clip.gif|clip.y4m [file|-]"),
     ("view", view_cmd::USAGE),
     ("slice", slice_cmd::USAGE),
     ("from-blender", from_blender::USAGE),
@@ -59,12 +59,18 @@ const KEY_OPTIONS: &str = "KEY OPTIONS:\n\
   --out, -o FILE        Export (.glb .obj .stl .3mf .step .blend, .bambu.3mf multi-colour project for Bambu/Orca/Prusa,\n\
                         .html 3D viewer, .studio.png photo, .png preview); repeat for several files\n\
   --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
-  --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
+  --view VIEW           Preview angle: quad|front|back|right|left|top|iso|camera (default: the
+                        script's camera() if it has one, else quad); a named view wins over camera()\n\
   --size PX             Preview PNG size in pixels (default: 512)\n\
   --mode MODE           Native PNG critique mode: section|wire|scale (scale needs orthographic)\n\
   --camera FILE         Render one JSON camera frame (eye, target, up, width, height,\n\
                         and ortho_height or fov_y_degrees)\n\
   --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n\
+  --render x.gif        Animation (script `animate(frames=48, fps=24)`, time t/frame): looping GIF;\n\
+                        x.y4m video (ffmpeg -i x.y4m x.mp4); x.png -> x_0000.png...; x.studio.gif\n\
+                        path-traced; default 480 px, camera() else iso, 16 spp; other --out files get frame 0\n\
+  --frames N, --fps F   Clip length and rate (win over animate(...); default 48 at 24 fps)\n\
+  --turntable           Spin everything one full turn over the clip (no script change)\n\
   --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n\
   --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n\
   --max-faces N         Per-part face budget; 0 disables it (default: 200000)\n\
@@ -140,6 +146,9 @@ fn canonical_view(v: &str) -> Option<&'static str> {
         "left" | "l" => "left",
         "top" | "t" => "top",
         "iso" | "hero" => "iso",
+        // the script's camera(): `auto` falls back to quad without one, `camera` requires it
+        "auto" => "auto",
+        "camera" | "cam" => "camera",
         _ => return None,
     })
 }
@@ -452,10 +461,14 @@ fn main() {
     let mut render_path: Option<PathBuf> = None;
     let mut draw_path: Option<PathBuf> = None;
     let mut render_size: usize = 512;
-    let mut render_view: String = "quad".into();
+    // `auto`: the script's camera() when it has one, else the quad sheet (the studio: iso)
+    let mut render_view: String = "auto".into();
     let mut camera_path = None;
     let mut render_mode: Option<RenderMode> = None;
     let mut preset_option = false;
+    let mut view_given = false;
+    let mut size_given = false;
+    let mut anim_cli = codesculpt_core::anim::Request::default();
     let mut in_file: Option<String> = None;
     let mut print_spec: Option<String> = None;
     let mut options_ended = false;
@@ -538,6 +551,7 @@ fn main() {
             }
             "--size" => {
                 preset_option = true;
+                size_given = true;
                 if option_value(&args, i).is_none() {
                     eprintln!("ERR: --size requires pixel integer");
                     process::exit(2);
@@ -554,15 +568,16 @@ fn main() {
             }
             "--view" => {
                 preset_option = true;
+                view_given = true;
                 if option_value(&args, i).is_none() {
-                    eprintln!("ERR: --view requires value (quad|front|back|right|left|top|iso)");
+                    eprintln!("ERR: --view requires value (quad|front|back|right|left|top|iso|camera)");
                     process::exit(2);
                 }
                 // validated here: the studio renderer would silently fall back to iso
                 render_view = canonical_view(&args[i + 1])
                     .unwrap_or_else(|| {
                         eprintln!(
-                            "ERR: invalid --view '{}': expected quad|front|back|right|left|top|iso",
+                            "ERR: invalid --view '{}': expected quad|front|back|right|left|top|iso|camera",
                             args[i + 1]
                         );
                         process::exit(2);
@@ -583,6 +598,26 @@ fn main() {
             }
             "--strict" => {
                 strict = true;
+                i += 1;
+            }
+            "--frames" => {
+                let n = option_value(&args, i).and_then(|v| v.parse::<u32>().ok()).unwrap_or_else(|| {
+                    eprintln!("ERR: --frames needs a whole number of frames (1..{})", codesculpt_core::anim::MAX_FRAMES);
+                    process::exit(2)
+                });
+                anim_cli.frames = Some(n);
+                i += 2;
+            }
+            "--fps" => {
+                let f = option_value(&args, i).and_then(|v| v.parse::<f64>().ok()).unwrap_or_else(|| {
+                    eprintln!("ERR: --fps needs frames per second (e.g. 24)");
+                    process::exit(2)
+                });
+                anim_cli.fps = Some(f);
+                i += 2;
+            }
+            "--turntable" => {
+                anim_cli.turntable = true;
                 i += 1;
             }
             "--no-strict" => {
@@ -787,10 +822,21 @@ fn main() {
         process::exit(2);
     }
     if let Some(ref png) = render_path {
-        require_extension(if is_render_cmd { "--out" } else { "--render" }, png, "png");
+        require_extension(if is_render_cmd { "--out" } else { "--render" }, png, &["png", "gif", "y4m"]);
+    }
+    if let Err(e) = anim_cli.validate() {
+        eprintln!("ERR: --frames/--fps: {e}");
+        process::exit(2);
+    }
+    let studio_clip = render_path.as_deref().map(Path::new).is_some_and(|p| {
+        codesculpt_lang::anim::is_studio(p) && codesculpt_core::anim::output_kind(p, false).is_some()
+    });
+    if render_mode.is_some() && studio_clip {
+        eprintln!("ERR: --mode applies to raster frames, not path-traced .studio.gif / .studio.y4m clips");
+        process::exit(2);
     }
     if let Some(ref svg) = draw_path {
-        require_extension(if is_draw_cmd { "--out" } else { "--draw" }, svg, "svg");
+        require_extension(if is_draw_cmd { "--out" } else { "--draw" }, svg, &["svg"]);
     }
 
     let fail_io = |msg: String| -> ! {
@@ -841,10 +887,14 @@ fn main() {
             scene.unit = u;
             scene.unit_set = true;
         }
+        // frame 0 of a clip: --frames/--fps are known now, the script's animate(...) after the run
+        scene.anim.clock.frames = anim_cli.frames.unwrap_or(1);
+        scene.anim.clock.fps = anim_cli.fps.unwrap_or(codesculpt_core::anim::DEFAULT_FPS);
         scene
     };
 
     let mut scene = new_scene();
+    let mut eval_dir = script_dir.clone();
     let mut result = match &script_dir {
         Some(dir) => eval_in_dir(&mut scene, dialect, &src, dir).unwrap_or_else(|e| fail_io(e)),
         None => eval_script_typed(&mut scene, dialect, &src),
@@ -864,6 +914,7 @@ fn main() {
                         script_dir.as_deref().unwrap_or(Path::new(".")).display()
                     );
                     scene = cwd_scene;
+                    eval_dir = None;
                     result = Ok(obs);
                 }
             }
@@ -872,12 +923,36 @@ fn main() {
 
     match result {
         Ok(mut obs) => {
-            let total_objs = scene.part_names().len() + scene.total_instance_count();
+            // The clip: --frames/--fps/--turntable win over the script's animate(...). A script
+            // that reads `frames`/`fps` runs frame 0 again once animate(...) has set them.
+            let plan = codesculpt_core::anim::Plan::resolve(&anim_cli, scene.anim.request.as_ref())
+                .unwrap_or_else(|e| fail_io(format!("animate(): {e}")));
+            let script = codesculpt_lang::anim::Script { src: &src, dialect, unit: None };
+            if codesculpt_lang::anim::frame0_needs_rerun(&script, scene.anim.clock, &plan) {
+                let mut again = new_scene();
+                again.anim.clock = plan.clock(0);
+                match in_dir(eval_dir.as_deref(), || eval_script_typed(&mut again, dialect, &src)) {
+                    Ok(Ok(o)) => {
+                        scene = again;
+                        obs = o;
+                    }
+                    Ok(Err(e)) => fail_io(e.to_string()),
+                    Err(e) => fail_io(e),
+                }
+            }
+            let is_anim = |p: &Path| codesculpt_core::anim::output_kind(p, plan.animated()).is_some();
             let wrote_any = !out_paths.is_empty() || render_path.is_some() || draw_path.is_some();
             // A scene of only instances has no last part: every format then writes all of them.
-            if let Some(last) = scene.last_part_name().filter(|_| !export_scene && wrote_any && total_objs > 1) {
+            let omitted = scene.implicit_single_export_omitted().filter(|_| !export_scene && wrote_any);
+            if let Some((last, names, total_omitted)) = omitted {
+                let total_objs = 1 + total_omitted;
+                let more = total_omitted - names.len();
+                let mut names = names.join(", ");
+                if more > 0 {
+                    names.push_str(&format!(", ... (+{more} more)"));
+                }
                 let note = format!(
-                    "scene has {total_objs} objects, but exported/rendered only the last part ('{last}') because --scene was not set. Pass --scene to export/render all {total_objs} objects together."
+                    "scene has {total_objs} objects, but exported/rendered only the last part ('{last}') because --scene was not set (omitted: {names}). Pass --scene to export/render all {total_objs} objects together."
                 );
                 eprintln!("NOTE: {note}");
                 // A caller that reads only the JSON on stdout must see it too.
@@ -906,8 +981,12 @@ fn main() {
             // studio stills honour --spp / --view / --size, whether asked for with --out or --render
             let studio_opts = {
                 let mut so = codesculpt_core::studio::StudioOpts::from_env();
-                if render_view != "quad" {
-                    so.view = render_view.clone();
+                // an explicit --view wins over the script's camera(); `--view camera` asks for it
+                if !matches!(render_view.as_str(), "auto" | "camera") {
+                    so.use_camera = false;
+                    if render_view != "quad" {
+                        so.view = render_view.clone();
+                    }
                 }
                 if let Some(n) = studio_spp {
                     so.spp = n;
@@ -922,6 +1001,9 @@ fn main() {
                 so
             };
             let write_studio = |png: &std::path::Path| {
+                if render_view == "camera" && scene.stage.camera.is_none() {
+                    return Err(codesculpt_core::SceneError::OpFailed("view 'camera' needs a camera(...) in the script".into()));
+                }
                 scene
                     .render_studio_png_bytes(export_scene, None, &studio_opts)
                     .and_then(|b| std::fs::write(png, b).map_err(|e| codesculpt_core::SceneError::OpFailed(e.to_string())))
@@ -929,7 +1011,7 @@ fn main() {
             // `--out x.png` renders the same preview as `--render x.png` (upstream #518).
             let is_studio = |p: &Path| p.to_string_lossy().to_lowercase().ends_with(".studio.png");
             let direct_png = |p: &Path| !is_studio(p) && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
-            for out in &out_paths {
+            for out in out_paths.iter().filter(|p| !is_anim(p)) {
                 if is_studio(out) {
                     if let Err(e) = write_studio(out) {
                         fail_output(format!("studio render failed: {e}"));
@@ -959,8 +1041,12 @@ fn main() {
                 } else if let Err(e) = scene.export(out, None) {
                     fail_output(format!("export failed: {e}"));
                 }
+                // what glTF cannot hold of the scene's lights and world (one line)
+                if let Some(note) = scene.stage_export_note(out) {
+                    eprintln!("WARN: {note}");
+                }
             }
-            for png in out_paths.iter().filter(|p| direct_png(p)).chain(render_path.iter()) {
+            for png in out_paths.iter().filter(|p| direct_png(p) && !is_anim(p)).chain(render_path.iter().filter(|p| !is_anim(p))) {
                 let res = if is_studio(png) {
                     // path-traced studio still (spp from --spp or CODESCULPT_SPP)
                     write_studio(png)
@@ -997,6 +1083,111 @@ fn main() {
                     fail_output(format!("draw failed: {e}"));
                 }
             }
+            // Animated outputs (.gif, .y4m, and .png sequences when the clip has frames): the
+            // script runs once per frame; every other output above holds frame 0.
+            let anim_outs: Vec<(&PathBuf, codesculpt_core::anim::Format, codesculpt_core::anim::Renderer)> = out_paths
+                .iter()
+                .chain(render_path.iter())
+                .filter_map(|p| codesculpt_core::anim::output_kind(p, plan.animated()).map(|(f, r)| (p, f, r)))
+                .collect();
+            let mut anim_lines: Vec<String> = Vec::new();
+            let mut anim_json = serde_json::Value::Null;
+            if plan.animated() {
+                let still: Vec<String> = out_paths
+                    .iter()
+                    .filter(|p| !is_anim(p))
+                    .chain(draw_path.iter())
+                    .map(|p| p.display().to_string())
+                    .collect();
+                if anim_outs.is_empty() {
+                    eprintln!(
+                        "NOTE: {} frames asked for, but only frame 0 was built: add --render clip.gif (or .y4m; .png writes a numbered sequence)",
+                        plan.frames
+                    );
+                } else if !still.is_empty() {
+                    eprintln!("NOTE: {} {} frame 0 (t=0) of the {}-frame clip", still.join(", "), if still.len() == 1 { "holds" } else { "hold" }, plan.frames);
+                }
+            } else if !anim_outs.is_empty() {
+                eprintln!("NOTE: one frame: add animate() to the script (48 frames at 24 fps) or pass --frames 48 / --turntable");
+            }
+            if !anim_outs.is_empty() {
+                use codesculpt_core::anim::{self, Renderer};
+                let t0 = std::time::Instant::now();
+                let camera = camera_path.as_ref().map(|p| camera::load(p).unwrap_or_else(|e| fail_output(e.to_string())));
+                let view = codesculpt_lang::anim::anim_view(view_given.then_some(render_view.as_str()));
+                let studio = anim_outs.iter().any(|o| o.2 == Renderer::Studio).then(|| {
+                    let mut base = codesculpt_core::studio::StudioOpts::from_env();
+                    if let Some(b) = studio_bg {
+                        base.backdrop = b;
+                    }
+                    let env_size = std::env::var("CODESCULPT_STUDIO_SIZE").is_ok();
+                    let width = if size_given { Some(render_size) } else { env_size.then_some(base.width) };
+                    let spp = studio_spp.or_else(|| std::env::var("CODESCULPT_SPP").ok().and_then(|v| v.parse().ok()));
+                    codesculpt_lang::anim::studio_frame_opts(&base, width, if view == "quad" { "iso" } else { &view }, spp)
+                });
+                let studio_spp_used = studio.as_ref().map(|so| so.spp);
+                let opts = codesculpt_lang::anim::FrameOpts {
+                    all: export_scene,
+                    raster: anim_outs.iter().any(|o| o.2 == Renderer::Raster),
+                    view,
+                    size: if size_given { render_size } else { anim::DEFAULT_SIZE },
+                    mode: render_mode.unwrap_or(RenderMode::Default),
+                    camera,
+                    studio,
+                    max_bytes: 0,
+                    max_faces: 0,
+                };
+                let base = {
+                    let mut b = new_scene();
+                    b.anim.clock = plan.clock(0);
+                    b
+                };
+                let note = |m: &str| eprintln!("NOTE: {m}");
+                let frames = in_dir(eval_dir.as_deref(), || {
+                    codesculpt_lang::anim::render_clip(&base, &scene, Some(script), &plan, &opts, &obs.warnings, &note)
+                })
+                .unwrap_or_else(|e| fail_output(e))
+                .unwrap_or_else(|e| {
+                    let msg = format!("animation: {e}");
+                    if as_json {
+                        write_stdout_line(&serde_json::json!({ "ok": false, "error": msg }).to_string());
+                    } else {
+                        eprintln!("ERR: {msg}");
+                    }
+                    process::exit(if strict && codesculpt_lang::is_invariant_violation_err(&e) { 3 } else { 1 });
+                });
+                let mut written = Vec::new();
+                for (path, format, renderer) in &anim_outs {
+                    let drawn = if *renderer == Renderer::Studio { &frames.studio } else { &frames.raster };
+                    match anim::write_output(path, *format, drawn, plan.fps, *renderer == Renderer::Studio) {
+                        Ok(w) => written.push(w),
+                        Err(e) => fail_output(format!("animation: {e}")),
+                    }
+                }
+                let extra = studio_spp_used.map(|n| format!("studio {n} spp")).unwrap_or_default();
+                let secs = t0.elapsed().as_secs_f64();
+                anim_lines.push(anim::anim_line(&plan, &extra, &written, Some(secs)));
+                const SHOWN: usize = 3;
+                for w in frames.warnings.iter().take(SHOWN) {
+                    anim_lines.push(format!("WARN: later frames: {w}"));
+                }
+                if frames.warnings.len() > SHOWN {
+                    anim_lines.push(format!("WARN: later frames: +{} more warnings", frames.warnings.len() - SHOWN));
+                }
+                for n in &frames.notes {
+                    eprintln!("NOTE: {n}");
+                }
+                anim_json = serde_json::json!({
+                    "frames": plan.frames,
+                    "fps": plan.fps,
+                    "seconds": plan.seconds(),
+                    "turntable": plan.turntable,
+                    "outputs": written.iter().map(|w| serde_json::json!({ "path": w.label, "bytes": w.bytes })).collect::<Vec<_>>(),
+                    "elapsed_s": secs,
+                    "warnings": frames.warnings,
+                    "line": anim_lines.first(),
+                });
+            }
             let lint_report = if critique {
                 let mut opts = LintOptions::for_profile(lint_profile);
                 opts.include_raw_box = include_raw_box;
@@ -1021,7 +1212,7 @@ fn main() {
                     write_stdout_line(&rep.full_text());
                 }
             } else if as_json {
-                if lint_report.is_some() || print_brief.is_some() {
+                if lint_report.is_some() || print_brief.is_some() || !anim_json.is_null() {
                     let mut val = serde_json::to_value(&obs)
                         .expect("Observation serialization is infallible");
                     if let Some(obj) = val.as_object_mut() {
@@ -1034,6 +1225,9 @@ fn main() {
                         }
                         if let Some(pb) = &print_brief {
                             obj.insert("print".into(), print_brief_json(pb));
+                        }
+                        if !anim_json.is_null() {
+                            obj.insert("anim".into(), anim_json);
                         }
                     }
                     write_stdout_line(&val.to_string());
@@ -1051,6 +1245,9 @@ fn main() {
                 }
                 if let Some(pb) = &print_brief {
                     write_stdout_line(pb.as_ref().map_or_else(|e| e.as_str(), |b| b.line.as_str()));
+                }
+                for line in &anim_lines {
+                    write_stdout_line(line);
                 }
             }
             if strict && !obs.ok {
@@ -1100,11 +1297,23 @@ fn is_missing_file_error(msg: &str) -> bool {
     msg.contains("(os error 2)") || (cfg!(windows) && msg.contains("(os error 3)"))
 }
 
-/// Exit with a usage error unless `path` ends in `.{ext}` (any case): the render path always
-/// gets PNG bytes and the draw path always gets SVG, whatever the file is called.
-fn require_extension(flag: &str, path: &Path, ext: &str) {
-    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
-        eprintln!("ERR: {flag} expects a .{ext} path (got '{}')", path.display());
+/// Exit with a usage error unless `path` ends in one of `exts` (any case): the render path
+/// always gets PNG/GIF/Y4M bytes and the draw path always gets SVG, whatever the file is called.
+fn require_extension(flag: &str, path: &Path, exts: &[&str]) {
+    if !path.extension().is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x))) {
+        let clips = if exts.len() > 1 { format!(" (or .{} for a clip)", exts[1..].join(", .")) } else { String::new() };
+        eprintln!("ERR: {flag} expects a .{} path{clips} (got '{}')", exts[0], path.display());
         process::exit(2);
     }
+}
+
+/// Run `f` with `dir` (if any) as the working directory, so relative asset paths in a script
+/// resolve next to it; the previous directory is restored before any output path is used.
+fn in_dir<T>(dir: Option<&Path>, f: impl FnOnce() -> T) -> Result<T, String> {
+    let Some(dir) = dir else { return Ok(f()) };
+    let here = std::env::current_dir().map_err(|e| format!("cannot read the current directory: {e}"))?;
+    std::env::set_current_dir(dir).map_err(|e| format!("cannot enter script folder '{}': {e}", dir.display()))?;
+    let res = f();
+    std::env::set_current_dir(&here).map_err(|e| format!("cannot return to '{}': {e}", here.display()))?;
+    Ok(res)
 }
