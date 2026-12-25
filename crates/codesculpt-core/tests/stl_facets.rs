@@ -38,3 +38,57 @@ fn ascii_stl_rejects_misplaced_or_incomplete_facets_even_after_a_valid_face() {
         assert!(error.contains("facet"), "{tail}: {error}");
     }
 }
+
+/// The byte-level ASCII fast path (spaces and tabs) and the exact `split_whitespace` grammar
+/// (taken for other whitespace such as form feed) read the same file the same way, results
+/// and errors alike (upstream #827).
+#[test]
+fn ascii_stl_fast_path_matches_the_split_whitespace_grammar() {
+    let cube = [
+        ([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]),
+        ([0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+        ([0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0]),
+        ([0.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0]),
+        ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]),
+        ([0.0, 0.0, 0.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0]),
+        ([0.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 1.0, 1.0]),
+        ([0.0, 1.0, 0.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0]),
+        ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0]),
+        ([0.0, 0.0, 0.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0]),
+        ([1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0]),
+        ([1.0, 0.0, 0.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0]),
+    ];
+    let render = |sep: &str, eol: &str, extra: &str| {
+        let mut s = format!("solid{sep}cube{eol}");
+        for (a, b, c) in cube {
+            s += &format!("{sep}FACET{sep}normal 0 0 0{eol}{sep}outer{sep}loop{eol}");
+            for p in [a, b, c] {
+                s += &format!("{sep}\tVertex{sep}{}{sep}{}\t{}{sep}{eol}", p[0], p[1], p[2]);
+            }
+            s += &format!("{sep}endloop{eol}{sep}endfacet{eol}");
+        }
+        s += extra;
+        s += &format!("endsolid{sep}cube{eol}");
+        s
+    };
+    let fast = read_stl_bytes(render(" ", "\n", "").as_bytes()).unwrap();
+    for (sep, eol) in [("\x0c", "\n"), (" ", "\r\n"), ("  ", "\n")] {
+        let other = read_stl_bytes(render(sep, eol, "").as_bytes()).unwrap();
+        assert_eq!(fast.verts, other.verts, "sep {sep:?} eol {eol:?}");
+        let fv: Vec<_> = fast.faces.iter().map(|f| f.verts.to_vec()).collect();
+        let ov: Vec<_> = other.faces.iter().map(|f| f.verts.to_vec()).collect();
+        assert_eq!(fv, ov, "sep {sep:?} eol {eol:?}");
+    }
+    assert_eq!((fast.verts.len(), fast.faces.len()), (8, 12));
+
+    for bad in [
+        "facet normal 0 0 1\nouter loop\nvertex 0 x 0\n",
+        "facet normal 0 0 1\nouter loop\nvertex 0 0\n",
+        "facet normal 0 0 1\nouter loop\nvertex 0 0 inf\n",
+        "vertex 0 0 0\n",
+    ] {
+        let a = read_stl_bytes(render(" ", "\n", bad).as_bytes()).unwrap_err();
+        let b = read_stl_bytes(render("\x0c", "\n", &bad.replace(' ', "\x0c")).as_bytes()).unwrap_err();
+        assert_eq!(a, b, "{bad:?}");
+    }
+}

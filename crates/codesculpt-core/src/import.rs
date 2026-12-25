@@ -40,6 +40,105 @@ fn weld_key_q(v: Vec3, quant: f64) -> (i64, i64, i64) {
     )
 }
 
+/// A 4,096-entry direct-mapped cache in front of an STL weld map: neighbouring triangles share
+/// most corners, so most lookups hit here instead of hashing into the map (upstream #826, #827).
+/// A hit returns the index the map holds for that key, so welding is unchanged.
+struct StlWeldCache {
+    slots: Vec<((i64, i64, i64), u32)>,
+}
+
+impl StlWeldCache {
+    const LEN: usize = 4096;
+
+    fn new() -> Self {
+        Self { slots: vec![((0, 0, 0), u32::MAX); Self::LEN] }
+    }
+
+    #[inline]
+    fn slot(k: (i64, i64, i64)) -> usize {
+        let h = (k.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (k.1 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+            ^ (k.2 as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((h ^ (h >> 32)) as usize) & (Self::LEN - 1)
+    }
+
+    /// The welded vertex index for `p` (key `key`), adding `p` to `mesh` the first time.
+    #[inline]
+    fn index(
+        &mut self,
+        weld: &mut HashMap<(i64, i64, i64), usize>,
+        key: (i64, i64, i64),
+        mesh: &mut PolyMesh,
+        p: Vec3,
+    ) -> usize {
+        let si = Self::slot(key);
+        let (cached_key, cached_idx) = self.slots[si];
+        if cached_idx != u32::MAX && cached_key == key {
+            return cached_idx as usize;
+        }
+        let idx = *weld.entry(key).or_insert_with(|| mesh.add_vert(p));
+        if let Ok(i) = u32::try_from(idx) {
+            if i != u32::MAX {
+                self.slots[si] = (key, i);
+            }
+        }
+        idx
+    }
+}
+
+/// Blank for the ASCII STL fast path: only space and tab (other whitespace takes the
+/// `split_whitespace` path).
+#[inline]
+fn stl_blank(b: u8) -> bool {
+    b == b' ' || b == b'\t'
+}
+
+/// Length of `kw` when `line` starts with it (ASCII case-insensitive) followed by a blank or
+/// the end of the line.
+#[inline]
+fn stl_keyword(line: &[u8], kw: &[u8]) -> Option<usize> {
+    if line.len() < kw.len() || !line[..kw.len()].eq_ignore_ascii_case(kw) {
+        return None;
+    }
+    if line.len() == kw.len() || stl_blank(line[kw.len()]) {
+        Some(kw.len())
+    } else {
+        None
+    }
+}
+
+/// The three coordinates after `vertex`, read the way `split_whitespace` + `parse::<f64>`
+/// read them. `None` when `rest` holds anything but printable ASCII, spaces and tabs, so the
+/// caller falls back to the exact grammar.
+fn stl_vertex_coords(rest: &[u8]) -> Option<Result<Vec3, String>> {
+    if rest.iter().any(|&b| b >= 0x80 || (b < 0x20 && b != b'\t') || b == 0x7f) {
+        return None;
+    }
+    let mut toks = rest.split(|&b| stl_blank(b)).filter(|t| !t.is_empty());
+    let mut coord = |axis: &str| -> Result<f64, String> {
+        let tok = toks.next().ok_or_else(|| format!("ASCII STL vertex {axis}"))?;
+        // Printable ASCII only (checked above), so this is valid UTF-8.
+        let text = std::str::from_utf8(tok).map_err(|e| format!("STL {axis}: {e}"))?;
+        text.parse::<f64>().map_err(|e| format!("STL {axis}: {e}"))
+    };
+    let x = match coord("x") {
+        Ok(v) => v,
+        Err(e) => return Some(Err(e)),
+    };
+    let y = match coord("y") {
+        Ok(v) => v,
+        Err(e) => return Some(Err(e)),
+    };
+    let z = match coord("z") {
+        Ok(v) => v,
+        Err(e) => return Some(Err(e)),
+    };
+    if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+        return Some(Err("ASCII STL contains non-finite vertex".into()));
+    }
+    Some(Ok(Vec3::new(x, y, z)))
+}
+
 /// Iterate Wavefront OBJ physical lines separated by `\r\n`, `\n`, or standalone `\r` (#845).
 pub(crate) fn obj_lines(text: &str) -> impl Iterator<Item = &str> {
     struct ObjLines<'a>(&'a str);
@@ -254,12 +353,17 @@ pub fn read_stl_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
                 raw_pts.push(tri_pts);
             }
             let quant = weld_quant_from_aabb(&bb);
+            // A closed triangle mesh has about half as many vertices as triangles.
+            let est_verts = n_tris / 2 + 2;
             let mut mesh = PolyMesh::new();
-            let mut weld: HashMap<(i64, i64, i64), usize> = HashMap::with_capacity(n_tris);
+            mesh.verts.reserve(est_verts);
+            mesh.faces.reserve(n_tris);
+            let mut weld: HashMap<(i64, i64, i64), usize> = HashMap::with_capacity(est_verts);
+            let mut cache = StlWeldCache::new();
             for tri_pts in raw_pts {
                 let mut tri = [0usize; 3];
                 for (k, p) in tri_pts.into_iter().enumerate() {
-                    tri[k] = *weld.entry(weld_key_q(p, quant)).or_insert_with(|| mesh.add_vert(p));
+                    tri[k] = cache.index(&mut weld, weld_key_q(p, quant), &mut mesh, p);
                 }
                 if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
                     mesh.add_face(SmallVec::from_slice(&tri), 0, Some("imported"));
@@ -280,7 +384,113 @@ pub fn read_stl_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
     // Collect whole facets only: never borrow vertices from the next facet to complete a
     // truncated triangle (upstream #49). Welding happens once the bounds are known.
     let mut facet: Option<SmallVec<[Vec3; 3]>> = None;
-    for line in text.lines() {
+    // Byte-level fast path for the common records (upstream #827), with a cache of recently
+    // parsed `vertex` coordinate texts; anything unusual (other whitespace, non-ASCII, unknown
+    // keywords) takes the exact `split_whitespace` grammar below.
+    const LINE_CACHE_LEN: usize = 4096;
+    let mut line_cache: Vec<(usize, usize, Vec3)> = vec![(0, 0, Vec3::ZERO); LINE_CACHE_LEN];
+    let tb = text.as_bytes();
+    let mut pos = 0usize;
+    while pos < tb.len() {
+        // Same lines as `str::lines`: split on `\n`, drop one `\r` before it.
+        let line_start = pos;
+        let line_end = match tb[pos..].iter().position(|&b| b == b'\n') {
+            Some(rel) => {
+                pos = line_start + rel + 1;
+                if rel > 0 && tb[line_start + rel - 1] == b'\r' {
+                    line_start + rel - 1
+                } else {
+                    line_start + rel
+                }
+            }
+            None => {
+                pos = tb.len();
+                tb.len()
+            }
+        };
+        let mut s = line_start;
+        while s < line_end && stl_blank(tb[s]) {
+            s += 1;
+        }
+        if s == line_end {
+            continue;
+        }
+        let trimmed = &tb[s..line_end];
+        let handled = match trimmed[0] {
+            b'v' | b'V' => match stl_keyword(trimmed, b"vertex") {
+                Some(kw_end) => {
+                    let mut cs = s + kw_end;
+                    let mut ce = line_end;
+                    while cs < ce && stl_blank(tb[cs]) {
+                        cs += 1;
+                    }
+                    while ce > cs && stl_blank(tb[ce - 1]) {
+                        ce -= 1;
+                    }
+                    let coords = &tb[cs..ce];
+                    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+                    for &b in coords {
+                        h ^= b as u64;
+                        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+                    }
+                    let h = ((h ^ (h >> 32)) as usize) & (LINE_CACHE_LEN - 1);
+                    let (ls, le, lp) = line_cache[h];
+                    let parsed = if le > ls && &tb[ls..le] == coords {
+                        Some(Ok(lp))
+                    } else {
+                        stl_vertex_coords(coords)
+                    };
+                    match parsed {
+                        Some(res) => {
+                            let vertices = facet.as_mut().ok_or("ASCII STL vertex outside facet")?;
+                            if vertices.len() == 3 {
+                                return Err("ASCII STL facet must contain three vertices".into());
+                            }
+                            let p = res?;
+                            line_cache[h] = (cs, ce, p);
+                            bb.include(p);
+                            vertices.push(p);
+                            true
+                        }
+                        None => false,
+                    }
+                }
+                None => false,
+            },
+            b'f' | b'F' if stl_keyword(trimmed, b"facet").is_some() => {
+                if facet.is_some() {
+                    return Err("ASCII STL facet is missing endfacet".into());
+                }
+                facet = Some(SmallVec::new());
+                true
+            }
+            b'e' | b'E' if stl_keyword(trimmed, b"endfacet").is_some() => {
+                let vertices = facet.take().ok_or("ASCII STL endfacet without facet")?;
+                if vertices.len() != 3 {
+                    return Err("ASCII STL facet must contain three vertices".into());
+                }
+                if raw_tris.len() >= MAX_IMPORT_FACES {
+                    return Err(format!("STL exceeds max face budget ({MAX_IMPORT_FACES})"));
+                }
+                raw_tris.push([vertices[0], vertices[1], vertices[2]]);
+                true
+            }
+            b'e' | b'E' if stl_keyword(trimmed, b"endloop").is_some() => true,
+            b'o' | b'O' if stl_keyword(trimmed, b"outer").is_some() => true,
+            b'e' | b'E' | b's' | b'S'
+                if stl_keyword(trimmed, b"endsolid").is_some() || stl_keyword(trimmed, b"solid").is_some() =>
+            {
+                if facet.is_some() {
+                    return Err("ASCII STL facet is missing endfacet".into());
+                }
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            continue;
+        }
+        let line = &text[line_start..line_end];
         let mut nums = line.split_whitespace();
         let Some(keyword) = nums.next() else { continue };
         if keyword.eq_ignore_ascii_case("facet") {

@@ -573,19 +573,28 @@ impl PolyMesh {
                 } else {
                     1.0
                 };
-                for ci in 0..k {
-                    let mut w = w_base;
-                    if k >= 3 {
-                        let p = self.verts[f.verts[ci]];
-                        let prev = self.verts[f.verts[(ci + k - 1) % k]];
-                        let next = self.verts[f.verts[(ci + 1) % k]];
-                        let e1 = (prev - p).normalized();
-                        let e2 = (next - p).normalized();
-                        let ang = e1.dot(e2).clamp(-1.0, 1.0).acos().max(1e-4);
-                        w *= ang;
+                if k < 3 {
+                    for ci in 0..k {
+                        corner_weighted_n[base + ci] = fn0 * w_base;
                     }
-                    corner_weighted_n[base + ci] = fn0 * w;
+                    continue;
                 }
+                // Each outgoing unit edge becomes the reversed incoming edge at the next corner.
+                let weighted = |incoming: Vec3, outgoing: Vec3| {
+                    let angle = incoming.dot(outgoing).clamp(-1.0, 1.0).acos().max(1e-4);
+                    fn0 * (w_base * angle)
+                };
+                let mut p = self.verts[f.verts[0]];
+                let closing = (p - self.verts[f.verts[k - 1]]).normalized();
+                let mut incoming = -closing;
+                for (ci, &next) in f.verts[1..].iter().enumerate() {
+                    let q = self.verts[next];
+                    let outgoing = (q - p).normalized();
+                    corner_weighted_n[base + ci] = weighted(incoming, outgoing);
+                    incoming = -outgoing;
+                    p = q;
+                }
+                corner_weighted_n[base + k - 1] = weighted(incoming, closing);
             }
         }
 
@@ -715,7 +724,28 @@ impl PolyMesh {
             let d = self.verts[vi] - origin;
             pts2d.push((d.dot(u_axis), d.dot(v_axis)));
         }
-        let mut poly: SmallVec<[usize; 16]> = (0..n).collect();
+        out.reserve_exact(n - 2);
+        // On convex caps the first ear usually succeeds at every step. If all
+        // remaining points are strictly outside its diagonal, the third side
+        // test in point_in_tri_2d already rules them out. Keep the same ear
+        // order and resume general clipping on the first ambiguous diagonal.
+        let mut first = 0;
+        while first + 3 < n {
+            let a = pts2d[n - 1];
+            let b = pts2d[first];
+            let c = pts2d[first + 1];
+            let cross = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+            if cross <= 1e-12
+                || pts2d[first + 2..n - 1]
+                    .iter()
+                    .any(|p| (a.0 - c.0) * (p.1 - c.1) - (a.1 - c.1) * (p.0 - c.0) >= -1e-12)
+            {
+                break;
+            }
+            out.push([n - 1, first, first + 1]);
+            first += 1;
+        }
+        let mut poly: SmallVec<[usize; 16]> = (first..n).collect();
         let mut guard = n * n + 10;
         while poly.len() > 3 && guard > 0 {
             guard -= 1;
@@ -921,8 +951,24 @@ impl PolyMesh {
     }
 
     pub fn build_adjacency(&self) -> EdgeAdjacency {
-        let mut edge_faces: HashMap<(usize, usize), SmallVec<[usize; 2]>> = HashMap::new();
-        let mut directed_counts: HashMap<(usize, usize), usize> = HashMap::new();
+        let corners = self.faces.iter().map(|f| f.verts.len()).sum();
+        let mut directed_counts = HashMap::with_capacity(corners);
+        let edge_faces = self.collect_edge_faces(corners, |u, v| {
+            *directed_counts.entry((u, v)).or_insert(0) += 1;
+        });
+        EdgeAdjacency {
+            edge_faces,
+            directed_counts,
+        }
+    }
+
+    fn collect_edge_faces(
+        &self,
+        corners: usize,
+        mut visit_directed: impl FnMut(usize, usize),
+    ) -> HashMap<(usize, usize), SmallVec<[usize; 2]>> {
+        // Each edge of a closed manifold is shared by two faces.
+        let mut edge_faces: HashMap<_, SmallVec<[usize; 2]>> = HashMap::with_capacity(corners / 2);
         for (fi, f) in self.faces.iter().enumerate() {
             let n = f.verts.len();
             for i in 0..n {
@@ -932,13 +978,10 @@ impl PolyMesh {
                     continue;
                 }
                 edge_faces.entry(edge_key(u, v)).or_default().push(fi);
-                *directed_counts.entry((u, v)).or_insert(0) += 1;
+                visit_directed(u, v);
             }
         }
-        EdgeAdjacency {
-            edge_faces,
-            directed_counts,
-        }
+        edge_faces
     }
 
     /// Dihedral angle (in radians, 0 = coplanar, pi/2 = 90deg corner) between two incident faces.
@@ -988,71 +1031,13 @@ impl PolyMesh {
             return out;
         }
 
-        // General ear-clipping projected onto face normal plane
-        let normal = self.face_normal(fi);
-        if normal.len_sq() < 1e-18 {
-            return out;
+        // Share the projected polygon and ear order with the UV/color path.
+        // Reuse its output storage when converting corners to vertex indices.
+        let mut triangles = self.triangulate_face_corners(fi);
+        for tri in &mut triangles {
+            *tri = tri.map(|corner| fv[corner]);
         }
-        let u_axis = if normal.x.abs() < 0.9 {
-            normal.cross(Vec3::X).normalized()
-        } else {
-            normal.cross(Vec3::Y).normalized()
-        };
-        let v_axis = normal.cross(u_axis).normalized();
-        let origin = self.verts[fv[0]];
-
-        let proj = |vi: usize| -> (f64, f64) {
-            let d = self.verts[vi] - origin;
-            (d.dot(u_axis), d.dot(v_axis))
-        };
-
-        let mut poly: Vec<usize> = fv.iter().copied().collect();
-        let mut guard = poly.len() * poly.len() + 10;
-        while poly.len() > 3 && guard > 0 {
-            guard -= 1;
-            let m = poly.len();
-            let mut clipped = false;
-            for i in 0..m {
-                let prev = poly[(i + m - 1) % m];
-                let curr = poly[i];
-                let next = poly[(i + 1) % m];
-                let a = proj(prev);
-                let b = proj(curr);
-                let c = proj(next);
-                let cross = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
-                if cross <= 1e-12 {
-                    continue;
-                }
-                let mut any_inside = false;
-                for &vj in &poly[..m] {
-                    if vj == prev || vj == curr || vj == next {
-                        continue;
-                    }
-                    if point_in_tri_2d(proj(vj), a, b, c) {
-                        any_inside = true;
-                        break;
-                    }
-                }
-                if !any_inside {
-                    out.push([prev, curr, next]);
-                    poly.remove(i);
-                    clipped = true;
-                    break;
-                }
-            }
-            if !clipped {
-                // Fallback fan if polygon is slightly non-planar
-                for i in 1..(poly.len() - 1) {
-                    out.push([poly[0], poly[i], poly[i + 1]]);
-                }
-                poly.clear();
-                break;
-            }
-        }
-        if poly.len() == 3 {
-            out.push([poly[0], poly[1], poly[2]]);
-        }
-        out
+        triangles
     }
 
     pub fn triangulated(&self) -> PolyMesh {
@@ -1227,54 +1212,52 @@ impl PolyMesh {
             ..
         } = weld_remap(&self.verts, tol);
         self.verts = new_verts;
-        let mut clean_faces: Vec<Face> = Vec::with_capacity(self.faces.len());
-        for mut f in self.faces.drain(..) {
-            let has_uvs = f.uvs.len() == f.verts.len();
-            let has_colors = f.colors.len() == f.verts.len();
-            let mut dedup: SmallVec<[usize; 4]> = SmallVec::new();
-            let mut dedup_uvs: Vec<[f32; 2]> = Vec::with_capacity(f.uvs.len());
-            let mut dedup_colors: Vec<[f32; 4]> = Vec::with_capacity(f.colors.len());
-            for (idx, &vi) in f.verts.iter().enumerate() {
-                let nvi = remap[vi];
-                if dedup.last().copied() != Some(nvi) {
-                    dedup.push(nvi);
-                    if has_uvs {
-                        dedup_uvs.push(f.uvs[idx]);
+        self.faces.retain_mut(|f| {
+            let n = f.verts.len();
+            if n < 3 {
+                return false;
+            }
+            // Most faces survive welding unchanged apart from the vertex indices.
+            // Write a compact prefix, moving attributes only when a corner was skipped.
+            let mut kept = 0;
+            for i in 0..n {
+                let vi = remap[f.verts[i]];
+                if kept > 0 && f.verts[kept - 1] == vi {
+                    continue;
+                }
+                f.verts[kept] = vi;
+                if kept != i {
+                    if f.uvs.len() == n {
+                        f.uvs[kept] = f.uvs[i];
                     }
-                    if has_colors {
-                        dedup_colors.push(f.colors[idx]);
+                    if f.colors.len() == n {
+                        f.colors[kept] = f.colors[i];
                     }
                 }
+                kept += 1;
             }
-            if dedup.len() > 1 && dedup.first() == dedup.last() {
-                dedup.pop();
-                if has_uvs {
-                    dedup_uvs.pop();
+            if kept > 1 && f.verts[0] == f.verts[kept - 1] {
+                kept -= 1;
+            }
+            if kept < 3 {
+                return false;
+            }
+            if kept != n {
+                f.verts.truncate(kept);
+                if f.uvs.len() == n {
+                    f.uvs.truncate(kept);
                 }
-                if has_colors {
-                    dedup_colors.pop();
+                if f.colors.len() == n {
+                    f.colors.truncate(kept);
                 }
-            }
-            if dedup.len() < 3 {
-                continue;
-            }
-            f.verts = dedup;
-            if has_uvs {
-                f.uvs = dedup_uvs;
-            }
-            if has_colors {
-                f.colors = dedup_colors;
             }
             let v0 = self.verts[f.verts[0]];
             let mut area2 = Vec3::ZERO;
-            for k in 1..(f.verts.len() - 1) {
+            for k in 1..kept - 1 {
                 area2 += (self.verts[f.verts[k]] - v0).cross(self.verts[f.verts[k + 1]] - v0);
             }
-            if area2.len_sq() > 1e-24 {
-                clean_faces.push(f);
-            }
-        }
-        self.faces = clean_faces;
+            area2.len_sq() > 1e-24
+        });
         self.compact_unused_verts();
     }
 
@@ -1372,9 +1355,9 @@ impl PolyMesh {
     }
 }
 
-struct WeldRemap {
-    verts: Vec<Vec3>,
-    remap: Vec<usize>,
+pub(crate) struct WeldRemap {
+    pub(crate) verts: Vec<Vec3>,
+    pub(crate) remap: Vec<usize>,
     #[cfg(test)]
     index_attempts: usize,
     #[cfg(test)]
@@ -1460,7 +1443,7 @@ impl WeldIndex {
     }
 }
 
-fn weld_remap(verts: &[Vec3], tol: f64) -> WeldRemap {
+pub(crate) fn weld_remap(verts: &[Vec3], tol: f64) -> WeldRemap {
     let nv = verts.len();
     let tol_sq = tol * tol;
     // Inline `x` into sort key so 99% of sort comparisons avoid indirect `verts[idx]` cache misses.
@@ -1483,6 +1466,9 @@ fn weld_remap(verts: &[Vec3], tol: f64) -> WeldRemap {
     let mut new_verts: Vec<Vec3> = Vec::with_capacity(nv);
     let mut index: Option<WeldIndex> = None;
     let mut may_index = true;
+    let mut plane_x: Option<f64> = None;
+    let mut plane_start = 0;
+    let mut isolated = true;
     #[cfg(test)]
     let mut index_attempts = 0;
     #[cfg(test)]
@@ -1495,6 +1481,13 @@ fn weld_remap(verts: &[Vec3], tol: f64) -> WeldRemap {
             found = index.find(p, &new_verts, tol, tol_sq);
         } else {
             let start = new_verts.len();
+            // Y is sorted only within one total_cmp group (including the sign of zero).
+            // A gap wider than tol rules out every representative in earlier groups.
+            if plane_x.map(f64::to_bits) != Some(p.x.to_bits()) {
+                isolated = plane_x.is_none_or(|x| p.x - x > tol);
+                plane_x = Some(p.x);
+                plane_start = start;
+            }
             let mut k = start;
             while k > 0 {
                 k -= 1;
@@ -1502,12 +1495,23 @@ fn weld_remap(verts: &[Vec3], tol: f64) -> WeldRemap {
                 if p.x - q.x > tol {
                     break;
                 }
+                // Use the same rounded square as len_sq, including underflow at tiny scales.
+                let dy = p.y - q.y;
+                if isolated && dy * dy > tol_sq {
+                    break;
+                }
                 if (p - q).len_sq() <= tol_sq {
                     found = Some(k);
                     break;
                 }
             }
-            if found.is_none() && may_index && start - k >= WELD_SCAN_WINDOW {
+            // Count the full plane even after a Y exit. A later X group may overlap it.
+            let window = if isolated {
+                start - plane_start
+            } else {
+                start - k
+            };
+            if found.is_none() && may_index && window >= WELD_SCAN_WINDOW {
                 may_index = false;
                 #[cfg(test)]
                 {
@@ -1547,6 +1551,37 @@ fn point_in_tri_2d(p: (f64, f64), a: (f64, f64), b: (f64, f64), c: (f64, f64)) -
     let s2 = (c.0 - b.0) * (p.1 - b.1) - (c.1 - b.1) * (p.0 - b.0);
     let s3 = (a.0 - c.0) * (p.1 - c.1) - (a.1 - c.1) * (p.0 - c.0);
     s1 >= -1e-12 && s2 >= -1e-12 && s3 >= -1e-12
+}
+
+#[cfg(test)]
+mod triangulation_tests {
+    use super::*;
+
+    #[test]
+    fn cap_fan_preserves_corner_order_through_the_last_triangle() {
+        let mesh = crate::primitives::make_cylinder(0.5, 1.0, 128, 1);
+        for fi in [128, 129] {
+            let mut expected: Vec<_> = (0..125).map(|i| [127, i, i + 1]).collect();
+            expected.push([125, 126, 127]);
+            assert_eq!(mesh.triangulate_face_corners(fi).as_slice(), expected);
+            for tri in &mut expected {
+                *tri = tri.map(|corner| mesh.faces[fi].verts[corner]);
+            }
+            assert_eq!(mesh.triangulate_face(fi).as_slice(), expected);
+        }
+    }
+
+    #[test]
+    fn concave_polygon_resumes_clipping_after_the_first_ear() {
+        let mut mesh = PolyMesh::new();
+        for (x, y) in [(-1., 0.), (0., 0.), (2., 0.), (2., 2.), (1., 0.8), (0., 2.)] {
+            mesh.add_vert(Vec3::new(x, y, 0.0));
+        }
+        mesh.add_face(vec![0, 1, 2, 3, 4, 5], 1, None);
+        let expected = [[5, 0, 1], [2, 3, 4], [1, 2, 4], [1, 4, 5]];
+        assert_eq!(mesh.triangulate_face_corners(0).as_slice(), expected);
+        assert_eq!(mesh.triangulate_face(0).as_slice(), expected);
+    }
 }
 
 #[cfg(test)]

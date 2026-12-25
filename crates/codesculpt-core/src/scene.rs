@@ -1598,6 +1598,7 @@ impl Scene {
         mesh: &PolyMesh,
         inv: &MeshInvariants,
         si_certified: bool,
+        known_checks: (Option<OverlapCheck>, Option<OverlapCheck>),
     ) -> Result<(Option<OverlapCheck>, Option<OverlapCheck>), SceneError> {
         if mesh.faces.is_empty() {
             let reason = if kind_label == "result" {
@@ -1616,9 +1617,18 @@ impl Scene {
             || inv.non_manifold_verts > 0
             || inv.nan_verts > 0
         {
-            let diag = crate::boolean::diagnose_bad_edges(mesh)
-                .map(|d| format!("; {d}"))
-                .unwrap_or_default();
+            // Only sort all edges for a bad-edge diagnosis when invariants actually found an edge
+            // or winding defect; pinched or NaN vertices have no bad edges (#829).
+            let diag = if inv.boundary_edges > 0
+                || inv.non_manifold_edges > 0
+                || !inv.consistent_winding
+            {
+                crate::boolean::diagnose_bad_edges(mesh)
+                    .map(|d| format!("; {d}"))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             return Err(SceneError::InvariantViolation {
                 part: name.to_string(),
                 reason: format!(
@@ -1653,7 +1663,9 @@ impl Scene {
             });
         }
         let overlap = if inv.components > 1 {
-            crate::boolean::check_overlapping_components(mesh)
+            known_checks
+                .0
+                .unwrap_or_else(|| crate::boolean::check_overlapping_components(mesh))
         } else {
             OverlapCheck::Clear
         };
@@ -1675,8 +1687,14 @@ impl Scene {
                 ),
             });
         }
-        if si_certified {
+        if si_certified || known_checks.1 == Some(OverlapCheck::Clear) {
             return Ok((Some(overlap), Some(OverlapCheck::Clear)));
+        }
+        if known_checks.1 == Some(OverlapCheck::Unverified) {
+            return Err(SceneError::InvariantViolation {
+                part: name.to_string(),
+                reason: "self-intersection check exceeded its work budget (mesh too dense to verify; simplify or run without --strict)".into(),
+            });
         }
         match crate::boolean::check_self_intersections_with_witness(
             mesh,
@@ -1713,6 +1731,22 @@ impl Scene {
     pub fn part_certificates_for_arc(&self, name: &str, arc: &Arc<PolyMesh>) -> Option<(bool, bool)> {
         let cp = self.parts.get(name)?;
         Arc::ptr_eq(&cp.mesh, arc).then_some(cp.certs)
+    }
+
+    /// O(1) lookup of cached `(overlap, self_ix)` verdicts when `arc` is the exact immutable
+    /// `Arc<PolyMesh>` currently stored under `name`, so rigid/uniform-scale transforms can
+    /// carry already-computed verdicts without re-running BVH checks (#830).
+    #[doc(hidden)]
+    pub fn part_checks_for_arc(
+        &self,
+        name: &str,
+        arc: &Arc<PolyMesh>,
+    ) -> Option<(Option<OverlapCheck>, Option<OverlapCheck>)> {
+        let cp = self.parts.get(name)?;
+        if !Arc::ptr_eq(&cp.mesh, arc) {
+            return None;
+        }
+        Some((cp.overlap.get().copied(), cp.self_ix.get().copied()))
     }
 
     /// The instance set that already exports a node called `name`: a one-member set is
@@ -1759,8 +1793,21 @@ impl Scene {
     pub fn set_part_certified(
         &mut self,
         name: impl Into<String>,
+        mesh: PolyMesh,
+        known_certs: Option<(bool, bool)>,
+    ) -> Result<MeshInvariants, SceneError> {
+        self.set_part_with_checks(name, mesh, known_certs, (None, None))
+    }
+
+    /// Like [`set_part_certified`], also seeding cached `(overlap, self_ix)` verdicts carried from
+    /// an intersection-preserving transform such as translation, rotation, or uniform scale (#830).
+    #[doc(hidden)]
+    pub fn set_part_with_checks(
+        &mut self,
+        name: impl Into<String>,
         mut mesh: PolyMesh,
         known_certs: Option<(bool, bool)>,
+        known_checks: (Option<OverlapCheck>, Option<OverlapCheck>),
     ) -> Result<MeshInvariants, SceneError> {
         let name = name.into();
         if let Some(set) = self.instance_set_with_node(&name) {
@@ -1791,7 +1838,8 @@ impl Scene {
             inv = MeshInvariants::compute_known(&mesh, manifold_ok);
         }
         let (final_certs, (cached_overlap, cached_self_ix)) = if self.strict_manifold {
-            let checks = Self::validate_strict_solid(&name, "result", &mesh, &inv, si_ok)?;
+            let checks =
+                Self::validate_strict_solid(&name, "result", &mesh, &inv, si_ok, known_checks)?;
             // Later booleans on this part then only re-check the faces they create, and later
             // invariant passes skip the edge and vertex-fan checks just made.
             let newly_mf = !manifold_ok
@@ -1812,9 +1860,9 @@ impl Scene {
             let ov = if inv.components <= 1 {
                 Some(OverlapCheck::Clear)
             } else {
-                None
+                known_checks.0
             };
-            ((si_ok, manifold_ok), (ov, None))
+            ((si_ok, manifold_ok), (ov, known_checks.1))
         };
         if self.parts.contains_key(&name) {
             self.part_order.retain(|part| part != &name);
@@ -1950,7 +1998,14 @@ impl Scene {
             inv = MeshInvariants::compute(&proto);
         }
         if self.strict_manifold {
-            let _ = Self::validate_strict_solid(&name, "instance prototype", &proto, &inv, false)?;
+            let _ = Self::validate_strict_solid(
+                &name,
+                "instance prototype",
+                &proto,
+                &inv,
+                false,
+                (None, None),
+            )?;
         }
         let clean_group = group.and_then(|g| {
             let s: String = g
@@ -2393,10 +2448,15 @@ impl Scene {
             } else if !inv.watertight || !inv.consistent_winding || inv.non_manifold_edges > 0 || inv.nan_verts > 0 || inv.has_negligible_volume() {
                 all_manifold = false;
                 part_has_issue = true;
-                // Same edge diagnosis strict mode gives when it rolls the part back.
-                let diag = crate::boolean::diagnose_bad_edges(&entry.mesh)
-                    .map(|d| format!("; {d}"))
-                    .unwrap_or_default();
+                // Same edge diagnosis strict mode gives when it rolls the part back. Pinched or NaN
+                // vertices have no bad edges to diagnose, so skip the edge sort for them (#829).
+                let diag = if inv.boundary_edges > 0 || inv.non_manifold_edges > 0 || !inv.consistent_winding {
+                    crate::boolean::diagnose_bad_edges(&entry.mesh)
+                        .map(|d| format!("; {d}"))
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
                 warnings.push(format!(
                     "part '{name}' invalid solid (WT={} CW={} NM={} B={} vol={:.3e}){diag}",
                     inv.watertight, inv.consistent_winding, inv.non_manifold_edges, inv.boundary_edges, inv.volume
