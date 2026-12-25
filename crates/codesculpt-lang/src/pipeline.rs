@@ -440,7 +440,7 @@ impl Val {
 }
 
 const MAX_PARSE_DEPTH: usize = 128;
-const MAX_BATCH_POINTS: usize = 512;
+pub(crate) const MAX_BATCH_POINTS: usize = 512;
 
 /// Every item of a non-empty list as a mesh (a list piped or passed where a mesh is expected).
 fn mesh_list(items: Vec<Val>, ctx: &str) -> Result<Vec<PolyMesh>, String> {
@@ -676,7 +676,7 @@ fn mix64(mut x: u64) -> u64 {
 /// another, so such a value passed straight in fails on at least one target (from 2^52 up every double is
 /// whole). A whole number computed from it (`round`, a subtraction) can still differ between targets.
 /// The message leaves the value out: the targets print it with different digits.
-fn rand_arg(v: f64, arg: &str, ctx: &str) -> Result<f64, String> {
+pub(crate) fn rand_arg(v: f64, arg: &str, ctx: &str) -> Result<f64, String> {
     if v.fract() == 0.0 && v.abs() <= 4_294_967_296.0 {
         Ok(v)
     } else {
@@ -864,6 +864,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "heightfield" => 4,
         "load_csv" => 3,
         "load_json" => 2,
+        "noise" | "scatter" => 4,
         "icosphere" => 2,
         "torus" => 3,
         "revolve" => 2,
@@ -918,9 +919,10 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "pivot" => 1,
         "smooth" | "unwrap" | "uv" | "box_uv" => 2,
         "offset" => 1,
+        "intent" => 4,
         "vcolor" | "bake_color" => 1,
         "solidify" | "bisect" => 3,
-        "deform" => 4,
+        "deform" => 5,
         _ => return None,
     })
 }
@@ -1143,6 +1145,8 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "heightfield" => crate::geom_ops::HEIGHTFIELD_KW,
         "load_csv" => crate::geom_ops::LOAD_CSV_KW,
         "load_json" => crate::geom_ops::LOAD_JSON_KW,
+        "noise" => crate::geom_ops::NOISE_KW,
+        "scatter" => crate::geom_ops::SCATTER_KW,
         "icosphere" => &["r", "radius", "subdiv", "subdivisions", "level", "levels", "rot", "rotate", "at", "center", "z0"],
         "torus" => &["R", "major", "r", "minor", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
         "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
@@ -1230,11 +1234,12 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "smooth" => &["angle", "weighted"],
         "pivot" => &["mode", "at"],
         "solidify" => &["t", "thickness", "offset", "open_top"],
-        "deform" => &["mode", "axis", "dir", "path", "corners", "angle", "factor", "subdivs"],
+        "deform" => &["mode", "axis", "dir", "path", "corners", "angle", "factor", "subdivs", "amount", "amp", "scale", "octaves", "seed"],
         "unwrap" | "uv" => &["angle", "margin", "fn", "faces"],
         "box_uv" => &["scale", "axis", "rect"],
-        "vcolor" | "bake_color" => &["color", "low", "high", "axis", "sun", "shadow", "ambient", "steps", "ao", "faces", "multiply", "fn"],
+        "vcolor" | "bake_color" => &["color", "low", "high", "ramp", "axis", "sun", "shadow", "ambient", "steps", "ao", "faces", "multiply", "fn"],
         "offset" => crate::geom_ops::OFFSET_KW,
+        "intent" => &["kind"],
         "merge" => &["parts"],
         "remesh" => &["voxel_size", "size"],
         "bisect" => &["normal", "offset", "clear_inner"],
@@ -3799,8 +3804,10 @@ impl<'a> Parser<'a> {
             }
             "load_csv" => return crate::geom_ops::eval_load_csv(self.scene, &pos, &kw, &ctx),
             "load_json" => return crate::geom_ops::eval_load_json(self.scene, &pos, &kw, &ctx),
+            "noise" => return crate::geom_ops::eval_noise(&pos, &kw, &ctx),
+            "scatter" => return crate::geom_ops::eval_scatter(&pos, &kw, &ctx),
             // functional form of the ported pipe ops: box_uv(part, 0.5), offset(part, 1)
-            "box_uv" | "offset" => {
+            "box_uv" | "offset" | "intent" => {
                 let mut rest = pos;
                 if rest.is_empty() {
                     return Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)"));
@@ -5356,7 +5363,7 @@ impl<'a> Parser<'a> {
             }
             "deform" => {
                 let mode = kw.get("mode").or_else(|| pos.first())
-                    .ok_or(format!("{ctx}: missing deform mode (bend|twist|taper|shear|curve|lattice)"))?.as_str(&ctx)?;
+                    .ok_or(format!("{ctx}: missing deform mode (bend|twist|taper|shear|curve|lattice|noise)"))?.as_str(&ctx)?;
                 // The parameter each positional argument fills, as the arms below read them: the 3rd is
                 // the angle for bend and twist and the factor for taper and shear. Any other mode is left
                 // unchecked so that deform_simple reports it as unknown.
@@ -5366,12 +5373,15 @@ impl<'a> Parser<'a> {
                     "bend" | "twist" => Some(&["mode", "axis", "angle"]),
                     "taper" => Some(&["mode", "axis", "factor"]),
                     "shear" => Some(&["mode", "axis", "factor", "dir"]),
+                    "noise" => Some(crate::geom_ops::DEFORM_NOISE_SLOTS),
                     _ => None,
                 };
                 if let Some(slots) = slots {
                     check_positional_slots(pos.len(), slots, &kw, &ctx)?;
                 }
+                crate::geom_ops::check_deform_noise_kwargs(mode, &kw, &ctx)?;
                 match mode.to_lowercase().as_str() {
+                    "noise" => crate::geom_ops::deform_noise(&mesh, &pos, &kw, &ctx),
                     "curve" => {
                         let path = kw.get("path").or_else(|| pos.get(1))
                             .ok_or(format!("{ctx}: deform('curve') missing path=[(x,y,z),...]"))?.as_vec3_list(&ctx)?;
@@ -5444,6 +5454,7 @@ impl<'a> Parser<'a> {
                 Ok(mesh)
             }
             "offset" => crate::geom_ops::pipe_offset(&mesh, &pos, &kw, op_id, &ctx),
+            "intent" => crate::geom_ops::pipe_intent(mesh, &pos, &kw, &ctx),
             "unwrap" | "uv" => {
                 let faces = kw.get("faces").map(|v| v.as_str(&ctx)).transpose()?;
                 if let Some(fv) = kw.get("fn") {
@@ -5484,7 +5495,7 @@ impl<'a> Parser<'a> {
             "vcolor" | "bake_color" => {
                 if let Some(fv) = kw.get("fn") {
                     // vcolor(fn=(p, n) -> (r, g, b)): the script's own colour, once per face corner
-                    let others = ["color", "low", "high", "axis", "sun", "shadow", "ambient", "steps", "ao"];
+                    let others = ["color", "low", "high", "ramp", "axis", "sun", "shadow", "ambient", "steps", "ao"];
                     if !pos.is_empty() || others.iter().any(|k| kw.contains_key(*k)) {
                         return Err(format!("{ctx}: fn= gives every colour itself; it takes only faces= and multiply= (topic uv)"));
                     }
@@ -5528,6 +5539,22 @@ impl<'a> Parser<'a> {
                 }
                 if params.low.is_some() != params.high.is_some() {
                     return Err(format!("{ctx}: gradient requires both low= and high= colors"));
+                }
+                if let Some(rv) = kw.get("ramp") {
+                    // vcolor(ramp=[(z, colour), ...]): colour stops in model units along axis=
+                    let bad = || format!("{ctx}: ramp= is a list of (position, colour) stops, such as [(0, (0.3, 0.5, 0.2)), (8, (0.95, 0.95, 0.95))]");
+                    let Val::List(items) = rv else { return Err(bad()) };
+                    let mut stops = Vec::with_capacity(items.len());
+                    for item in items {
+                        match item {
+                            Val::List(pair) if pair.len() == 2 => {
+                                let col = self.checked_colour_arg(&pair[1], &ctx, line, op_name, "ramp")?;
+                                stops.push((pair[0].as_num(&ctx)?, col));
+                            }
+                            _ => return Err(bad()),
+                        }
+                    }
+                    params.ramp = Some(stops);
                 }
                 if let Some(axv) = kw.get("axis") {
                     let s = axv.as_str(&ctx)?;

@@ -2844,6 +2844,7 @@ impl Scene {
                 opts,
                 wall,
                 wall,
+                &entry.mesh.intents,
                 &mut findings,
             );
             if entry.inv.is_valid_solid() {
@@ -2909,6 +2910,7 @@ impl Scene {
                     opts,
                     prototype_wall.as_ref(),
                     absolute_wall.as_ref(),
+                    &first.mesh.intents,
                     &mut findings,
                 );
                 if inv.is_valid_solid() {
@@ -3036,12 +3038,26 @@ impl Scene {
                     min_distance: dist,
                 });
             }
+            // `| intent("seated")` / `| intent("reveal")` on either part: meant that way
+            let meant = |k: &str| a.source.intents.contains(k) || b.source.intents.contains(k);
             match kind {
+                ContactKind::Intersecting if meant("seated") => findings.push(LintFinding {
+                    severity: LintSeverity::Info,
+                    code: "PART_INTERSECTION".into(),
+                    part: format!("{}<->{}", a.name, b.name),
+                    message: "parts volumetrically interpenetrate (intended: seated)".into(),
+                }),
                 ContactKind::Intersecting => findings.push(LintFinding {
                     severity: LintSeverity::Warn,
                     code: "PART_INTERSECTION".into(),
                     part: format!("{}<->{}", a.name, b.name),
                     message: "parts volumetrically interpenetrate (add clearance or boolean-union)".into(),
+                }),
+                ContactKind::NearGap if meant("reveal") => findings.push(LintFinding {
+                    severity: LintSeverity::Info,
+                    code: "GRAZING_GAP".into(),
+                    part: format!("{}<->{}", a.name, b.name),
+                    message: format!("micro-gap (min_dist={dist:.5}; intended: reveal)"),
                 }),
                 ContactKind::NearGap => findings.push(LintFinding {
                     severity: LintSeverity::Warn,
@@ -3064,7 +3080,8 @@ impl Scene {
         }
 
         LintReport {
-            clean: findings.is_empty(),
+            // findings the author declared with `| intent(...)` keep the scene clean
+            clean: findings.iter().all(crate::invariants::finding_is_intended),
             findings,
             contacts,
         }

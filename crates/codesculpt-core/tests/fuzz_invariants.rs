@@ -613,7 +613,22 @@ fn test_seeded_extreme_argument_chains_end_valid_or_in_a_clean_error() {
         eprintln!("FUZZ FAILURE: {f}");
     }
     assert!(failures.is_empty(), "{} of {chains} chains failed:\n{}", failures.len(), failures.join("\n"));
-    let max_chain_s = if cfg!(debug_assertions) { 25.0 } else { 10.0 };
+    // The slowest-chain budget grows on a slow or busy machine (a short fixed workload is timed
+    // first, as upstream Sculta #761 does), up to 6x; CODESCULPT_FUZZ_TIMEOUT sets it exactly.
+    let t0 = Instant::now();
+    let mut acc = 0u64;
+    for k in 0..200_000u64 {
+        acc = acc.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 17);
+    }
+    std::hint::black_box(acc);
+    let cal_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get()) as f64;
+    let slow = ((cal_ms / 1.5).clamp(1.0, 4.0) * (4.0 / cores.min(4.0)).clamp(1.0, 2.0)).clamp(1.0, 6.0);
+    let base_s = if cfg!(debug_assertions) { 25.0 } else { 10.0 };
+    let max_chain_s = std::env::var("CODESCULPT_FUZZ_TIMEOUT")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(base_s * slow);
     assert!(slowest.0 < max_chain_s, "chain seed {} took {:.1}s (limit {max_chain_s:.0}s)", slowest.1, slowest.0);
 }
 

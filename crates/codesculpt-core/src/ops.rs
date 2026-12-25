@@ -5001,6 +5001,24 @@ pub struct VColorParams {
     pub ao: f32,
     /// When `true`, multiplies into existing corner colors instead of replacing them.
     pub multiply: bool,
+    /// Colour stops `(position, rgba)` along `axis` in model units, positions never decreasing:
+    /// colours blend between stops, two stops at one position give a sharp edge, and points
+    /// outside the first/last stop take its colour. Not together with `low`/`high`.
+    pub ramp: Option<Vec<(f64, [f32; 4])>>,
+}
+
+/// Colour of a [`VColorParams::ramp`] at `coord` (the stops are checked by [`op_vcolor`]).
+fn ramp_color(stops: &[(f64, [f32; 4])], coord: f64) -> [f32; 4] {
+    let idx = stops.partition_point(|s| s.0 <= coord);
+    if idx == 0 {
+        return stops[0].1;
+    }
+    if idx == stops.len() {
+        return stops[idx - 1].1;
+    }
+    let ((p0, c0), (p1, c1)) = (stops[idx - 1], stops[idx]);
+    let t = ((coord - p0) / (p1 - p0)).clamp(0.0, 1.0) as f32;
+    [c0[0] + (c1[0] - c0[0]) * t, c0[1] + (c1[1] - c0[1]) * t, c0[2] + (c1[2] - c0[2]) * t, c0[3] + (c1[3] - c0[3]) * t]
 }
 
 impl Default for VColorParams {
@@ -5017,6 +5035,7 @@ impl Default for VColorParams {
             steps: 0,
             ao: 0.0,
             multiply: false,
+            ramp: None,
         }
     }
 }
@@ -5036,6 +5055,27 @@ pub fn op_vcolor(mesh: &PolyMesh, params: &VColorParams) -> Result<PolyMesh, Str
     }
     if params.steps == 1 {
         return Err("vcolor: steps must be 0 (smooth) or >= 2 (toon bands)".into());
+    }
+    if let Some(stops) = &params.ramp {
+        if params.low.is_some() || params.high.is_some() {
+            return Err("vcolor: use ramp= or low=/high=, not both".into());
+        }
+        if stops.len() < 2 {
+            return Err(format!("vcolor: ramp= needs at least 2 stops (got {})", stops.len()));
+        }
+        for (i, &(pos, col)) in stops.iter().enumerate() {
+            if !pos.is_finite() || !col.iter().all(|c| c.is_finite()) {
+                return Err(format!("vcolor: ramp stop {} is not finite", i + 1));
+            }
+            if i > 0 && pos < stops[i - 1].0 {
+                return Err(format!(
+                    "vcolor: ramp positions must not decrease (stop {} at {pos} comes after stop {} at {})",
+                    i + 1,
+                    i,
+                    stops[i - 1].0
+                ));
+            }
+        }
     }
 
     let do_shade = params.sun.is_some() || params.steps >= 2 || params.shadow.is_some();
@@ -5108,8 +5148,10 @@ pub fn op_vcolor(mesh: &PolyMesh, params: &VColorParams) -> Result<PolyMesh, Str
                 .copied()
                 .unwrap_or(face_n);
 
-            // 1. Base color: gradient (low..high) > explicit color > existing corner color > white
-            let mut rgba = if let (Some(lo_c), Some(hi_c)) = (params.low, params.high) {
+            // 1. Base color: ramp > gradient (low..high) > explicit color > existing corner color > white
+            let mut rgba = if let Some(stops) = &params.ramp {
+                ramp_color(stops, [p.x, p.y, p.z][params.axis])
+            } else if let (Some(lo_c), Some(hi_c)) = (params.low, params.high) {
                 let coord = match params.axis {
                     0 => p.x,
                     1 => p.y,
@@ -5581,4 +5623,57 @@ pub fn convex_hull_points(points: &[Vec3], op_id: u32) -> Result<PolyMesh, Strin
     }
     mesh.add_certificates(true, true);
     Ok(mesh)
+}
+
+/// `count` points spread over the surface (or the faces `selector` picks) with equal chance per
+/// unit of area, fixed by `seed`: the same mesh, count and seed give the same points on every run
+/// and platform (from upstream Sculta #463). For `inst(..., at=points)` and similar.
+pub fn scatter_points(mesh: &PolyMesh, count: usize, seed: u64, selector: Option<&FaceSelector>) -> Result<Vec<Vec3>, String> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    if mesh.faces.is_empty() {
+        return Err("scatter: the part has no faces".into());
+    }
+    let faces: Vec<usize> = match selector {
+        Some(sel) => sel.select(mesh),
+        None => (0..mesh.faces.len()).collect(),
+    };
+    if faces.is_empty() {
+        return Err("scatter: faces= picks no faces of the part".into());
+    }
+    // triangles with their running total of area (a cumulative distribution)
+    let mut tris: Vec<(Vec3, Vec3, Vec3, f64)> = Vec::new();
+    let mut total = 0.0f64;
+    for fi in faces {
+        for [a, b, c] in mesh.triangulate_face(fi) {
+            let (pa, pb, pc) = (mesh.verts[a], mesh.verts[b], mesh.verts[c]);
+            let area = 0.5 * (pb - pa).cross(pc - pa).len();
+            if area.is_finite() && area > 1e-18 {
+                total += area;
+                tris.push((pa, pb, pc, total));
+            }
+        }
+    }
+    if tris.is_empty() {
+        return Err("scatter: the faces have no area".into());
+    }
+    let mix = |mut z: u64| -> u64 {
+        z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    let unit = |bits: u64| (bits >> 11) as f64 * (1.0 / (1u64 << 53) as f64);
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let base = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add((i as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9));
+        let pick = unit(mix(base ^ 1)) * total;
+        // sqrt is exactly rounded in IEEE 754, so it is the same on every target
+        let r1 = unit(mix(base ^ 2)).sqrt();
+        let r2 = unit(mix(base ^ 3));
+        let (pa, pb, pc, _) = tris[tris.partition_point(|t| t.3 < pick).min(tris.len() - 1)];
+        out.push(pa * (1.0 - r1) + pb * (r1 * (1.0 - r2)) + pc * (r1 * r2));
+    }
+    Ok(out)
 }

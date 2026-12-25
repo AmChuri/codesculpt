@@ -1,6 +1,7 @@
 //! Geometry calls ported from upstream Sculta 0.5 (kept out of `pipeline.rs` so the parser stays
 //! small): `ellipsoid()`, `capsule()`, `merge()`, `| offset()`, `conform()` and the
-//! data readers `heightfield()`, `load_csv()` and `load_json()`.
+//! data readers `heightfield()`, `load_csv()` and `load_json()`; from 0.5's polish commit the
+//! seeded `noise()`, `scatter()`, `deform("noise")` and `| intent()`.
 
 use crate::pipeline::{warn_if_clamped, whole_count, Val};
 use codesculpt_core::mesh::PolyMesh;
@@ -8,9 +9,10 @@ use codesculpt_core::Scene;
 use std::collections::HashMap;
 
 /// Calls this module evaluates (listed with the built-in names for suggestions and part names).
-pub(crate) const CALLS: &[&str] = &["ellipsoid", "capsule", "merge", "conform", "heightfield", "load_csv", "load_json"];
+pub(crate) const CALLS: &[&str] =
+    &["ellipsoid", "capsule", "merge", "conform", "heightfield", "load_csv", "load_json", "noise", "scatter"];
 /// Pipe ops this module evaluates.
-pub(crate) const PIPE_OPS: &[&str] = &["merge", "offset"];
+pub(crate) const PIPE_OPS: &[&str] = &["merge", "offset", "intent"];
 
 /// Keywords of `ellipsoid()`.
 pub(crate) const ELLIPSOID_KW: &[&str] = &["rx", "ry", "rz", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"];
@@ -18,6 +20,14 @@ pub(crate) const ELLIPSOID_KW: &[&str] = &["rx", "ry", "rz", "segs", "segments",
 pub(crate) const CAPSULE_KW: &[&str] = &["r", "radius", "h", "height", "len", "length", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"];
 /// Keywords of `merge()`.
 pub(crate) const MERGE_KW: &[&str] = &["parts", "rot", "rotate", "at", "center", "z0"];
+/// Keywords of `noise()`.
+pub(crate) const NOISE_KW: &[&str] = &["x", "y", "z", "seed"];
+/// Keywords of `scatter()`.
+pub(crate) const SCATTER_KW: &[&str] = &["part", "n", "count", "seed", "faces"];
+/// What the positional arguments of `deform("noise", ...)` fill.
+pub(crate) const DEFORM_NOISE_SLOTS: &[&str] = &["mode", "amount", "scale", "octaves", "seed"];
+/// Keywords only `deform("noise")` takes.
+const NOISE_ONLY_KW: &[&str] = &["amount", "amp", "scale", "octaves", "seed"];
 /// Keywords of `| offset()`.
 pub(crate) const OFFSET_KW: &[&str] = &["d", "dist", "distance"];
 /// Keywords of `conform()`.
@@ -245,4 +255,95 @@ pub(crate) fn eval_heightfield(scene: &Scene, pos: &[Val], kw: &HashMap<String, 
         }
     };
     make_heightfield_from_grid(&grid, pick("cell_x")?, pick("cell_y")?, base, z_scale, op_id).map_err(|e| format!("{ctx}: {e}"))
+}
+
+/// A seed for the noise and scatter calls: a whole number up to 2^32, as for `rand()`; a negative
+/// seed maps onto its own bit pattern.
+fn seed_arg(pos: &[Val], kw: &HashMap<String, Val>, idx: usize, ctx: &str) -> Result<u64, String> {
+    let v = num(pos, kw, idx, &["seed"], Some(0.0), ctx)?;
+    Ok(crate::pipeline::rand_arg(v, "seed", ctx)? as i64 as u64)
+}
+
+/// `noise(x, y=0, z=0, seed=0)`: smooth seeded noise in [0, 1], one bump per unit.
+pub(crate) fn eval_noise(pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+    let x = num(pos, kw, 0, &["x"], None, ctx)?;
+    let y = num(pos, kw, 1, &["y"], Some(0.0), ctx)?;
+    let z = num(pos, kw, 2, &["z"], Some(0.0), ctx)?;
+    if !(x.is_finite() && y.is_finite() && z.is_finite()) {
+        return Err(format!("{ctx}: noise() needs finite x, y, z"));
+    }
+    let seed = seed_arg(pos, kw, 3, ctx)?;
+    Ok(Val::Num(codesculpt_core::deform::noise3(x, y, z, seed)))
+}
+
+/// `scatter(part, n, seed=0, faces=)`: `n` seeded points on the part's surface (or the faces a
+/// selector picks), even per area, as `(x, y, z)` for `inst(..., at=)`.
+pub(crate) fn eval_scatter(pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+    let mesh = match kw.get("part").or_else(|| pos.first()) {
+        Some(Val::Mesh(m)) => m.clone(),
+        Some(_) => return Err(format!("{ctx}: the first argument is the part to scatter on: scatter(part, 20, seed=1)")),
+        None => return Err(format!("{ctx}: missing part: scatter(part, 20, seed=1)")),
+    };
+    let n = whole_count(num(pos, kw, 1, &["n", "count"], None, ctx)?, ctx)?;
+    if n > crate::pipeline::MAX_BATCH_POINTS {
+        return Err(format!("{ctx}: {n} points is over the limit of {}", crate::pipeline::MAX_BATCH_POINTS));
+    }
+    let seed = seed_arg(pos, kw, 2, ctx)?;
+    let sel = match kw.get("faces").or_else(|| pos.get(3)) {
+        Some(v) => {
+            let s = text(v).ok_or_else(|| format!("{ctx}: faces= is a face selector string, such as \"top\" or \">z\""))?;
+            Some(codesculpt_core::FaceSelector::parse_simple(s).map_err(|e| format!("{ctx}: {e}"))?)
+        }
+        None => None,
+    };
+    let pts = codesculpt_core::ops::scatter_points(&mesh, n, seed, sel.as_ref()).map_err(|e| format!("{ctx}: {e}"))?;
+    Ok(Val::List(pts.into_iter().map(|p| Val::List(vec![Val::Num(p.x), Val::Num(p.y), Val::Num(p.z)])).collect()))
+}
+
+/// Refuse the noise keywords on the other deform modes (they would be ignored).
+pub(crate) fn check_deform_noise_kwargs(mode: &str, kw: &HashMap<String, Val>, ctx: &str) -> Result<(), String> {
+    if mode.eq_ignore_ascii_case("noise") {
+        for k in ["axis", "dir", "path", "corners", "angle", "factor", "subdivs"] {
+            if kw.contains_key(k) {
+                return Err(format!("{ctx}: deform(\"noise\") takes amount=, scale=, octaves=, seed= (not {k}=)"));
+            }
+        }
+    } else if let Some(k) = NOISE_ONLY_KW.iter().find(|k| kw.contains_key(**k)) {
+        return Err(format!("{ctx}: {k}= is for deform(\"noise\") only"));
+    }
+    Ok(())
+}
+
+/// `| deform("noise", amount, scale=1, octaves=4, seed=0)`: seeded bumps along the normals.
+pub(crate) fn deform_noise(mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<PolyMesh, String> {
+    if !kw.contains_key("amount") && !kw.contains_key("amp") && pos.len() < 2 {
+        return Err(format!("{ctx}: deform(\"noise\") needs amount= (how far the surface moves, in model units)"));
+    }
+    let amount = num(pos, kw, 1, &["amount", "amp"], None, ctx)?;
+    let scale = num(pos, kw, 2, &["scale"], Some(1.0), ctx)?;
+    let octaves = whole_count(num(pos, kw, 3, &["octaves"], Some(4.0), ctx)?, ctx)?;
+    let seed = seed_arg(pos, kw, 4, ctx)?;
+    codesculpt_core::deform::deform_noise(mesh, amount, scale, octaves, seed).map_err(|e| format!("{ctx}: {e}"))
+}
+
+/// `| intent("seated" | "reveal" | "display" | "sheet", ...)`: tell lint a finding is meant.
+pub(crate) fn pipe_intent(mut mesh: PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<PolyMesh, String> {
+    let mut names: Vec<&str> = Vec::new();
+    for v in pos.iter().chain(kw.get("kind")) {
+        match v {
+            Val::List(items) => {
+                for item in items {
+                    names.push(text(item).ok_or_else(|| format!("{ctx}: intents are strings such as \"seated\""))?);
+                }
+            }
+            other => names.push(text(other).ok_or_else(|| format!("{ctx}: intents are strings such as \"seated\""))?),
+        }
+    }
+    if names.is_empty() {
+        return Err(format!("{ctx}: missing intent: \"seated\", \"reveal\", \"display\" or \"sheet\""));
+    }
+    for name in names {
+        mesh.add_intent(name).map_err(|e| format!("{ctx}: {e}"))?;
+    }
+    Ok(mesh)
 }

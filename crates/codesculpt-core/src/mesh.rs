@@ -5,7 +5,7 @@ use crate::analytic::{AnalyticSurface, SurfaceRef};
 use crate::math::{Aabb, Vec3};
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub type LineageId = u64;
 
@@ -333,6 +333,11 @@ pub struct PolyMesh {
     /// This local lint hint is cleared when separate meshes are combined.
     #[serde(skip)]
     pub placement_count: usize,
+    /// What the author meant this part to do, for `Scene::lint` (`"seated"`, `"reveal"`,
+    /// `"display"`, `"sheet"`): matching findings are reported as `Info` and keep the scene
+    /// clean. Set with [`PolyMesh::add_intent`].
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub intents: BTreeSet<String>,
     next_lineage: LineageId,
     /// Geometry fingerprint (see [`PolyMesh::geometry_fingerprint`]) of the state in which this
     /// mesh was last proven free of self-intersections. Any later edit of `verts` or of a face's
@@ -401,9 +406,25 @@ impl PolyMesh {
             pivot: None,
             surfaces: Vec::new(),
             placement_count: 1,
+            intents: BTreeSet::new(),
             next_lineage: 1,
             si_cert: None,
             manifold_cert: None,
+        }
+    }
+
+    /// Record what the part is meant to do, so `Scene::lint` reports the matching finding as
+    /// `Info` instead of `Warn`: `"seated"` (sunk into another part on purpose), `"reveal"` (a
+    /// deliberate hairline gap), `"display"` (a thin or very long backdrop or prop, not for
+    /// printing) or `"sheet"` (thin on purpose).
+    pub fn add_intent(&mut self, intent: &str) -> Result<(), String> {
+        let norm = intent.trim().to_ascii_lowercase();
+        match norm.as_str() {
+            "seated" | "reveal" | "display" | "sheet" => {
+                self.intents.insert(norm);
+                Ok(())
+            }
+            _ => Err(format!("intent: unknown intent '{intent}' (use \"seated\", \"reveal\", \"display\" or \"sheet\")")),
         }
     }
 

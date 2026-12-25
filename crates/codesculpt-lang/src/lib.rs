@@ -286,7 +286,7 @@ Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightm
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
     match name {
         "solidify" => Some("solidify(t, offset=-1.0, open_top=false)"),
-        "deform" => Some("deform(\"bend\"|\"twist\"|\"taper\", axis=x|y|z, angle=45, factor=0.5, subdivs=0) | deform(\"shear\", axis=z, factor=0.5 or angle=deg, dir=x|-x|y|-y) | deform(\"curve\", path=[(x,y,z),...], axis=x|y|z) | deform(\"lattice\", corners=[8 pts])"),
+        "deform" => Some("deform(\"bend\"|\"twist\"|\"taper\", axis=x|y|z, angle=45, factor=0.5, subdivs=0) | deform(\"shear\", axis=z, factor=0.5 or angle=deg, dir=x|-x|y|-y) | deform(\"curve\", path=[(x,y,z),...], axis=x|y|z) | deform(\"lattice\", corners=[8 pts]) | deform(\"noise\", amount, scale=1, octaves=4, seed=0)"),
         "bezier" => Some("bezier(points2d_or_3d, segs=24)"),
         "nurbs" | "bspline" | "spline" => Some("nurbs(points2d_or_3d, degree=3, segs=32, weights=, interp=false)"),
         "sweep" => Some("sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)"),
@@ -297,7 +297,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "lens" => Some("lens(a, b, segs=32, at=(x,y)) -> [(x,y),...] with b <= a; topic curves"),
         "unwrap" | "uv" => Some("unwrap(angle=45, margin=0.01) or uv(fn=(p, n) -> (u, v), faces=); topic uv"),
         "box_uv" => Some("box_uv(scale=1, axis=x|y|z, rect=(u0, v0, u1, v1)); topic uv"),
-        "vcolor" | "bake_color" => Some("vcolor(color=(r,g,b), low=, high=, axis=z, sun=(x,y,z), shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false) or vcolor(fn=(p, n) -> (r, g, b), faces=, multiply=false)"),
+        "vcolor" | "bake_color" => Some("vcolor(color=(r,g,b), low=, high=, ramp=[(pos, (r,g,b)), ...], axis=z, sun=(x,y,z), shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false) or vcolor(fn=(p, n) -> (r, g, b), faces=, multiply=false)"),
         "decimate" | "lod" => Some("decimate(ratio=0.5, faces=)"),
         "remesh" => Some("remesh(voxel_size=0.0)"),
         "repair" => Some("repair(tol=, holes=true, max_hole=500, min_part=0)"),
@@ -323,9 +323,17 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "split_for_bed" => Some("split_for_bed(part, printer=\"a1\" | bed=(w, d, h), pegs=true, clearance=\"slip\"|mm, max_parts=, peg_d=5, gap=5, label=true)"),
         "chord_tol" => Some("chord_tol(0.01): round prims made after it get facets at most 0.01 inside the circle (model units; 0 = off); topic maker"),
         "layer_colors" => Some("layer_colors([(0, \"white\"), (3.2, \"red\"), (6, \"black\")], layer=)"),
-        "ellipsoid" => Some("ellipsoid(rx, ry=rx, rz=ry, segs=32, rings=)"),
-        "capsule" => Some("capsule(r, h=1, segs=32, axis=z) (h is the straight body; length h + 2r)"),
-        "merge" => Some("merge([a, b]) or [a, b] | merge() or a | merge(b): one mesh, no boolean (topic scene)"),
+        "ellipsoid" => Some("ellipsoid(rx, ry=rx, rz=ry, segs=32, rings=); topic maker"),
+        "capsule" => Some("capsule(r, h=1, segs=32, axis=z) (h is the straight body; length h + 2r); topic maker"),
+        "merge" => Some("merge([a, b]) or [a, b] | merge() or a | merge(b): one mesh, no boolean; topic scene"),
+        "offset" => Some("part | offset(d) or offset(part, d): every side moves out by d (in for d < 0); topic deform"),
+        "conform" => Some("conform([(x,y),...], onto=part, t=0.05, dir=(0,0,-1), offset=0): the outline laid on the part's surface; topic deform"),
+        "noise" => Some("noise(x, y=0, z=0, seed=0) -> 0..1, smooth, one bump per unit; topic deform"),
+        "scatter" => Some("scatter(part, n, seed=0, faces=) -> [(x,y,z), ...] on the surface, for inst(at=); topic scene"),
+        "intent" => Some("part | intent(\"seated\"|\"reveal\"|\"display\"|\"sheet\"): lint reports that finding as Info; topic scene"),
+        "heightfield" => Some("heightfield(\"dem.asc\" | \"rows.csv\" | [[z, ...], ...], cell=1, base=0, z_scale=1, cell_x=, cell_y=); topic remesh"),
+        "load_csv" => Some("load_csv(\"t.csv\", header=false, sep=\",\") -> rows of numbers and strings; topic remesh"),
+        "load_json" => Some("load_json(\"cfg.json\", key=\"box.w\") -> number, string, bool or list; topic remesh"),
         _ => None,
     }
 }

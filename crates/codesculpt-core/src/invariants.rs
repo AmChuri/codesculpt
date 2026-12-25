@@ -904,7 +904,13 @@ pub fn lint_part_invariants(
     opts: LintOptions,
     out: &mut Vec<LintFinding>,
 ) {
-    lint_part_invariants_with_wall(name, inv, 1, 0, total_parts, opts, None, None, out);
+    lint_part_invariants_with_wall(name, inv, 1, 0, total_parts, opts, None, None, &std::collections::BTreeSet::new(), out);
+}
+
+/// A finding the part's author declared on purpose (`| intent(...)`): reported as `Info` with
+/// "intended: ..." and not counted against [`LintReport::clean`].
+pub fn finding_is_intended(f: &LintFinding) -> bool {
+    f.severity == LintSeverity::Info && f.message.contains("intended: ")
 }
 
 /// [`lint_part_invariants`] with measured walls, where `sealed_cavities` of `inv.components` are
@@ -920,6 +926,7 @@ pub(crate) fn lint_part_invariants_with_wall(
     opts: LintOptions,
     wall: Option<&crate::features::WallThicknessReport>,
     absolute_wall: Option<&crate::features::WallThicknessReport>,
+    intents: &std::collections::BTreeSet<String>,
     out: &mut Vec<LintFinding>,
 ) {
     if !inv.is_valid_solid() {
@@ -1013,11 +1020,16 @@ pub(crate) fn lint_part_invariants_with_wall(
             ))
         };
         if let Some(message) = message {
-            out.push(LintFinding {
-                severity: LintSeverity::Warn,
-                code: "THIN_WALL".into(),
-                part: name.into(),
-                message,
+            // a backdrop or a sheet is thin on purpose (`| intent("display")`)
+            let intended = ["display", "sheet"].into_iter().find(|k| intents.contains(*k));
+            out.push(match intended {
+                Some(kind) => LintFinding {
+                    severity: LintSeverity::Info,
+                    code: "THIN_WALL".into(),
+                    part: name.into(),
+                    message: format!("{message} (intended: {kind})"),
+                },
+                None => LintFinding { severity: LintSeverity::Warn, code: "THIN_WALL".into(), part: name.into(), message },
             });
         }
     }
@@ -1030,11 +1042,16 @@ pub(crate) fn lint_part_invariants_with_wall(
             opts.aspect_max
         };
         if aspect > limit {
+            let display = intents.contains("display");
             out.push(LintFinding {
-                severity: LintSeverity::Warn,
+                severity: if display { LintSeverity::Info } else { LintSeverity::Warn },
                 code: "EXTREME_ASPECT".into(),
                 part: name.into(),
-                message: format!("extreme aspect ratio ({aspect:.1}:1 > {limit:.1}:1)"),
+                message: if display {
+                    format!("extreme aspect ratio ({aspect:.1}:1 > {limit:.1}:1; intended: display)")
+                } else {
+                    format!("extreme aspect ratio ({aspect:.1}:1 > {limit:.1}:1)")
+                },
             });
         }
     }
@@ -1103,6 +1120,7 @@ mod tests {
             },
             Some(&wall),
             Some(&wall),
+            &std::collections::BTreeSet::new(),
             &mut findings,
         );
         let thin: Vec<_> = findings

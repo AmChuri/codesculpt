@@ -238,3 +238,118 @@ fn blueprint_pdf_is_a_one_page_document() {
     let again = codesculpt_core::export::export_mesh_bytes_with_unit(s.get_part("b").unwrap(), "pdf", codesculpt_core::Unit::Millimeter).unwrap();
     assert_eq!(pdf, again);
 }
+
+// ---- upstream af60582: noise, scatter, deform("noise"), vcolor ramps, lint intents ----
+
+#[test]
+fn noise_is_seeded_smooth_and_in_range() {
+    let mut s = strict_scene();
+    run(
+        &mut s,
+        "a = noise(0, 0, 0, seed=7)\nb = noise(0, 0, 0, seed=7)\nc = noise(1, 2, 3, seed=7)\nd = noise(0.01, 0, 0, seed=7)\nassert a == b\nassert a != c\nassert a >= 0 and a <= 1 and c >= 0 and c <= 1\nassert abs(a - d) < 0.05",
+    );
+    // pinned values: the same bits on every target (the npm smoke test checks the WASM build)
+    let a = s.get_scalar("a").unwrap();
+    assert_eq!(a, codesculpt_core::deform::noise3(0.0, 0.0, 0.0, 7));
+    let e = err("x = noise(0, seed=0.5)");
+    assert!(e.contains("seed must be a whole number"), "{e}");
+}
+
+#[test]
+fn deform_noise_roughens_a_dense_part_and_stays_closed() {
+    let mut s = strict_scene();
+    run(
+        &mut s,
+        "rock = icosphere(2, subdiv=3) | deform(\"noise\", amount=0.2, scale=1.2, octaves=4, seed=3)\nsame = icosphere(2, subdiv=3) | deform(\"noise\", 0.2, 1.2, 4, 3)",
+    );
+    let rock = s.get_part("rock").unwrap();
+    assert!(MeshInvariants::compute(rock).is_valid_solid());
+    let r: Vec<f64> = rock.verts.iter().map(|v| v.len()).collect();
+    let (lo, hi) = r.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &x| (lo.min(x), hi.max(x)));
+    assert!(lo >= 1.8 - 1e-9 && hi <= 2.2 + 1e-9 && hi - lo > 0.05, "{lo} {hi}");
+    assert_eq!(rock.verts, s.get_part("same").unwrap().verts);
+    let e = err("r = icosphere(1) | deform(\"noise\")");
+    assert!(e.contains("needs amount="), "{e}");
+    let e = err("r = icosphere(1) | deform(\"bend\", seed=2)");
+    assert!(e.contains("seed= is for deform(\"noise\") only"), "{e}");
+    let e = err("r = icosphere(1) | deform(\"noise\", amount=0.1, angle=3)");
+    assert!(e.contains("not angle="), "{e}");
+}
+
+#[test]
+fn scatter_places_seeded_points_on_the_surface() {
+    let mut s = strict_scene();
+    run(
+        &mut s,
+        "slab = box(10, 10, 2)\npts = scatter(slab, 12, seed=42, faces=\"top\")\nagain = scatter(slab, 12, seed=42, faces=\"top\")\nother = scatter(slab, 12, seed=43, faces=\"top\")\nassert len(pts) == 12\nassert pts == again\nassert pts != other\ninst(capsule(0.2, 0.4), at=pts, name=\"peg\")",
+    );
+    assert_eq!(s.total_instance_count(), 12);
+    let e = err("b = box(1, 1, 1)\np = scatter(b, 600)");
+    assert!(e.contains("over the limit"), "{e}");
+    let e = err("p = scatter(3, 4)");
+    assert!(e.contains("usage: scatter(part, n"), "{e}");
+}
+
+#[test]
+fn vcolor_ramp_sets_colour_stops_by_height() {
+    let mut s = strict_scene();
+    run(&mut s, "slab = box(4, 4, 20, z0=0) | vcolor(ramp=[(0, (0.2, 0.6, 0.2)), (8, (0.8, 0.7, 0.4)), (8, (1, 0, 0)), (18, (0.95, 0.95, 0.95))])");
+    let m = s.get_part("slab").unwrap();
+    let (mut bottom, mut top) = (false, false);
+    for f in &m.faces {
+        for (&vi, col) in f.verts.iter().zip(&f.colors) {
+            let z = m.verts[vi].z;
+            if z < 0.01 {
+                assert!((col[0] - 0.2).abs() < 1e-4 && (col[1] - 0.6).abs() < 1e-4, "{col:?}");
+                bottom = true;
+            } else if z > 19.99 {
+                assert!((col[0] - 0.95).abs() < 1e-4 && (col[2] - 0.95).abs() < 1e-4, "{col:?}");
+                top = true;
+            }
+        }
+    }
+    assert!(bottom && top);
+    for (src, needle) in [
+        ("p = box(1, 1, 1) | vcolor(ramp=[(0, (1, 0, 0))])", "at least 2 stops"),
+        ("p = box(1, 1, 1) | vcolor(ramp=[(5, (1, 0, 0)), (2, (0, 1, 0))])", "must not decrease"),
+        ("p = box(1, 1, 1) | vcolor(low=(0, 0, 0), high=(1, 1, 1), ramp=[(0, (0, 0, 0)), (1, (1, 1, 1))])", "not both"),
+        ("p = box(1, 1, 1) | vcolor(ramp=[0, 1])", "(position, colour) stops"),
+    ] {
+        let e = err(src);
+        assert!(e.contains(needle), "{needle}: {e}");
+    }
+}
+
+#[test]
+fn lint_intents_turn_meant_findings_into_info() {
+    use codesculpt_core::{LintOptions, LintSeverity};
+    let mut s = Scene::new();
+    run(
+        &mut s,
+        "ground = box(10, 10, 1, z0=-1)\nrock = sphere(0.5, at=(0, 0, 0.2)) | intent(\"seated\")\nwall = box(20, 1, 5, at=(0, 0, 2.5))\ntrim = box(1, 1, 1, at=(0, 1.004, 2.5)) | intent(\"reveal\")\ncove = box(600, 400, 1, at=(0, -500, 0)) | intent(\"display\")",
+    );
+    let rep = s.lint(LintOptions::default());
+    assert!(rep.clean, "{:?}", rep.findings);
+    assert!(rep.findings.iter().all(|f| f.severity == LintSeverity::Info), "{:?}", rep.findings);
+    assert!(rep.findings.iter().any(|f| f.code == "PART_INTERSECTION" && f.message.contains("intended: seated")));
+    assert!(rep.findings.iter().any(|f| f.code == "THIN_WALL" && f.message.contains("intended: display")));
+    // without an intent the same overlap still warns
+    let mut bad = Scene::new();
+    run(&mut bad, "a = box(2, 2, 2)\nb = box(2, 2, 2, at=(0.5, 0, 0))");
+    let rep = bad.lint(LintOptions::default());
+    assert!(!rep.clean);
+    assert!(rep.findings.iter().any(|f| f.code == "PART_INTERSECTION" && f.severity == LintSeverity::Warn));
+    let e = err("a = box(1, 1, 1) | intent(\"decor\")");
+    assert!(e.contains("unknown intent 'decor'"), "{e}");
+}
+
+#[test]
+fn noise_scatter_and_deform_noise_bits_are_pinned_for_wasm_parity() {
+    // tests/npm_smoke.mjs runs the same script in the WASM build with the same numbers
+    let mut s = strict_scene();
+    run(
+        &mut s,
+        "assert noise(0.3, 1.7, 2.2, seed=5) == 0.3565228684440046\npts = scatter(box(10, 10, 2), 3, seed=42)\nassert pts[2][0] == -0.9995314680206118 and pts[2][1] == 2.785752141482342\nr = icosphere(2, subdiv=3) | deform(\"noise\", amount=0.2, scale=1.2, seed=3)",
+    );
+    assert_eq!(MeshInvariants::compute(s.get_part("r").unwrap()).volume, 33.161276484084134);
+}
