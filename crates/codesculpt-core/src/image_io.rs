@@ -1,5 +1,7 @@
-//! Minimal dependency-free image readers for `heightmap()`: PNG (8/16-bit gray, gray+alpha, RGB,
-//! RGBA, palette; non-interlaced) and Netpbm PGM/PPM (P2, P3, P5, P6). Returns luminance in 0..1.
+//! Minimal dependency-free image readers. For `heightmap()`, `trace()` and `displace()`: PNG
+//! (8/16-bit gray, gray+alpha, RGB, RGBA, palette; non-interlaced) and Netpbm PGM/PPM (P2, P3, P5,
+//! P6) as luminance in 0..1 ([`decode`]). For photo textures: PNG and baseline JPEG
+//! ([`crate::jpeg`]) as grey or RGB samples ([`decode_image`]).
 
 /// A grayscale image, row-major from the top-left, values 0..1 (and alpha 0..1 if present).
 #[derive(Clone, Debug)]
@@ -20,6 +22,123 @@ pub fn decode(bytes: &[u8]) -> Result<Gray, String> {
     } else {
         Err("image: unsupported format (use PNG, or PGM/PPM)".into())
     }
+}
+
+/// A colour or grey picture for photo textures (`mat(map=...)`), row-major from the top-left.
+/// Alpha is dropped (`has_alpha` says it was there); palette PNGs come out as RGB.
+#[derive(Clone, Debug)]
+pub struct Image {
+    pub w: usize,
+    pub h: usize,
+    /// 1 (grey) or 3 (RGB) samples per pixel.
+    pub chans: usize,
+    pub px: Samples,
+    pub has_alpha: bool,
+    /// EXIF orientation of a JPEG (1 = as stored); the pixels are already turned upright.
+    pub orientation: u8,
+}
+
+/// Image samples at their stored precision.
+#[derive(Clone, Debug)]
+pub enum Samples {
+    U8(Vec<u8>),
+    U16(Vec<u16>),
+}
+
+impl Image {
+    /// Sample `k` (`pixel * chans + channel`) scaled to `0..=65535`.
+    #[inline]
+    pub fn get16(&self, k: usize) -> u16 {
+        match &self.px {
+            Samples::U8(v) => u16::from(v[k]) * 257,
+            Samples::U16(v) => v[k],
+        }
+    }
+}
+
+/// Formats [`decode_image`] reads, for error messages.
+pub const IMAGE_FORMATS: &str = "JPEG (baseline) or PNG";
+
+/// Decode a JPEG or PNG for a photo texture. `max_px` caps `w * h`.
+pub fn decode_image(bytes: &[u8], max_px: usize) -> Result<Image, String> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        png_image(bytes, max_px)
+    } else if bytes.starts_with(&[0xff, 0xd8]) {
+        crate::jpeg::decode(bytes, max_px)
+    } else if let Some(kind) = other_format(bytes) {
+        Err(format!("{kind} is not supported: save the picture as {IMAGE_FORMATS}"))
+    } else if bytes.is_empty() {
+        Err(format!("empty file (expected {IMAGE_FORMATS})"))
+    } else {
+        Err(format!("unknown image format (expected {IMAGE_FORMATS})"))
+    }
+}
+
+/// The size-cap error shared by the PNG and JPEG readers.
+pub(crate) fn too_many_pixels(w: usize, h: usize, max_px: usize) -> String {
+    let side = (max_px as f64).sqrt() as usize;
+    format!(
+        "image is {w}x{h} ({:.1} MP); the limit is {:.1} MP ({side}x{side}): use a smaller (2K or 4K) version",
+        (w * h) as f64 / 1e6,
+        max_px as f64 / 1e6
+    )
+}
+
+/// PNG -> [`Image`]: every colour type and bit depth; 16-bit stays 16-bit.
+fn png_image(bytes: &[u8], max_px: usize) -> Result<Image, String> {
+    let r = png_unfilter(bytes, max_px)?;
+    let (w, h, depth) = (r.w, r.h, r.depth);
+    let has_alpha = matches!(r.ctype, 4 | 6) || !r.trns.is_empty();
+    let chans = if matches!(r.ctype, 0 | 4) { 1 } else { 3 };
+    let row = |y: usize| &r.img[y * r.stride..(y + 1) * r.stride];
+    if depth == 16 {
+        let step = match r.ctype {
+            0 => 1,
+            4 => 2,
+            2 => 3,
+            _ => 4,
+        };
+        let mut px = Vec::with_capacity(w * h * chans);
+        for y in 0..h {
+            let rw = row(y);
+            for x in 0..w {
+                for c in 0..chans {
+                    let k = 2 * (x * step + c);
+                    px.push(u16::from_be_bytes([rw[k], rw[k + 1]]));
+                }
+            }
+        }
+        return Ok(Image { w, h, chans, px: Samples::U16(px), has_alpha, orientation: 1 });
+    }
+    let mut px = Vec::with_capacity(w * h * chans);
+    let maxv = (1u32 << depth) - 1;
+    // k-th sample of a row at a depth below 8, scaled to 0..255
+    let small = |rw: &[u8], k: usize| -> u8 {
+        let bit = k * depth as usize;
+        let shift = 8 - depth as usize - (bit % 8);
+        (rw[bit / 8] >> shift) & maxv as u8
+    };
+    for y in 0..h {
+        let rw = row(y);
+        match r.ctype {
+            0 if depth == 8 => px.extend_from_slice(&rw[..w]),
+            0 => px.extend((0..w).map(|x| (u32::from(small(rw, x)) * 255 / maxv) as u8)),
+            4 => px.extend((0..w).map(|x| rw[2 * x])),
+            2 => px.extend_from_slice(&rw[..3 * w]),
+            6 => {
+                for x in 0..w {
+                    px.extend_from_slice(&rw[4 * x..4 * x + 3]);
+                }
+            }
+            _ => {
+                for x in 0..w {
+                    let idx = if depth == 8 { usize::from(rw[x]) } else { usize::from(small(rw, x)) };
+                    px.extend_from_slice(&r.palette.get(idx).copied().unwrap_or([0, 0, 0]));
+                }
+            }
+        }
+    }
+    Ok(Image { w, h, chans, px: Samples::U8(px), has_alpha, orientation: 1 })
 }
 
 /// Common picture formats this reader does not decode, by their magic bytes.
@@ -290,7 +409,20 @@ fn be32(b: &[u8]) -> u32 {
     u32::from_be_bytes([b[0], b[1], b[2], b[3]])
 }
 
-fn decode_png(bytes: &[u8]) -> Result<Gray, String> {
+/// A PNG after inflate and row unfiltering: packed samples, one row of `stride` bytes per line.
+struct PngRaw {
+    w: usize,
+    h: usize,
+    depth: u8,
+    ctype: u8,
+    stride: usize,
+    img: Vec<u8>,
+    palette: Vec<[u8; 3]>,
+    trns: Vec<u8>,
+}
+
+/// Parse, inflate and unfilter a PNG. `max_px` caps `w * h` before any pixel memory is allocated.
+fn png_unfilter(bytes: &[u8], max_px: usize) -> Result<PngRaw, String> {
     let mut i = 8;
     let (mut w, mut h, mut depth, mut ctype, mut interlace) = (0usize, 0usize, 0u8, 0u8, 0u8);
     let mut idat = Vec::new();
@@ -299,9 +431,13 @@ fn decode_png(bytes: &[u8]) -> Result<Gray, String> {
     while i + 8 <= bytes.len() {
         let len = be32(&bytes[i..]) as usize;
         let typ = &bytes[i + 4..i + 8];
-        let body = bytes.get(i + 8..i + 8 + len).ok_or("png: truncated chunk")?;
+        let end = (i + 8).checked_add(len).ok_or("png: truncated chunk")?;
+        let body = bytes.get(i + 8..end).ok_or("png: truncated chunk")?;
         match typ {
             b"IHDR" => {
+                if body.len() < 13 {
+                    return Err("png: truncated header".into());
+                }
                 w = be32(body) as usize;
                 h = be32(&body[4..]) as usize;
                 depth = body[8];
@@ -314,10 +450,13 @@ fn decode_png(bytes: &[u8]) -> Result<Gray, String> {
             b"IEND" => break,
             _ => {}
         }
-        i += 12 + len;
+        i = end.saturating_add(4);
     }
     if w == 0 || h == 0 || w > 16384 || h > 16384 {
         return Err(format!("png: bad size {w}x{h}"));
+    }
+    if w * h > max_px {
+        return Err(too_many_pixels(w, h, max_px));
     }
     if interlace != 0 {
         return Err("png: interlaced images are not supported (save without interlacing)".into());
@@ -386,6 +525,11 @@ fn decode_png(bytes: &[u8]) -> Result<Gray, String> {
             _ => return Err(format!("png: bad filter {f}")),
         }
     }
+    Ok(PngRaw { w, h, depth, ctype, stride, img, palette, trns })
+}
+
+fn decode_png(bytes: &[u8]) -> Result<Gray, String> {
+    let PngRaw { w, h, depth, ctype, stride, img, palette, trns } = png_unfilter(bytes, usize::MAX)?;
     let maxv = f64::from((1u32 << depth) - 1);
     let sample = |row: &[u8], k: usize| -> f64 {
         // k-th sample in a row, at this bit depth

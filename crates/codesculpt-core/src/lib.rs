@@ -31,6 +31,7 @@ pub mod image_io;
 pub mod import;
 pub mod import_3mf;
 pub mod instancing;
+pub mod jpeg;
 pub mod invariants;
 pub mod maker;
 pub mod math;
