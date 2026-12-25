@@ -7406,6 +7406,21 @@ pub(crate) enum SiVerdict {
 /// AABB padding (in the unit-extent frame) of the self-intersection candidate search.
 const SI_AABB_EPS: f64 = 1e-6;
 
+/// Allow the search padding on both triangles, as in the collapse grid.
+const SI_PAIR_PAD: f64 = 2.0 * SI_AABB_EPS;
+
+/// Evaluate all axes together so the compiler can reuse the padding and
+/// schedule independent comparisons without a branch for every bound.
+#[inline]
+fn si_bounds_overlap(a: &Aabb, b: &Aabb) -> bool {
+    (a.min.x <= b.max.x + SI_PAIR_PAD)
+        & (a.max.x >= b.min.x - SI_PAIR_PAD)
+        & (a.min.y <= b.max.y + SI_PAIR_PAD)
+        & (a.max.y >= b.min.y - SI_PAIR_PAD)
+        & (a.min.z <= b.max.z + SI_PAIR_PAD)
+        & (a.max.z >= b.min.z - SI_PAIR_PAD)
+}
+
 /// Unit-extent transform shared by the strict validator and the collapse guard.
 #[derive(Clone, Copy)]
 struct SiFrame {
@@ -7448,6 +7463,12 @@ fn si_pair_overlaps(vi: [usize; 3], ti: &Tri, vj: [usize; 3], tj: &Tri) -> bool 
         || vi[1] == vj[0] || vi[1] == vj[1] || vi[1] == vj[2]
         || vi[2] == vj[0] || vi[2] == vj[1] || vi[2] == vj[2]
     {
+        return false;
+    }
+    // A BVH leaf can contain up to four triangles. Its bounds may overlap
+    // even when this pair is far apart. Filter after charging the whole leaf
+    // to the work budget, before projecting vertices onto the two planes.
+    if !si_bounds_overlap(&tj.aabb, &ti.aabb) {
         return false;
     }
     // Only geometric overlaps need the nine position comparisons for unwelded
@@ -7618,22 +7639,19 @@ impl CollapseIndex {
     }
 
     fn hits_unchanged(&mut self, face: &IndexedSiTri, u: usize, v: usize) -> bool {
-        let pad = 2.0 * SI_AABB_EPS;
         self.query = self.query.wrapping_add(1);
         if self.query == 0 {
             self.visited.fill(0);
             self.query = 1;
         }
-        for cell in self.grid.query_buckets(face.tri.aabb, pad) {
+        for cell in self.grid.query_buckets(face.tri.aabb, SI_PAIR_PAD) {
             for &(id, _) in &self.buckets[cell] {
                 if self.visited[id] == self.query {
                     continue;
                 }
                 self.visited[id] = self.query;
                 if let Some(old) = &self.faces[id] {
-                    if !old.verts.contains(&u) && !old.verts.contains(&v)
-                        && old.tri.aabb.overlaps(&face.tri.aabb, pad) && face.overlaps(old)
-                    {
+                    if !old.verts.contains(&u) && !old.verts.contains(&v) && face.overlaps(old) {
                         return true;
                     }
                 }
@@ -8233,6 +8251,38 @@ mod tests {
                 project_vertices_scalar(&vertices, axis).map(f64::to_bits)
             );
         }
+    }
+
+    #[test]
+    fn si_bounds_include_the_padding_on_every_axis() {
+        let origin = Aabb { min: Vec3::ZERO, max: Vec3::ZERO };
+        let outside = f64::from_bits(SI_PAIR_PAD.to_bits() + 1);
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+            for sign in [-1.0, 1.0] {
+                for (gap, expected) in [(SI_PAIR_PAD, true), (outside, false)] {
+                    let p = axis * (sign * gap);
+                    let point = Aabb { min: p, max: p };
+                    assert_eq!(si_bounds_overlap(&point, &origin), expected);
+                    assert_eq!(si_bounds_overlap(&origin, &point), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn disjoint_triangles_in_a_shared_leaf_still_count_toward_the_budget() {
+        let mut mesh = PolyMesh::new();
+        for i in 0..5 {
+            let p = Vec3::X * (3.0 * f64::from(i));
+            let a = mesh.verts.len();
+            mesh.verts.extend([p, p + Vec3::X, p + Vec3::Y]);
+            mesh.faces.push(Face::new(SmallVec::from_slice(&[a, a + 1, a + 2]), 0, 0));
+        }
+        // CodeSculpt's leaf-pair walk charges a leaf before testing its pairs: the five triangles
+        // sit in four leaves (1, 1, 1 and 2 triangles); only the two-triangle leaf has a pair, and
+        // it costs 2 units even though its pair is filtered out by its bounds.
+        assert_eq!(self_intersection_pass(&mesh, None, 1), (OverlapCheck::Unverified, None));
+        assert_eq!(self_intersection_pass(&mesh, None, 2), (OverlapCheck::Clear, None));
     }
 
     #[test]
