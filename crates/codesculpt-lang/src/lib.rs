@@ -264,11 +264,10 @@ pub fn is_invariant_violation_err(err: &str) -> bool {
 pub const SPEC_PIPE_GBNF: &str = include_str!("../../../grammar/codesculpt_pipe.gbnf");
 
 /// Concise reference for CodeSculpt-Pipe (~1,040 o200k tokens).
-/// It is part of the MCP `eval` tool description (the four tools are ~1,520 o200k tokens in all), so it
+/// It is part of the MCP `eval` tool description (the four tools are ~1,400 o200k tokens in all), so it
 /// stays short; advanced topics load on demand via `spec_topic`.
 pub const SPEC_PIPE: &str = r#"CodeSculpt-Pipe (Z-up, watertight, default m; scalars persist):
-name = expr | op (multi-line: leading |, trailing op or ( ); _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n)], [e for x in xs for y in range(x)], [e for (x, z) in pairs] (a mesh list pipes as its union; add/cut/union([..])); # or line-start // comments; math +-*/ // % sqrt sin cos tan asin acos atan atan2 abs pi; a if c else b (lazy), < > <= >= == != and or not; list+list, str+str or str+num ("tile_"+i), xs[i], a, b = [..], len sum; assert cond[, "msg"] fails the run (assert clearance(lid, base) >= 0.25); last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
-Params: w = param("w", 60, min=40, max=120, step=1, label=, group=) (or choices=[..], true/false, "text"); --set w=80 / params={"w":80}; .html out = slider page.
+name = expr | op (multi-line: leading |, trailing op or ( ); _tmp local; del("name"); def f(a=1)=expr; [e for x in xs for y in range(x)], (a, b) unpack (a mesh list pipes as its union; add/cut/union([..])); # or line-start // comments; math +-*/ // % sqrt sin cos tan asin acos atan atan2 abs pi; a if c else b, < > <= >= == != and or not; list+list, "tile_"+i, xs[i], a, b = [..], len sum; assert cond[, "msg"] fails the run; last part exports, --scene / scene=true = all parts).
 Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz)):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r,segs=32,rings=) icosphere(r,subdiv=1) torus(R,r,segs=32,rings=) pipe(ro,ri,h)
 revolve(profile,segs=32) [(r,z) pairs or bezier/spline(...) of them] extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=radius)
@@ -277,11 +276,10 @@ Ops (| or op(m,...); add/cut take at=, fillet=r rounds their seam):
 add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
 bevel(edges,w,segs=1) fillet(edges,r) chamfer(edges,w) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
-mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false,map="wood.jpg"|maps="oak",bump=1,tile=) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Shot: camera("hero"|iso|front|top) or camera(at, look, fov=35); lights("studio"|product|rim|outdoor|night); light("area"|point|spot|sun, at=, power=W); world("white"|dark|sky, hdri="x.hdr")
-Check: expect(lid, fits=base, clearance="slip"), expect(p, size=(x,y,z), min_wall=1.2, on_bed=true, printable="a1") -> EXPECT n/n ok or FAIL+fix lines; keys: topic expect
-Animate: animate(frames=48,fps=24,seconds=,turntable=false); per frame t(s) frame frames fps; lerp(a,b,x) ease(x) pingpong(x) wave(period); out x.gif|x.studio.gif|x.y4m.
-Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print,lithophane,emboss,split_for_bed,layer_colors) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world)"#;
+mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false,map="x.jpg") color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
+Check: expect(lid, fits=base, clearance="slip"), expect(p, size=(x,y,z), printable="a1") -> EXPECT n/n ok | FAIL+fix
+More: w = param("w", 60, min=40, max=120) + --set w=80; camera("hero") lights("product") world("white"); animate() + t (s), out x.gif
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print,lithophane,emboss,split_for_bed,layer_colors) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor,map) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world) expect params anim"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -412,7 +410,19 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `printable=\"a1\"|\"p1s/petg\"|true` — the `--print` check of the part alone; `expect(printable=\"a1\")` checks the whole plate (CLI and codesculpt-mcp; elsewhere `EXPECT SKIP`)\n\
              - Report-only: the run goes on. `--strict-expect` (CLI, exit 4, nothing written) or MCP `strict_expect: true` rolls the run back on a miss. `expect()` returns true/false: `assert expect(lid, fits=base)`."
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: maker, deform, curves, uv, remesh, scene)")),
+        "params" | "param" | "customizer" => Ok(
+            "CodeSculpt-Pipe // Parameters & customizer pages:\n\
+             - `w = param(\"w\", 60, min=40, max=120, step=1, label=\"Width (mm)\", group=\"Size\")` — a value the user can change; also `choices=[\"snug\", \"slip\"]`, a `true`/`false` default, or a `\"text\"` default.\n\
+             - Override: CLI `--set w=80` (repeatable), MCP eval `params: {\"w\": 80}` (that call only), JS `session.setParams({w: 80})`. Out-of-range values are clamped with a WARN; an unknown name gets a WARN with a suggestion. `--json` and MCP list the params; the summary adds one `params:` line.\n\
+             - `.html` output of a script with params is a customizer page: controls grouped by `group=`, live re-run in the browser, STL/3MF/.bambu.3mf downloads, share links. Made by the npm CLI and MCP (`npx codesculpt`), the playground, the hosted MCP image, or a native build with `--features customizer` (default native builds write the plain viewer and a NOTE)."
+        ),
+        "anim" | "animate" | "animation" => Ok(
+            "CodeSculpt-Pipe // Animation:\n\
+             - One bare `animate()` line (48 frames at 24 fps) or `animate(frames=, fps=, seconds=, turntable=true)`; the script runs again per frame with `t` (seconds), `frame`, `frames`, `fps` (in a still: 0, 0, 1, 24).\n\
+             - Helpers: `lerp(a, b, x)`, `ease(x)`, `pingpong(x)`, `wave(period)` (period defaults to the clip, so it loops). Spin `| rot(0, 0, 180 * t)`, bounce `| move(0, 0, 30 * abs(wave()))`, orbit `camera(dir=(cos(pi * t), sin(pi * t), 0.5))`.\n\
+             - Output (native CLI and MCP): `--render clip.gif` (preview renderer), `clip.studio.gif` (path-traced, slow), `clip.y4m`, or a numbered `.png` sequence; `--frames N --fps F --turntable` win over the script. Model files (.glb, .stl, .3mf) hold frame 0."
+        ),
+        other => Err(format!("unknown spec topic '{other}' (valid: maker, deform, curves, uv, remesh, scene, expect, params, anim)")),
     }
 }
 

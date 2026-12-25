@@ -55,7 +55,7 @@ function buildToolsSchema(specPipe) {
         properties: {
           topic: {
             type: "string",
-            enum: ["maker", "deform", "curves", "uv", "normals", "remesh", "scene"],
+            enum: ["maker", "deform", "curves", "uv", "normals", "remesh", "scene", "expect", "params", "anim"],
             description: "Spec topic.",
           },
           part: { type: "string" },

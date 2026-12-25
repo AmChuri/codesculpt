@@ -77,6 +77,9 @@
 
 ### Changed
 
+- Shorter language spec for LLMs: `codesculpt spec` is 906 `o200k` tokens (was 1,112) and the four MCP
+  tools are 1,396 (was 1,610). Details for parameters, animation and checks moved to new inspect
+  topics `params` and `anim` (and `expect`, now listed); `mat` texture keys are in topic `uv`.
 - Print MCP replies are compact JSON (about 30% fewer bytes), and `top_candidates` lists up to 5
   runner-up orientations by score without repeating `best` (upstream #797).
 

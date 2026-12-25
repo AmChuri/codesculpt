@@ -1,4 +1,4 @@
-//! codesculpt-mcp: Compact stdio JSON-RPC 2.0 MCP server (~1,520 o200k tokens across 4 tools).
+//! codesculpt-mcp: Compact stdio JSON-RPC 2.0 MCP server (~1,400 o200k tokens across 4 tools).
 //!
 //! Tools:
 //!   1. `eval`    — Execute transactional CodeSculpt-Pipe code; returns compact state & spatial diff
@@ -178,7 +178,7 @@ fn tools_schema() -> Value {
                 "properties": {
                     "topic": {
                         "type": "string",
-                        "enum": ["maker", "deform", "curves", "uv", "normals", "remesh", "scene", "expect"],
+                        "enum": ["maker", "deform", "curves", "uv", "normals", "remesh", "scene", "expect", "params", "anim"],
                         "description": "Spec topic."
                     },
                     "part": { "type": "string" },
@@ -1476,7 +1476,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["maker", "deform", "curves", "uv", "normals", "remesh", "scene", "expect"])
+            json!(["maker", "deform", "curves", "uv", "normals", "remesh", "scene", "expect", "params", "anim"])
         );
         assert!(topic_prop["description"].as_str().is_some());
 
@@ -1872,7 +1872,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         std::fs::create_dir_all(&tmp_dir).unwrap();
         let log_file = tmp_dir.join("fuzz_session.jsonl");
         let views = ["quad", "front", "back", "right", "left", "top", "iso"];
-        let topics = ["maker", "deform", "curves", "uv", "remesh", "scene"];
+        let topics = ["maker", "deform", "curves", "uv", "remesh", "scene", "expect", "params", "anim"];
 
         let mut rng: u64 = 0x5A6E_4721_CAFE_BEEF;
         let mut next_u64 = || -> u64 {
