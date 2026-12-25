@@ -4,9 +4,15 @@
 //! studio (softboxes that show up in metal reflections, a key light with soft shadows, a light
 //! grey floor), filmic tone mapping, all CPU cores, no GPU.
 //! [`Backdrop::Dark`] swaps the white sweep for a near-black one with dim walls and a rim light.
+//!
+//! A scene's [`crate::stage`] replaces parts of the studio: its camera replaces the automatic
+//! framing, its lights replace the key/rim lights and the softboxes (sampled with next-event
+//! estimation and soft shadows; area lights and HDRI maps also by multiple importance sampling,
+//! so they show in glossy reflections), its world replaces the walls and the backdrop.
 
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
+use crate::stage::{AreaShape, LightKind, ResolvedStage, WorldKind};
 
 /// Studio backdrop: the default white sweep, or a near-black one (dim walls, plus a rim light
 /// behind the part so its silhouette reads against the dark).
@@ -40,6 +46,9 @@ pub struct StudioOpts {
     pub seed: u64,
     /// light (default) or dark studio
     pub backdrop: Backdrop,
+    /// Use the scene's `camera()` when it has one; off when a view was asked for explicitly
+    /// (`--view`, `CODESCULPT_STUDIO_VIEW`), which then wins.
+    pub use_camera: bool,
 }
 
 impl StudioOpts {
@@ -55,6 +64,7 @@ impl StudioOpts {
         }
         if let Ok(v) = std::env::var("CODESCULPT_STUDIO_VIEW") {
             o.view = v;
+            o.use_camera = false;
         }
         if let Some(b) = std::env::var("CODESCULPT_STUDIO_BG").ok().as_deref().and_then(Backdrop::parse) {
             o.backdrop = b;
@@ -84,6 +94,7 @@ impl Default for StudioOpts {
             floor: true,
             seed: 1,
             backdrop: Backdrop::Light,
+            use_camera: true,
         }
     }
 }
@@ -308,10 +319,14 @@ fn srgb2lin(c: f32) -> f64 {
 
 /// Studio environment: dark-to-light gradient with an overhead softbox and two side strips.
 /// `walls` scales the gradient (1 = light studio; the dark studio keeps the softboxes but dims the walls).
-fn env(d: Vec3, walls: f64) -> Vec3 {
+/// `boxes` off leaves the bare walls (scene lights replace the softboxes).
+fn env(d: Vec3, walls: f64, boxes: bool) -> Vec3 {
     let up = d.z;
     let base = (0.22 + 0.5 * (up * 0.5 + 0.5).powf(1.5)) * walls;
     let mut c = Vec3::new(base, base, base * 1.03);
+    if !boxes {
+        return c;
+    }
     // overhead softbox
     if up > 0.82 {
         c += Vec3::new(4.0, 4.0, 3.9) * ((up - 0.82) / 0.18).min(1.0);
@@ -367,8 +382,33 @@ fn bsdf(m: &Mat, n: Vec3, v: Vec3, l: Vec3) -> Vec3 {
     (mulv(kd, m.albedo) * (1.0 / std::f64::consts::PI) + spec) * nl
 }
 
-fn sample_dir(m: &Mat, n: Vec3, v: Vec3, rng: &mut Rng) -> Option<(Vec3, Vec3)> {
-    // pick a lobe; return (direction, throughput weight = bsdf*cos/pdf)
+/// Solid-angle density with which [`sample_dir`] picks `l`.
+fn bsdf_pdf(m: &Mat, n: Vec3, v: Vec3, l: Vec3) -> f64 {
+    let nl = n.dot(l);
+    if nl <= 0.0 {
+        return 0.0;
+    }
+    let p_spec = (0.25 + 0.75 * m.metal).clamp(0.05, 0.95);
+    let a = (m.rough * m.rough).max(0.002);
+    let h = (v + l).normalized();
+    let pdf_spec = ggx_d(n.dot(h).max(0.0), a) * n.dot(h).max(0.0) / (4.0 * v.dot(h).abs().max(1e-9));
+    p_spec * pdf_spec + (1.0 - p_spec) * nl / std::f64::consts::PI
+}
+
+/// Power heuristic weight of a strategy with density `a` against one with density `b`.
+fn mis(a: f64, b: f64) -> f64 {
+    let (a2, b2) = (a * a, b * b);
+    if a2 + b2 > 0.0 && a2.is_finite() {
+        a2 / (a2 + b2)
+    } else if a2.is_infinite() {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+fn sample_dir(m: &Mat, n: Vec3, v: Vec3, rng: &mut Rng) -> Option<(Vec3, Vec3, f64)> {
+    // pick a lobe; return (direction, throughput weight = bsdf*cos/pdf, pdf)
     let p_spec = (0.25 + 0.75 * m.metal).clamp(0.05, 0.95);
     let (t, b) = onb(n);
     let a = (m.rough * m.rough).max(0.002);
@@ -396,7 +436,7 @@ fn sample_dir(m: &Mat, n: Vec3, v: Vec3, rng: &mut Rng) -> Option<(Vec3, Vec3)> 
     if pdf < 1e-12 {
         return None;
     }
-    Some((l, bsdf(m, n, v, l) * (1.0 / pdf)))
+    Some((l, bsdf(m, n, v, l) * (1.0 / pdf), pdf))
 }
 
 /// Photo maps at a hit: albedo times the colour map, roughness from its map, and the bump- or
@@ -437,6 +477,78 @@ fn tonemap(c: Vec3) -> [u8; 3] {
 
 /// Render meshes (scene units, Z up) to an sRGB image buffer.
 pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, String> {
+    render_rgb_with(meshes, o, &ResolvedStage::default())
+}
+
+/// A scene light ready for sampling (see [`crate::stage::ResolvedLight`]).
+struct UserLight {
+    kind: LightKind,
+    pos: Vec3,
+    /// facing (area/spot), travel direction (sun)
+    aim: Vec3,
+    /// area: radiance W/(m²·sr); point/spot: intensity W/sr; sun: irradiance W/m² (times colour)
+    e: Vec3,
+    /// area half sizes along u/v (disc: radius in hw)
+    hw: f64,
+    hh: f64,
+    disc: bool,
+    u: Vec3,
+    v: Vec3,
+    /// model-unit area of an area light
+    area: f64,
+    /// point/spot soft radius
+    radius: f64,
+    /// spot: cos of the half angle and the soft edge width (radians); sun: cos of the half angle
+    cos_half: f64,
+    half: f64,
+}
+
+impl UserLight {
+    fn new(l: &crate::stage::ResolvedLight, mpu: f64) -> Self {
+        let col = l.color;
+        let aim = l.aim.normalized();
+        let u0 = aim.cross(Vec3::Z);
+        let u = if u0.len() > 1e-6 { u0.normalized() } else { Vec3::X };
+        let v = u.cross(aim).normalized();
+        let disc = l.shape == AreaShape::Disc;
+        let (hw, hh) = if disc {
+            (l.size[0].abs() * 0.5, l.size[0].abs() * 0.5)
+        } else {
+            (l.size[0].abs() * 0.5, l.size[1].abs() * 0.5)
+        };
+        let area = if disc { std::f64::consts::PI * hw * hw } else { 4.0 * hw * hh }.max(1e-18);
+        let half = (l.angle.to_radians() * 0.5).clamp(1e-6, std::f64::consts::FRAC_PI_2);
+        let e = match l.kind {
+            LightKind::Area => col * (l.power / (std::f64::consts::PI * area * mpu * mpu)),
+            LightKind::Point | LightKind::Spot => col * (l.power / (4.0 * std::f64::consts::PI)),
+            LightKind::Sun => col * l.power,
+        };
+        UserLight { kind: l.kind, pos: l.pos, aim, e, hw, hh, disc, u, v, area, radius: l.size[0].abs(), cos_half: half.cos(), half }
+    }
+
+    /// Distance along the ray (o, d) to the front of an area light, and its cosine there.
+    fn hit(&self, o: Vec3, d: Vec3) -> Option<(f64, f64)> {
+        if self.kind != LightKind::Area {
+            return None;
+        }
+        let den = d.dot(self.aim);
+        if den >= -1e-9 {
+            return None;
+        }
+        let t = (self.pos - o).dot(self.aim) / den;
+        if t <= 0.0 {
+            return None;
+        }
+        let q = o + d * t - self.pos;
+        let (x, y) = (q.dot(self.u), q.dot(self.v));
+        let inside = if self.disc { x * x + y * y <= self.hw * self.hw } else { x.abs() <= self.hw && y.abs() <= self.hh };
+        inside.then_some((t, -den))
+    }
+}
+
+/// [`render_rgb`] with a scene's camera, lights and world. An empty stage renders exactly as
+/// [`render_rgb`].
+pub fn render_rgb_with(meshes: &[&PolyMesh], o: &StudioOpts, st: &ResolvedStage) -> Result<Vec<u8>, String> {
     // ---- triangles, materials, smooth normals (corners share a normal only across soft edges)
     let mut mats: Vec<Mat> = Vec::new();
     let mut tris: Vec<Tri> = Vec::new();
@@ -527,86 +639,148 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
             hi = vmax(hi, p);
         }
     }
-    let center = (lo + hi) * 0.5;
     let radius = (hi - lo).len() * 0.5;
-    // side views look down more on flat parts (plaques, coasters) so the face stays readable
-    let flat = (hi.z - lo.z) < 0.3 * (hi.x - lo.x).max(hi.y - lo.y);
-    let el = if flat { 0.6 } else { 0.18 };
-    let dir = match o.view.as_str() {
-        "front" => Vec3::new(0.0, -1.0, el),
-        "back" => Vec3::new(0.0, 1.0, el),
-        "left" => Vec3::new(-1.0, 0.0, el),
-        "right" => Vec3::new(1.0, 0.0, el),
-        "top" => Vec3::new(0.0, -0.001, 1.0),
-        _ => Vec3::new(0.95, -1.25, 0.95),
-    }
-    .normalized();
-    let fov = 28f64.to_radians();
     let aspect = o.width as f64 / o.height as f64;
-    let fwd = dir * -1.0;
-    let up0 = if fwd.z.abs() > 0.99 {
-        Vec3::new(0.0, 1.0, 0.0)
+    let scene_cam = st.camera.filter(|_| o.use_camera);
+    // (eye, forward, right, up, tan(fov/2), orthographic half height, centre of the shot)
+    let (eye, fwd, right, up, th, ortho, center) = if let Some(c) = scene_cam {
+        let (f, r, u) = c.basis();
+        (c.eye, f, r, u, (c.fov.to_radians() * 0.5).tan(), c.ortho.map(|h| h * 0.5), (lo + hi) * 0.5)
     } else {
-        Vec3::new(0.0, 0.0, 1.0)
+        let center = (lo + hi) * 0.5;
+        // side views look down more on flat parts (plaques, coasters) so the face stays readable
+        let flat = (hi.z - lo.z) < 0.3 * (hi.x - lo.x).max(hi.y - lo.y);
+        let el = if flat { 0.6 } else { 0.18 };
+        let dir = match o.view.as_str() {
+            "front" => Vec3::new(0.0, -1.0, el),
+            "back" => Vec3::new(0.0, 1.0, el),
+            "left" => Vec3::new(-1.0, 0.0, el),
+            "right" => Vec3::new(1.0, 0.0, el),
+            "top" => Vec3::new(0.0, -0.001, 1.0),
+            _ => Vec3::new(0.95, -1.25, 0.95),
+        }
+        .normalized();
+        let fov = 28f64.to_radians();
+        let fwd = dir * -1.0;
+        let up0 = if fwd.z.abs() > 0.99 {
+            Vec3::new(0.0, 1.0, 0.0)
+        } else {
+            Vec3::new(0.0, 0.0, 1.0)
+        };
+        let right = fwd.cross(up0).normalized();
+        let up = right.cross(fwd);
+        let th = (fov * 0.5).tan();
+        // re-aim at the middle of the parts as seen from this side, then take the closest distance
+        // at which every vertex stays inside the frame (8% margin)
+        let (mut rx, mut ry) = ((f64::MAX, f64::MIN), (f64::MAX, f64::MIN));
+        for t in &tris {
+            for p in t.p {
+                let q = p - center;
+                let (x, y) = (q.dot(right), q.dot(up));
+                rx = (rx.0.min(x), rx.1.max(x));
+                ry = (ry.0.min(y), ry.1.max(y));
+            }
+        }
+        let center = center + right * ((rx.0 + rx.1) * 0.5) + up * ((ry.0 + ry.1) * 0.5);
+        let mut dist = radius * 0.5;
+        for t in &tris {
+            for p in t.p {
+                let q = p - center;
+                let (x, y, z) = (q.dot(right).abs(), q.dot(up).abs(), q.dot(fwd));
+                dist = dist.max(x / (th * aspect * 0.92) - z).max(y / (th * 0.92) - z);
+            }
+        }
+        (center + dir * dist, fwd, right, up, th, None, center)
     };
-    let right = fwd.cross(up0).normalized();
-    let up = right.cross(fwd);
-    let th = (fov * 0.5).tan();
-    // re-aim at the middle of the parts as seen from this side, then take the closest distance
-    // at which every vertex stays inside the frame (8% margin)
-    let (mut rx, mut ry) = ((f64::MAX, f64::MIN), (f64::MAX, f64::MIN));
-    for t in &tris {
-        for p in t.p {
-            let q = p - center;
-            let (x, y) = (q.dot(right), q.dot(up));
-            rx = (rx.0.min(x), rx.1.max(x));
-            ry = (ry.0.min(y), ry.1.max(y));
-        }
-    }
-    let center = center + right * ((rx.0 + rx.1) * 0.5) + up * ((ry.0 + ry.1) * 0.5);
-    let mut dist = radius * 0.5;
-    for t in &tris {
-        for p in t.p {
-            let q = p - center;
-            let (x, y, z) = (q.dot(right).abs(), q.dot(up).abs(), q.dot(fwd));
-            dist = dist.max(x / (th * aspect * 0.92) - z).max(y / (th * 0.92) - z);
-        }
-    }
-    let eye = center + dir * dist;
     let floor_z = lo.z;
     let size = (hi - lo).len();
-    let key = Light {
-        c: center + Vec3::new(-0.9, -0.7, 1.5) * (size * 1.4),
-        n: Vec3::ZERO,
-        r: size * 0.45,
-        e: Vec3::new(5.5, 5.4, 5.1),
+    // ---- world and lights: the built-in studio unless the scene says otherwise
+    let world = st.world.as_ref();
+    let user = !st.lights.is_empty();
+    let studio_bd = match world.map(|w| &w.kind) {
+        Some(WorldKind::Studio(b)) => *b,
+        _ => o.backdrop,
     };
-    let key = Light {
-        n: (center - key.c).normalized(),
-        ..key
-    };
-    let dark = o.backdrop == Backdrop::Dark;
-    let mut lights = vec![key];
-    if dark {
-        // rim light high behind the part (opposite the iso camera) so edges catch a cool highlight
-        let c = center + Vec3::new(-0.35, 1.3, 1.2) * (size * 1.4);
+    let dark = studio_bd == Backdrop::Dark;
+    let studio_world = world.is_none_or(|w| matches!(w.kind, WorldKind::Studio(_)));
+    let mut lights = Vec::new();
+    if !user && studio_world {
+        let key = Light {
+            c: center + Vec3::new(-0.9, -0.7, 1.5) * (size * 1.4),
+            n: Vec3::ZERO,
+            r: size * 0.45,
+            e: Vec3::new(5.5, 5.4, 5.1),
+        };
         lights.push(Light {
-            c,
-            n: (center - c).normalized(),
-            r: size * 0.35,
-            e: Vec3::new(3.2, 3.4, 3.8),
+            n: (center - key.c).normalized(),
+            ..key
         });
+        if dark {
+            // rim light high behind the part (opposite the iso camera) so edges catch a cool highlight
+            let c = center + Vec3::new(-0.35, 1.3, 1.2) * (size * 1.4);
+            lights.push(Light {
+                c,
+                n: (center - c).normalized(),
+                r: size * 0.35,
+                e: Vec3::new(3.2, 3.4, 3.8),
+            });
+        }
     }
+    let mpu = if st.mpu > 0.0 { st.mpu } else { 1.0 };
+    let user_lights: Vec<UserLight> = st.lights.iter().map(|l| UserLight::new(l, mpu)).collect();
+    let has_area = user_lights.iter().any(|l| l.kind == LightKind::Area);
+    let lin3 = |c: [f64; 3]| Vec3::new(crate::stage::srgb_to_linear(c[0]), crate::stage::srgb_to_linear(c[1]), crate::stage::srgb_to_linear(c[2]));
+    let strength = world.map_or(1.0, |w| w.strength.max(0.0));
+    let world_col = world.and_then(|w| w.color).map(lin3);
+    let studio_floor = if dark { Vec3::new(0.02, 0.02, 0.022) } else { Vec3::new(0.74, 0.74, 0.76) };
+    let clamp_albedo = |c: Vec3| Vec3::new(c.x.clamp(0.02, 0.85), c.y.clamp(0.02, 0.85), c.z.clamp(0.02, 0.85));
     let floor_mat = Mat {
-        albedo: if dark { Vec3::new(0.02, 0.02, 0.022) } else { Vec3::new(0.74, 0.74, 0.76) },
+        albedo: match world.map(|w| &w.kind) {
+            None | Some(WorldKind::Studio(_)) => studio_floor,
+            Some(WorldKind::Color) => clamp_albedo(world_col.unwrap_or(Vec3::new(1.0, 1.0, 1.0))),
+            Some(WorldKind::Sky) => Vec3::new(0.3, 0.28, 0.25),
+            Some(WorldKind::Hdri(_)) => world_col.map_or(studio_floor, clamp_albedo),
+        },
         metal: 0.0,
         rough: 0.9,
         tex: None,
     };
     let shaders: Vec<crate::texture::TexShader<'_>> = tex_maps.iter().map(crate::texture::TexShader::new).collect();
     // what camera rays see behind the part (and where the floor fades to); bounce rays see env()
-    let backdrop = if dark { Vec3::new(0.02, 0.0207, 0.0247) } else { Vec3::new(0.93, 0.93, 0.95) };
+    let studio_backdrop = if dark { Vec3::new(0.02, 0.0207, 0.0247) } else { Vec3::new(0.93, 0.93, 0.95) };
+    let backdrop = match world.map(|w| &w.kind) {
+        None | Some(WorldKind::Studio(_)) => studio_backdrop,
+        Some(WorldKind::Color) => world_col.unwrap_or(Vec3::new(1.0, 1.0, 1.0)) * strength,
+        Some(WorldKind::Hdri(_)) => world_col.unwrap_or(studio_backdrop),
+        Some(WorldKind::Sky) => Vec3::ZERO,
+    };
     let walls = if dark { 0.3 } else { 1.0 };
+    // scene lights replace the softboxes; the bare walls stay as a dim fill
+    let walls = if user && world.is_none() { walls * 0.5 } else { walls };
+    let floor = o.floor && world.is_none_or(|w| w.backdrop);
+    let (env_map, env_rot) = match world.map(|w| &w.kind) {
+        Some(WorldKind::Hdri(m)) => (Some(&**m), world.map_or(0.0, |w| w.rotate.to_radians())),
+        _ => (None, 0.0),
+    };
+    let show_map = env_map.is_some() && world.is_some_and(|w| !w.backdrop);
+    // radiance seen along d by bounce rays (the HDRI is added with MIS instead)
+    let env_at = |d: Vec3| -> Vec3 {
+        match world.map(|w| &w.kind) {
+            None => env(d, walls, !user),
+            Some(WorldKind::Studio(_)) => env(d, walls, !user) * strength,
+            Some(WorldKind::Color) => world_col.unwrap_or(Vec3::new(1.0, 1.0, 1.0)) * strength,
+            Some(WorldKind::Sky) => crate::stage::sky_radiance(d) * strength,
+            Some(WorldKind::Hdri(m)) => m.radiance(d, env_rot) * strength,
+        }
+    };
+    // what a camera ray sees along d with nothing in the way
+    let bg_at = |d: Vec3| -> Vec3 {
+        match world.map(|w| &w.kind) {
+            Some(WorldKind::Sky) => crate::stage::sky_radiance(d) * strength,
+            Some(WorldKind::Hdri(m)) if show_map => m.radiance(d, env_rot) * strength,
+            _ => backdrop,
+        }
+    };
     // ---- render rows in parallel
     let (w, h) = (o.width, o.height);
     // no threads on wasm32 (the browser/edge build renders on one core)
@@ -618,6 +792,15 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
     // per pixel: HDR colour, first-hit normal and depth (guides for the denoiser)
     type Px = (Vec3, Vec3, f64, Vec3);
     let (tris, bvh, mats, lights, floor_mat, shaders) = (&tris, &bvh, &mats, &lights, &floor_mat, &shaders);
+    let (user_lights, env_at, bg_at) = (&user_lights, &env_at, &bg_at);
+    // a shadow ray from p toward a light at distance tmax (f64::MAX: the sun or the sky) is blocked
+    // by the parts, or by the floor plane when the light is below it
+    let blocked = move |p: Vec3, n: Vec3, l: Vec3, tmax: f64| -> bool {
+        if floor && l.z < 0.0 && p.z > floor_z + size * 1e-6 && (tmax == f64::MAX || p.z + l.z * tmax < floor_z) {
+            return true;
+        }
+        intersect(bvh, tris, p + n * (size * 1e-5), l, tmax, true).is_some()
+    };
     // rows tid, tid + threads, ... of the image
     let render_rows = move |tid: usize, threads: usize| -> Vec<(usize, Vec<Px>)> {
         let mut out: Vec<(usize, Vec<Px>)> = Vec::new();
@@ -632,17 +815,39 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                     let acc0 = acc;
                     let px = (2.0 * (x as f64 + rng.f()) / w as f64 - 1.0) * th * aspect;
                     let py = (1.0 - 2.0 * (y as f64 + rng.f()) / h as f64) * th;
-                    let mut d = (fwd + right * px + up * py).normalized();
-                    let mut org = eye;
+                    let (mut org, mut d) = match ortho {
+                        // parallel rays: px, py are in units of the half height
+                        Some(hh) => (eye + right * (px / th * hh) + up * (py / th * hh), fwd),
+                        None => (eye, (fwd + right * px + up * py).normalized()),
+                    };
+                    let d0 = d;
                     let mut thr = Vec3::new(1.0, 1.0, 1.0);
+                    // density of the bounce that made `d` (for MIS with lights and the HDRI)
+                    let mut last_pdf = 0.0f64;
                     for depth in 0..=o.bounces {
                         let hit = intersect(bvh, tris, org, d, f64::MAX, false);
                         // floor plane
-                        let tf = if o.floor && d.z < -1e-9 {
+                        let tf = if floor && d.z < -1e-9 {
                             (floor_z - org.z) / d.z
                         } else {
                             f64::MAX
                         };
+                        // area lights seen by bounce rays (camera rays do not see lights)
+                        if depth > 0 && has_area {
+                            let t_geo = match &hit {
+                                Some(hh) if hh.t < tf => hh.t,
+                                _ if tf > 0.0 => tf,
+                                _ => f64::MAX,
+                            };
+                            for ul in user_lights.iter() {
+                                if let Some((t, cos_l)) = ul.hit(org, d) {
+                                    if t < t_geo {
+                                        let p_l = t * t / (ul.area * cos_l);
+                                        acc += mulv(thr, ul.e) * mis(last_pdf, p_l);
+                                    }
+                                }
+                            }
+                        }
                         let (p, n, m) = match hit {
                             Some(hh) if hh.t < tf => {
                                 let t = &tris[hh.tri];
@@ -678,7 +883,13 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                             }
                             _ => {
                                 // camera rays see a soft backdrop; bounces see the studio
-                                let e = if depth == 0 { backdrop } else { env(d, walls) };
+                                let e = if depth == 0 {
+                                    bg_at(d)
+                                } else if let Some(map) = env_map {
+                                    env_at(d) * mis(last_pdf, map.pdf(d, env_rot))
+                                } else {
+                                    env_at(d)
+                                };
                                 acc += mulv(thr, e);
                                 break;
                             }
@@ -709,12 +920,77 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                                 }
                             }
                         }
+                        // ... and one on each scene light
+                        for ul in user_lights.iter() {
+                            let (u1, u2) = (rng.f(), rng.f());
+                            match ul.kind {
+                                LightKind::Area => {
+                                    let (a, b) = if ul.disc {
+                                        let (r, ang) = (ul.hw * u1.sqrt(), std::f64::consts::TAU * u2);
+                                        (r * ang.cos(), r * ang.sin())
+                                    } else {
+                                        ((2.0 * u1 - 1.0) * ul.hw, (2.0 * u2 - 1.0) * ul.hh)
+                                    };
+                                    let ld = ul.pos + ul.u * a + ul.v * b - p;
+                                    let dist2 = ld.len_sq();
+                                    let l = ld * (1.0 / dist2.sqrt());
+                                    let cos_l = (-l).dot(ul.aim);
+                                    if cos_l > 0.0 && n.dot(l) > 0.0 && !blocked(p, n, l, dist2.sqrt() * 0.999) {
+                                        let p_l = dist2 / (ul.area * cos_l);
+                                        let wgt = mis(p_l, bsdf_pdf(&m, n, v, l));
+                                        acc += mulv(thr, mulv(bsdf(&m, n, v, l), ul.e)) * (wgt / p_l);
+                                    }
+                                }
+                                LightKind::Point | LightKind::Spot => {
+                                    let to_p = (p - ul.pos).normalized();
+                                    let (t1, b1) = onb(to_p);
+                                    let (r, ang) = (ul.radius * u1.sqrt(), std::f64::consts::TAU * u2);
+                                    let ld = ul.pos + t1 * (r * ang.cos()) + b1 * (r * ang.sin()) - p;
+                                    let dist2 = ld.len_sq();
+                                    if dist2 <= 1e-24 {
+                                        continue;
+                                    }
+                                    let l = ld * (1.0 / dist2.sqrt());
+                                    let mut k = 1.0;
+                                    if ul.kind == LightKind::Spot {
+                                        // full inside the cone, a soft edge over its outer 15%
+                                        let theta = to_p.dot(ul.aim).clamp(-1.0, 1.0).acos();
+                                        let t = ((ul.half - theta) / (0.15 * ul.half)).clamp(0.0, 1.0);
+                                        k = t * t * (3.0 - 2.0 * t);
+                                    }
+                                    if k > 0.0 && n.dot(l) > 0.0 && !blocked(p, n, l, dist2.sqrt() * 0.999) {
+                                        acc += mulv(thr, mulv(bsdf(&m, n, v, l), ul.e)) * (k / (dist2 * mpu * mpu));
+                                    }
+                                }
+                                LightKind::Sun => {
+                                    let s = -ul.aim;
+                                    let (t1, b1) = onb(s);
+                                    let ct = 1.0 - u1 * (1.0 - ul.cos_half);
+                                    let st = (1.0 - ct * ct).max(0.0).sqrt();
+                                    let ang = std::f64::consts::TAU * u2;
+                                    let l = (t1 * (st * ang.cos()) + b1 * (st * ang.sin()) + s * ct).normalized();
+                                    if n.dot(l) > 0.0 && !blocked(p, n, l, f64::MAX) {
+                                        acc += mulv(thr, mulv(bsdf(&m, n, v, l), ul.e));
+                                    }
+                                }
+                            }
+                        }
+                        // ... and one on the HDRI, by brightness
+                        if let Some(map) = env_map {
+                            if let Some((l, p_e)) = map.sample(rng.f(), rng.f(), env_rot) {
+                                if p_e > 0.0 && n.dot(l) > 0.0 && !blocked(p, n, l, f64::MAX) {
+                                    let wgt = mis(p_e, bsdf_pdf(&m, n, v, l));
+                                    acc += mulv(thr, mulv(bsdf(&m, n, v, l), env_at(l))) * (wgt / p_e);
+                                }
+                            }
+                        }
                         // continue the path
                         match sample_dir(&m, n, v, &mut rng) {
-                            Some((l, wgt)) => {
+                            Some((l, wgt, pdf)) => {
                                 thr = mulv(thr, wgt);
                                 org = p + n * (size * 1e-5);
                                 d = l;
+                                last_pdf = pdf;
                             }
                             None => break,
                         }
@@ -728,7 +1004,7 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                     }
                     if floor_fade > 0.0 {
                         let sample = acc - acc0;
-                        acc = acc0 + sample * (1.0 - floor_fade) + backdrop * floor_fade;
+                        acc = acc0 + sample * (1.0 - floor_fade) + bg_at(d0) * floor_fade;
                     }
                 }
                 row.push((acc * (1.0 / o.spp.max(1) as f64), gn, gd, ga));
@@ -824,6 +1100,11 @@ fn denoise(px: &[(Vec3, Vec3, f64, Vec3)], w: usize, h: usize) -> Vec<Vec3> {
 }
 
 pub fn render_png(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, String> {
-    let rgb = render_rgb(meshes, o)?;
+    render_png_with(meshes, o, &ResolvedStage::default())
+}
+
+/// [`render_png`] with a scene's camera, lights and world.
+pub fn render_png_with(meshes: &[&PolyMesh], o: &StudioOpts, st: &ResolvedStage) -> Result<Vec<u8>, String> {
+    let rgb = render_rgb_with(meshes, o, st)?;
     Ok(crate::render::encode_png_rgb_pub(o.width as u32, o.height as u32, &rgb))
 }

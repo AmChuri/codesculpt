@@ -170,6 +170,7 @@ struct SceneSnapshot {
     unit_set: bool,
     export_settings: ExportSettings,
     slicer: Box<crate::arrange::SlicerPlan>,
+    stage: Box<crate::stage::Stage>,
     /// Monotonic checkpoint save order (0 for undo/tx snapshots; >0 for saved checkpoints).
     saved_seq: u64,
 }
@@ -229,6 +230,9 @@ pub struct Scene {
     /// What the scene asks of the slicer: the `arrange()` plate layout and per-part settings
     /// (`| print(...)`), written into `*.bambu.3mf`. Boxed to keep `Scene` compact in enums.
     pub slicer: Box<crate::arrange::SlicerPlan>,
+    /// Camera, lights and world (`camera()`, `light()`, `lights()`, `world()`), read by the
+    /// renderers and exporters. Empty = their built-in views and studio.
+    pub stage: Box<crate::stage::Stage>,
     pub allow_fs_import: bool,
     pub fs_import_root: Option<std::path::PathBuf>,
     /// Additional allowed root directories for filesystem imports (e.g. repeatable MCP `--root`).
@@ -245,6 +249,10 @@ impl Default for Scene {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn write_png(path: &Path, bytes: &[u8]) -> Result<(), SceneError> {
+    std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(format!("create {}: {e}", path.display())))
 }
 
 fn observed_volume_delta(previous: f64, current: f64) -> f64 {
@@ -279,6 +287,7 @@ impl Scene {
             terse: false,
             bambu_changes: Vec::new(),
             slicer: Box::default(),
+            stage: Box::default(),
             allow_fs_import: true,
             fs_import_root: None,
             fs_import_roots: None,
@@ -637,11 +646,13 @@ impl Scene {
         Ok((key.as_str(), entry.features()))
     }
 
+    /// 2x2 preview PNG of one part (or the last), or the scene camera's view when there is one.
     pub fn render_preview(&self, path: &Path, part_opt: Option<&str>, size: usize) -> Result<(), SceneError> {
         let mesh = self.merged_mesh(part_opt)?;
-        crate::render::render_quad_png(&mesh, path, size).map_err(SceneError::OpFailed)
+        write_png(path, &self.preview_bytes(&mesh, size, "auto", crate::render::RenderMode::Default)?)
     }
 
+    /// Named view (`auto|camera|quad|front|back|right|left|top|iso`) of one part (or the last).
     pub fn render_preview_view(
         &self,
         path: &Path,
@@ -650,19 +661,20 @@ impl Scene {
         view: &str,
     ) -> Result<(), SceneError> {
         let mesh = self.merged_mesh(part_opt)?;
-        crate::render::render_view_png(&mesh, path, size, view).map_err(SceneError::OpFailed)
+        write_png(path, &self.preview_bytes(&mesh, size, view, crate::render::RenderMode::Default)?)
     }
 
-    /// Render a 2x2 studio quad preview PNG of ALL named parts in the scene combined.
+    /// Render a 2x2 studio quad preview PNG of ALL named parts in the scene combined (the scene
+    /// camera's view when there is one).
     pub fn render_preview_scene(&self, path: &Path, size: usize) -> Result<(), SceneError> {
         let mesh = self.merged_scene_mesh()?;
-        crate::render::render_quad_png(&mesh, path, size).map_err(SceneError::OpFailed)
+        write_png(path, &self.preview_bytes(&mesh, size, "auto", crate::render::RenderMode::Default)?)
     }
 
-    /// Render a named view (`quad|front|back|right|left|top|iso`) of ALL named parts in the scene combined.
+    /// Render a named view (`auto|camera|quad|front|back|right|left|top|iso`) of ALL named parts in the scene combined.
     pub fn render_preview_scene_view(&self, path: &Path, size: usize, view: &str) -> Result<(), SceneError> {
         let mesh = self.merged_scene_mesh()?;
-        crate::render::render_view_png(&mesh, path, size, view).map_err(SceneError::OpFailed)
+        write_png(path, &self.preview_bytes(&mesh, size, view, crate::render::RenderMode::Default)?)
     }
 
     pub fn render_preview_view_with_mode(
@@ -674,8 +686,7 @@ impl Scene {
         mode: crate::render::RenderMode,
     ) -> Result<(), SceneError> {
         let mesh = self.merged_mesh(part_opt)?;
-        crate::render::render_view_png_with_mode(&mesh, path, size, view, mode)
-            .map_err(SceneError::OpFailed)
+        write_png(path, &self.preview_bytes(&mesh, size, view, mode)?)
     }
 
     pub fn render_preview_scene_view_with_mode(
@@ -686,11 +697,10 @@ impl Scene {
         mode: crate::render::RenderMode,
     ) -> Result<(), SceneError> {
         let mesh = self.merged_scene_mesh()?;
-        crate::render::render_view_png_with_mode(&mesh, path, size, view, mode)
-            .map_err(SceneError::OpFailed)
+        write_png(path, &self.preview_bytes(&mesh, size, view, mode)?)
     }
 
-    /// Render a named view (`quad|front|back|right|left|top|iso`) of a single part (or last modified part) to PNG bytes.
+    /// Render a named view (`auto|camera|quad|front|back|right|left|top|iso`) of a single part (or last modified part) to PNG bytes.
     pub fn render_preview_view_bytes(
         &self,
         part_opt: Option<&str>,
@@ -698,19 +708,136 @@ impl Scene {
         view: &str,
     ) -> Result<Vec<u8>, SceneError> {
         let mesh = self.merged_mesh(part_opt)?;
-        crate::render::render_view_png_bytes(&mesh, size, view).map_err(SceneError::OpFailed)
+        self.preview_bytes(&mesh, size, view, crate::render::RenderMode::Default)
     }
 
-    /// Render a 2x2 studio quad preview PNG of ALL named parts in the scene directly to in-memory bytes.
+    /// Render a 2x2 studio quad preview PNG of ALL named parts in the scene directly to in-memory
+    /// bytes (the scene camera's view when there is one).
     pub fn render_preview_scene_bytes(&self, size: usize) -> Result<Vec<u8>, SceneError> {
         let mesh = self.merged_scene_mesh()?;
-        crate::render::render_quad_png_bytes(&mesh, size).map_err(SceneError::OpFailed)
+        self.preview_bytes(&mesh, size, "auto", crate::render::RenderMode::Default)
     }
 
-    /// Render a named view (`quad|front|back|right|left|top|iso`) of ALL named parts in the scene to PNG bytes.
+    /// Render a named view (`auto|camera|quad|front|back|right|left|top|iso`) of ALL named parts in the scene to PNG bytes.
     pub fn render_preview_scene_view_bytes(&self, size: usize, view: &str) -> Result<Vec<u8>, SceneError> {
         let mesh = self.merged_scene_mesh()?;
-        crate::render::render_view_png_bytes(&mesh, size, view).map_err(SceneError::OpFailed)
+        self.preview_bytes(&mesh, size, view, crate::render::RenderMode::Default)
+    }
+
+    // ---------------------------------------------------------------- stage: camera, lights, world
+
+    /// `""` or `auto`: the scene camera when the script set one, else the quad sheet.
+    fn is_auto_view(view: &str) -> bool {
+        let v = view.trim();
+        v.is_empty() || v.eq_ignore_ascii_case("auto")
+    }
+
+    fn uses_camera(&self, view: &str) -> bool {
+        self.stage.camera.is_some() && (Self::is_auto_view(view) || view.trim().eq_ignore_ascii_case("camera"))
+    }
+
+    /// What a preview asked for with `view` shows: `camera` (the scene camera), else the view
+    /// name (`auto` without a camera is `quad`).
+    pub fn preview_view_label<'a>(&self, view: &'a str) -> &'a str {
+        if self.uses_camera(view) {
+            "camera"
+        } else if Self::is_auto_view(view) {
+            "quad"
+        } else {
+            view
+        }
+    }
+
+    /// The stage resolved for rendering `meshes` at `aspect` (width / height); a camera with
+    /// `part=` frames that part.
+    pub fn resolve_stage(&self, meshes: &[&PolyMesh], aspect: f64) -> Result<crate::stage::ResolvedStage, SceneError> {
+        let part = match self.stage.camera.as_ref().and_then(|c| c.part.as_deref()) {
+            Some(p) => Some(Arc::clone(self.get_part(p).map_err(|_| {
+                SceneError::OpFailed(format!("camera(part=\"{p}\"): unknown part (parts: {})", self.part_list_str()))
+            })?)),
+            None => None,
+        };
+        Ok(self.stage.resolve(meshes, part.as_deref(), self.unit.meters_per_unit(), aspect))
+    }
+
+    /// The PNG preview of `mesh`: with the default view (`auto`) and a scene camera, one
+    /// `size` x 7/9 `size` view through that camera keyed by the first light (the studio's
+    /// framing); otherwise the named view, exactly as without a stage.
+    fn preview_bytes(&self, mesh: &PolyMesh, size: usize, view: &str, mode: crate::render::RenderMode) -> Result<Vec<u8>, SceneError> {
+        if view.trim().eq_ignore_ascii_case("camera") && self.stage.camera.is_none() {
+            return Err(SceneError::OpFailed("view 'camera' needs a camera(...) in the script".into()));
+        }
+        if self.uses_camera(view) {
+            let w = size.clamp(128, 2048);
+            let h = (w * 7 / 9).max(1);
+            let st = self.resolve_stage(&[mesh], w as f64 / h as f64)?;
+            if let Some(c) = st.camera {
+                let camera = crate::render::Camera {
+                    eye: [c.eye.x, c.eye.y, c.eye.z],
+                    target: [c.target.x, c.target.y, c.target.z],
+                    up: [c.up.x, c.up.y, c.up.z],
+                    width: w,
+                    height: h,
+                    ortho_height: c.ortho,
+                    fov_y_degrees: if c.ortho.is_some() { None } else { Some(c.fov) },
+                };
+                return crate::render::render_camera_png_bytes_keyed(mesh, &camera, mode, st.key_dir()).map_err(SceneError::OpFailed);
+            }
+        }
+        let view = if Self::is_auto_view(view) { "quad" } else { view };
+        crate::render::render_view_png_bytes_with_mode(mesh, size, view, mode).map_err(SceneError::OpFailed)
+    }
+
+    /// Add the stage's camera and lights to `glb` (written for `meshes`), when there are any.
+    fn glb_with_stage(&self, glb: Vec<u8>, meshes: &[&PolyMesh], yup: bool) -> Result<Vec<u8>, SceneError> {
+        if self.stage.camera.is_none() && self.stage.lights.is_empty() {
+            return Ok(glb);
+        }
+        let st = self.resolve_stage(meshes, 9.0 / 7.0)?;
+        crate::stage::add_glb_stage(&glb, &st, yup).map_err(SceneError::OpFailed)
+    }
+
+    /// One note for a `.glb`/`.html`/`.blend` export of a scene with lights or a world: what glTF
+    /// cannot hold (area lights become spot lights; environments are dropped). `None` otherwise.
+    pub fn stage_export_note(&self, path: &Path) -> Option<String> {
+        let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase)?;
+        if !matches!(ext.as_str(), "glb" | "html" | "htm" | "blend") {
+            return None;
+        }
+        let area: Vec<&str> = self
+            .stage
+            .lights
+            .iter()
+            .filter(|l| l.kind == crate::stage::LightKind::Area)
+            .map(|l| l.name.as_str())
+            .collect();
+        let mut notes = Vec::new();
+        if !area.is_empty() {
+            notes.push(format!("area light(s) {} written as 90° spot lights (glTF has no area light)", area.join(", ")));
+        }
+        if self.stage.world.as_ref().is_some_and(|w| !matches!(w.kind, crate::stage::WorldKind::Studio(_))) {
+            notes.push("world() not written (glTF has no environment)".to_string());
+        }
+        (!notes.is_empty()).then(|| format!("{ext}: {}", notes.join("; ")))
+    }
+
+    /// Bounds of every part and instance (for the stage summary).
+    fn stage_bounds(&self) -> Option<(Vec3, Vec3)> {
+        let mut bb = crate::math::Aabb::empty();
+        for e in self.parts.values() {
+            if !e.mesh.faces.is_empty() {
+                bb.include(Vec3::from_array(e.inv.bbox_min));
+                bb.include(Vec3::from_array(e.inv.bbox_max));
+            }
+        }
+        for inst in self.instances.values().flatten() {
+            let b = inst.trs.transform_aabb(inst.mesh.aabb());
+            if b.is_valid() {
+                bb.include(b.min);
+                bb.include(b.max);
+            }
+        }
+        bb.is_valid().then_some((bb.min, bb.max))
     }
 
     pub fn export_blueprint_svg(&self, path: &Path, part_opt: Option<&str>) -> Result<(), SceneError> {
@@ -765,12 +892,33 @@ impl Scene {
     pub fn export_part_glb_bytes(&self, part: Option<&str>) -> Result<Vec<u8>, SceneError> {
         if let Some(name) = part.or_else(|| self.last_part_name()) {
             let mesh = self.get_part(name)?;
-            return write_glb_bytes_opts_named(mesh, &self.glb_options(true), name)
-                .map_err(SceneError::OpFailed);
+            let glb = write_glb_bytes_opts_named(mesh, &self.glb_options(true), name).map_err(SceneError::OpFailed)?;
+            return self.glb_with_stage(glb, &[&**mesh], true);
         }
         let mesh = self.merged_scene_mesh()?;
-        self.export_mesh_bytes(&mesh, "glb")
-            .map_err(SceneError::OpFailed)
+        let glb = self.export_mesh_bytes(&mesh, "glb").map_err(SceneError::OpFailed)?;
+        self.glb_with_stage(glb, &[&mesh], true)
+    }
+
+    /// The one-file `.html` viewer of a part (or the last): its glTF carries the scene camera
+    /// and lights, and the viewer opens at that camera.
+    pub fn export_part_html_bytes(&self, part: Option<&str>) -> Result<Vec<u8>, SceneError> {
+        let glb = self.export_part_glb_bytes(part)?;
+        let inv = match part.or_else(|| self.last_part_name()) {
+            Some(p) => self.parts.get(p).map(|e| e.inv.clone()).ok_or_else(|| SceneError::UnknownPart(p.to_string(), self.part_list_str()))?,
+            None => MeshInvariants::compute(&self.merged_scene_mesh()?),
+        };
+        Ok(crate::viewer::viewer_html(
+            "CodeSculpt model",
+            &[crate::viewer::ViewerModel {
+                name: "model",
+                glb: &glb,
+                unit: self.unit.symbol(),
+                meters_per_unit: self.unit.meters_per_unit(),
+                badges: crate::viewer::solid_badges(&[&inv], self.unit),
+            }],
+        )
+        .into_bytes())
     }
 
     /// Export ALL named scene parts and lightweight instances as a hierarchical glTF 2.0 `.glb`
@@ -832,7 +980,13 @@ impl Scene {
             .iter()
             .map(|(name, entry)| (name.as_str(), self.node_extras(&entry.mesh, &entry.inv)))
             .collect();
-        crate::export_opts::add_glb_provenance(&glb, self.unit, &extras).map_err(SceneError::OpFailed)
+        let glb = crate::export_opts::add_glb_provenance(&glb, self.unit, &extras).map_err(SceneError::OpFailed)?;
+        if self.stage.camera.is_none() && self.stage.lights.is_empty() {
+            return Ok(glb);
+        }
+        let meshes = self.collect_scene_meshes()?;
+        let refs: Vec<&PolyMesh> = meshes.iter().map(|(_, m)| m.as_ref()).collect();
+        self.glb_with_stage(glb, &refs, opts.yup)
     }
 
     /// Iterate named parts followed by lightweight instances, including each world placement.
@@ -1007,7 +1161,14 @@ impl Scene {
             vec![(p, std::borrow::Cow::Owned((**m).clone()))]
         };
         let refs: Vec<&PolyMesh> = meshes.iter().map(|(_, m)| m.as_ref()).collect();
-        crate::studio::render_png(&refs, opts).map_err(SceneError::OpFailed)
+        if self.stage.is_empty() {
+            return crate::studio::render_png(&refs, opts).map_err(SceneError::OpFailed);
+        }
+        let mut st = self.resolve_stage(&refs, opts.width as f64 / opts.height.max(1) as f64)?;
+        if !opts.use_camera {
+            st.camera = None;
+        }
+        crate::studio::render_png_with(&refs, opts, &st).map_err(SceneError::OpFailed)
     }
 
     /// Export all named scene parts as a multi-part scene file
@@ -1100,6 +1261,7 @@ impl Scene {
             unit_set: self.unit_set,
             export_settings: self.export_settings,
             slicer: self.slicer.clone(),
+            stage: self.stage.clone(),
             saved_seq: 0,
         }
     }
@@ -1117,6 +1279,7 @@ impl Scene {
         self.unit_set = snap.unit_set;
         self.export_settings = snap.export_settings;
         self.slicer = snap.slicer;
+        self.stage = snap.stage;
     }
 
     /// Execute `f` inside an isolated transaction: commits on `Ok`, rolls back completely on `Err`.
@@ -1148,7 +1311,9 @@ impl Scene {
         let remaining = self.history.undo_stack.len();
         let popped = tx.history.undo_stack.len().saturating_sub(remaining);
         let baseline = tx.history.undo_stack.get(remaining).unwrap_or(&tx.pre_snapshot);
-        let settings_changed = self.unit != baseline.unit || self.export_settings != baseline.export_settings;
+        let settings_changed = self.unit != baseline.unit
+            || self.export_settings != baseline.export_settings
+            || self.stage != baseline.stage;
         let edits = self.revision - tx.pre_revision > popped as u64
             || settings_changed
             || self.scalars != baseline.scalars;
@@ -1988,6 +2153,22 @@ impl Scene {
             self.export_blueprint_svg(path, part_opt)?;
             return Ok(written());
         }
+        let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+        if (self.stage.camera.is_some() || !self.stage.lights.is_empty()) && matches!(ext.as_str(), "glb" | "html" | "htm" | "blend") {
+            // the part's glTF with the scene camera and lights in it
+            let bytes = match ext.as_str() {
+                "html" | "htm" => self.export_part_html_bytes(part_opt)?,
+                #[cfg(not(target_arch = "wasm32"))]
+                "blend" => {
+                    let glb = self.export_part_glb_bytes(part_opt)?;
+                    crate::export::write_blend_from_glb_bytes(&glb, path).map_err(SceneError::OpFailed)?;
+                    return Ok(written());
+                }
+                _ => self.export_part_glb_bytes(part_opt)?,
+            };
+            std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
+            return Ok(written());
+        }
         if let Some(p) = part_opt.or_else(|| self.last_part_name()) {
             let entry = self
                 .parts
@@ -2121,6 +2302,15 @@ impl Scene {
                 if self.instances.len() == 1 { "" } else { "s" },
                 summary.join(", ")
             ));
+        }
+
+        if !self.stage.is_empty() {
+            let bounds = self.stage_bounds();
+            let mpu = self.unit.meters_per_unit();
+            if let Some((lo, hi)) = bounds {
+                warnings.extend(self.stage.exposure_warnings(lo, hi, mpu));
+            }
+            lines.extend(self.stage.summary(bounds, mpu));
         }
 
         let status = if all_manifold { "OK" } else { "ERR" };

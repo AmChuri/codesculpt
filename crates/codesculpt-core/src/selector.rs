@@ -54,7 +54,7 @@ impl Bounds {
 /// Returns the lower-case axis, whether it is `>`, and the text after the operator.
 fn coord_prefix(s: &str) -> Option<(char, bool, &str)> {
     let axis = match s.as_bytes().first()?.to_ascii_lowercase() {
-        a @ (b'x' | b'y' | b'z') => a as char,
+        a @ b'x'..=b'z' => a as char,
         _ => return None,
     };
     let gt = match s.as_bytes().get(1)? {

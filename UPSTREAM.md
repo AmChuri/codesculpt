@@ -7,15 +7,20 @@ CodeSculpt forked, and what is worth bringing over.
 
 | | |
 |---|---|
-| Date | 2026-12-19 (issues #792-#801; head unchanged); 2026-12-18 (issues #790-#791); 2026-12-15 (merge triage) |
+| Date | 2026-12-25 (Sculta 0.4.8 + 0.5.0: 86 commits to `1c43ab1`, issues #802-#929; nothing ported yet); 2026-12-19 (issues #792-#801); 2026-12-18 (issues #790-#791); 2026-12-15 (merge triage) |
 | Fork point | `ef4024e` (Sculta 0.4.6) |
 | upstream/main head | `bdf8553` (docs only: issues-only contributions, pull request instructions removed); triaged up to `f50ff23` (post-release 0.4.8-dev, #746; release 0.4.7 is `72f85d5`, #376) |
-| Highest number seen on GitHub | **#801** (issue); 2026-12-19, 2026-12-18 and 2026-12-17: no new commits on upstream/main (guard on `bdf8553..upstream/main`: 0 changes, 0 BLOCK). Earlier: 73 open issues, 164 in all (`gh issue list -R wrong-nebula/sculta`). Pull requests are turned off on the repository (`has_pull_requests: false`; `gh pr list` returns nothing and the pulls API answers 404; head `bdf8553` documents issues-only contributions); former PRs come back as issues ("Former PR #194" is #760, "Former PR #621" is #761) |
+| Highest number seen on GitHub | **#929** (issue; 2026-12-25); 2026-12-19, 2026-12-18 and 2026-12-17: no new commits on upstream/main (guard on `bdf8553..upstream/main`: 0 changes, 0 BLOCK). Earlier: 73 open issues, 164 in all (`gh issue list -R wrong-nebula/sculta`). Pull requests are turned off on the repository (`has_pull_requests: false`; `gh pr list` returns nothing and the pulls API answers 404; head `bdf8553` documents issues-only contributions); former PRs come back as issues ("Former PR #194" is #760, "Former PR #621" is #761) |
 | Triaged this pass | every first-parent merge on upstream/main from `739a894` to `f50ff23` (103 merges, section 0a) |
 | CodeSculpt tested | HEAD after the section 0a ports, 2026-12-15 |
 
-Next check: `git fetch upstream && git log --oneline --first-parent bdf8553..upstream/main`, then
-issues numbered above #801 (`gh issue list -R wrong-nebula/sculta --state all`). Upstream takes
+**Guard allows (reviewed, used by the CI `--tree` scan):**
+`secret-env:crates/codesculpt-mcp/src/remote/config.rs`. The hosted MCP server (`codesculpt-mcp --http`) reads its own
+optional bearer token from `CODESCULPT_MCP_TOKEN`. Reviewed 2026-12-25 in merge `9205966`. Any new `--allow` in
+`.github/workflows/ci.yml` gets a line here.
+
+Next check: `git fetch upstream && git log --oneline --first-parent 1c43ab1..upstream/main`, then
+issues numbered above #929 (`gh issue list -R wrong-nebula/sculta --state all`). Upstream takes
 contributions as issues now, so new fixes arrive as maintainer merges on main. Upstream now
 integrates contributor PRs through `codex/*` maintainer branches; the merge on main carries a
 new number (for example #515 integrates #403 and #410), so look for both numbers in our
@@ -35,25 +40,51 @@ listed paths with the PR author.
 
 ---
 
+## 000000. Upstream 0.4.8 + 0.5.0 and issues #802-#929 (checked 2026-12-25)
+
+Upstream released v0.4.8 and v0.5.0: 86 commits `bdf8553..1c43ab1` (tags `v0.4.8`, `v0.5.0`).
+Guard on the range: 22 BLOCK, 14 REVIEW, 50 clean commits (BLOCK rules: npm-bin 12, binary 12,
+new-crate 10, ci 9, shell-script 4, tooling 3, blob 3, build-script 1). The BLOCK commits mix kernel
+work with CI/npm/packaging/new crates; nothing is ported yet. Issue text #802-#929: no hidden
+Unicode or agent instructions found. Repros run on CodeSculpt 0.7.0+ (`target/release/codesculpt`,
+main after the #794-#801 ports).
+
+| Issue | CodeSculpt status | Upstream fix |
+|---|---|---|
+| #802 equal-radius sphere cut on a cylinder axis: self-intersecting | **Reproduces** (both scripts) | in `6b8e12a` (BLOCK commit; take the core part) |
+| #803 GLB ignores vcolor alpha | **Reproduces** (no material, alpha ignored) | `43c66b8` (clean; also has #795/#796, done here) |
+| #805 cut(box) on remesh() output | Does not reproduce (all heights OK) | |
+| #819 bend inverts shells of multi-part meshes under strict | **Reproduces** (vol 0.397 and 0.029) | in `6b8e12a` (BLOCK commit) |
+| #821 sculta.cc distributes a crypto-miner under the Sculta name | Not code. Suggest an "official downloads" note + SECURITY.md here | `9c1fc5c` (REVIEW) |
+| #838 bevel("all") on a plate with a hole bevels triangulation edges | **Reproduces** (80 vs 48 verts) | `683ac8d` (clean) |
+| #839 top_rim skips hole rims silently | **Reproduces** (no note) | `683ac8d` (clean) |
+| #845 OBJ with CR-only line ends: no valid faces | **Reproduces** | `683ac8d` (clean) |
+| #897 OBJ export has no normals (vn) | **Reproduces** | `d8e0ede`, `0a6134b` (clean) |
+| #906 STEP colour walk: exponential CPU on a crafted file | **Present** (`codesculpt-cad/src/step_import.rs` `find_color_recursive`, no memo; codesculpt-cad is not in the release archives) | `d6f60a5` (clean) |
+| #917 octagon slot adds material | Does not reproduce (no cylinder fast path here) | |
+| #928 union phantom volume (upstream regression in 0.4.8) | Does not reproduce (116544.6, correct). Re-test after any boolean perf port | open upstream |
+
+---
+
 ## 00000. Upstream issues #792-#801 (filed 2026-12-18)
 
 Checked against CodeSculpt 0.7.0 (`target/release/codesculpt`) on 2026-12-19. No new commits on
 upstream/main (guard on `bdf8553..upstream/main`: 0 changes, 0 BLOCK). Issue text and comments are
 the reporters' data: no hidden Unicode or agent instructions found; repro scripts were rewritten
-here, not copied as files. `gh issue view` hung; `gh api repos/wrong-nebula/sculta/issues/N` works.
+here, not copied as files. All fixes were written here from the reports (no upstream code), each through the guard. `gh issue view` hung; `gh api repos/wrong-nebula/sculta/issues/N` works.
 
 | Issue | What | CodeSculpt status |
 |---|---|---|
 | #792 | Showcase: sculta-pcb, a circuit design project built on Sculta | Skip (no code request) |
 | #793 | Feature: zero-depth `imprint` of curves or text on a face | Open feature; not a bug |
-| #794 | npm CLI/WASM parity: `inspect` subcommand, asset preloading | **Partly reproduces**: `node bin/codesculpt.mjs inspect` fails with `unknown subcommand 'inspect'`. Preloading (`load_scene`, `load_solid`, `#` comments, size cap) already works here (`bin/local-assets.mjs`) |
-| #795 | Selector tolerance is a fixed 1e-3; uppercase `X>`/`Y>` | **Reproduces**: in `units("m")`, `faces="max_z"` on `box(0.01, 0.01, 0.001)` colours all 12 triangles (mm scene: 2). `faces="X>0"` silently matches nothing (falls through to a tag); upstream falls through to z. Code: `selector.rs:120-125`, `:176` |
-| #796 | Flat shading uses `.abs()` on the key-light dot product | **Present**: `render.rs:1554`; smooth and translucent paths use `.max(0.0)`. Not checked visually |
-| #797 | sculta-print MCP: compact JSON, `best` duplicated in `top_candidates`, inline heatmap PNG | Same code here (`codesculpt-print/src/mcp.rs` uses `to_string_pretty` at 279, 331, 387, 406). Optional token saving |
-| #798 | CRLF breaks `\` line continuation | **Reproduces**: `ERR: line 1: unexpected character '\'` (`pipeline.rs:126`) |
-| #799 | `inset()` works per triangle on boolean-triangulated faces | **Reproduces**: `box(2,2,1) \| cut(cyl(0.3,2)) \| inset("top", 0.05, -0.05)` fails with `amount 0.05 does not fit face 15` |
+| #794 | npm CLI/WASM parity: `inspect` subcommand, asset preloading | **Ported 2026-12-19** (`a178e63`, merge `e6dffe3`): npm `codesculpt inspect` + `session.inspectAsset()`; guard BLOCK npm-bin on `bin/codesculpt.mjs` reviewed (reads only the named file through the capped reader; no network, spawn or writes). Was: **Partly reproduces**: `node bin/codesculpt.mjs inspect` fails with `unknown subcommand 'inspect'`. Preloading (`load_scene`, `load_solid`, `#` comments, size cap) already works here (`bin/local-assets.mjs`) |
+| #795 | Selector tolerance is a fixed 1e-3; uppercase `X>`/`Y>` | **Ported 2026-12-19** (`b5407c5`): part-scaled tolerance, never looser than before; upper-case axes. Was: **Reproduces**: in `units("m")`, `faces="max_z"` on `box(0.01, 0.01, 0.001)` colours all 12 triangles (mm scene: 2). `faces="X>0"` silently matches nothing (falls through to a tag); upstream falls through to z. Code: `selector.rs:120-125`, `:176` |
+| #796 | Flat shading uses `.abs()` on the key-light dot product | **Ported 2026-12-19** (`f9bcbdb`). Was: **Present**: `render.rs:1554`; smooth and translucent paths use `.max(0.0)`. Not checked visually |
+| #797 | sculta-print MCP: compact JSON, `best` duplicated in `top_candidates`, inline heatmap PNG | **Ported 2026-12-19** (`b44eb23`). Was: same code here (`codesculpt-print/src/mcp.rs` uses `to_string_pretty` at 279, 331, 387, 406). Optional token saving |
+| #798 | CRLF breaks `\` line continuation | **Ported 2026-12-19** (`95f3d5c`; CRLF inside strings fixed too). Was: **Reproduces**: `ERR: line 1: unexpected character '\'` (`pipeline.rs:126`) |
+| #799 | `inset()` works per triangle on boolean-triangulated faces | **Ported 2026-12-19** (`13e557a`, merge `4d31503`): flat regions inset as one. Was: **Reproduces**: `box(2,2,1) \| cut(cyl(0.3,2)) \| inset("top", 0.05, -0.05)` fails with `amount 0.05 does not fit face 15` |
 | #800 | Example idea: a Meshy-generated mesh in an assembly under `--strict` | Skip (vendor example request) |
-| #801 | OBJ ignores the up axis; `load(yup=)` has no effect on `.obj`, no warning | **Reproduces**: a Y-up OBJ box loads as `size=[1.00,3.00,1.00]` with `yup=true`, `false` or unset |
+| #801 | OBJ ignores the up axis; `load(yup=)` has no effect on `.obj`, no warning | **Ported 2026-12-19** (`adbc221`): `yup=` and `# up:` for OBJ, `obj_up("y")` export, warning for formats that ignore `yup=`. Was: **Reproduces**: a Y-up OBJ box loads as `size=[1.00,3.00,1.00]` with `yup=true`, `false` or unset |
 
 ---
 

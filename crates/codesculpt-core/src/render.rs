@@ -1601,7 +1601,10 @@ fn render_framebuffer_mode(
                     },
                 )
             };
-            let key_dir = (cam.right * 0.45 + cam.up * 0.65 - cam.fwd * 0.62).normalized();
+            let key_dir = match frame.and_then(|f| f.key) {
+                Some(k) => k,
+                None => (cam.right * 0.45 + cam.up * 0.65 - cam.fwd * 0.62).normalized(),
+            };
             let fill_dir = (-cam.right * 0.6 + cam.up * 0.3 - cam.fwd * 0.5).normalized();
 
             let mut translucent_indices: Vec<(f32, usize, bool)> = Vec::new();
@@ -2040,6 +2043,42 @@ pub fn render_camera_png_bytes_with_mode(
         Some(&frame),
         mode,
         true,
+    )
+}
+
+/// [`render_camera_png_bytes_with_mode`] lit by a key light from world direction `key` (toward
+/// the light) instead of the camera-relative key; `None` is exactly the plain call.
+pub fn render_camera_png_bytes_keyed(
+    mesh: &PolyMesh,
+    camera: &Camera,
+    mode: RenderMode,
+    key: Option<Vec3>,
+) -> Result<Vec<u8>, String> {
+    let Some(key) = key.map(Vec3::normalized).filter(|k| k.len_sq() > 0.5) else {
+        return render_camera_png_bytes_with_mode(mesh, camera, mode);
+    };
+    let mut frame = Frame::new(camera, mesh)?;
+    frame.key = Some(key);
+    if mode == RenderMode::Scale && frame.perspective {
+        return Err(SCALE_PERSPECTIVE_ERR.into());
+    }
+    let cut = if mode == RenderMode::Section {
+        Some(section_cut(mesh, &frame.axes)?)
+    } else {
+        None
+    };
+    let view_mesh = cut.as_ref().unwrap_or(mesh);
+    let clipped = frame.clip(view_mesh);
+    let vp = (0, 0, camera.width as i32, camera.height as i32);
+    render_framebuffer_mode(
+        clipped.as_ref().unwrap_or(view_mesh),
+        camera.width,
+        camera.height,
+        &[("", frame.axes, vp)],
+        false,
+        Some(&frame),
+        mode,
+        mode == RenderMode::Section,
     )
 }
 
