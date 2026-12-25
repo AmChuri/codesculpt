@@ -1,12 +1,13 @@
 //! Opt-in JSON-RPC 2.0 stdio MCP server for `codesculpt-cad`.
 //!
-//! Exposes 6 focused mechanical CAD tools without touching `codesculpt-mcp`'s core token budget:
+//! Exposes 7 focused mechanical CAD tools without touching `codesculpt-mcp`'s core token budget:
 //! - `cad_inspect_step`: Inspect STEP AP203/AP214/AP242 schema, units, assembly tree, colors, surfaces.
 //! - `cad_import_step`: Import a STEP file into CodeSculpt geometry and optionally export `.glb`/`.png`/`.svg`/`.3mf`/`.stl`/`.step`.
 //! - `cad_cnc_check`: Run 6 deterministic subtractive CNC DFM checks powered by `AnalyticSurface`.
 //! - `cad_iso_fit`: Compute ISO 286-1/2 hole/shaft tolerances & clearance/transition/interference fits, or look up ISO metric fasteners (`M2`..`M12`).
 //! - `cad_params`: Extract bidirectional parametric slider schema from a `.codesculpt` script, apply bounded overrides, check drift, and optionally re-export.
 //! - `cad_probe`: Point-at-the-part analytic surface classification (`Plane`, `Cylinder` Ø, `Cone`, `Sphere`, `Torus`) and Named Spot anchor rebuild verification.
+//! - `cad_solve_sketch`: Solve a dimensioned 2D sketch (points, circles, rects) and report degrees of freedom or conflicts.
 
 use crate::cnc_dfm::{audit_cnc_mesh, audit_cnc_scene, CncMachine, CncMaterial, CncOptions};
 use crate::fits::{compute_iso_fit, list_metric_fasteners, lookup_metric_fastener};
@@ -117,6 +118,26 @@ pub fn tools_list_json() -> Value {
                     "normal_tol_deg": { "type": "number" }
                 },
                 "required": ["input"]
+            }
+        },
+        {
+            "name": "cad_solve_sketch",
+            "description": "Solve a 2D constraint sketch: returns solved entities, status, degrees_of_freedom and conflicting_constraints; constraints with driving:false are measured into reference_dimensions.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "entities": {
+                        "type": "array",
+                        "description": "{kind:point,id,x,y,fixed?} | {kind:circle,id,x,y,r,fixed_center?,fixed_radius?} | {kind:rect,id,cx,cy,w,h,fixed_center?,fixed_size?}; values are start guesses",
+                        "items": { "type": "object" }
+                    },
+                    "constraints": {
+                        "type": "array",
+                        "description": "{kind,name,...}: fix_x|fix_y(target,value), horizontal|vertical|coincident(a,b), distance|distance_x|distance_y(a,b,value), symmetric_x|symmetric_y(a,b,axis_x|axis_y), radius(circle,value), equal_radius|tangent_circles(a,b circle ids); target/a/b={entity,anchor?}, rect anchors center,left,right,top,bottom,top_left..",
+                        "items": { "type": "object" }
+                    }
+                },
+                "required": ["entities", "constraints"]
             }
         }
     ])
@@ -238,6 +259,7 @@ fn dispatch_tool(
         "cad_iso_fit" => tool_iso_fit(args),
         "cad_params" => tool_params(args, roots),
         "cad_probe" => tool_probe(args, roots),
+        "cad_solve_sketch" => tool_solve_sketch(args),
         other => Err(format!("unknown tool '{other}'")),
     }
 }
@@ -456,6 +478,16 @@ fn tool_probe(args: &Value, roots: &[PathBuf]) -> std::result::Result<Value, Str
         }
     };
     serde_json::to_value(hit).map_err(|e| e.to_string())
+}
+
+fn tool_solve_sketch(args: &Value) -> std::result::Result<Value, String> {
+    let spec: crate::sketch_solver::SketchSpec = serde_json::from_value(args.clone()).map_err(|e| {
+        format!(
+            "invalid sketch: {e}. Shape: {{entities:[{{kind:point|circle|rect, id, ...}}], constraints:[{{kind, name, ...}}]}} (see the cad_solve_sketch schema)"
+        )
+    })?;
+    let res = crate::sketch_solver::solve_sketch(&spec).map_err(|e| e.to_string())?;
+    serde_json::to_value(res).map_err(|e| e.to_string())
 }
 
 fn req_str<'a>(args: &'a Value, key: &str) -> std::result::Result<&'a str, String> {

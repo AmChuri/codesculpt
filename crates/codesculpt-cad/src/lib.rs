@@ -1,11 +1,13 @@
 //! codesculpt-cad: Opt-in pure-Rust mechanical CAD, STEP/NURBS import, NURBS surfacing,
-//! CNC machinability DFM, ISO 286 fit analysis, CLI, and stdio MCP plugin for CodeSculpt.
+//! CNC machinability DFM, ISO 286 fit analysis, 2D sketch constraint solving, CLI, and stdio MCP
+//! plugin for CodeSculpt.
 
 pub mod cnc_dfm;
 pub mod fits;
 pub mod mcp;
 pub mod nurbs;
 pub mod params;
+pub mod sketch_solver;
 pub mod spatial;
 pub mod step_import;
 
@@ -21,6 +23,10 @@ pub use nurbs::{NurbsSurface, NurbsTessOptions};
 pub use params::{
     apply_param_overrides, diff_params, eval_with_params, eval_with_params_with_roots,
     extract_params, ParamDelta, ParamEvalResult, ParamSchema, ParamSpec,
+};
+pub use sketch_solver::{
+    solve_sketch, EntityRef, SketchConstraint, SketchEntity, SketchSolveResult, SketchSpec,
+    SketchStatus, MAX_SKETCH_CONSTRAINTS, MAX_SKETCH_VARIABLES,
 };
 pub use spatial::{
     probe_mesh_surface, probe_scene_surface, verify_anchors, AnchorCheckResult, AnchorStatus,
