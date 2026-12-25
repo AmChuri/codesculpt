@@ -249,8 +249,9 @@ def find_ffmpeg() -> Optional[Path]:
 
 def git_sha() -> Dict[str, Any]:
     sha = _out(["git", "rev-parse", "HEAD"], ROOT_DIR)
-    dirty = bool(_out(["git", "status", "--porcelain", "--untracked-files=no"], ROOT_DIR))
-    return {"sha": sha[:12], "dirty": dirty, "branch": _out(["git", "rev-parse", "--abbrev-ref", "HEAD"], ROOT_DIR)}
+    changed = [ln[3:] for ln in _out(["git", "status", "--porcelain", "--untracked-files=no"], ROOT_DIR).splitlines() if ln.strip()]
+    return {"sha": sha[:12], "dirty": bool(changed), "dirty_files": changed,
+            "branch": _out(["git", "rev-parse", "--abbrev-ref", "HEAD"], ROOT_DIR)}
 
 
 def wait_quiet(max_load: float, timeout_s: float, what: str) -> Dict[str, Any]:
@@ -713,13 +714,31 @@ def markdown_report(doc: Dict[str, Any]) -> str:
              + (f" ({h.get('performance_cores')} performance + {h.get('efficiency_cores')} efficiency)" if h.get("performance_cores") else "")
              + f", {h.get('memory_gb', '?')} GB, macOS {h.get('macos', '')} ({h.get('os')})" + (f", {h['power']}" if h.get("power") else "") + ".")
     cs = doc["codesculpt"]
-    L.append(f"CodeSculpt: {cs.get('version')} at {cs.get('git', {}).get('sha')}{' (dirty)' if cs.get('git', {}).get('dirty') else ''}"
+    gi = cs.get("git", {})
+    dirty = ""
+    if gi.get("dirty"):
+        dirty = f" (uncommitted: {', '.join(gi['dirty_files'])})" if gi.get("dirty_files") else " (dirty)"
+    L.append(f"CodeSculpt: {cs.get('version')} at {gi.get('sha')}{dirty}"
              f" on {cs.get('git', {}).get('branch')}, build: {cs.get('build_note')}. Blender: {doc['blender'].get('version')}"
              f" ({doc['blender'].get('hash', '')}). GIF step: {doc.get('ffmpeg', {}).get('version', '-')}.")
-    L.append(f"Wall time = median of {doc['repeat']} runs after {doc['warmup']} warm-up run(s), process start included. "
-             f"Timing waited for a quiet machine: 1-minute load average below {doc['max_load']} before each task, other "
-             f"processes below {doc.get('max_other_cpu', '-')}% CPU before every run (the highest values seen are in the full "
-             f"table); the variants of a task run interleaved round-robin. Script tokens: {doc['token_method']}."
+    runs = [r for rec in doc["results"] for r in rec.get("runs", [])]
+    loads = sorted(r["load_1m"] for r in runs)
+    other = sorted(r.get("other_cpu_pct", 0) for r in runs)
+    gates = [rec.get("load_gate", {}) for rec in doc["results"] if rec.get("load_gate")]
+    gated_tasks = {rec["task"]: rec.get("load_gate", {}).get("gate") for rec in doc["results"] if rec.get("load_gate")}
+    late = sum(1 for g in gated_tasks.values() if g == "timed out")
+    idle_late = sum(1 for r in runs if r.get("idle_wait_s", 0) >= doc.get("idle_timeout_s", 1e9) - 1)
+    load_txt = ""
+    if loads:
+        load_txt = (f" Machine load during the {len(runs)} timed runs: 1-minute load average {loads[0]:.0f} .. {loads[-1]:.0f} "
+                    f"(median {statistics.median(loads):.0f}), other processes {other[0]:.0f} .. {other[-1]:.0f}% CPU (median "
+                    f"{statistics.median(other):.0f}%; 100% = one core). The harness waited up to {doc.get('load_timeout_s', '?'):.0f} s "
+                    f"per task for a load below {doc['max_load']} ({late} of {len(gated_tasks)} tasks went ahead without it) and up to "
+                    f"{doc.get('idle_timeout_s', '?'):.0f} s per run for other processes below {doc.get('max_other_cpu', '-')}% "
+                    f"({idle_late} of {len(runs)} runs went ahead without it): the machine was shared, see the noise column."
+                    if gates else "")
+    L.append(f"Wall time = median of {doc['repeat']} runs after {doc['warmup']} warm-up run(s), process start included; the "
+             f"variants of a task run interleaved round-robin." + load_txt + f" Script tokens: {doc['token_method']}."
              + (f" Parameter overrides: {doc['sets']} (not a like-for-like run)." if doc.get("sets") else ""))
     L.append("")
     L.append(f"Contact sheet (all outputs side by side, judge the quality there): `{doc.get('contact_sheet', '-')}`")
@@ -804,9 +823,10 @@ def markdown_report(doc: Dict[str, Any]) -> str:
 
 NOTES = [
     "Render quality differs: look at the contact sheet before reading the times. Cycles is a far more capable "
-    "renderer (multiple importance sampling, light tree, full Principled BSDF, OpenImageDenoise, AgX colour "
-    "management); the CodeSculpt studio renderer is a small CPU path tracer (Lambert + GGX, a fixed procedural studio, "
-    "an edge-aware a-trous denoiser below 256 spp, ACES-fitted tone map).",
+    "renderer (light tree, full Principled BSDF, OpenImageDenoise, AgX colour management, many more features); the "
+    "CodeSculpt studio renderer is a small CPU path tracer (Lambert + GGX, next-event estimation with multiple importance "
+    "sampling for script lights and HDRI maps, an edge-aware a-trous denoiser below 256 spp, ACES-fitted tone map). At 16 "
+    "spp the CodeSculpt studio GIF is visibly grainier than Cycles 16 spp + OIDN.",
     "Same samples per pixel is not the same noise: the two path tracers sample lights and BSDFs differently and denoise "
     "differently, so 64 spp on each side does not give equal noise or an equal image. Cycles runs with adaptive sampling "
     "off (fixed spp like CodeSculpt) and max bounces 4 (CodeSculpt's depth); Cycles' own defaults (adaptive sampling, "
@@ -817,7 +837,7 @@ NOTES = [
     "preview is single-threaded. Cycles uses `render.threads` AUTO (see blender_settings in the JSON). Workbench and "
     "EEVEE render on the GPU through Metal: Blender has no CPU raster path, so the preview and raster-turntable rows are "
     "CPU (CodeSculpt) against GPU (Blender). The CPU s / cores-used columns show what each process really used.",
-    "Wall time includes process start on both sides (Blender ~1 s, see Context) and, for Blender, the glTF import of "
+    "Wall time includes process start on both sides (Blender 1-1.5 s, see Context) and, for Blender, the glTF import of "
     "the mesh. CodeSculpt's a/b times include evaluating the model script (boolean, fillet, revolve, sweep); Blender "
     "imports the GLB that CodeSculpt exported from the same script, so both render the same triangles and Blender does "
     "no modelling here (modelling in bpy is task g, the three_way suite).",
