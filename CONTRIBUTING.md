@@ -25,7 +25,7 @@ Optional crates (excluded from `default-members`): `cargo build --release -p cod
 ## Four Rules to Keep in Mind
 
 1. **Keep core small:** Core `codesculpt` is 4-5.5 MB native per platform / 2.4 MB WASM (pure Rust, minimal deps); new features should not grow it without a reason.
-2. **Keep MCP compact:** Core `codesculpt-mcp`'s four tool definitions are about **1,430 `o200k` tokens** (963 of them the language spec in `eval`'s description); new text there needs a reason, and niche operators go in `inspect(topic)` specs.
+2. **Keep MCP compact:** Core `codesculpt-mcp`'s four tool definitions are about **1,450 `o200k` tokens** (979 of them the language spec in `eval`'s description); new text there needs a reason, and niche operators go in `inspect(topic)` specs.
 3. **Strict watertightness by default:** `--strict` must reject non-manifold, open-boundary, inverted-winding, `NaN`, or zero-volume results and roll back cleanly.
 4. **Domain pipelines live in opt-in crates:** Big domain workflows (3D printing, UE5, etc.) go in their own workspace crate excluded from `default-members` (`0` bytes / `0` tokens added to core). Rigging, animation, map baking, and full PBR/EEVEE-class rendering are separate companion apps, not part of core CodeSculpt.
 

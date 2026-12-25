@@ -457,6 +457,41 @@ impl Scene {
         std::fs::read(&p).map_err(|e| format!("cannot read '{path_or_key}': {e}"))
     }
 
+    /// File names in `dir` (`""` = the current folder, else ending in `/`) for `mat(maps=...)`:
+    /// attached asset keys under that prefix, plus the folder's files when file access is allowed
+    /// (inside the `--root` folders).
+    pub fn list_asset_dir(&self, dir: &str) -> Result<Vec<String>, String> {
+        let mut out: Vec<String> = self
+            .assets
+            .keys()
+            .filter_map(|k| k.strip_prefix(dir))
+            .filter(|rest| !rest.is_empty() && !rest.contains(['/', '\\']))
+            .map(str::to_string)
+            .collect();
+        if self.allow_fs_import {
+            let folder = if dir.is_empty() { "." } else { dir };
+            let p = self.resolve_import_path(folder)?;
+            match std::fs::read_dir(&p) {
+                Ok(rd) => {
+                    for e in rd.flatten().take(20_000) {
+                        if e.path().is_file() {
+                            if let Some(n) = e.file_name().to_str() {
+                                out.push(n.to_string());
+                            }
+                        }
+                    }
+                }
+                Err(e) if out.is_empty() => return Err(format!("cannot read folder '{folder}': {e}")),
+                Err(_) => {}
+            }
+        } else if out.is_empty() {
+            return Err("filesystem access is disabled in sandboxed mode; upload the texture files in request assets".into());
+        }
+        out.sort();
+        out.dedup();
+        Ok(out)
+    }
+
     fn resolve_import_path(&self, path_or_key: &str) -> Result<std::path::PathBuf, String> {
         if !self.allow_fs_import {
             return Err(format!(
@@ -598,6 +633,20 @@ impl Scene {
     pub fn section_z(&self, part: &str, z: f64) -> Result<crate::spatial::SectionReport, SceneError> {
         let m = self.get_part(part)?;
         Ok(crate::spatial::section_z(m, z))
+    }
+
+    /// Return geometric features for a named part or lightweight instance node (e.g. `"s_0"`),
+    /// or the latest named part if `None` (#809).
+    pub fn features_owned(&self, part: Option<&str>) -> Result<(String, MeshFeatures), SceneError> {
+        if let Some(name) = part.filter(|s| !s.is_empty()) {
+            if !self.parts.contains_key(name) {
+                if let Some(mesh) = self.resolve_instance_mesh(name) {
+                    return Ok((name.to_string(), crate::features::extract_features(&mesh)));
+                }
+            }
+        }
+        let (key, feats) = self.features(part)?;
+        Ok((key.to_string(), feats.clone()))
     }
 
     /// Return lazily compiled, cached geometric features for a named part (or the latest part if `None`).
@@ -856,10 +905,17 @@ impl Scene {
         GlbOptions::new(yup, self.unit).with_settings(self.export_settings)
     }
 
-    /// Export the selected or last modified part as GLB, preserving its name.
-    /// A scene with only instances is exported as a merged mesh.
+    /// Export the selected named part, lightweight instance node (e.g. `"s_0"`, #809), or last
+    /// modified part as GLB, preserving its name. A scene with only instances is exported as a
+    /// merged mesh.
     pub fn export_part_glb_bytes(&self, part: Option<&str>) -> Result<Vec<u8>, SceneError> {
         if let Some(name) = part.or_else(|| self.last_part_name()) {
+            if !self.parts.contains_key(name) {
+                if let Some(mesh) = self.resolve_instance_mesh(name) {
+                    return write_glb_bytes_opts_named(&mesh, &self.glb_options(true), name)
+                        .map_err(SceneError::OpFailed);
+                }
+            }
             let mesh = self.get_part(name)?;
             let glb = write_glb_bytes_opts_named(mesh, &self.glb_options(true), name).map_err(SceneError::OpFailed)?;
             return self.glb_with_stage(glb, &[&**mesh], true);
@@ -894,6 +950,13 @@ impl Scene {
     /// with automatic O(V) structural/geometric deduplication.
     pub fn export_scene_glb_bytes(&self, yup: bool) -> Result<Vec<u8>, SceneError> {
         let opts = GlbSceneOptions { yup, ..Default::default() };
+        self.export_scene_glb_bytes_with_options(opts)
+    }
+
+    /// The GLB embedded in the HTML viewer: Y-up, with textured materials drawn in their maps'
+    /// mean colours (the viewer does not sample pictures).
+    pub fn export_viewer_glb_bytes(&self) -> Result<Vec<u8>, SceneError> {
+        let opts = GlbSceneOptions { yup: true, textures: false, ..Default::default() };
         self.export_scene_glb_bytes_with_options(opts)
     }
 
@@ -1040,7 +1103,23 @@ impl Scene {
             "glb" => self.export_scene_glb_bytes(true),
             "obj" => {
                 let meshes = self.collect_scene_meshes()?;
-                let refs: Vec<(&str, &PolyMesh)> = meshes
+                // `vn` records follow the scene's smooth()/flat() default, as in `.glb` (#897)
+                let smoothed: Vec<(String, std::borrow::Cow<'_, PolyMesh>)> = meshes
+                    .into_iter()
+                    .map(|(n, m)| {
+                        let (angle, weighted) = crate::export_opts::effective_smoothing(&m, &self.export_settings);
+                        let own = (m.smooth_angle_deg.filter(|a| *a > 0.0), m.weighted_normals);
+                        if own == (angle, weighted) {
+                            (n, m)
+                        } else {
+                            let mut owned = m.into_owned();
+                            owned.smooth_angle_deg = angle;
+                            owned.weighted_normals = weighted;
+                            (n, std::borrow::Cow::Owned(owned))
+                        }
+                    })
+                    .collect();
+                let refs: Vec<(&str, &PolyMesh)> = smoothed
                     .iter()
                     .map(|(n, m)| (n.as_str(), m.as_ref()))
                     .collect();
@@ -1078,7 +1157,7 @@ impl Scene {
             }
             "png" => self.render_preview_scene_bytes(512),
             "html" | "htm" => {
-                let glb = self.export_scene_glb_bytes(true)?;
+                let glb = self.export_viewer_glb_bytes()?;
                 let (label, mpu) = (self.unit.symbol(), self.unit.meters_per_unit());
                 let names = self.part_names().join(", ");
                 Ok(crate::viewer::viewer_html(
@@ -1216,11 +1295,51 @@ impl Scene {
     }
 
     fn part_list_str(&self) -> String {
-        if self.parts.is_empty() {
-            "none".into()
-        } else {
-            self.part_names().join(", ")
+        if !self.parts.is_empty() {
+            return self.part_names().join(", ");
         }
+        // a scene of only instances: name a few nodes, which inspect and export also take (#809)
+        let total_inst = self.total_instance_count();
+        if total_inst == 0 {
+            return "none".into();
+        }
+        const MAX_SHOWN: usize = 8;
+        let names: Vec<&str> = self.instances.values().flatten().take(MAX_SHOWN).map(|i| i.name.as_str()).collect();
+        if total_inst > names.len() {
+            format!("none; instances: {}, ... ({total_inst} total)", names.join(", "))
+        } else {
+            format!("none; instances: {}", names.join(", "))
+        }
+    }
+
+    /// One lightweight instance node by the name export and lint give it (e.g. `"s_0"`), as a
+    /// world-space mesh (prototype moved by its transform) (#809).
+    pub fn resolve_instance_mesh(&self, name: &str) -> Option<PolyMesh> {
+        let set = self.instance_set_with_node(name)?;
+        let inst = self.instances.get(set)?.iter().find(|m| m.name == name)?;
+        Some(inst.trs.transform_mesh(&inst.mesh))
+    }
+
+    /// When an implicit export (no part named, not the whole scene) keeps only the last part and
+    /// drops other named parts or instances: `Some((exported_part, omitted_sample, total_omitted))`.
+    /// `None` for one-object scenes and for scenes of only instances, which export whole (#808).
+    pub fn implicit_single_export_omitted(&self) -> Option<(&str, Vec<String>, usize)> {
+        let last = self.last_part_name()?;
+        const MAX_NAMES: usize = 6;
+        let others = self
+            .parts
+            .keys()
+            .filter(|n| n.as_str() != last)
+            .chain(self.instances.values().flatten().map(|i| &i.name));
+        let mut omitted: Vec<String> = Vec::new();
+        let mut total_omitted = 0usize;
+        for name in others {
+            total_omitted += 1;
+            if omitted.len() < MAX_NAMES {
+                omitted.push(name.clone());
+            }
+        }
+        (total_omitted > 0).then_some((last, omitted, total_omitted))
     }
 
     pub fn get_part(&self, name: &str) -> Result<&Arc<PolyMesh>, SceneError> {
@@ -1473,6 +1592,15 @@ impl Scene {
                     inv.signed_volume,
                     inv.compactness(),
                     crate::invariants::MIN_COMPACTNESS
+                ),
+            });
+        }
+        if inv.components > 1 && crate::boolean::has_inverted_outer_shell(mesh) {
+            return Err(SceneError::InvariantViolation {
+                part: name.to_string(),
+                reason: format!(
+                    "inverted (inside-out) outer shell in multi-shell {kind_label} ({} components); split shells or ensure outward winding",
+                    inv.components
                 ),
             });
         }
@@ -2081,9 +2209,15 @@ impl Scene {
         out.ok_or(SceneError::EmptyScene)
     }
 
-    /// Return the requested part, or the last modified part (avoiding exporting leaked temp operands).
+    /// Return the requested named part or lightweight instance node (`"s_0"`, #809), or the last
+    /// modified part (avoiding exporting leaked temp operands).
     pub fn merged_mesh(&self, part_opt: Option<&str>) -> Result<PolyMesh, SceneError> {
         if let Some(p) = part_opt {
+            if !self.parts.contains_key(p) {
+                if let Some(mesh) = self.resolve_instance_mesh(p) {
+                    return Ok(mesh);
+                }
+            }
             return Ok((**self.get_part(p)?).clone());
         }
         if let Some(entry) = self.last_part_name().and_then(|last| self.parts.get(last)) {
@@ -2169,6 +2303,13 @@ impl Scene {
             return Ok(written());
         }
         if let Some(p) = part_opt.or_else(|| self.last_part_name()) {
+            if !self.parts.contains_key(p) {
+                // an instance node named by lint or export (`s_0`), written where it is placed (#809)
+                if let Some(mesh) = self.resolve_instance_mesh(p) {
+                    export_mesh_with_options_named(&mesh, path, &self.glb_options(true), p).map_err(SceneError::OpFailed)?;
+                    return Ok(MeshInvariants::compute(&mesh));
+                }
+            }
             let entry = self
                 .parts
                 .get(p)
@@ -2388,13 +2529,17 @@ impl Scene {
         }
     }
 
-    /// Return a compact invariant & tag report for a single named part (on-demand drill-down).
+    /// Return a compact invariant & tag report for a single named part or lightweight instance
+    /// node (`"s_0"`, #809) (on-demand drill-down).
     pub fn observe_part(&self, name: &str) -> Result<String, SceneError> {
-        let entry = self
-            .parts
-            .get(name)
-            .ok_or_else(|| SceneError::UnknownPart(name.to_string(), self.part_list_str()))?;
-        let mut lines = vec![entry.inv.summary_line(name)];
+        let summary = if let Some(entry) = self.parts.get(name) {
+            entry.inv.summary_line(name)
+        } else if let Some(mesh) = self.resolve_instance_mesh(name) {
+            MeshInvariants::compute(&mesh).summary_line(name)
+        } else {
+            return Err(SceneError::UnknownPart(name.to_string(), self.part_list_str()));
+        };
+        let mut lines = vec![summary];
         if self.unit != Unit::default() {
             lines.push(format!("unit={}", self.unit));
         }

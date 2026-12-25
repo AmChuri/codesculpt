@@ -59,7 +59,7 @@ fn build(path: &Path, default_unit: Unit) -> Result<Built, String> {
             for (part, mesh) in read.parts {
                 scene.set_part(part, mesh).map_err(|e| e.to_string())?;
             }
-            let glb = scene.export_scene_glb_bytes(true).map_err(|e| e.to_string())?;
+            let glb = scene.export_viewer_glb_bytes().map_err(|e| e.to_string())?;
             let name = name.trim_end_matches(".bambu").trim_end_matches(".gcode").to_string();
             Ok(Built { name, glb, unit: Unit::Millimeter, badges: scene.viewer_badges(), note })
         }
@@ -68,7 +68,7 @@ fn build(path: &Path, default_unit: Unit) -> Result<Built, String> {
             scene.unit = Unit::Millimeter; // STL/OBJ carry no unit; slicers read them as mm
             let mesh = scene.load_asset_mesh_with_opts(&path.to_string_lossy(), None)?;
             scene.set_part(name.clone(), mesh).map_err(|e| e.to_string())?;
-            let glb = scene.export_scene_glb_bytes(true).map_err(|e| e.to_string())?;
+            let glb = scene.export_viewer_glb_bytes().map_err(|e| e.to_string())?;
             Ok(Built { name, glb, unit: Unit::Millimeter, badges: scene.viewer_badges(), note: None })
         }
         _ => {
@@ -83,7 +83,7 @@ fn build(path: &Path, default_unit: Unit) -> Result<Built, String> {
             scene.unit = default_unit;
             scene.strict_manifold = true;
             let res = eval_script_typed(&mut scene, Dialect::Pipe, &src).map(|_| ()).map_err(|e| format!("{}: {e}", path.display()));
-            let glb = res.and_then(|()| scene.export_scene_glb_bytes(true).map_err(|e| format!("{}: {e}", path.display())));
+            let glb = res.and_then(|()| scene.export_viewer_glb_bytes().map_err(|e| format!("{}: {e}", path.display())));
             std::env::set_current_dir(&here).map_err(|e| e.to_string())?;
             Ok(Built { name, glb: glb?, unit: scene.unit, badges: scene.viewer_badges(), note: None })
         }

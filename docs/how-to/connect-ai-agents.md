@@ -4,7 +4,7 @@ Use this guide to connect an AI coding agent, cloud VM, or local LLM to CodeScul
 
 ## Option A: Connect via MCP (recommended for interactive agents)
 
-CodeSculpt exposes a stdio JSON-RPC 2.0 MCP server (`protocolVersion: "2024-11-05"`) with four tools (`eval`, `inspect`, `tx`, `export`) totaling about 1,430 `o200k` tokens (963 of them the language spec in `eval`'s description).
+CodeSculpt exposes a stdio JSON-RPC 2.0 MCP server (`protocolVersion: "2024-11-05"`) with four tools (`eval`, `inspect`, `tx`, `export`) totaling about 1,450 `o200k` tokens (979 of them the language spec in `eval`'s description).
 
 To reach the same tools by URL with nothing installed (claude.ai, ChatGPT, Cursor, Claude Code), run `codesculpt-mcp --http` on a server: see [How to run CodeSculpt as a remote MCP server](remote-mcp.md).
 

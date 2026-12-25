@@ -59,7 +59,7 @@ Connect `codesculpt-mcp` (native binary) or `npx -y -p codesculpt codesculpt-mcp
   }
 }
 ```
-Exposed tools (4 tools, ~1,430 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
+Exposed tools (4 tools, ~1,450 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
 - `eval` — Run transactional `CodeSculpt-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
 - `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "maker"|"deform"|"curves"|"uv"|"remesh"|"scene"`).
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.
@@ -73,7 +73,7 @@ Exposed tools (4 tools, ~1,430 `o200k` tokens total, Native = WASM parity; optio
 ### Option B — CLI (single-shot Unix pipes)
 Use either the compiled native binary (`codesculpt`) or the cross-platform npm CLI (`npx -y codesculpt`):
 ```bash
-codesculpt spec                                       # Print ~960-token core language reference
+codesculpt spec                                       # Print ~980-token core language reference
 codesculpt spec --topic maker                         # Load a topic: maker | deform | curves | uv | remesh | scene
 codesculpt spec --gbnf                                # Print GBNF grammar for constrained decoding
 codesculpt lint --json script.sculpt                   # Deterministic Layer A lint + contact graph
@@ -161,6 +161,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - `on(base)` (rests cleanly on top of `base`) | `align(x|y|z, min|center|max, val)` | `align_z0(z)`
 - **Materials, State & Spatial Queries:**
   - `mat("name", color=(r,g,b[,a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r,g,b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)` | `color(r,g,b[,a], alpha=)`
+    - Photo textures: `mat("oak", map="oak.jpg")` is enough (box projection on every face, tile size from the part). `maps="oak"` picks up a downloaded set (`oak_color`/`_rough`/`_normal`/`_bump`, JPEG or PNG). Also `rough_map=`, `bump_map=`, `normal_map=`, `bump=1` (relief from brightness), `tile=` (mm per repeat), `project="uv"` (after `unwrap()`). Drawn in `.studio.png`, `.png` and `.glb`; other outputs get the picture's mean colour.
     - `mat("wood")` creates a default grey material. Repeat the original arguments to reuse its appearance. CodeSculpt warns if both definitions remain on scene faces.
     - Two definitions under one name keep that name on export (valid glTF, but Blender renames the second `name.001`). For a colour palette, pass or build a distinct name per colour: `def book(c, n) = box(1,1,1) | mat("book_" + n, color=c)` — `+` joins strings and numbers (`"tile_" + i` → `tile_0`).
     - Colors are display **sRGB** (`0..1`) and automatically converted to linear RGB in glTF `.glb` export (matching CodeSculpt's PNG preview).
