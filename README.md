@@ -114,6 +114,8 @@ letters on two filaments,
 | Will it print? | `eval --print` (or `--print p1s/petg`): one `PRINT` line with overhangs, bridges, thin walls, bed fit, floating parts; `\| lay_flat()` puts a part on its best face |
 | Slice it | `codesculpt slice x.sculpt [--printer P1S] [--filament PETG]`: runs OrcaSlicer, Bambu Studio or PrusaSlicer headless and reports time, grams per colour, colour changes and flush |
 | Show it | `--out x.html` or `codesculpt view a.sculpt b.stl -o gallery.html` (offline WebGL viewer), `--out x.studio.png` (path-traced still) |
+| Product shots | `camera("hero")`, `lights("product")` and `world("white")` (or `world(hdri="studio.hdr")`) set the shot in three lines; the `.glb` carries the camera and lights |
+| Photo textures | `mat("oak", map="oak.jpg")` or `maps="oak"` for a downloaded set (colour, roughness, normal, bump; JPEG or PNG), drawn in `.studio.png`, the preview and `.glb` |
 | Variants | `a if cond else b`, comparisons, `and/or/not`, lists, `len`/`sum`, destructuring, so one script covers sizes and options |
 
 Under it is Sculta's kernel: strict manifold booleans with automatic fallbacks, semantic edge
