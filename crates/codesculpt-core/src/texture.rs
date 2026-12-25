@@ -345,11 +345,17 @@ fn cache_get(key: &CacheKey) -> Option<Arc<MapData>> {
     found
 }
 
-fn cache_put(key: CacheKey, d: &Arc<MapData>) {
+/// Cache `d` and return the map to use: when another thread decoded the same content first, its
+/// entry wins, so every load of one content shares one decoded map.
+fn cache_put(key: CacheKey, d: Arc<MapData>) -> Arc<MapData> {
     let mut c = cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     c.tick += 1;
     let tick = c.tick;
-    c.map.insert(key, (Arc::clone(d), tick));
+    if let Some(e) = c.map.get_mut(&key) {
+        e.1 = tick;
+        return Arc::clone(&e.0);
+    }
+    c.map.insert(key, (Arc::clone(&d), tick));
     loop {
         let total: usize = c.map.values().map(|e| e.0.tex.bytes() + e.0.bytes.len()).sum();
         if total <= CACHE_BYTES || c.map.len() <= 1 {
@@ -358,6 +364,7 @@ fn cache_put(key: CacheKey, d: &Arc<MapData>) {
         let Some(oldest) = c.map.iter().min_by_key(|e| e.1 .1).map(|e| *e.0) else { break };
         c.map.remove(&oldest);
     }
+    d
 }
 
 /// How many map loads the cache has answered without decoding (for tests and benchmarks).
@@ -398,8 +405,7 @@ pub fn load_map(path: &str, bytes: Vec<u8>, role: Role) -> Result<MapRef, String
     let upright = img.orientation <= 1;
     let tex = Texture::from_image(img, role, dx).map_err(|e| format!("{}=\"{path}\": {e}", role.arg()))?;
     let mime = if bytes.starts_with(&[0xff, 0xd8]) { "image/jpeg" } else { "image/png" };
-    let d = Arc::new(MapData { tex, hash, bytes: Arc::from(bytes), mime, upright, dx, derived: false });
-    cache_put(key, &d);
+    let d = cache_put(key, Arc::new(MapData { tex, hash, bytes: Arc::from(bytes), mime, upright, dx, derived: false }));
     Ok(MapRef { path: path.to_string(), data: d })
 }
 
@@ -410,7 +416,7 @@ fn derived_bump(color: &MapRef) -> MapRef {
     if let Some(d) = cache_get(&key) {
         return MapRef { path: color.path.clone(), data: d };
     }
-    let d = Arc::new(MapData {
+    let d = cache_put(key, Arc::new(MapData {
         tex: Texture::bump_from_color(&c.tex),
         hash: c.hash,
         bytes: Arc::clone(&c.bytes),
@@ -418,8 +424,7 @@ fn derived_bump(color: &MapRef) -> MapRef {
         upright: c.upright,
         dx: false,
         derived: true,
-    });
-    cache_put(key, &d);
+    }));
     MapRef { path: color.path.clone(), data: d }
 }
 
