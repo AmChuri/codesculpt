@@ -214,7 +214,7 @@ Ops (| or op(m,...); add/cut take at=, fillet=r rounds their seam):
 add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
 bevel(edges,w,segs=1) fillet(edges,r) chamfer(edges,w) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
-mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
+mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false,map="wood.jpg"|maps="oak",bump=1,tile=) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
 Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
@@ -297,7 +297,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Bare `smooth(50)` or bare `flat()` (no part) changes the default for every part that never calls `smooth()`/`flat()`\n\
              - `unwrap(angle=45, margin=0.01)` — pure-Rust LSCM conformal UV unwrap + MaxRects atlas pack into [0,1]^2\n\
              - `vcolor(color=, low=, high=, axis=z, sun=, shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false)` — bake per-corner vertex colors (gradients, directional/toon ramps, base/underside AO) exported as glTF 2.0 `COLOR_0`\n\
-             - `decimate(ratio=0.5, faces=)` — Link-Condition QEM LOD reduction keeping WT=ok NM=0"
+             - `decimate(ratio=0.5, faces=)` — Link-Condition QEM LOD reduction keeping WT=ok NM=0\n\
+             - `mat(\"oak\", map=\"oak.jpg\", rough_map=, bump_map=, normal_map=, maps=\"oak\", bump=1, tile=auto, project=\"box\"|\"uv\")` — photo textures (JPEG/PNG), box-projected from the part size or on `unwrap()` UVs; drawn by .studio.png, .png and .glb"
         ),
         "remesh" => Ok(
             "CodeSculpt-Pipe // Remesh, Bisect & Import:\n\
