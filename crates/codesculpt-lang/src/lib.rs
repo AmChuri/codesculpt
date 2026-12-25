@@ -9,11 +9,13 @@ mod arrange_ops;
 mod bare_expr;
 pub mod compact;
 mod curve_profile;
+pub mod expect;
 mod pipe_expr;
 pub mod pipeline;
 mod repair;
 
 use codesculpt_core::{Observation, Scene, SceneError};
+pub use expect::{ExpectCheck, ExpectReport, PrintCheck};
 use std::fmt;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
@@ -27,6 +29,9 @@ pub enum LangError {
         reason: String,
     },
     Message(String),
+    /// A failed `expect()` check in a strict-expect run (`--strict-expect`, MCP `strict_expect`):
+    /// the script ran, then was rolled back. Holds the EXPECT lines.
+    ExpectFailed(String),
 }
 
 impl LangError {
@@ -45,6 +50,11 @@ impl LangError {
     pub fn is_invariant_violation(&self) -> bool {
         matches!(self, Self::InvariantViolation { .. })
     }
+
+    /// The script evaluated, but a strict-expect run had a failed `expect()` check.
+    pub fn is_expect_failure(&self) -> bool {
+        matches!(self, Self::ExpectFailed(_))
+    }
 }
 
 impl fmt::Display for LangError {
@@ -58,7 +68,7 @@ impl fmt::Display for LangError {
                 f,
                 "{context}: invariant violation on '{part}': {reason} (auto-rolled back)"
             ),
-            Self::Message(msg) => f.write_str(msg),
+            Self::Message(msg) | Self::ExpectFailed(msg) => f.write_str(msg),
         }
     }
 }
@@ -103,6 +113,55 @@ pub fn eval_script_typed(
     eval_script_with_unit_typed(scene, dialect, src, None)
 }
 
+/// Options of [`eval_script_opts`]. The default is a plain eval: no unit, `expect()` report-only,
+/// no print checker.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EvalOptions {
+    /// Starting unit, applied inside the same undo/rollback boundary as the script.
+    pub unit: Option<codesculpt_core::Unit>,
+    /// A failed `expect()` check fails the run (rolled back, [`LangError::ExpectFailed`])
+    /// instead of only being reported.
+    pub strict_expect: bool,
+    /// Runs `expect(..., printable=)`. Without it those checks are reported as skipped.
+    pub print_check: Option<PrintCheck>,
+}
+
+/// Evaluate a script with [`EvalOptions`], returning the observation and the `expect()` results.
+/// The observation text ends with the `EXPECT` lines when the script has any `expect()`; a script
+/// without one gives the same observation as [`eval_script_typed`].
+pub fn eval_script_opts(
+    scene: &mut Scene,
+    dialect: Dialect,
+    src: &str,
+    opts: &EvalOptions,
+) -> Result<(Observation, ExpectReport), LangError> {
+    // Scripts pasted from editors/agents often carry a UTF-8 BOM; it is not geometry.
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+    match eval_script_core(scene, dialect, src, opts) {
+        Err(LangError::Message(msg)) if dialect == Dialect::Pipe => {
+            // The failed transaction already rolled `scene` back to its pre-eval state.
+            let base = scene.clone();
+            // A fix only has to make the script run: expect() results do not matter, and the
+            // print check is too slow for the repair budget.
+            let check_opts = EvalOptions { strict_expect: false, print_check: None, ..*opts };
+            #[cfg(not(target_arch = "wasm32"))]
+            let started = Instant::now();
+            Err(LangError::Message(repair::annotate(src, msg, |patched| {
+                // Verification re-runs the script; heavy scripts keep the plain error.
+                #[cfg(not(target_arch = "wasm32"))]
+                if started.elapsed() > REPAIR_TIME_BUDGET {
+                    return Err("repair budget spent".to_string());
+                }
+                let mut scratch = base.clone();
+                eval_script_core(&mut scratch, dialect, patched, &check_opts)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            })))
+        }
+        other => other,
+    }
+}
+
 /// Apply an optional starting unit inside the same undo/rollback boundary as the script.
 pub fn eval_script_with_unit(
     scene: &mut Scene,
@@ -123,28 +182,8 @@ pub fn eval_script_with_unit_typed(
     src: &str,
     unit: Option<codesculpt_core::Unit>,
 ) -> Result<Observation, LangError> {
-    // Scripts pasted from editors/agents often carry a UTF-8 BOM; it is not geometry.
-    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
-    match eval_script_core(scene, dialect, src, unit) {
-        Err(LangError::Message(msg)) if dialect == Dialect::Pipe => {
-            // The failed transaction already rolled `scene` back to its pre-eval state.
-            let base = scene.clone();
-            #[cfg(not(target_arch = "wasm32"))]
-            let started = Instant::now();
-            Err(LangError::Message(repair::annotate(src, msg, |patched| {
-                // Verification re-runs the script; heavy scripts keep the plain error.
-                #[cfg(not(target_arch = "wasm32"))]
-                if started.elapsed() > REPAIR_TIME_BUDGET {
-                    return Err("repair budget spent".to_string());
-                }
-                let mut scratch = base.clone();
-                eval_script_core(&mut scratch, dialect, patched, unit)
-                    .map(|_| ())
-                    .map_err(|e| e.to_string())
-            })))
-        }
-        other => other,
-    }
+    let opts = EvalOptions { unit, ..EvalOptions::default() };
+    eval_script_opts(scene, dialect, src, &opts).map(|(obs, _)| obs)
 }
 
 /// Wall-clock cap on verifying fixes for one failed eval.
@@ -155,21 +194,21 @@ fn eval_script_core(
     scene: &mut Scene,
     dialect: Dialect,
     src: &str,
-    unit: Option<codesculpt_core::Unit>,
-) -> Result<Observation, LangError> {
+    opts: &EvalOptions,
+) -> Result<(Observation, ExpectReport), LangError> {
     #[cfg(not(target_arch = "wasm32"))]
     let t0 = Instant::now();
     let prev = scene.invariants_map();
-    scene.with_transaction(|sc| {
-        if let Some(unit) = unit {
+    let report = scene.with_transaction(|sc| {
+        if let Some(unit) = opts.unit {
             sc.unit = unit;
             sc.unit_set = true;
         }
         sc.take_notes();
         sc.take_warnings();
-        match dialect {
-            Dialect::Pipe => pipeline::eval_pipe_typed(sc, src),
-            Dialect::Compact => compact::eval_compact(sc, src).map_err(|e| {
+        let report = match dialect {
+            Dialect::Pipe => pipeline::eval_pipe_report(sc, src, opts.print_check)?,
+            Dialect::Compact => compact::eval_compact(sc, src).map(|()| ExpectReport::default()).map_err(|e| {
                 if is_invariant_violation_err(&e) {
                     LangError::InvariantViolation {
                         context: String::new(),
@@ -179,17 +218,25 @@ fn eval_script_core(
                 } else {
                     LangError::Message(e)
                 }
-            }),
+            })?,
+        };
+        if opts.strict_expect && !report.all_ok() {
+            return Err(LangError::ExpectFailed(report.strict_error()));
         }
+        Ok(report)
     })?;
     #[cfg(not(target_arch = "wasm32"))]
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     #[cfg(target_arch = "wasm32")]
     let ms = 0.0;
-    let obs = scene.observe(ms, Some(&prev));
+    let mut obs = scene.observe(ms, Some(&prev));
+    if !report.is_empty() {
+        obs.text.push('\n');
+        obs.text.push_str(&report.text());
+    }
     scene.take_notes();
     scene.take_warnings();
-    Ok(obs)
+    Ok((obs, report))
 }
 
 /// Returns true when an `eval_script` error string originated from a strict manifold/invariant
@@ -201,11 +248,11 @@ pub fn is_invariant_violation_err(err: &str) -> bool {
 /// Formal GBNF grammar for zero-syntax-error constrained decoding (llama.cpp / XGrammar / vLLM).
 pub const SPEC_PIPE_GBNF: &str = include_str!("../../../grammar/codesculpt_pipe.gbnf");
 
-/// Concise reference for CodeSculpt-Pipe (~830 o200k tokens).
-/// It is part of the MCP `eval` tool description (the four tools are ~1,280 o200k tokens in all), so it
+/// Concise reference for CodeSculpt-Pipe (~880 o200k tokens).
+/// It is part of the MCP `eval` tool description (the four tools are ~1,350 o200k tokens in all), so it
 /// stays short; advanced topics load on demand via `spec_topic`.
 pub const SPEC_PIPE: &str = r#"CodeSculpt-Pipe (Z-up, watertight, default m; scalars persist):
-name = expr | op (multi-line: leading |, trailing op or ( ); _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n)], [e for x in xs for y in range(x)], [e for (x, z) in pairs] (a mesh list pipes as its union; add/cut/union([..])); # or line-start // comments; math +-*/ // % sqrt sin cos tan asin acos atan atan2 abs pi; a if c else b (lazy), < > <= >= == != and or not; list+list, str+str or str+num ("tile_"+i), xs[i], a, b = [..], len sum; assert cond[, "msg"] fails the run (assert clearance(lid, base) >= 0.25); last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
+name = expr | op (multi-line: leading |, trailing op or ( ); _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n)], [e for x in xs for y in range(x)], [e for (x, z) in pairs] (a mesh list pipes as its union; add/cut/union([..])); # or line-start // comments; math +-*/ // % sqrt sin cos tan asin acos atan atan2 abs pi; a if c else b (lazy), < > <= >= == != and or not; list+list, str+str or str+num ("tile_"+i), xs[i], a, b = [..], len sum; assert cond[, "msg"] fails the run (assert clearance(lid, base) >= 0.25); expect(part, size=(x,y,z), fits=other, clearance="snug", min_wall=1.2, on_bed=true, printable="a1") -> EXPECT: n/n ok or FAIL+fix; last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
 Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz)):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r,segs=32,rings=) icosphere(r,subdiv=1) torus(R,r,segs=32,rings=) pipe(ro,ri,h)
 revolve(profile,segs=32) [(r,z) pairs or bezier/spline(...) of them] extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=radius)

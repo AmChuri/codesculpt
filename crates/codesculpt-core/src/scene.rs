@@ -602,6 +602,24 @@ impl Scene {
         Ok((key.as_str(), entry.features()))
     }
 
+    /// Cached wall-thickness screen of a named part (the same one `lint` and `features()` read).
+    pub fn part_wall_thickness(&self, name: &str) -> Result<Option<&WallThicknessReport>, SceneError> {
+        let entry = self
+            .parts
+            .get(name)
+            .ok_or_else(|| SceneError::UnknownPart(name.to_string(), self.part_list_str()))?;
+        Ok(entry.wall_thickness())
+    }
+
+    /// Cached count of sealed inner cavities of a named part (shells that bound a void).
+    pub fn part_sealed_cavities(&self, name: &str) -> Result<usize, SceneError> {
+        let entry = self
+            .parts
+            .get(name)
+            .ok_or_else(|| SceneError::UnknownPart(name.to_string(), self.part_list_str()))?;
+        Ok(entry.sealed_cavities())
+    }
+
     pub fn render_preview(&self, path: &Path, part_opt: Option<&str>, size: usize) -> Result<(), SceneError> {
         let mesh = self.merged_mesh(part_opt)?;
         crate::render::render_quad_png(&mesh, path, size).map_err(SceneError::OpFailed)
