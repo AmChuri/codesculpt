@@ -203,6 +203,10 @@ pub struct Observation {
     pub params: Vec<crate::params::Param>,
 }
 
+/// Extra filesystem-import roots. A struct (not a boxed slice) so `Option<Box<_>>` is one word.
+#[derive(Debug, Clone)]
+struct ImportRoots(Vec<std::path::PathBuf>);
+
 #[derive(Debug, Clone)]
 pub struct Scene {
     parts: BTreeMap<String, Arc<CachedPart>>,
@@ -239,8 +243,8 @@ pub struct Scene {
     pub allow_fs_import: bool,
     pub fs_import_root: Option<std::path::PathBuf>,
     /// Additional allowed root directories for filesystem imports (e.g. repeatable MCP `--root`).
-    /// Boxed to keep `Scene` compact in enums (`LoadedGeometry` / `LoadedCadInput`).
-    fs_import_roots: Option<Box<[std::path::PathBuf]>>,
+    /// Behind one thin pointer to keep `Scene` compact in enums (`LoadedGeometry` / `LoadedCadInput`).
+    fs_import_roots: Option<Box<ImportRoots>>,
     pub max_faces_per_part: usize,
     pub max_statements: usize,
     pub assets: BTreeMap<String, Vec<u8>>,
@@ -356,13 +360,13 @@ impl Scene {
         self.fs_import_roots = if roots.is_empty() {
             None
         } else {
-            Some(roots.into_boxed_slice())
+            Some(Box::new(ImportRoots(roots)))
         };
     }
 
     /// Additional allowed root directories for filesystem imports.
     pub fn fs_import_roots(&self) -> &[std::path::PathBuf] {
-        self.fs_import_roots.as_deref().unwrap_or(&[])
+        self.fs_import_roots.as_deref().map_or(&[], |roots| roots.0.as_slice())
     }
 
     /// Compact verification/export freshness summary for agents and supervising Watchers.
