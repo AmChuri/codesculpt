@@ -28,6 +28,13 @@
   script replaces them instead of adding more; `del("light:*")`, `del("camera")`, `del("world")`
   remove them. A script without them renders exactly as before. Example:
   `examples/scene/lit_product.sculpt`.
+- Animation: one `animate()` line (48 frames at 24 fps; `frames=`, `fps=`, `seconds=`,
+  `turntable=true`) re-runs the script per frame with `t` (seconds), `frame`, `frames` and `fps`;
+  helpers `lerp`, `ease`, `pingpong`, `wave`. `--render clip.gif`, `clip.studio.gif`
+  (path-traced), `clip.y4m` or a numbered PNG sequence; `--frames`, `--fps`, `--turntable` on the
+  CLI. `camera()`, `light()` and `world()` are re-evaluated per frame, so a camera can orbit.
+  Own GIF and Y4M writers (no new dependencies). The hosted MCP server returns clips as download
+  links and refuses path-traced clips (30 s limit). Examples in `examples/animation/`.
 - Photo textures: `mat("oak", map="oak.jpg")` (box-projected, tile size from the part), or
   `maps="oak"` for a downloaded set (`_color`/`_rough`/`_normal`/`_bump`, JPEG or PNG), with
   `rough_map=`, `bump_map=`, `normal_map=`, `bump=`, `tile=` and `project="uv"`. `.studio.png`
@@ -70,6 +77,8 @@
   #906); NURBS degree and STEP knot multiplicities are bounded before allocating (upstream #682);
   the npm library reads wasm32 pointers above 2 GiB correctly (upstream #816).
 - MCP `export` of a `.studio.png` ran the quick preview renderer; it now runs the path tracer.
+- Loading the same texture picture from two threads at once could give two separate decoded
+  copies; the first decode is now shared.
 - The repair hints for `cboreHole(...)` and `cskHole(...)` never showed (the name was lowercased
   before matching).
 - Scripts with Windows line endings (CRLF): `\` line continuation works, and strings that span a
