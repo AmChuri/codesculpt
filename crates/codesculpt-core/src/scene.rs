@@ -444,6 +444,41 @@ impl Scene {
         std::fs::read(&p).map_err(|e| format!("cannot read '{path_or_key}': {e}"))
     }
 
+    /// File names in `dir` (`""` = the current folder, else ending in `/`) for `mat(maps=...)`:
+    /// attached asset keys under that prefix, plus the folder's files when file access is allowed
+    /// (inside the `--root` folders).
+    pub fn list_asset_dir(&self, dir: &str) -> Result<Vec<String>, String> {
+        let mut out: Vec<String> = self
+            .assets
+            .keys()
+            .filter_map(|k| k.strip_prefix(dir))
+            .filter(|rest| !rest.is_empty() && !rest.contains(['/', '\\']))
+            .map(str::to_string)
+            .collect();
+        if self.allow_fs_import {
+            let folder = if dir.is_empty() { "." } else { dir };
+            let p = self.resolve_import_path(folder)?;
+            match std::fs::read_dir(&p) {
+                Ok(rd) => {
+                    for e in rd.flatten().take(20_000) {
+                        if e.path().is_file() {
+                            if let Some(n) = e.file_name().to_str() {
+                                out.push(n.to_string());
+                            }
+                        }
+                    }
+                }
+                Err(e) if out.is_empty() => return Err(format!("cannot read folder '{folder}': {e}")),
+                Err(_) => {}
+            }
+        } else if out.is_empty() {
+            return Err("filesystem access is disabled in sandboxed mode; upload the texture files in request assets".into());
+        }
+        out.sort();
+        out.dedup();
+        Ok(out)
+    }
+
     fn resolve_import_path(&self, path_or_key: &str) -> Result<std::path::PathBuf, String> {
         if !self.allow_fs_import {
             return Err(format!(
@@ -745,6 +780,13 @@ impl Scene {
         self.export_scene_glb_bytes_with_options(opts)
     }
 
+    /// The GLB embedded in the HTML viewer: Y-up, with textured materials drawn in their maps'
+    /// mean colours (the viewer does not sample pictures).
+    pub fn export_viewer_glb_bytes(&self) -> Result<Vec<u8>, SceneError> {
+        let opts = GlbSceneOptions { yup: true, textures: false, ..Default::default() };
+        self.export_scene_glb_bytes_with_options(opts)
+    }
+
     /// Export ALL named scene parts and lightweight instances with explicit `GlbSceneOptions`
     /// (including opt-in `EXT_mesh_gpu_instancing` via the quantized `int4` packaging policy).
     pub fn export_scene_glb_bytes_with_options(&self, opts: GlbSceneOptions) -> Result<Vec<u8>, SceneError> {
@@ -916,7 +958,7 @@ impl Scene {
             }
             "png" => self.render_preview_scene_bytes(512),
             "html" | "htm" => {
-                let glb = self.export_scene_glb_bytes(true)?;
+                let glb = self.export_viewer_glb_bytes()?;
                 let (label, mpu) = (self.unit.symbol(), self.unit.meters_per_unit());
                 let names = self.part_names().join(", ");
                 Ok(crate::viewer::viewer_html(

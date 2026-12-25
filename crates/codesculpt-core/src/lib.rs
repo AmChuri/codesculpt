@@ -51,6 +51,7 @@ pub mod spatial;
 pub mod step_brep;
 pub mod studio;
 pub mod svg_outline;
+pub mod texture;
 pub mod polyfill;
 pub mod trace;
 pub mod ttf;

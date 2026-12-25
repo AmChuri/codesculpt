@@ -997,6 +997,14 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
             "double_sided",
             "faces",
             "tag",
+            "map",
+            "rough_map",
+            "bump_map",
+            "normal_map",
+            "maps",
+            "bump",
+            "tile",
+            "project",
         ],
         "mirror" => &["axis", "union"],
         "pattern_linear" | "array" => &["count", "n", "step", "union"],
@@ -4326,16 +4334,60 @@ impl<'a> Parser<'a> {
                 ] {
                     self.warn_clamped_once(line, msg);
                 }
+                // photo maps: map=, rough_map=, bump_map=, normal_map=, maps= (a whole set), bump=, tile=, project=
+                let kstr = |k: &str| -> Result<Option<String>, String> { kw.get(k).map(|v| v.as_str(&ctx).map(str::to_string)).transpose() };
+                let knum = |k: &str| -> Result<Option<f64>, String> { kw.get(k).map(|v| v.as_num(&ctx)).transpose() };
+                let tex_args = codesculpt_core::texture::TexArgs {
+                    map: kstr("map")?,
+                    rough_map: kstr("rough_map")?,
+                    bump_map: kstr("bump_map")?,
+                    normal_map: kstr("normal_map")?,
+                    maps: kstr("maps")?,
+                    bump: knum("bump")?,
+                    tile: knum("tile")?,
+                    project: kstr("project")?,
+                    tint: colour_arg.is_some().then_some([rgba[0], rgba[1], rgba[2]]),
+                    roughness: kw.get("roughness").or_else(|| kw.get("r")).or_else(|| pos.get(3)).is_some().then_some(roughness.clamp(0.0, 1.0)),
+                };
+                let tex = if tex_args.any() {
+                    let scene = &self.scene;
+                    let has_uvs = mesh.faces.iter().any(|f| f.uvs.len() == f.verts.len() && !f.uvs.is_empty());
+                    let (maps, note) = codesculpt_core::texture::build(
+                        &tex_args,
+                        mesh.aabb(),
+                        has_uvs,
+                        &|p| scene.load_asset_bytes(p),
+                        &|d| scene.list_asset_dir(d),
+                    )
+                    .map_err(|e| format!("{ctx}: {e}"))?;
+                    self.scene.push_note(format!("line {line}: mat(\"{mname}\") {note}"));
+                    Some(Box::new(maps))
+                } else if let Some(k) = ["bump", "tile", "project"].into_iter().find(|k| kw.contains_key(*k)) {
+                    return Err(format!("{ctx}: {k}= needs a picture: add map=\"photo.jpg\" (or maps=\"set_name\" for a downloaded set)"));
+                } else {
+                    None
+                };
+                // the maps' mean colour and roughness stand in where textures are not drawn (3MF, slicer slots)
+                let (mut base_rgb, mut base_rough) = ([rgba[0], rgba[1], rgba[2]], roughness.clamp(0.0, 1.0));
+                if let Some(t) = &tex {
+                    if let Some(c) = t.mean_srgb() {
+                        base_rgb = c;
+                    }
+                    if let Some(r) = t.mean_rough() {
+                        base_rough = r;
+                    }
+                }
                 let mat = codesculpt_core::Material {
                     name: mname,
-                    color: rgba,
+                    color: [base_rgb[0], base_rgb[1], base_rgb[2], rgba[3]],
                     metallic: metallic.clamp(0.0, 1.0),
-                    roughness: roughness.clamp(0.0, 1.0),
+                    roughness: base_rough,
                     emissive,
                     emissive_strength: emissive_strength.max(0.0),
                     transmission: transmission.clamp(0.0, 1.0),
                     ior: ior.clamp(1.0, 3.0),
                     double_sided,
+                    tex,
                 };
                 if (pos.len() == 1 || (pos.is_empty() && kw.contains_key("name")))
                     && kw

@@ -93,6 +93,8 @@ struct Mat {
     albedo: Vec3, // linear
     metal: f64,
     rough: f64,
+    /// photo maps: index into the render's texture shaders
+    tex: Option<usize>,
 }
 
 struct Tri {
@@ -102,6 +104,8 @@ struct Tri {
     /// Per-corner linear albedo from `vcolor()` (times the material colour, as glTF `COLOR_0`
     /// times `baseColorFactor`); `None` uses the material albedo.
     c: Option<[Vec3; 3]>,
+    /// Corner UVs, for photo maps with `project="uv"`.
+    uv: Option<[[f32; 2]; 3]>,
 }
 
 // ---------------------------------------------------------------- BVH
@@ -395,6 +399,26 @@ fn sample_dir(m: &Mat, n: Vec3, v: Vec3, rng: &mut Rng) -> Option<(Vec3, Vec3)> 
     Some((l, bsdf(m, n, v, l) * (1.0 / pdf)))
 }
 
+/// Photo maps at a hit: albedo times the colour map, roughness from its map, and the bump- or
+/// normal-mapped shading normal `n` (already facing the viewer `v`), kept off grazing angles.
+fn tex_hit(sh: &crate::texture::TexShader<'_>, mut m: Mat, n: Vec3, p: Vec3, v: Vec3, t: &Tri, b: [f64; 3]) -> (Mat, Vec3) {
+    let uvh = t.uv.map(|uv| {
+        let (du, dv) = crate::texture::tri_uv_axes(t.p, uv);
+        let at = |k: usize| f64::from(uv[0][k]) * b[0] + f64::from(uv[1][k]) * b[1] + f64::from(uv[2][k]) * b[2];
+        crate::texture::UvHit { uv: [at(0), at(1)], du, dv }
+    });
+    let s = sh.shade(p, n, uvh.as_ref());
+    if let Some(a) = s.albedo {
+        m.albedo = mulv(m.albedo, a);
+    }
+    if let Some(r) = s.rough {
+        m.rough = r.clamp(0.04, 1.0);
+    }
+    let nv = s.n.dot(v);
+    let n = if nv < 0.05 { (s.n + v * (0.05 - nv)).normalized() } else { s.n };
+    (m, n)
+}
+
 fn tonemap(c: Vec3) -> [u8; 3] {
     let f = |x: f64| {
         // ACES fitted curve, then sRGB
@@ -416,6 +440,7 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
     // ---- triangles, materials, smooth normals (corners share a normal only across soft edges)
     let mut mats: Vec<Mat> = Vec::new();
     let mut tris: Vec<Tri> = Vec::new();
+    let mut tex_maps: Vec<crate::texture::TexMaps> = Vec::new();
     for mesh in meshes {
         let m = mesh.triangulated();
         let base = mats.len();
@@ -424,13 +449,21 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                 albedo: Vec3::new(0.62, 0.64, 0.68),
                 metal: 0.0,
                 rough: 0.5,
+                tex: None,
             });
         }
         for mt in &m.materials {
+            let tex = mt.tex.as_ref().map(|t| {
+                tex_maps.push((**t).clone());
+                tex_maps.len() - 1
+            });
+            // a colour map carries the colour (its tint is applied when it is sampled)
+            let white = mt.tex.as_ref().is_some_and(|t| t.color.is_some());
             mats.push(Mat {
-                albedo: Vec3::new(srgb2lin(mt.color[0]), srgb2lin(mt.color[1]), srgb2lin(mt.color[2])),
+                albedo: if white { Vec3::new(1.0, 1.0, 1.0) } else { Vec3::new(srgb2lin(mt.color[0]), srgb2lin(mt.color[1]), srgb2lin(mt.color[2])) },
                 metal: f64::from(mt.metallic).clamp(0.0, 1.0),
                 rough: f64::from(mt.roughness).clamp(0.04, 1.0),
+                tex,
             });
         }
         let fnrm: Vec<Vec3> = m
@@ -472,11 +505,13 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                 };
                 [lin(f.colors[0]), lin(f.colors[1]), lin(f.colors[2])]
             });
+            let uv = (mats[mid].tex.is_some() && f.uvs.len() == f.verts.len() && f.uvs.len() >= 3).then(|| [f.uvs[0], f.uvs[1], f.uvs[2]]);
             tris.push(Tri {
                 p: [m.verts[f.verts[0]], m.verts[f.verts[1]], m.verts[f.verts[2]]],
                 n: ns,
                 m: mid,
                 c,
+                uv,
             });
         }
     }
@@ -566,7 +601,9 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
         albedo: if dark { Vec3::new(0.02, 0.02, 0.022) } else { Vec3::new(0.74, 0.74, 0.76) },
         metal: 0.0,
         rough: 0.9,
+        tex: None,
     };
+    let shaders: Vec<crate::texture::TexShader<'_>> = tex_maps.iter().map(crate::texture::TexShader::new).collect();
     // what camera rays see behind the part (and where the floor fades to); bounce rays see env()
     let backdrop = if dark { Vec3::new(0.02, 0.0207, 0.0247) } else { Vec3::new(0.93, 0.93, 0.95) };
     let walls = if dark { 0.3 } else { 1.0 };
@@ -580,7 +617,7 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
     };
     // per pixel: HDR colour, first-hit normal and depth (guides for the denoiser)
     type Px = (Vec3, Vec3, f64, Vec3);
-    let (tris, bvh, mats, lights, floor_mat) = (&tris, &bvh, &mats, &lights, &floor_mat);
+    let (tris, bvh, mats, lights, floor_mat, shaders) = (&tris, &bvh, &mats, &lights, &floor_mat, &shaders);
     // rows tid, tid + threads, ... of the image
     let render_rows = move |tid: usize, threads: usize| -> Vec<(usize, Vec<Px>)> {
         let mut out: Vec<(usize, Vec<Px>)> = Vec::new();
@@ -615,7 +652,7 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                                 if gn.dot(d) > 0.0 {
                                     n = -n;
                                 }
-                                let m = match t.c {
+                                let mut m = match t.c {
                                     // vertex colours: blend the corners' linear albedo at the hit
                                     Some(c) => Mat {
                                         albedo: c[0] * w0 + c[1] * hh.u + c[2] * hh.v,
@@ -623,7 +660,11 @@ pub fn render_rgb(meshes: &[&PolyMesh], o: &StudioOpts) -> Result<Vec<u8>, Strin
                                     },
                                     None => mats[t.m],
                                 };
-                                (org + d * hh.t, n, m)
+                                let hp = org + d * hh.t;
+                                if let Some(ti) = m.tex {
+                                    (m, n) = tex_hit(&shaders[ti], m, n, hp, -d, t, [w0, hh.u, hh.v]);
+                                }
+                                (hp, n, m)
                             }
                             _ if tf < f64::MAX && tf > 0.0 => {
                                 let fp = org + d * tf;
