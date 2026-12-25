@@ -146,7 +146,9 @@ function checkAssetParts(parts, where) {
   assert.deepEqual(size("l"), [10, 10, 10], `${where}: load("tet.stl")`);
   assert.ok(parts.d?.tags?.displaced > 0, `${where}: displace("blob.png")`);
   assert.deepEqual(size("c"), [12, 6, 1], `${where}: load_csv("rows.csv") and load_json("cfg.json")`);
-  assert.deepEqual(size("g"), [10, 5, 10], `${where}: heightfield("dem.asc")`);
+  // 5 x 2 x z_scale = 10 high over a floor a hair under the lowest (NODATA = 0) cell
+  assert.deepEqual(size("g").slice(0, 2), [10, 5], `${where}: heightfield("dem.asc")`);
+  assert.ok(Math.abs(parts.g.size[2] - 10) <= 0.011, `${where}: heightfield("dem.asc") height ${parts.g.size[2]}`);
 }
 
 try {
@@ -291,7 +293,7 @@ section(flange, 0.0)
   assert.throws(() => s.exportSceneBytes("blend"), (error) => {
     const [message, supported] = error.message.split("(supported: ");
     assert.match(message, /unsupported scene export extension '\.blend'/);
-    assert.equal(supported, ".glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .html, .ply, .off, .amf, .x3d, .dae, .usda, .usdz)");
+    assert.equal(supported, ".glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .pdf, .html, .ply, .off, .amf, .x3d, .dae, .usda, .usdz)");
     return true;
   });
   assert.ok(s.tx("rollback", "v1").includes("parts=1"));
