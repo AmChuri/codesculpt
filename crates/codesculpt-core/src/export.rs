@@ -278,7 +278,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
     let num_groups = if has_mats { mesh.materials.len() } else { 1 };
     let mut group_has_uvs = vec![false; num_groups];
     let mut group_has_colors = vec![false; num_groups];
-    let mut group_face_counts = vec![0usize; num_groups];
+    let mut group_tri_counts = vec![0usize; num_groups];
     // photo-textured materials get UVs from their projection on every face
     let group_tex: Vec<Option<&crate::texture::TexMaps>> =
         (0..num_groups).map(|g| mesh.materials.get(g).and_then(|m| m.tex.as_deref())).collect();
@@ -291,7 +291,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
         } else {
             0
         };
-        group_face_counts[gid] += 1;
+        group_tri_counts[gid] += f.verts.len().saturating_sub(2);
         if !f.uvs.is_empty() && f.uvs.len() == f.verts.len() {
             group_has_uvs[gid] = true;
         }
@@ -342,8 +342,11 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
     }
 
     impl GroupBuilder {
-        fn with_face_hint(nf: usize, has_uvs: bool, has_cols: bool) -> Self {
-            let v_est = nf * 4;
+        fn with_counts(n_tris: usize, mesh_verts: usize, has_uvs: bool, has_cols: bool) -> Self {
+            // Right-size reservations from actual triangle/vertex counts instead of `4 * faces`,
+            // avoiding ~2 GiB of empty weld-table/key capacity on multi-million-triangle meshes
+            // (upstream #820). The tables still grow on demand.
+            let v_est = (n_tris / 2 + 2).min(mesh_verts.max(1)).max(4);
             let cap = (v_est * 2).next_power_of_two().max(64);
             Self {
                 positions: Vec::with_capacity(v_est),
@@ -358,7 +361,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                 } else {
                     Vec::new()
                 },
-                indices: Vec::with_capacity(nf * 6),
+                indices: Vec::with_capacity(n_tris * 3),
                 bmin: [f32::INFINITY; 3],
                 bmax: [f32::NEG_INFINITY; 3],
                 keys: Vec::with_capacity(v_est),
@@ -385,8 +388,9 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
 
     let mut groups: Vec<GroupBuilder> = (0..num_groups)
         .map(|gid| {
-            GroupBuilder::with_face_hint(
-                group_face_counts[gid],
+            GroupBuilder::with_counts(
+                group_tri_counts[gid],
+                mesh.verts.len(),
                 group_has_uvs[gid],
                 group_has_colors[gid],
             )
