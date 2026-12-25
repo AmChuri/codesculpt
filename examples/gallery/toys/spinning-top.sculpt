@@ -6,3 +6,7 @@ body = revolve(_prof, segs=96) | cut(cyl(3 + fit("press"), 10, segs=48, z0=-1))
   | color(0.9, 0.25, 0.3)
 stem = cyl(3, 22, segs=48, z0=0) | fillet(top_rim, 1) | add(cyl(6, 3, segs=48, z0=0) | fillet(1))
   | move(R + 12, 0, 0) | color(0.95, 0.8, 0.2)
+_in = stem | move(-R - 12, 0, -13)                  # the stem pushed into the body
+expect(_in, fits=body, clearance="press")
+expect(body, on_bed=true, holes=1, hole=6.2)
+expect(stem, on_bed=true)

@@ -5,15 +5,20 @@
 //! - `compact` (`CodeSculpt-DSL`): Positional line-oriented notation
 //!   (`new f box 4 2 .4` / `sub f cyl .5 1 @ ...`).
 
+pub mod anim;
 mod arrange_ops;
 mod bare_expr;
 pub mod compact;
 mod curve_profile;
+pub mod expect;
+mod fab_ops;
 mod pipe_expr;
 pub mod pipeline;
 mod repair;
+mod stage_ops;
 
 use codesculpt_core::{Observation, Scene, SceneError};
+pub use expect::{ExpectCheck, ExpectReport, PrintCheck};
 use std::fmt;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
@@ -27,6 +32,9 @@ pub enum LangError {
         reason: String,
     },
     Message(String),
+    /// A failed `expect()` check in a strict-expect run (`--strict-expect`, MCP `strict_expect`):
+    /// the script ran, then was rolled back. Holds the EXPECT lines.
+    ExpectFailed(String),
 }
 
 impl LangError {
@@ -45,6 +53,11 @@ impl LangError {
     pub fn is_invariant_violation(&self) -> bool {
         matches!(self, Self::InvariantViolation { .. })
     }
+
+    /// The script evaluated, but a strict-expect run had a failed `expect()` check.
+    pub fn is_expect_failure(&self) -> bool {
+        matches!(self, Self::ExpectFailed(_))
+    }
 }
 
 impl fmt::Display for LangError {
@@ -58,7 +71,7 @@ impl fmt::Display for LangError {
                 f,
                 "{context}: invariant violation on '{part}': {reason} (auto-rolled back)"
             ),
-            Self::Message(msg) => f.write_str(msg),
+            Self::Message(msg) | Self::ExpectFailed(msg) => f.write_str(msg),
         }
     }
 }
@@ -103,6 +116,55 @@ pub fn eval_script_typed(
     eval_script_with_unit_typed(scene, dialect, src, None)
 }
 
+/// Options of [`eval_script_opts`]. The default is a plain eval: no unit, `expect()` report-only,
+/// no print checker.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EvalOptions {
+    /// Starting unit, applied inside the same undo/rollback boundary as the script.
+    pub unit: Option<codesculpt_core::Unit>,
+    /// A failed `expect()` check fails the run (rolled back, [`LangError::ExpectFailed`])
+    /// instead of only being reported.
+    pub strict_expect: bool,
+    /// Runs `expect(..., printable=)`. Without it those checks are reported as skipped.
+    pub print_check: Option<PrintCheck>,
+}
+
+/// Evaluate a script with [`EvalOptions`], returning the observation and the `expect()` results.
+/// The observation text ends with the `EXPECT` lines when the script has any `expect()`; a script
+/// without one gives the same observation as [`eval_script_typed`].
+pub fn eval_script_opts(
+    scene: &mut Scene,
+    dialect: Dialect,
+    src: &str,
+    opts: &EvalOptions,
+) -> Result<(Observation, ExpectReport), LangError> {
+    // Scripts pasted from editors/agents often carry a UTF-8 BOM; it is not geometry.
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+    match eval_script_core(scene, dialect, src, opts) {
+        Err(LangError::Message(msg)) if dialect == Dialect::Pipe => {
+            // The failed transaction already rolled `scene` back to its pre-eval state.
+            let base = scene.clone();
+            // A fix only has to make the script run: expect() results do not matter, and the
+            // print check is too slow for the repair budget.
+            let check_opts = EvalOptions { strict_expect: false, print_check: None, ..*opts };
+            #[cfg(not(target_arch = "wasm32"))]
+            let started = Instant::now();
+            Err(LangError::Message(repair::annotate(src, msg, |patched| {
+                // Verification re-runs the script; heavy scripts keep the plain error.
+                #[cfg(not(target_arch = "wasm32"))]
+                if started.elapsed() > REPAIR_TIME_BUDGET {
+                    return Err("repair budget spent".to_string());
+                }
+                let mut scratch = base.clone();
+                eval_script_core(&mut scratch, dialect, patched, &check_opts)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            })))
+        }
+        other => other,
+    }
+}
+
 /// Apply an optional starting unit inside the same undo/rollback boundary as the script.
 pub fn eval_script_with_unit(
     scene: &mut Scene,
@@ -123,28 +185,8 @@ pub fn eval_script_with_unit_typed(
     src: &str,
     unit: Option<codesculpt_core::Unit>,
 ) -> Result<Observation, LangError> {
-    // Scripts pasted from editors/agents often carry a UTF-8 BOM; it is not geometry.
-    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
-    match eval_script_core(scene, dialect, src, unit) {
-        Err(LangError::Message(msg)) if dialect == Dialect::Pipe => {
-            // The failed transaction already rolled `scene` back to its pre-eval state.
-            let base = scene.clone();
-            #[cfg(not(target_arch = "wasm32"))]
-            let started = Instant::now();
-            Err(LangError::Message(repair::annotate(src, msg, |patched| {
-                // Verification re-runs the script; heavy scripts keep the plain error.
-                #[cfg(not(target_arch = "wasm32"))]
-                if started.elapsed() > REPAIR_TIME_BUDGET {
-                    return Err("repair budget spent".to_string());
-                }
-                let mut scratch = base.clone();
-                eval_script_core(&mut scratch, dialect, patched, unit)
-                    .map(|_| ())
-                    .map_err(|e| e.to_string())
-            })))
-        }
-        other => other,
-    }
+    let opts = EvalOptions { unit, ..EvalOptions::default() };
+    eval_script_opts(scene, dialect, src, &opts).map(|(obs, _)| obs)
 }
 
 /// Wall-clock cap on verifying fixes for one failed eval.
@@ -155,21 +197,23 @@ fn eval_script_core(
     scene: &mut Scene,
     dialect: Dialect,
     src: &str,
-    unit: Option<codesculpt_core::Unit>,
-) -> Result<Observation, LangError> {
+    opts: &EvalOptions,
+) -> Result<(Observation, ExpectReport), LangError> {
     #[cfg(not(target_arch = "wasm32"))]
     let t0 = Instant::now();
     let prev = scene.invariants_map();
-    scene.with_transaction(|sc| {
-        if let Some(unit) = unit {
+    let report = scene.with_transaction(|sc| {
+        if let Some(unit) = opts.unit {
             sc.unit = unit;
             sc.unit_set = true;
         }
         sc.take_notes();
         sc.take_warnings();
-        match dialect {
-            Dialect::Pipe => pipeline::eval_pipe_typed(sc, src),
-            Dialect::Compact => compact::eval_compact(sc, src).map_err(|e| {
+        // `animate(...)` belongs to this run only, not to later evals of a session
+        sc.anim.request = None;
+        let report = match dialect {
+            Dialect::Pipe => pipeline::eval_pipe_report(sc, src, opts.print_check)?,
+            Dialect::Compact => compact::eval_compact(sc, src).map(|()| ExpectReport::default()).map_err(|e| {
                 if is_invariant_violation_err(&e) {
                     LangError::InvariantViolation {
                         context: String::new(),
@@ -179,17 +223,25 @@ fn eval_script_core(
                 } else {
                     LangError::Message(e)
                 }
-            }),
+            })?,
+        };
+        if opts.strict_expect && !report.all_ok() {
+            return Err(LangError::ExpectFailed(report.strict_error()));
         }
+        Ok(report)
     })?;
     #[cfg(not(target_arch = "wasm32"))]
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     #[cfg(target_arch = "wasm32")]
     let ms = 0.0;
-    let obs = scene.observe(ms, Some(&prev));
+    let mut obs = scene.observe(ms, Some(&prev));
+    if !report.is_empty() {
+        obs.text.push('\n');
+        obs.text.push_str(&report.text());
+    }
     scene.take_notes();
     scene.take_warnings();
-    Ok(obs)
+    Ok((obs, report))
 }
 
 /// Returns true when an `eval_script` error string originated from a strict manifold/invariant
@@ -201,8 +253,8 @@ pub fn is_invariant_violation_err(err: &str) -> bool {
 /// Formal GBNF grammar for zero-syntax-error constrained decoding (llama.cpp / XGrammar / vLLM).
 pub const SPEC_PIPE_GBNF: &str = include_str!("../../../grammar/codesculpt_pipe.gbnf");
 
-/// Concise reference for CodeSculpt-Pipe (~830 o200k tokens).
-/// It is part of the MCP `eval` tool description (the four tools are ~1,280 o200k tokens in all), so it
+/// Concise reference for CodeSculpt-Pipe (~1,040 o200k tokens).
+/// It is part of the MCP `eval` tool description (the four tools are ~1,520 o200k tokens in all), so it
 /// stays short; advanced topics load on demand via `spec_topic`.
 pub const SPEC_PIPE: &str = r#"CodeSculpt-Pipe (Z-up, watertight, default m; scalars persist):
 name = expr | op (multi-line: leading |, trailing op or ( ); _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n)], [e for x in xs for y in range(x)], [e for (x, z) in pairs] (a mesh list pipes as its union; add/cut/union([..])); # or line-start // comments; math +-*/ // % sqrt sin cos tan asin acos atan atan2 abs pi; a if c else b (lazy), < > <= >= == != and or not; list+list, str+str or str+num ("tile_"+i), xs[i], a, b = [..], len sum; assert cond[, "msg"] fails the run (assert clearance(lid, base) >= 0.25); last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
@@ -214,8 +266,11 @@ Ops (| or op(m,...); add/cut take at=, fillet=r rounds their seam):
 add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
 bevel(edges,w,segs=1) fillet(edges,r) chamfer(edges,w) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
-mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst)"#;
+mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false,map="wood.jpg"|maps="oak",bump=1,tile=) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
+Shot: camera("hero"|iso|front|top) or camera(at, look, fov=35); lights("studio"|product|rim|outdoor|night); light("area"|point|spot|sun, at=, power=W); world("white"|dark|sky, hdri="x.hdr")
+Check: expect(lid, fits=base, clearance="slip"), expect(p, size=(x,y,z), min_wall=1.2, on_bed=true, printable="a1") -> EXPECT n/n ok or FAIL+fix lines; keys: topic expect
+Animate: animate(frames=48,fps=24,seconds=,turntable=false); per frame t(s) frame frames fps; lerp(a,b,x) ease(x) pingpong(x) wave(period); out x.gif|x.studio.gif|x.y4m.
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print,lithophane,emboss,split_for_bed,layer_colors) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -242,7 +297,15 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "inst" | "instance" => Some("inst(proto, at=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=, group=, name=)"),
         "arrange" => Some("arrange(parts=all, printer=\"a1\" | bed=(w, d), gap=5, plate=1, rotate=true, tower=auto)"),
         "copies" => Some("copies(part_or_group, n, gap=5)"),
+        "camera" => Some("camera(\"iso\"|\"hero\"|\"front\"|\"back\"|\"left\"|\"right\"|\"top\", fov=35, part=) or camera(at, look, fov=35, up=(0,0,1), ortho=false, scale=) or camera(dir=(x,y,z))"),
+        "light" => Some("light(\"area\"|\"point\"|\"spot\"|\"sun\", at=, look=, dir=, power=W, strength=, color=(r,g,b), size=, shape=\"rect\"|\"disc\", angle=, name=)"),
+        "lights" => Some("lights(\"studio\"|\"product\"|\"rim\"|\"outdoor\"|\"night\"|\"none\")"),
+        "world" => Some("world(\"studio\"|\"dark\"|\"white\"|\"sky\", color=, strength=1, hdri=\"x.hdr\", rotate=0, backdrop=true)"),
         "print" => Some("part = part | print(layer=0.12, infill=15, walls=3, top=, bottom=, ironing=true, support=, brim=, pattern=\"gyroid\") or print(part, ...)"),
+        "lithophane" => Some("lithophane(\"photo.png\", width=100, t_min=0.8, t_max=3, shape=\"flat\"|\"curved\"|\"cylinder\", border=3, invert=false, stand=true, angle=120, d=, gamma=0.7, res=600)"),
+        "emboss" | "deboss" => Some("part | emboss(\"Text\", on=\"side\"|\"front\"|\"back\"|\"left\"|\"right\"|\"top\"|\"bottom\", at=, height=, depth=0.6, font=) (deboss: same, cut in)"),
+        "split_for_bed" => Some("split_for_bed(part, printer=\"a1\" | bed=(w, d, h), pegs=true, clearance=\"slip\"|mm, max_parts=, peg_d=5, gap=5, label=true)"),
+        "layer_colors" => Some("layer_colors([(0, \"white\"), (3.2, \"red\"), (6, \"black\")], layer=)"),
         _ => None,
     }
 }
@@ -268,10 +331,14 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `outline(\"f.svg\", z0, z1, width=)` — SVG shapes/text; `heightmap(\"img.png\", width=, depth=1, base=1)` — picture relief\n\
              - `trace(\"img.png\", z0, z1, width=, threshold=\"auto\", invert=false, smooth=0, simplify=, min_area=, stroke=, holes=true)` — extrude the dark shapes of a drawing/logo/silhouette (PNG; transparent = background; invert=true for light shapes); `stroke=2.4` draws every line of line art 2.4 wide (pencil drawing -> stencil); `min_area` drops specks\n\
              - Bambu: `--out name.bambu.3mf` -> one filament slot per part colour (order of first use), parts in the same `group(\"x\")` become one multi-part object; `color_change(z, slot)` adds a layer colour swap\n\
+             - `layer_colors([(0, \"white\"), (3.2, \"red\"), (6, \"black\")])` — one-nozzle colour swaps by height for the whole print (heights snap to layer tops and the note says where; Bambu/Orca filament change + PrusaSlicer M600 in the `.bambu.3mf`; one colour per part)\n\
+             - `lithophane(\"photo.png\", width=100, t_min=0.8, t_max=3, shape=\"flat\"|\"curved\"|\"cylinder\", border=3, invert=false, stand=true)` — backlit photo panel, dark = thick; stands upright as built; print 100% infill, layer 0.12, white PLA\n\
+             - `| emboss(\"ADA\", on=\"side\", at=(deg, z), height=, depth=0.6)` — raised text wrapped round a cylinder/cone/vase side or projected onto `front|back|left|right|top|bottom` (at=(x, z) etc.); `| deboss(...)` cuts it in\n\
+             - `split_for_bed(part, printer=\"a1\", pegs=true, clearance=\"slip\")` — cut a too-big part into numbered pieces that fit the bed, drilled for loose dowel pins (`<part>_pin` copies), arranged onto plates\n\
              - plates: `copies(tile, 12)` prints a part (or group) 12 times; `arrange(printer=\"a1\"|\"a1_mini\"|\"p1s\"..., bed=(w, d), gap=5)` packs every object onto beds (same face down, may turn 90 deg; full -> plate 2, 3 ...; multi-colour keeps the back-left prime tower corner) -> `.bambu.3mf` with real Bambu/Orca plates (PrusaSlicer: one bed); `codesculpt slice` reports each plate, `--plate N` slices one\n\
              - per-object slicer settings: `lid = lid | print(layer=0.12, infill=15, walls=3, top=, bottom=, ironing=true, support=, brim=, pattern=\"gyroid\")` (a prime-tower plate needs one layer height: arrange() splits them)\n\
              - viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`\n\
-             - photoreal still: `--render shot.studio.png --spp 32 --view iso|front|top`"
+             - photoreal still: `--render shot.studio.png --spp 32 --view iso|front|top`; camera(), lights() and world() set the shot (topic scene)"
         ),
         "deform" => Ok(
             "CodeSculpt-Pipe // Deform & Solidify:\n\
@@ -297,7 +364,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Bare `smooth(50)` or bare `flat()` (no part) changes the default for every part that never calls `smooth()`/`flat()`\n\
              - `unwrap(angle=45, margin=0.01)` — pure-Rust LSCM conformal UV unwrap + MaxRects atlas pack into [0,1]^2\n\
              - `vcolor(color=, low=, high=, axis=z, sun=, shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false)` — bake per-corner vertex colors (gradients, directional/toon ramps, base/underside AO) exported as glTF 2.0 `COLOR_0`\n\
-             - `decimate(ratio=0.5, faces=)` — Link-Condition QEM LOD reduction keeping WT=ok NM=0"
+             - `decimate(ratio=0.5, faces=)` — Link-Condition QEM LOD reduction keeping WT=ok NM=0\n\
+             - `mat(\"oak\", map=\"oak.jpg\", rough_map=, bump_map=, normal_map=, maps=\"oak\", bump=1, tile=auto, project=\"box\"|\"uv\")` — photo textures (JPEG/PNG), box-projected from the part size or on `unwrap()` UVs; drawn by .studio.png, .png and .glb"
         ),
         "remesh" => Ok(
             "CodeSculpt-Pipe // Remesh, Bisect & Import:\n\
@@ -315,7 +383,23 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Automatic O(V) GLB deduplication also collapses identical/translated/rotated/scaled parts into 1 shared glTF mesh automatically.\n\
              - Engine-ready GLB nodes: bare `pivot(\"base\"|\"center\"|\"origin\")` sets every node's origin (geometry is stored relative to it; world placement unchanged); per part `| pivot(\"base\")` or a hinge point `| pivot((x,y,z))` (set last). A scene that uses pivots keeps one mesh per part (no deduplication).\n\
              - Pass `scene: true` to MCP `export` (or `--scene` in `codesculpt eval` / `codesculpt render` / `codesculpt draw`) to export ALL named parts & instances together (`.glb`/`.blend` hierarchy, `.obj` `o <name>` groups, multi-`<object>` `.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg` previews). Without `--scene`, only the last-modified part exports.\n\
+             - Shot (camera, lights, world; used by `.studio.png`, the `.png` preview and `.glb`/`.html`/`.blend`; each call replaces its earlier self, so a re-run never doubles them):\n\
+               `camera(\"hero\"|\"iso\"|\"front\"|\"back\"|\"left\"|\"right\"|\"top\", fov=35, part=)` frames every part (or `part=`) from that side; `camera(dir=(1,-1,0.6))` frames from any side; `camera((x,y,z), look=(x,y,z), fov=35, up=(0,0,1))` places it; `ortho=true, scale=height` for orthographic. An explicit `--view` / `view:` wins; `--view camera` asks for it.\n\
+               `lights(\"studio\"|\"product\"|\"rim\"|\"outdoor\"|\"night\")` — a whole rig sized to the parts (a later lights() replaces it; `\"none\"` removes every light). `light(\"area\"|\"point\"|\"spot\"|\"sun\")` alone is placed and powered from the parts; set `at=`, `look=`, `dir=` (where it sits, seen from the parts), `power=` watts (sun: `strength=` W/m²), `color=`, `size=` (area: s or (w, h); `shape=\"disc\"`), `angle=` (spot cone / sun softness, degrees), `name=` (default light1, light2 ...; the same name replaces). Lights replace the built-in studio lights.\n\
+               `world(\"studio\"|\"dark\"|\"white\"|\"sky\")`, `world(color=(r,g,b), strength=1)`, or `world(hdri=\"studio.hdr\", strength=1, rotate=0)` (Radiance .hdr, equirectangular, Z up; rotate = degrees about Z; not .exr); `backdrop=false` drops the floor (an HDRI then shows behind the parts).\n\
+               Remove: `del(\"light:key\")`, `del(\"light:*\")`, `del(\"camera\")`, `del(\"world\")`.\n\
              - Prefix temporary/helper meshes with `_` (e.g. `_bar = ...`) so they stay local and do not appear in `scene.parts` or `scene: true` exports; remove an existing named part or instance set with `del(\"name\")`."
+        ),
+        "expect" | "checks" | "requirements" => Ok(
+            "CodeSculpt-Pipe // Requirements: `expect(part, key=value, ...)` measures the part where it is written. All pass: `EXPECT: n/n ok`; each miss: `EXPECT FAIL line N: <measured>, want <wanted>; <fix>`:\n\
+             - `size=(x,y,z)` (within `tol=`, default 0.1 mm), `min_size=(x,y,z)`, `max_size=(x,y,z)` — bounding box\n\
+             - `fits=other, clearance=\"slip\"|0.25|(lo,hi), axis=z` — per-side clearance in sections across `axis` over the height both share (a fit name is `fit()` ±0.05 mm; default 0.1..0.4 mm). Check fits assembled, before parts are laid out (`lidbox(..., print=false)`)\n\
+             - `touches=other` (within 0.05 mm), `no_overlap=other` (flush contact is fine)\n\
+             - `min_wall=t` — thinnest 1% of the measured walls; `volume=v|(lo,hi)`, `mass=g, density=1.24` (g/cm3) — within 1% or in the range\n\
+             - `watertight=true`, `bodies=n` (a sealed cavity is not a body), `holes=n`, `hole=d` (round bores, d within `tol`)\n\
+             - `on_bed=true` (bottom at z=0), `centered=true` (x, y centre at 0)\n\
+             - `printable=\"a1\"|\"p1s/petg\"|true` — the `--print` check of the part alone; `expect(printable=\"a1\")` checks the whole plate (CLI and codesculpt-mcp; elsewhere `EXPECT SKIP`)\n\
+             - Report-only: the run goes on. `--strict-expect` (CLI, exit 4, nothing written) or MCP `strict_expect: true` rolls the run back on a miss. `expect()` returns true/false: `assert expect(lid, fits=base)`."
         ),
         other => Err(format!("unknown spec topic '{other}' (valid: maker, deform, curves, uv, remesh, scene)")),
     }

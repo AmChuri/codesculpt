@@ -6,3 +6,8 @@ H = 26
 case, lid = lidbox(W, D, H, wall=1.8, r=20, lid=8, fit="slip", rim=0.8)
 case = case | fillet(bottom_rim, 1.5) | color(0.95, 0.55, 0.65)
 lid = lid | fillet(bottom_rim, 1.5) | color(0.98, 0.9, 0.92)
+# requirements, checked in the same run: the lid slips into the case (tested on it), both print
+_, _on = lidbox(W, D, H, wall=1.8, r=20, lid=8, fit="slip", rim=0.8, print=false)
+expect(_on, fits=case, clearance="slip")
+expect(case, size=(W, D, H), min_wall=1.6, on_bed=true)
+expect(printable="a1")

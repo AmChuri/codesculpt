@@ -250,3 +250,34 @@ fn slice_arranged_plates_with_orca_when_installed() {
     assert!(text(&o).contains("--plate 99: the project has"), "{}", text(&o));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Real OrcaSlicer: `layer_colors()` swaps reach the G-code as filament changes at the snapped
+/// heights (skipped when OrcaSlicer is not installed).
+#[test]
+fn slice_layer_colors_with_orca_when_installed() {
+    let Some(_) = orca() else {
+        eprintln!("skipped: OrcaSlicer not installed");
+        return;
+    };
+    let d = tmp("layer_colors");
+    let p = d.join("sign.sculpt");
+    std::fs::write(&p, "units(\"mm\")\nc = box(30, 30, 10) | move(0, 0, 5)\nlayer_colors([(0, \"white\"), (3.25, \"red\"), (6, \"black\")])\n").expect("write script");
+    let out = d.join("sign.gcode");
+    let o = slice(&[p.to_str().expect("utf8"), "--slicer", "orca", "--json", "--out", out.to_str().expect("utf8")], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("json");
+    assert_eq!(v["colour_changes"], 2, "{v}");
+    // the first T1 / T2 after each layer's Z_HEIGHT marker: red from the layer topping at 3.4,
+    // black from 6.2
+    let gcode = std::fs::read_to_string(&out).expect("gcode written");
+    let (mut z, mut seen) = (String::new(), Vec::new());
+    for line in gcode.lines() {
+        if let Some(h) = line.strip_prefix("; Z_HEIGHT: ") {
+            z = h.trim().to_string();
+        } else if matches!(line.trim(), "T1" | "T2") && !seen.iter().any(|(t, _)| t == line.trim()) {
+            seen.push((line.trim().to_string(), z.clone()));
+        }
+    }
+    assert_eq!(seen, vec![("T1".to_string(), "3.4".to_string()), ("T2".to_string(), "6.2".to_string())], "filament changes");
+    let _ = std::fs::remove_dir_all(&d);
+}

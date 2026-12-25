@@ -105,6 +105,8 @@ impl<'de> Deserialize<'de> for Tag {
     }
 }
 
+const IDENTITY3: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
 #[inline]
 fn default_emissive_strength() -> f32 {
     1.0
@@ -138,6 +140,10 @@ pub struct Material {
     /// Render both sides of faces (emits glTF `doubleSided: true`).
     #[serde(default)]
     pub double_sided: bool,
+    /// Photo maps (`mat(map="oak.jpg", ...)`). `color` / `roughness` then hold the maps' mean
+    /// values, for outputs without textures (3MF, slicer slots, the HTML viewer).
+    #[serde(skip)]
+    pub tex: Option<Box<crate::texture::TexMaps>>,
 }
 
 impl Default for Material {
@@ -152,6 +158,7 @@ impl Default for Material {
             transmission: 0.0,
             ior: 1.5,
             double_sided: false,
+            tex: None,
         }
     }
 }
@@ -1088,11 +1095,21 @@ impl PolyMesh {
         out
     }
 
+    /// Keep photo textures on the part after its points moved by `p' = l p + t`.
+    pub fn textures_follow(&mut self, l: &[[f64; 3]; 3], t: Vec3) {
+        for m in &mut self.materials {
+            if let Some(tx) = m.tex.as_mut() {
+                tx.follow(l, t);
+            }
+        }
+    }
+
     pub fn translate(&mut self, delta: Vec3) {
         let had_mf = self.manifold_certified();
         for v in &mut self.verts {
             *v += delta;
         }
+        self.textures_follow(&IDENTITY3, delta);
         for s in &mut self.surfaces {
             *s = s.translated(delta);
         }
@@ -1107,6 +1124,7 @@ impl PolyMesh {
             v.y *= s.y;
             v.z *= s.z;
         }
+        self.textures_follow(&[[s.x, 0.0, 0.0], [0.0, s.y, 0.0], [0.0, 0.0, s.z]], Vec3::ZERO);
         if !self.surfaces.is_empty() {
             let mut valid = Vec::with_capacity(self.surfaces.len());
             for surf in &mut self.surfaces {
@@ -1149,6 +1167,7 @@ impl PolyMesh {
         for v in &mut self.verts {
             *v = v.mul_mat3(&m);
         }
+        self.textures_follow(&m, Vec3::ZERO);
         for s in &mut self.surfaces {
             *s = s.rotated_mat3(&m);
         }

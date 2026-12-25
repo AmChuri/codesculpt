@@ -11,3 +11,5 @@ _bolt = cyl(9, 1.5, segs=32, z0=6) | add(cyl(7.5, 5, segs=6, z0=7.5)) | add(cyl(
   | add(cyl(7.5, 6, segs=6, z0=-14))
 bolts = _bolt | move(-20, -8, 0) | add(_bolt | move(20, -8, 0))
   | mat("black_oxide", color=(0.15, 0.15, 0.16), metallic=0.7, roughness=0.4)
+expect(bolts, fits=plate, clearance=0.5)            # M8 shanks in 9 mm holes: 0.5 per side
+expect(bracket, touches=plate, no_overlap=plate)    # sits on the plate, not sunk into it

@@ -22,6 +22,7 @@ Independent geometric verification, LLM benchmark harnesses, and archived evalua
 | `three_way.py` | Offline CodeSculpt vs Sculta 0.4.6 vs Blender run of the maker reference solutions: success, wall time, cold start, peak RSS, output size, script tokens, OrcaSlicer printability and the colour-to-extruder check of each arm's multi-colour project file. |
 | `canonical_three_way.py` | Offline CodeSculpt vs Sculta 0.4.6 vs Blender run of the 12 canonical upstream tasks (`tasks.py`), every output verified with `verify.py` against `ref_meshes/` (pass, IoU, Chamfer, watertight, Blender import), plus wall time, peak RSS and script tokens. |
 | `llm_three_way.py` | LLM loop for the same three arms (OpenRouter): Pass@1 / Pass@3, prompt / completion / tool-result tokens, turns, cost. Defaults to an offline fake model. |
+| `expect_turns.py` | Offline (no LLM, no network) replay of 4 tasks with seeded mistakes: tool calls, tool-result tokens and values the agent must judge itself, checking requirements without `expect()` (one call per kind of check, or every query batched into one `eval`) and with `expect()`. `--llm-prompts FILE` writes the LLM task variants. |
 | `csg_bench.py` | CSG wall-time benchmark over `bench/csg/*.sculpt` (multi-hole plates, sequential milling cuts, boss unions, an agent-style bracket); median of `--reps` runs, every part checked for `WT=ok NM=0 B=0`, optional `--baseline <codesculpt binary>` comparison of time and per-part genus/volume. |
 | `csg_parity.py` | Result parity of two `codesculpt` binaries over every script corpus in the repository (`bench/csg`, `tests/e2e/fixtures`, `examples`, the stress matrices): status, WT/NM/B, genus, volume and bbox per part, plus `.glb` determinism. |
 | `render_bench.py` | Offline render benchmark, CodeSculpt vs Blender (Cycles CPU, EEVEE, Workbench) on the tasks in `render_tasks/` (studio still, quick preview, lit scene, HDRI still, textured still, turntable GIF): wall time incl. process start (median after a warm-up, runs interleaved, waits for a quiet machine), CPU time, peak RSS, output size, o200k script tokens (bpy helper blocks reported separately) and a labelled contact sheet of every output. Standard library + optional `tiktoken` only (`render_images.py` reads / writes PNG, GIF, Y4M and HDR). Results in `results/render_<date>.{json,md}` and `results/render_<date>_contact.png`. |
@@ -153,6 +154,37 @@ are task checks on the GLB for every arm (`*.colour`).
 feedback format; the system prompt is the tool's own `spec` text (CodeSculpt: base + `maker`, `remesh`;
 Sculta: base + `curves`, `remesh`; Blender: a bpy contract) and its size is printed and capped by
 `--system-budget`. Paid calls need `--live`; trials are checkpointed to a `.jsonl` and resumed.
+
+## Requirements in the script: `expect()`
+
+`expect_turns.py` measures what [`expect()`](../docs/reference/language-and-formats.md#requirements-expect)
+saves an agent. Each task in it has a draft with seeded mistakes (a bore with no clearance, a press-fit
+lid where a slip fit was asked, thin walls, a missing or small hole, letters floating above a plate), the
+requirements from the prompt and the edit that fixes each mistake. Every policy runs the real
+`codesculpt` binary for two rounds (find the mistakes, then fix them and confirm):
+
+| Policy | Tool calls per round |
+|---|---|
+| sequential | `eval`, then one query run per kind of check: `clearance()` / `section()` for fits, `features()` for holes, `lint --min-wall` for walls, `eval --print` for printability |
+| batched | one `eval --print` with every query line (the best case without `expect()`) |
+| expect | one `eval` with the requirements as `expect()` lines |
+
+The policies without `expect()` are assumed to spot every mistake from the numbers, so their counts
+are a lower bound. The run fails unless round 1 of the expect policy fails exactly the seeded checks
+and round 2 passes them all.
+
+```bash
+python3 -I bench/expect_turns.py                     # -> bench/results/expect_turns_<date>.{json,md}
+CODESCULPT_BIN=/path/to/codesculpt python3 -I bench/expect_turns.py --no-save
+```
+
+**LLM variants.** No model is called here. `python3 -I bench/expect_turns.py --llm-prompts tasks.jsonl`
+writes each task twice: the user prompt with a system contract without and with the `expect()` hint,
+and the `expect()` lines that grade the final script. To run them live, give each line to a loop such
+as `llm_three_way.py`'s (system prompt = `codesculpt spec` + the contract; each reply runs as
+`codesculpt eval --strict --terse --scene --print`; stop on `DONE`), grade the last script by
+appending `grade_with` and reading `expect.ok` from `--json`, and compare turns, tool-result tokens and
+pass rate between the two arms.
 
 ## CSG Booleans: Before / After
 

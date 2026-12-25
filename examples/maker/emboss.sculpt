@@ -1,0 +1,6 @@
+units("mm")
+# pencil cup with a name wrapped round its side and a sunk year on the front of its base
+cup = pot(90, 70, base=60, neck=62, belly=0.5, wall=2.4, rim=1)
+  | emboss("ADA", on="side", height=14, depth=0.8)
+  | deboss("2026", on="side", at=(180, 12), height=7)
+  | color(0.24, 0.62, 0.95)

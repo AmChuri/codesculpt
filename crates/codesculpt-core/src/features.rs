@@ -1428,7 +1428,8 @@ impl FaceMetrics {
     }
 }
 
-pub(crate) fn wall_thickness_only(mesh: &PolyMesh) -> Option<WallThicknessReport> {
+/// Opposite-wall thickness screen alone (no plane or cylinder search).
+pub fn wall_thickness_only(mesh: &PolyMesh) -> Option<WallThicknessReport> {
     let metrics = FaceMetrics::new(mesh)?;
     estimate_wall_thickness(
         mesh,

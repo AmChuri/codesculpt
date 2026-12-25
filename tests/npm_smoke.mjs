@@ -324,6 +324,15 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   assert.ok(isZip(ms.exportSceneBytes("bambu.3mf")));
   assert.match(ms.syncStatus().text, /export=r\d+/, "bambu export marks the scene exported");
   assert.throws(() => ms.exportStudioPngBytes({ part: "nope", size: 40, spp: 1 }), /nope/);
+  // animation through WASM: a turntable of the session scene, and code run once per frame
+  const spin = ms.animate("", { size: 128, frames: 6 });
+  assert.equal(Buffer.from(spin.bytes.subarray(0, 6)).toString(), "GIF89a");
+  assert.match(spin.text, /^ANIM: 6 frames @ 24 fps \(0\.25 s, turntable\) -> clip\.gif \d+ KB$/, spin.text);
+  const clip = ms.animate("animate(frames=4)\nslide = box(10, 10, 10) | move(5 * frame, 0, 0)", { size: 128, format: "y4m" });
+  assert.match(clip.text, /\nANIM: 4 frames @ 24 fps \(0\.17 s\) -> clip\.y4m/, clip.text);
+  assert.equal(Buffer.from(clip.bytes.subarray(0, 10)).toString(), "YUV4MPEG2 ");
+  assert.equal(clip.bytes.length, "YUV4MPEG2 W128 H128 F24:1 Ip A1:1 C420jpeg\n".length + 4 * (6 + 128 * 128 * 3 / 2));
+  assert.match(ms.eval("probe = box(1, 1, 1, at=(frames, 0, 0))").text, /\[0\.50,-0\.50/, "later evals are stills (frames = 1)");
   // terse observations (CLI --terse parity) stay terse across tx reset
   ms.setTerse(true);
   const terseText = ms.eval("t = box(10, 10, 10)", { strict: true }).text;
@@ -401,6 +410,41 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   const edgeObs = await evalEdgePipe(flangeCode, { wasm: wasmModule, strict: true });
   assert.equal(edgeObs.ok, true);
   assert.ok(edgeObs.text.includes("WT=ok") && edgeObs.text.includes("NM=0"), edgeObs.text);
+
+  // Unsigned wasm32 pointers (> 2 GiB return as negative i32 in JS) must be decoded with >>> 0 (#816).
+  {
+    const { CodeSculptEngine } = await import("../lib/edge.mjs");
+    const highPtr = 0x8000_0010 | 0; // -2147483632 signed, 2147483664 unsigned
+    let deallocPtr = null;
+    const fakeInstance = {
+      exports: {
+        memory: new WebAssembly.Memory({ initial: 1 }),
+        codesculpt_boolean_nudge_policy_version: () => 2,
+        codesculpt_session_new: () => 1,
+        codesculpt_alloc: () => highPtr,
+        codesculpt_dealloc: (p) => { deallocPtr = p; },
+        codesculpt_result_ptr: () => highPtr,
+        codesculpt_result_len: () => 0,
+        codesculpt_result_is_err: () => 0,
+      },
+    };
+    const fakeEngine = new CodeSculptEngine(fakeInstance);
+    let seenPtr = null;
+    fakeEngine._withBytes(new Uint8Array(0), (p) => { seenPtr = p; });
+    assert.equal(seenPtr, 0x8000_0010, "_withBytes must pass unsigned ptr > 2 GiB");
+    assert.equal(deallocPtr, 0x8000_0010, "_withBytes must dealloc unsigned ptr > 2 GiB");
+    // With signed i32, V8 reports "Start offset -2147483632 ..."; with >>> 0 it sees unsigned +2147483664.
+    assert.throws(
+      () => fakeEngine._readResultBytes(),
+      (err) => err instanceof RangeError && !err.message.includes("-")
+    );
+    fakeInstance.exports.codesculpt_result_ptr = () => 0;
+    fakeInstance.exports.codesculpt_result_len = () => (0x8000_0004 | 0);
+    assert.throws(
+      () => fakeEngine._readResultBytes(),
+      (err) => err instanceof RangeError && err.message.includes("2147483652") && !err.message.includes("-")
+    );
+  }
   const edgeGlb = await exportEdgeMesh(flangeCode, "glb", { wasm: wasmModule, strict: true });
   assert.ok(edgeGlb instanceof Uint8Array && edgeGlb.length > 500, "edge GLB non-empty");
   const edgePng = await renderEdgePng(flangeCode, 128, { wasm: wasmModule, strict: true });
@@ -1544,7 +1588,36 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   assert.equal(assetResps[4].isError, true);
   assert.ok(assetText(4).includes("cannot read 'nope.png': no such file"), assetText(4));
   assert.doesNotMatch(assetText(5), /- x:/, "a refused file must not make a part");
-  console.log("PASS 6/6: MCP --root confinement (writes, symlinks, dangling symlinks, '..' after a symlink, .blend, load(), local files)");
+  // mat(maps=) texture sets and mat(map=): files load from inside the root; a set folder outside is refused
+  for (const dir of [join(rootDir, "tex"), join(tmp, "tex")]) {
+    mkdirSync(dir, { recursive: true });
+    for (const n of ["wood_color.png", "wood_rough.png", "woodtree.png"]) {
+      writeFileSync(join(dir, n), readFileSync(join(rootDir, "blob.png")));
+    }
+  }
+  const texReqs = [
+    ["eval", { code: 'b = box(20, 20, 4) | mat("w", maps="tex/wood")' }],
+    ["eval", { code: 'c = box(20, 20, 4) | mat("w", maps="../tex/wood")' }],
+    ["eval", { code: 'd = box(20, 20, 4) | mat("w", map="tex/wood_color.png", rough_map="tex/wood_rough.png")' }],
+  ];
+  const texMcp = spawnSync(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs"), "--root", rootDir], {
+    cwd: outsideDir,
+    input: texReqs.map(([name, args], i) => JSON.stringify({
+      jsonrpc: "2.0", id: i + 1, method: "tools/call", params: { name, arguments: args },
+    })).join("\n") + "\n",
+    encoding: "utf-8",
+    env: { ...process.env, CODESCULPT_MCP_ROOT: "", CODESCULPT_MCP_LOG: "" },
+  });
+  const texResps = texMcp.stdout.trim().split("\n").map((l) => JSON.parse(l).result);
+  const texText = (i) => texResps[i].content[0].text;
+  assert.equal(texResps[0].isError, false, texText(0));
+  assert.match(texText(0), /map wood_color\.png .*rough wood_rough\.png/, texText(0));
+  assert.doesNotMatch(texText(0), /woodtree/, "maps=\"wood\" must not pick woodtree.png");
+  assert.equal(texResps[1].isError, true, texText(1));
+  assert.ok(texText(1).includes("mat(maps=) folder '../tex/'") && texText(1).includes("outside the allowed --root"), texText(1));
+  assert.equal(texResps[2].isError, false, texText(2));
+  assert.match(texText(2), /map wood_color\.png/, texText(2));
+  console.log("PASS 6/6: MCP --root confinement (writes, symlinks, dangling symlinks, '..' after a symlink, .blend, load(), local files, texture sets)");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

@@ -150,6 +150,7 @@ pub fn lay_flat(mesh: &PolyMesh) -> (PolyMesh, LayFlatInfo) {
         for v in &mut out.verts {
             *v = v.mul_mat3(&m);
         }
+        out.textures_follow(&m, Vec3::ZERO);
         for s in &mut out.surfaces {
             *s = s.rotated_mat3(&m);
         }

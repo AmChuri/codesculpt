@@ -1,0 +1,4 @@
+units("mm")
+# backlit picture panel: moon.png (make_lithophane_png.py) 100 mm wide on its own foot
+# dark = thick (3 mm), bright = thin (0.8 mm); print standing as placed, 100% infill, white PLA
+moon = lithophane("moon.png", width=100, t_min=0.8, t_max=3.0, border=3) | print(layer=0.12, infill=100)

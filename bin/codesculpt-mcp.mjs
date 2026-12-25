@@ -14,7 +14,7 @@ import { createInterface } from "node:readline";
 import { loadCodeSculpt } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
 import { checkOverwrite } from "./overwrite-guard.mjs";
-import { explainAssetError, findLocalAssets, readAssetFile, readFailure } from "./local-assets.mjs";
+import { expandAssetSet, explainAssetError, findAssetSets, findLocalAssets, readAssetFile, readFailure } from "./local-assets.mjs";
 
 const VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
@@ -40,7 +40,7 @@ function buildToolsSchema(specPipe) {
           size: { type: "integer" },
           view: {
             type: "string",
-            enum: ["quad", "front", "back", "right", "left", "top", "iso"],
+            enum: ["quad", "front", "back", "right", "left", "top", "iso", "camera"],
           },
         },
         required: ["code"],
@@ -85,7 +85,7 @@ function buildToolsSchema(specPipe) {
           part: { type: "string" },
           scene: { type: "boolean", description: "All parts." },
           size: { type: "integer", description: "PNG px." },
-          view: { type: "string", description: "quad|front|back|right|left|top|iso" },
+          view: { type: "string", description: "quad|front|back|right|left|top|iso|camera" },
         },
       },
     },
@@ -304,12 +304,13 @@ async function exportSinglePath(session, p, { part, isScene, size, view }) {
   if (ext === "studio.png") {
     // Path-traced still; `size` is its width (512 = keep the studio default of 900).
     const t0 = performance.now();
-    const studioView = view && view.toLowerCase() !== "quad" ? view : "iso";
+    // "" = the script camera() when there is one, else iso; a named angle wins
+    const studioView = view && !["quad", "all"].includes(view.toLowerCase()) ? view : "";
     const bytes = session.exportStudioPngBytes({ part, scene: isScene, size: size === 512 ? 0 : size, view: studioView });
     await writeFile(p, bytes);
     const [w, h] = pngDimensions(bytes, size);
     const ms = performance.now() - t0;
-    return [`OK rendered ${w}x${h} studio ${studioView} '${p}'${isScene ? " (scene)" : ""} [${ms.toFixed(2)}ms]`, bytes];
+    return [`OK rendered ${w}x${h} studio ${studioView || "auto"} '${p}'${isScene ? " (scene)" : ""} [${ms.toFixed(2)}ms]`, bytes];
   }
   if (isScene) {
     const partsCount = Object.keys(session.inspect().parts ?? {}).length;
@@ -408,23 +409,38 @@ async function preloadLocalAssets(session, code) {
       unread.set(key, readFailure(err, isAbsolute(key) ? "" : `'${process.cwd()}'`));
     }
   }
+  // mat(maps="tex/oak"): the folder and every file of the set stay inside --root
+  for (const pattern of findAssetSets(code)) {
+    const cut = Math.max(pattern.lastIndexOf("/"), pattern.lastIndexOf("\\"));
+    assertInsideRoots(pattern.slice(0, cut + 1) || ".", "mat(maps=) folder");
+    for (const key of await expandAssetSet(pattern, ".")) {
+      assertInsideRoots(key, "mat(maps=) file");
+      try {
+        session.insertAsset(key, await readAssetFile(key));
+      } catch (err) {
+        unread.set(key, readFailure(err, isAbsolute(key) ? "" : `'${process.cwd()}'`));
+      }
+    }
+  }
   return unread;
 }
 
-const renderViews = new Set(["quad", "all", "front", "f", "back", "b", "right", "r", "left", "l", "top", "t", "iso", "hero"]);
+const renderViews = new Set(["quad", "all", "front", "f", "back", "b", "right", "r", "left", "l", "top", "t", "iso", "hero", "auto", "camera"]);
 
 function exportOptions(args, paths) {
   const part = optStr(args, "part") ?? "";
   const isScene = optArg(args, "scene", "boolean") ?? false;
   if (paths.length && part && isScene) throw new Error("Choose 'part' or 'scene=true' for export, not both");
   const size = optArg(args, "size", "size") ?? 512;
-  const view = optArg(args, "view", "string")?.trim() ?? "quad";
+  const given = optArg(args, "view", "string")?.trim() ?? "quad";
+  // the library's "quad" default shows the script camera() when there is one
+  const view = ["auto", "camera"].includes(given.toLowerCase()) ? "quad" : given;
   if (paths.some((path) => extname(path).toLowerCase() === ".png")) {
     if (size < 0 || size > 0xffffffff) {
       throw new Error(`'size' must be a non-negative 32-bit integer, got ${size}`);
     }
-    if (!renderViews.has(view.toLowerCase())) {
-      throw new Error("'view' must name a preview angle: quad, front, back, right, left, top, or iso");
+    if (!renderViews.has(given.toLowerCase())) {
+      throw new Error("'view' must name a preview angle: quad, front, back, right, left, top, iso, or camera");
     }
   }
   return { part, isScene, size, view };

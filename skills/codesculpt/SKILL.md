@@ -33,12 +33,16 @@ One run checks every part, prints one line per healthy part (`--terse`), adds on
 - **Fits:** `fit("press"|"snug"|"slip"|"loose"|"magnet"|"hole")` = per-side clearance in mm measured on FDM prints; add it to a radius: `cyl(7.5 + fit("magnet"), 1.2)`.
 - **Text:** `text3d("Line 1\nLine 2", height=8, depth=1.2)` uses a built-in rounded outline font (capital H = height; default 10 mm in mm scenes). `font="x.ttf"` for any TrueType font, `font="pixel"` for the old block font. Devanagari and other shaped scripts: export SVG, use `outline()`.
 - **Drawings and photos:** `outline("logo.svg", z0, z1, width=)` extrudes SVG shapes; `heightmap("img.png", width=, depth=1, base=1)` makes a relief (bright = high); `trace("drawing.png", 0, 3, width=80)` extrudes the dark shapes of a PNG drawing, logo or cut-out photo (`stroke=2.4` evens out pen lines into a stencil, `invert=true` traces light shapes).
+- **Lithophane:** `lithophane("photo.png", width=100)` makes a backlit photo panel (dark = 3 mm thick, bright = 0.8 mm) standing on its own foot; `shape="curved"` bends it, `shape="cylinder", d=70` closes it into a lamp shade. Print upright, `| print(layer=0.12, infill=100)`, white PLA.
+- **Text on curved parts:** `cup | emboss("ADA", height=10)` wraps raised text round a cylinder, cone or vase side (`at=(deg, z)`, 90 = the +x side); `on="front"|"top"|...` projects it onto other faces; `| deboss(...)` cuts it in (0.6 mm by default).
 - **Finish:** `| displace("knurl"|"weave"|"ribs"|"dots"|"brick"|"tex.png", depth=, repeat=(u, v))` textures the sides of round parts; `map=xy` textures the top face instead. `| fillet(r)` rounds every edge (boxes) or the vertical edges and both rims (cylinders, extruded outlines); `fillet(top_rim, r)` picks edges; `| chamfer(w)`.
 - **Imported meshes:** `load("scan.stl") | repair()` welds, fixes winding, fills holes and reports what it changed.
 - **From Blender:** `codesculpt from-blender model.blend -o model.sculpt` turns a `.blend` into a script (primitives + Boolean/Bevel/Solidify/Array/Mirror as code, other objects as `.glb` assets), checked part by part against Blender; `load_scene("model.blend")` reads it directly. Needs a local Blender.
-- **Colour printing:** each colour gets a filament slot; parts in the same `| group("x")` become one multi-part object (inlays); `color_change(z, slot)` swaps filament at that height.
+- **Colour printing:** each colour gets a filament slot; parts in the same `| group("x")` become one multi-part object (inlays); `color_change(z, slot)` swaps filament at that height. One nozzle, colours by height for the whole print: `layer_colors([(0, "white"), (3.2, "red"), (6, "black")])` (snaps to layer tops; written as slicer filament changes).
+- **Too big for the bed:** `split_for_bed(big, printer="a1")` cuts a part into numbered pieces that fit, with dowel holes (`clearance="slip"`) and a `big_pin` part, arranged on plates.
 - **Batches and plates:** `copies(tile, 12)` prints a part (or group) 12 times; `arrange(printer="a1")` packs every object onto beds and spills to plate 2, 3 ... (real plates in `.bambu.3mf`); `lid = lid | print(layer=0.12, ironing=true)` gives one object its own slicer settings.
 - **Several models in one viewer page:** `codesculpt view a.sculpt b.stl -o models.html`.
+- **Shots (stills, previews, `.glb`):** `camera("hero")`, `lights("product")` and `world("white")` set the camera, a light rig sized to the parts and the background in three lines; `.studio.png`, the `.png` preview and `.glb`/`.html` use them. One light: `light("area"|"point"|"spot"|"sun", at=, power=)` (only the kind is needed); an HDRI: `world(hdri="studio.hdr")` (Radiance `.hdr`; free CC0 maps at Poly Haven). Re-running replaces them, never doubles them; a named `--view` wins over the camera.
 
 ## Cross-engine goal planner
 
@@ -58,11 +62,11 @@ Connect `codesculpt-mcp` (native binary) or `npx -y -p codesculpt codesculpt-mcp
   }
 }
 ```
-Exposed tools (4 tools, ~1,280 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
+Exposed tools (4 tools, ~1,450 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
 - `eval` — Run transactional `CodeSculpt-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
 - `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "maker"|"deform"|"curves"|"uv"|"remesh"|"scene"`).
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.
-- `export` — Export to `.glb`, `.step`, `.3mf`, `.bambu.3mf`, `.stl`, `.obj`, `.html` viewer, `.svg`, `.png` (~2.8 ms preview), `.studio.png` (path-traced still), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`.
+- `export` — Export to `.glb`, `.step`, `.3mf`, `.bambu.3mf`, `.stl`, `.obj`, `.html` viewer, `.svg`, `.png` (~2.8 ms preview), `.studio.png` (path-traced still), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso|camera"` (default: the script's `camera()` if any).
 
 ### Viewers (one file, no server)
 - `codesculpt eval --scene --out model.html script.sculpt` (or MCP `export(path="model.html", scene=true)`) writes a self-contained 3D viewer page.
@@ -72,7 +76,7 @@ Exposed tools (4 tools, ~1,280 `o200k` tokens total, Native = WASM parity; optio
 ### Option B — CLI (single-shot Unix pipes)
 Use either the compiled native binary (`codesculpt`) or the cross-platform npm CLI (`npx -y codesculpt`):
 ```bash
-codesculpt spec                                       # Print ~830-token core language reference
+codesculpt spec                                       # Print ~980-token core language reference
 codesculpt spec --topic maker                         # Load a topic: maker | deform | curves | uv | remesh | scene
 codesculpt spec --gbnf                                # Print GBNF grammar for constrained decoding
 codesculpt lint --json script.sculpt                   # Deterministic Layer A lint + contact graph
@@ -81,7 +85,8 @@ codesculpt lint --json script.sculpt                   # Deterministic Layer A l
 # (Omitting --scene exports ONLY the last-modified part.)
 # --out (repeatable, one path each): .glb .blend .obj .3mf .bambu.3mf .stl .step .html .studio.png
 # --terse: one short line per healthy part
-# --render: --view quad|front|back|right|left|top|iso
+# --render: --view quad|front|back|right|left|top|iso|camera (default: the script's camera(), else quad)
+# Clips (native CLI/MCP): --render x.gif (or .studio.gif, .y4m, .png = x_0000.png...) after animate() or with --turntable
 codesculpt eval --strict --terse --critique --scene \
   --out scene.glb --out scene.html \
   --render preview.png \
@@ -99,8 +104,9 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
 1. **Batch the whole part or assembly into 1–2 `eval` calls.** Define shared parameters as scalars (which persist across MCP `eval` calls), reuse geometry with `def name(p1, p2=default) = expr` macros and `[expr for i in range(n)]` comprehensions, and prefix temporary cutters/helpers with `_` (`_tmp = ...`) so they stay local and never pollute `scene.parts` or `scene: true` exports.
 2. **Set coordinates (Z-up) and unit upfront.** Numbers default to meters; for mm/in parts, start with `units("mm")` (or `codesculpt eval --unit mm`) so `.3mf`/`.step` open at the right size (`.glb` scales to metres; `.stl`/`.obj` keep model units). Primitives center at `(0, 0, 0)` unless placed with `at=(x,y,z)` or `z0=Z` (`z0=` overrides Z if both are given).
 3. **Skip routine checkpoints.** `eval` with `strict: true` (default) already auto-rolls back on any error or watertightness failure (`WT!=ok`, `NM>0`). Only call `tx(action="checkpoint", tag="...")` before genuinely risky or exploratory edits you may want to discard even if they succeed.
-4. **Verify from the returned diff, then preview once.** Check `WT=ok NM=0`, `bbox`/`size`, `vol`, `genus`, and geometric queries (`clearance(a, b)`, `section(part, z)`) directly in the `eval` output. Preview the full assembly with `export({ path: "preview.png", scene: true })` (MCP) or `codesculpt eval --scene --render preview.png ...` (CLI) — **never boolean-merge (`add`) separate scene parts just to export or preview them together**; `--scene` / `scene: true` exports all named parts with their materials intact.
-5. **Clean up & export.** Remove unwanted parts with `del("name")`, then export with `--scene` (CLI) or `scene: true` (MCP) for multi-part assemblies (`.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, `.svg`). Without `--scene` / `scene: true`, only the last-modified part exports (a scene of only `inst()` instances exports all of them).
+4. **State requirements with `expect()`; the run checks them.** End the script with lines such as `expect(lid, fits=base, clearance="slip")`, `expect(case, size=(80, 60, 40), min_wall=1.6, on_bed=true)` and `expect(printable="a1")`. All passing gives one `EXPECT: 5/5 ok` line; each failure gives `EXPECT FAIL line N: <measured>, want <wanted>; <fix>`. Apply the fix and rerun, with no separate query turn. Check fits while the parts are assembled (`lidbox(..., print=false)`). `--strict-expect` (CLI) or `strict_expect: true` (MCP) turns a failure into an error with rollback.
+5. **Verify from the returned diff, then preview once.** Check `WT=ok NM=0`, `bbox`/`size`, `vol`, `genus`, and geometric queries (`clearance(a, b)`, `section(part, z)`) directly in the `eval` output. Preview the full assembly with `export({ path: "preview.png", scene: true })` (MCP) or `codesculpt eval --scene --render preview.png ...` (CLI) — **never boolean-merge (`add`) separate scene parts just to export or preview them together**; `--scene` / `scene: true` exports all named parts with their materials intact.
+6. **Clean up & export.** Remove unwanted parts with `del("name")`, then export with `--scene` (CLI) or `scene: true` (MCP) for multi-part assemblies (`.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, `.svg`). Without `--scene` / `scene: true`, only the last-modified part exports (a scene of only `inst()` instances exports all of them).
 
 ---
 
@@ -118,6 +124,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - Local mesh helpers: `_tmp = ...` stays local to the script and is excluded from `scene.parts` and `scene: true` exports.
   - Delete named part: `del("name")`.
   - Variants and lists: `a if cond else b` (only the chosen branch is built; chains), `< > <= >= == !=`, `and`/`or`/`not`, `xs[i]` (`xs[-1]` is the last), `a, b = [x, y]` or `a, b = lidbox(...)`, `[..] + [..]` and `"a" + "b"` join, `len(xs)`, `sum(xs)`, string escapes `\n \t`, `assert clearance(lid, base) >= 0.25, "lid fit"` (fails the run).
+- **Animation:** one bare `animate()` line (48 frames at 24 fps; `frames=`, `fps=`, `seconds=`, `turntable=true`) re-runs the script per frame with `t` (seconds), `frame`, `frames`, `fps`. Helpers: `lerp(a, b, x)`, `ease(x)`, `pingpong(x)`, `wave(period)`. Spin `| rot(0, 0, 180 * t)`, bounce `| move(0, 0, 30 * abs(wave()))`, swing `| rot(-110 * ease(pingpong(t)), 0, 0)`. Write it with `--scene --render clip.gif` (CLI; `--frames N --fps F --turntable` win) or MCP `eval(code, scene=true, out=["clip.gif"])`: frame 0's diff plus one `ANIM: 48 frames @ 24 fps (2.0 s) -> clip.gif 110 KB in 0.3 s` line. Model exports hold frame 0; the npm CLI renders frame 0 only.
 - **Math:** `+ - * / // % sqrt sin cos tan asin acos atan atan2 abs pi floor ceil round min max clamp pow rand(i, seed=0)`; `%` is floored as in Python (`-1 % 3` is `2`) and `rand` is a seeded hash in `[0, 1)` of whole numbers (loop index, literal seed), so `at=[(i % 3, floor(i / 3), 0) for i in range(12)]` is a grid and `at=[(rand(i, 1), rand(i, 2), 0) for i in range(n)]` a repeatable scatter.
 - **Common primitive kwargs:** `at=(x,y,z)` or `at=[(x,y,z), ...]` (batch), `z0=Z`, `rot=(rx,ry,rz)`.
 
@@ -151,13 +158,14 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - `displace("knurl"|"weave"|"ribs"|"dots"|"brick"|"tex.png", depth=, repeat=(u, v), map=cyl|xy|box, where=sides|top|bottom|all)` — surface texture (xy defaults to the top). `repair()` — fix an imported mesh.
   - `shell(t, open_top=true)` — hollow solid with wall thickness `t`.
   - `subsurf(levels=1, crease=false)` — Catmull-Clark subdivision (`crease=true` preserves sharp rims).
-  - `extrude(faces, d)` | `inset(faces, amt, depth=0)` — face selectors: `top`, `bottom`, `sides`, `all`.
+  - `extrude(faces, d)` | `inset(faces, amt, depth=0)` — face selectors: `top`, `bottom`, `sides`, `all`. `inset` treats a flat cap that a `cut` split into triangles as one face: one border along its edge and round its holes.
   - `mirror(x|y|z)` | `pattern_linear(n, step=(dx,dy,dz))` / `array(n, step=)` | `pattern_radial(n, r=, axis=z)` / `radial(n, r=, axis=z)` | `decimate(ratio=0.5, faces=)` (QEM LOD reduction preserving watertightness)
 - **Transforms & Relational Placement:**
   - `move(x, y, z)` | `rot(rx, ry, rz)` (degrees) | `scale(sx, sy, sz)`
   - `on(base)` (rests cleanly on top of `base`) | `align(x|y|z, min|center|max, val)` | `align_z0(z)`
 - **Materials, State & Spatial Queries:**
   - `mat("name", color=(r,g,b[,a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r,g,b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)` | `color(r,g,b[,a], alpha=)`
+    - Photo textures: `mat("oak", map="oak.jpg")` is enough (box projection on every face, tile size from the part). `maps="oak"` picks up a downloaded set (`oak_color`/`_rough`/`_normal`/`_bump`, JPEG or PNG). Also `rough_map=`, `bump_map=`, `normal_map=`, `bump=1` (relief from brightness), `tile=` (mm per repeat), `project="uv"` (after `unwrap()`). Drawn in `.studio.png`, `.png` and `.glb`; other outputs get the picture's mean colour.
     - `mat("wood")` creates a default grey material. Repeat the original arguments to reuse its appearance. CodeSculpt warns if both definitions remain on scene faces.
     - Two definitions under one name keep that name on export (valid glTF, but Blender renames the second `name.001`). For a colour palette, pass or build a distinct name per colour: `def book(c, n) = box(1,1,1) | mat("book_" + n, color=c)` — `+` joins strings and numbers (`"tile_" + i` → `tile_0`).
     - Colors are display **sRGB** (`0..1`) and automatically converted to linear RGB in glTF `.glb` export (matching CodeSculpt's PNG preview).
@@ -166,13 +174,14 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - `del("name")` — remove a named part from the scene.
   - `section(part, z)` — returns 2D cross-section loop count & area at plane `Z`.
   - `clearance(a, b)` — returns exact minimum 3D distance between parts `a` and `b`.
+  - `expect(part, key=value, ...)` — requirements checked in the same run, one line per result. Keys: `size min_size max_size tol fits clearance axis touches no_overlap min_wall volume mass density watertight bodies on_bed centered holes hole printable`.
 - **Advanced Topics (load via `codesculpt spec --topic <name>` or MCP `inspect({ topic })`):**
   - `maker`: `pot`, `tray`, `lidbox`, `plaque`, `star`, `rrect`, `teardrop`, `peg`, `dovetail`, `snap_hook`, `magnet`, `fit`, `outline`, `heightmap`, `trace`, `polyhedron`, `displace`, `lay_flat`, `copies`, `arrange`, `print`, `.bambu.3mf`, `.html`, `.studio.png`
   - `deform`: `solidify(t, offset=-1.0, open_top=false)`, `deform("bend"|"twist"|"taper"|"curve"|"lattice", ...)`
   - `curves`: `bezier([...])`, `nurbs([...])`, `sweep(profile2d, path3d, scale_end=, twist=)`
   - `uv`: `smooth(angle=35)`, `flat()`, `unwrap()`, `vcolor()` (`COLOR_0`), `decimate(ratio=)`
   - `remesh`: `remesh(voxel_size=)`, `bisect(normal=, offset=)`
-  - `scene`: `group("a/b")` parent nodes, `inst(proto, at=[...])` copies sharing one mesh (scatter with it, not `add`), `pivot("base")`, multi-part `--scene` / `scene: true` exports across `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, `.svg`
+  - `scene`: `camera("hero")`, `light("area")`, `lights("studio")`, `world("sky"|hdri="x.hdr")` (the shot), `group("a/b")` parent nodes, `inst(proto, at=[...])` copies sharing one mesh (scatter with it, not `add`), `pivot("base")`, multi-part `--scene` / `scene: true` exports across `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, `.svg`
 
 ---
 

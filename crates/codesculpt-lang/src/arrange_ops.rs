@@ -31,7 +31,7 @@ fn scene_err(ctx: &str, e: SceneError, prefix: &str) -> String {
 }
 
 /// Name of a part (or group) argument: a string, or a scene part given by its variable.
-fn part_name(scene: &Scene, v: &Val, arg_name: Option<&str>, ctx: &str) -> Result<String, String> {
+pub(crate) fn part_name(scene: &Scene, v: &Val, arg_name: Option<&str>, ctx: &str) -> Result<String, String> {
     if let Some(s) = text(v) {
         return Ok(s.to_string());
     }
