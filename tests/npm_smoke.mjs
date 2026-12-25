@@ -284,7 +284,7 @@ section(flange, 0.0)
   assert.throws(() => s.exportSceneBytes("blend"), (error) => {
     const [message, supported] = error.message.split("(supported: ");
     assert.match(message, /unsupported scene export extension '\.blend'/);
-    assert.equal(supported, ".glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .html)");
+    assert.equal(supported, ".glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .html, .ply, .off, .amf, .x3d, .dae, .usda, .usdz)");
     return true;
   });
   assert.ok(s.tx("rollback", "v1").includes("parts=1"));
@@ -1043,6 +1043,134 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
       same(native, wasm, `inspect ${args.join(" ")}`);
     }
   }
+  // `codesculpt convert IN OUT`, the interchange formats and `.gltf` input, as the native CLI
+  const convDir = join(tmp, "convert");
+  mkdirSync(join(convDir, "model", "bin"), { recursive: true });
+  const convRun = (...a) => spawnSync(process.execPath, [cli, "convert", ...a], { encoding: "utf-8" });
+  const kitScript = join(convDir, "kit.sculpt");
+  writeFileSync(
+    kitScript,
+    'units("mm")\nbase = box(40, 30, 8) | mat("red", color=(0.9, 0.1, 0.1))\n' +
+      'lid = box(20, 20, 10, at=(60, 0, 0)) | mat("blue", color=(0.1, 0.2, 0.9)) | smooth(40)\ngroup("kit", ["base", "lid"])\n'
+  );
+  const newFormats = ["ply", "off", "amf", "x3d", "dae", "usda", "usdz"];
+  const kitOuts = newFormats.map((e) => join(convDir, `kit.${e}`));
+  const kitGlb = join(convDir, "kit.glb");
+  const kitStl = join(convDir, "kit.stl");
+  const kitEval = spawnSync(
+    process.execPath,
+    [cli, "eval", "--scene", ...[...kitOuts, kitGlb, kitStl].flatMap((o) => ["--out", o]), kitScript],
+    { encoding: "utf-8" }
+  );
+  assert.equal(kitEval.status, 0, kitEval.stderr);
+  assert.ok(readFileSync(join(convDir, "kit.usda"), "utf-8").includes('def Xform "kit"'));
+  assert.ok(readFileSync(join(convDir, "kit.amf"), "utf-8").startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<amf unit="millimeter"'));
+  const kitUsdz = readFileSync(join(convDir, "kit.usdz"));
+  assert.equal(kitUsdz.toString("latin1", 30, 30 + kitUsdz.readUInt16LE(26)), "scene.usda");
+  const inchOff = join(convDir, "kit_in.off");
+  const inchRun = convRun(kitStl, inchOff, "--from", "in", "--to", "mm");
+  assert.equal(inchRun.status, 0, inchRun.stderr);
+  assert.ok(inchRun.stdout.startsWith(`OK convert '${kitStl}' -> '${inchOff}' (in -> mm, 1 part)\n- kit: V=16 F=24 WT=ok`), inchRun.stdout);
+  const inchInv = JSON.parse(inspectRun("--json", "--unit", "mm", inchOff).stdout).invariants;
+  assert.ok(Math.abs(inchInv.volume / 13600 - 25.4 ** 3) < 1e-6, String(inchInv.volume));
+  const sceneConv = convRun(kitGlb, join(convDir, "kit_m.dae"), "--scene", "--to", "m");
+  assert.equal(sceneConv.status, 0, sceneConv.stderr);
+  assert.match(sceneConv.stdout, /\(m, 2 parts\)/);
+  // an existing file is kept without --force; a .3mf CodeSculpt did not write, even with it
+  const keepFile = convRun(kitStl, inchOff);
+  assert.equal(keepFile.status, 1);
+  assert.match(keepFile.stderr, /^ERR: '.*kit_in\.off' exists; pass --force to replace it/);
+  assert.equal(convRun(kitStl, inchOff, "--force").status, 0);
+  const foreignConv = join(convDir, "foreign.3mf");
+  const foreignBytes = 'PK..3D/3dmodel.model..<metadata name="Application">SomeTool</metadata>';
+  writeFileSync(foreignConv, foreignBytes);
+  const foreignRun = spawnSync(process.execPath, [cli, "convert", kitStl, foreignConv, "--force"], {
+    encoding: "utf-8",
+    env: { ...process.env, CODESCULPT_OVERWRITE_SLICER_3MF: "" },
+  });
+  assert.equal(foreignRun.status, 1, foreignRun.stderr);
+  assert.match(foreignRun.stderr, /was not written by CodeSculpt; it will not be overwritten/);
+  assert.equal(readFileSync(foreignConv, "latin1"), foreignBytes);
+  for (const [args, msg] of [
+    [[kitStl], "takes an input file and an output file"],
+    [[kitStl, "x.png"], "cannot write '.png'"],
+    [[kitStl, "y.ply", "--from", "yd"], "unknown unit 'yd'"],
+    [[kitStl, "y.ply", "--bogus"], "unknown flag '--bogus'"],
+  ]) {
+    const r = convRun(...args);
+    assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
+    assert.ok(r.stderr.includes(msg) && r.stderr.includes("Usage: codesculpt convert IN."), r.stderr);
+  }
+  assert.ok(convRun("--help").stdout.includes("codesculpt convert IN.(glb|gltf|3mf|obj|stl|ply|off) OUT."));
+  // a .gltf with its buffer in a folder below it, and one reaching outside its folder (refused)
+  const cubeBin = Buffer.alloc(168);
+  for (let i = 0; i < 8; i++) for (let a = 0; a < 3; a++) cubeBin.writeFloatLE((i >> a) & 1 ? 0.01 : 0, (i * 3 + a) * 4);
+  [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+    .flatMap((q) => [q[0], q[1], q[2], q[0], q[2], q[3]])
+    .forEach((v, k) => cubeBin.writeUInt16LE(v, 96 + 2 * k));
+  const cubeGltf = (uri) =>
+    JSON.stringify({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0, name: "cube" }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+      buffers: [{ byteLength: 168, uri }],
+      bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 96 }, { buffer: 0, byteOffset: 96, byteLength: 72 }],
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 8, type: "VEC3", min: [0, 0, 0], max: [0.01, 0.01, 0.01] },
+        { bufferView: 1, componentType: 5123, count: 36, type: "SCALAR" },
+      ],
+    });
+  writeFileSync(join(convDir, "model", "cube.gltf"), cubeGltf("bin/cube%20data.bin"));
+  writeFileSync(join(convDir, "model", "bin", "cube data.bin"), cubeBin);
+  writeFileSync(join(convDir, "model", "inline.gltf"), cubeGltf(`data:application/octet-stream;base64,${cubeBin.toString("base64")}`));
+  for (const g of ["cube.gltf", "inline.gltf"]) {
+    const inv = JSON.parse(inspectRun("--json", "--unit", "mm", join(convDir, "model", g)).stdout).invariants;
+    assert.ok(inv.watertight && Math.abs(inv.volume - 1000) < 1e-3, `${g}: ${JSON.stringify(inv)}`);
+  }
+  const gltfLoad = spawnSync(process.execPath, [cli, "eval", "-"], { cwd: convDir, input: 'units("mm")\nc = load("model/cube.gltf")\n', encoding: "utf-8" });
+  assert.equal(gltfLoad.status, 0, gltfLoad.stderr);
+  assert.match(gltfLoad.stdout, /vol=1000\.000/);
+  writeFileSync(join(convDir, "secret.bin"), cubeBin);
+  writeFileSync(join(convDir, "model", "escape.gltf"), cubeGltf("../secret.bin"));
+  const escape = inspectRun(join(convDir, "model", "escape.gltf"));
+  assert.equal(escape.status, 1);
+  assert.match(escape.stderr, /leaves the \.gltf's folder/);
+  // the library: session.convertAsset
+  const convSession = (await loadCodeSculpt()).createSession();
+  convSession.insertAsset("kit.stl", readFileSync(kitStl));
+  const converted = convSession.convertAsset("kit.stl", "kit.ply", { from: "cm", to: "mm" });
+  assert.equal(converted.report.format, "ply");
+  assert.equal(converted.report.unit, "mm");
+  assert.equal(Buffer.from(converted.bytes).toString("latin1", 0, 4), "ply\n");
+  assert.throws(() => convSession.convertAsset("kit.stl", "again.ply"), /new session/);
+  convSession.free();
+  // byte for byte the files of the native CLI
+  if (existsSync(nativeWeldCli)) {
+    const nativeDir = join(convDir, "native");
+    mkdirSync(nativeDir, { recursive: true });
+    const nativeOuts = newFormats.map((e) => join(nativeDir, `kit.${e}`));
+    execFileSync(nativeWeldCli, ["eval", "--scene", ...nativeOuts.flatMap((o) => ["--out", o]), kitScript]);
+    newFormats.forEach((e, i) => assert.ok(readFileSync(nativeOuts[i]).equals(readFileSync(kitOuts[i])), `native/WASM eval --out .${e}`));
+    for (const [input, out, ...flags] of [
+      [kitStl, "c.ply", "--from", "in", "--to", "mm"],
+      [kitGlb, "c.usdz", "--scene", "--to", "m"],
+      [kitGlb, "c.dae", "--scene"],
+      [kitGlb, "c.x3d"],
+      [kitGlb, "c.amf", "--scene", "--from", "in"],
+      [join(convDir, "model", "cube.gltf"), "c.off"],
+      [kitStl, "c.bambu.3mf"],
+    ]) {
+      const [w, n] = [join(convDir, `wasm-${out}`), join(nativeDir, out)];
+      const wr = convRun(input, w, ...flags);
+      const nr = spawnSync(nativeWeldCli, ["convert", input, n, ...flags], { encoding: "utf-8" });
+      assert.equal(wr.status, 0, wr.stderr);
+      assert.equal(nr.status, 0, nr.stderr);
+      assert.equal(wr.stdout.replaceAll(w, n), nr.stdout, `native/WASM convert ${out} report`);
+      assert.ok(readFileSync(w).equals(readFileSync(n)), `native/WASM convert ${out} bytes`);
+    }
+  }
   // Never overwrite a slicer-saved .3mf (same rule and wording as the native overwrite_guard).
   const guardDir = join(tmp, "guard");
   mkdirSync(guardDir, { recursive: true });
@@ -1107,7 +1235,7 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
     assert.equal(r.status, 2, `${bad.join(" ")}: ${r.stderr}`);
     assert.match(r.stderr, /--set/);
   }
-  console.log("PASS 3/5: CLI bin/codesculpt.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg, local files, inspect, slicer .3mf guard)");
+  console.log("PASS 3/5: CLI bin/codesculpt.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg, local files, inspect, convert, slicer .3mf guard)");
 
   // 3. Test every recipe inside SKILL.md via npm WASM CLI + verify packaged docs/llms.txt links (#102, #103)
   const skillMd = readFileSync(join(ROOT, "SKILL.md"), "utf-8");
@@ -1195,6 +1323,7 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   assert.equal(mcpResponses[1].result.tools.length, 4);
   assert.equal(mcpResponses[1].result.tools[0].inputSchema.properties.part.type, "string");
   const inspectTool = mcpResponses[1].result.tools.find((t) => t.name === "inspect");
+  assert.match(mcpResponses[1].result.tools.find((t) => t.name === "export").description, /\.ply\/\.off\/\.amf\/\.x3d\/\.dae\/\.usda\/\.usdz\//);
   assert.ok(
     inspectTool.inputSchema.properties.topic.enum.includes("normals"),
     `inspect topic enum must advertise normals: ${JSON.stringify(inspectTool.inputSchema.properties.topic.enum)}`
@@ -1724,7 +1853,27 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   assert.ok(texText(1).includes("mat(maps=) folder '../tex/'") && texText(1).includes("outside the allowed --root"), texText(1));
   assert.equal(texResps[2].isError, false, texText(2));
   assert.match(texText(2), /map wood_color\.png/, texText(2));
-  console.log("PASS 6/6: MCP --root confinement (writes, symlinks, dangling symlinks, '..' after a symlink, .blend, load(), local files, texture sets)");
+  // a .gltf's buffer files are read inside --root only (a folder symlinked out of it is refused)
+  const gltfRoot = join(rootDir, "gltfin");
+  mkdirSync(gltfRoot, { recursive: true });
+  writeFileSync(join(gltfRoot, "cube.bin"), cubeBin);
+  writeFileSync(join(gltfRoot, "ok.gltf"), cubeGltf("cube.bin"));
+  writeFileSync(join(outsideDir, "cube.bin"), cubeBin);
+  symlinkSync(outsideDir, join(gltfRoot, "out"));
+  writeFileSync(join(gltfRoot, "escape.gltf"), cubeGltf("out/cube.bin"));
+  const gltfMcp = spawnSync(process.execPath, [join(ROOT, "bin", "codesculpt-mcp.mjs"), "--root", rootDir], {
+    cwd: outsideDir,
+    input: [`g = load("${join(gltfRoot, "ok.gltf")}")`, `h = load("${join(gltfRoot, "escape.gltf")}")`]
+      .map((code, i) => JSON.stringify({ jsonrpc: "2.0", id: i + 1, method: "tools/call", params: { name: "eval", arguments: { code } } }))
+      .join("\n") + "\n",
+    encoding: "utf-8",
+    env: { ...process.env, CODESCULPT_MCP_ROOT: "", CODESCULPT_MCP_LOG: "" },
+  });
+  const gltfResps = gltfMcp.stdout.trim().split("\n").map((l) => JSON.parse(l).result);
+  assert.equal(gltfResps[0].isError, false, gltfResps[0].content[0].text);
+  assert.equal(gltfResps[1].isError, true, gltfResps[1].content[0].text);
+  assert.ok(gltfResps[1].content[0].text.includes("glTF buffer") && gltfResps[1].content[0].text.includes("outside the allowed --root"), gltfResps[1].content[0].text);
+  console.log("PASS 6/6: MCP --root confinement (writes, symlinks, dangling symlinks, '..' after a symlink, .blend, load(), local files, texture sets, glTF buffers)");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

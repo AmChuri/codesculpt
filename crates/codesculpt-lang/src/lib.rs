@@ -301,12 +301,12 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "remesh" => Some("remesh(voxel_size=0.0)"),
         "repair" => Some("repair(tol=, holes=true, max_hole=500, min_part=0)"),
         "bisect" => Some("bisect(normal=(0,0,1), offset=0.0, clear_inner=false)"),
-        "load_scene" => Some("load_scene(\"path.glb|3mf\", yup=, plate=)"),
+        "load_scene" => Some("load_scene(\"path.glb|gltf|3mf\", yup=, plate=)"),
         "outline" => Some("outline(\"file.svg\", z0, z1, scale=1, width=, height=, center=true, tol=)"),
         "heightmap" => Some("heightmap(\"img.png|pgm\", width=|height=, depth=1, base=1, invert=false, res=200, smooth=0, center=true)"),
         "trace" => Some("trace(\"img.png|pgm\", z0, z1, width=|height=|scale=, threshold=\"auto\"|0..1, invert=false, smooth=0, simplify=, min_area=, stroke=, holes=true, center=true)"),
-        "load_solid" => Some("load_solid(\"path.glb|3mf\", yup=, plate=)"),
-        "load" | "import" => Some("load(\"path.glb|obj|stl|3mf\", yup=, plate=)"),
+        "load_solid" => Some("load_solid(\"path.glb|gltf|3mf\", yup=, plate=)"),
+        "load" | "import" => Some("load(\"path.glb|gltf|obj|stl|ply|off|3mf\", yup=, plate=)"),
         "obj_up" => Some("obj_up(\"y\"|\"z\")"),
         "group" => Some("group(\"parent/child\") or group(\"parent/child\", [\"a\", \"b\"])"),
         "inst" | "instance" => Some("inst(proto, at=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=, group=, name=)"),
@@ -397,7 +397,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `repair(tol=, holes=true, max_hole=500, min_part=0)` — fix imported meshes: weld, drop bad/duplicate faces, orient outward, fill holes, drop tiny shells (self-intersections need `| remesh()`)\n\
              - `remesh(voxel_size=0.0)` — Surface Nets voxel remesh (0 = auto diag/28; heals dirty/multi-shell meshes to watertight)\n\
              - `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)` — exact watertight half-space plane cut + planar cap\n\
-             - `load(\"path.glb|obj|stl|3mf\")` — import external 3D asset (or uploaded key in codesculpt-server); a multi-plate slicer `.3mf` lays its plates left to right (`plate=N` reads one); `.obj` is read Z-up unless it says `# up: Y`: `yup=true` stands up a Y-up `.obj` from Blender or three.js, and bare `obj_up(\"y\")` writes `.obj` exports Y-up; `load(\"x.blend\")` / `load_scene(\"x.blend\")` read a Blender file through a local Blender (native only); `codesculpt from-blender x.blend` converts it to a script\n\
+             - `load(\"path.glb|gltf|obj|stl|ply|off|3mf\")` — import external 3D asset (or uploaded key in codesculpt-server); a multi-plate slicer `.3mf` lays its plates left to right (`plate=N` reads one); `.obj` is read Z-up unless it says `# up: Y`: `yup=true` stands up a Y-up `.obj` from Blender or three.js, and bare `obj_up(\"y\")` writes `.obj` exports Y-up; `load(\"x.blend\")` / `load_scene(\"x.blend\")` read a Blender file through a local Blender (native only); `codesculpt from-blender x.blend` converts it to a script\n\
              - `features(part)` — compile & cache compact CAD facts (planes, bores/bosses, symmetry, wall thickness)"
         ),
         "scene" => Ok(
@@ -637,6 +637,6 @@ mod tests {
         assert!(e_bisect.contains("(usage: bisect(normal=(0,0,1), offset=0.0, clear_inner=false))"), "{e_bisect}");
 
         let e_load = eval_script(&mut s, Dialect::Pipe, "a = load()").unwrap_err();
-        assert!(e_load.contains("(usage: load(\"path.glb|obj|stl|3mf\", yup=, plate=))"), "{e_load}");
+        assert!(e_load.contains("(usage: load(\"path.glb|gltf|obj|stl|ply|off|3mf\", yup=, plate=))"), "{e_load}");
     }
 }

@@ -213,28 +213,35 @@ pub fn write_glb_bytes_opts_named(mesh: &PolyMesh, opts: &GlbOptions, name: &str
     add_glb_provenance(&glb, opts.unit, &[])
 }
 
-/// Export a mesh to Wavefront `.obj` bytes with `settings`' up axis and its default smoothing
-/// (`smooth(angle)` / `flat()` statements; a part's own `smooth()`/`flat()` is kept), so the `vn`
-/// records match the `.glb` normals (upstream #897).
-pub fn write_obj_bytes_with_settings(mesh: &PolyMesh, settings: &ExportSettings) -> Result<Vec<u8>, String> {
+/// `mesh` with the smoothing it exports with ([`effective_smoothing`]): borrowed when that is its own.
+pub fn with_export_smoothing<'a>(mesh: &'a PolyMesh, settings: &ExportSettings) -> std::borrow::Cow<'a, PolyMesh> {
     let (angle, weighted) = effective_smoothing(mesh, settings);
     let own = (mesh.smooth_angle_deg.filter(|a| *a > 0.0), mesh.weighted_normals);
     if own == (angle, weighted) {
-        write_obj_bytes_yup(mesh, settings.obj_yup)
+        std::borrow::Cow::Borrowed(mesh)
     } else {
         let mut m = mesh.clone();
         m.smooth_angle_deg = angle;
         m.weighted_normals = weighted;
-        write_obj_bytes_yup(&m, settings.obj_yup)
+        std::borrow::Cow::Owned(m)
     }
 }
 
+/// Export a mesh to Wavefront `.obj` bytes with `settings`' up axis and its default smoothing
+/// (`smooth(angle)` / `flat()` statements; a part's own `smooth()`/`flat()` is kept), so the `vn`
+/// records match the `.glb` normals (upstream #897).
+pub fn write_obj_bytes_with_settings(mesh: &PolyMesh, settings: &ExportSettings) -> Result<Vec<u8>, String> {
+    write_obj_bytes_yup(&with_export_smoothing(mesh, settings), settings.obj_yup)
+}
+
 /// Export by extension string into memory bytes; `.glb` honours `opts.settings` (pivot, smoothing),
-/// `.obj` its up axis and smoothing.
+/// `.obj` its up axis and smoothing, and the formats with normals (`.dae`, `.usda`, `.usdz`,
+/// `.x3d`) the smoothing.
 pub fn export_mesh_bytes_opts(mesh: &PolyMesh, ext: &str, opts: &GlbOptions) -> Result<Vec<u8>, String> {
     match ext.trim_start_matches('.').to_lowercase().as_str() {
         "glb" => write_glb_bytes_opts(mesh, opts),
         "obj" => write_obj_bytes_with_settings(mesh, &opts.settings),
+        e @ ("dae" | "usda" | "usdz" | "x3d") => export_mesh_bytes_with_unit(&with_export_smoothing(mesh, &opts.settings), e, opts.unit),
         _ => export_mesh_bytes_with_unit(mesh, ext, opts.unit),
     }
 }
@@ -254,6 +261,8 @@ pub fn export_mesh_with_options_named(mesh: &PolyMesh, path: &Path, opts: &GlbOp
             std::fs::write(path, bytes).map_err(|e| format!("create {}: {e}", path.display()))
         }
         "obj" => std::fs::write(path, write_obj_bytes_with_settings(mesh, &opts.settings)?)
+            .map_err(|e| format!("create {}: {e}", path.display())),
+        e if crate::formats::is_export_ext(e) => std::fs::write(path, export_mesh_bytes_opts(mesh, e, opts)?)
             .map_err(|e| format!("create {}: {e}", path.display())),
         #[cfg(not(target_arch = "wasm32"))]
         "blend" => crate::export::write_blend_from_glb_bytes(&write_glb_bytes_opts_named(mesh, opts, name)?, path),

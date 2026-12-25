@@ -4,8 +4,7 @@
 
 use super::store::{human_bytes, human_duration, lock};
 use super::Server;
-use codesculpt_core::export::export_mesh_bytes_with_unit;
-use codesculpt_core::export_opts::{write_glb_bytes_opts_named, write_obj_bytes_with_settings};
+use codesculpt_core::export_opts::{export_mesh_bytes_opts, write_glb_bytes_opts_named, write_obj_bytes_with_settings};
 use codesculpt_core::invariants::DisplayVolume;
 use codesculpt_core::{GlbOptions, MeshInvariants, PolyMesh, Scene};
 use serde_json::{json, Value};
@@ -61,6 +60,10 @@ pub(crate) fn mime_for(name: &str) -> &'static str {
         "html" | "htm" => "text/html",
         "png" => "image/png",
         "gif" => "image/gif",
+        "usdz" => "model/vnd.usdz+zip",
+        "dae" => "model/vnd.collada+xml",
+        "x3d" => "model/x3d+xml",
+        "amf" => "application/x-amf",
         _ => "application/octet-stream",
     }
 }
@@ -142,7 +145,8 @@ fn mesh_bytes(mesh: &PolyMesh, ext: &str, opts: &GlbOptions, node_name: &str) ->
         "glb" => write_glb_bytes_opts_named(mesh, opts, node_name),
         "obj" => write_obj_bytes_with_settings(mesh, &opts.settings),
         "blend" => Err(BLEND_REMOTE.into()),
-        _ => export_mesh_bytes_with_unit(mesh, ext, opts.unit),
+        // the formats with normals (.dae, .usda, .usdz, .x3d) take the export smoothing
+        _ => export_mesh_bytes_opts(mesh, ext, opts),
     }
 }
 
@@ -295,5 +299,7 @@ mod tests {
         assert_eq!(mime_for("A.STL"), "model/stl");
         assert_eq!(mime_for("v.html"), "text/html");
         assert_eq!(mime_for("x"), "application/octet-stream");
+        assert_eq!(mime_for("a.usdz"), "model/vnd.usdz+zip");
+        assert_eq!(mime_for("a.dae"), "model/vnd.collada+xml");
     }
 }

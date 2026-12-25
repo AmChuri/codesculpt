@@ -4,13 +4,15 @@
 //!   codesculpt eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--set NAME=VALUE]... [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--out FILE] [--render PNG] [--mode section|wire|scale] [--draw SVG] [file|-]
 //!   codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso|camera] [--mode section|wire|scale] --out preview.png [file|-]
 //!   codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]
-//!   codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] <file.(glb|3mf|obj|stl)>
+//!   codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] <file.(glb|gltf|3mf|obj|stl|ply|off)>
+//!   codesculpt convert IN OUT [--from UNIT] [--to UNIT] [--scene] [--yup|--no-yup] [--force]
 //!   codesculpt spec [--dialect pipe|compact] [--topic TOPIC] [--gbnf]
 //!   codesculpt from-blender FILE.blend [-o OUT.sculpt] [--assets DIR] [--unit mm] [--scale K] [--blender PATH]
 //!   codesculpt doctor [--json]
 //!   codesculpt version | --version | -V
 
 mod blend_script;
+mod convert_cmd;
 mod customize;
 mod doctor;
 mod from_blender;
@@ -51,7 +53,8 @@ const USAGES: &[(&str, &str)] = &[
     ("slice", slice_cmd::USAGE),
     ("from-blender", from_blender::USAGE),
     ("draw", "codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]"),
-    ("inspect", "codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] <file.(glb|3mf|obj|stl)>"),
+    ("inspect", "codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] <file.(glb|gltf|3mf|obj|stl|ply|off)>"),
+    ("convert", convert_cmd::USAGE),
     ("spec", "codesculpt spec [--dialect pipe|compact] [--topic maker|deform|curves|uv|remesh|scene] [--gbnf]"),
     ("doctor", doctor::USAGE),
     ("version", "codesculpt version | --version | -V"),
@@ -64,8 +67,9 @@ const KEY_OPTIONS: &str = "KEY OPTIONS:\n\
                         for several (out-of-range numbers are clamped with a WARN). With params,\n\
                         --out x.html writes a customizer page (sliders, live updates, downloads)\n\
                         in builds with --features customizer (else the plain viewer)\n\
-  --out, -o FILE        Export (.glb .obj .stl .3mf .step .blend, .bambu.3mf multi-colour project for Bambu/Orca/Prusa,\n\
-                        .html 3D viewer, .studio.png photo, .png preview); repeat for several files\n\
+  --out, -o FILE        Export (.glb .obj .stl .3mf .step .blend .ply .off .amf .x3d .dae .usda .usdz, .bambu.3mf\n\
+                        multi-colour project for Bambu/Orca/Prusa, .html 3D viewer, .studio.png photo, .png\n\
+                        preview); repeat for several files\n\
   --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
   --view VIEW           Preview angle: quad|front|back|right|left|top|iso|camera (default: the
                         script's camera() if it has one, else quad); a named view wins over camera()\n\
@@ -126,6 +130,7 @@ fn print_help() {
          EXAMPLES:\n\
            codesculpt eval --scene --out scene.glb --render preview.png scene.sculpt\n\
            codesculpt spec --topic deform     # also: curves, uv, remesh, scene\n\
+           codesculpt convert part.stl part.usdz --to m\n\
          \n\
          {EXIT_CODES}",
         usage.join("\n")
@@ -331,19 +336,19 @@ fn main() {
                 }
             }
             let Some(path_str) = mesh_file else {
-                eprintln!("ERR: `codesculpt inspect` requires a mesh file (.glb, .3mf, .obj, or .stl)");
+                eprintln!("ERR: `codesculpt inspect` requires a mesh file ({})", codesculpt_core::import::IMPORT_EXTS);
                 process::exit(2);
             };
             let path = PathBuf::from(&path_str);
             if let (Some(_), Some(format)) = (yup, codesculpt_core::import::yup_ignored_format(&path_str)) {
-                eprintln!("WARN: --yup/--no-yup has no effect on {format} files, which are read as written (Z-up); it applies to .glb and .obj");
+                eprintln!("WARN: --yup/--no-yup has no effect on {format} files, which are read as written (Z-up); it applies to .glb, .gltf and .obj");
             }
             let t0 = std::time::Instant::now();
             let mut scene = Scene::new();
             scene.unit = unit;
             // A GLB with several nodes is welded node by node, as `eval --scene` wrote it, so two
             // parts that touch do not share a vertex and each node is checked on its own.
-            let is_glb = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
+            let is_glb = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb") || e.eq_ignore_ascii_case("gltf"));
             let is_3mf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
             // a multi-plate slicer project is read plate by plate, laid left to right: say so
             let mut plates: Option<(usize, String)> = None;
@@ -439,6 +444,10 @@ fn main() {
         }
         "from-blender" => {
             from_blender::run(&args[1..]);
+            return;
+        }
+        "convert" => {
+            convert_cmd::run(&args[1..]);
             return;
         }
         "eval" | "lint" | "render" | "draw" => {}

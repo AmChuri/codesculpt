@@ -1,4 +1,5 @@
-//! Pure-Rust, zero-external-crate 3D asset importers (`.glb`, `.obj`, `.stl`; `.3mf` in `import_3mf`).
+//! Pure-Rust, zero-external-crate 3D asset importers (`.glb`, `.obj`, `.stl`; `.3mf` in `import_3mf`;
+//! `.gltf`, `.ply` and `.off` in `formats`).
 //! Designed for fast, deterministic headless server item processing & CAD round-tripping.
 
 use crate::math::{Aabb, Vec3};
@@ -20,7 +21,7 @@ pub(crate) fn ensure_outward_winding_if_closed(mesh: &mut PolyMesh) {
 
 /// Compute a scale-adaptive quantization multiplier from mesh bounds so micro-scale (`um`) imports
 /// never collapse vertices while normal/large meshes keep the `1e5` quantization grid.
-fn weld_quant_from_aabb(bb: &Aabb) -> f64 {
+pub(crate) fn weld_quant_from_aabb(bb: &Aabb) -> f64 {
     if !bb.is_valid() {
         return 1e5;
     }
@@ -32,7 +33,7 @@ fn weld_quant_from_aabb(bb: &Aabb) -> f64 {
     (1e5 / scale).min(1e12)
 }
 
-fn weld_key_q(v: Vec3, quant: f64) -> (i64, i64, i64) {
+pub(crate) fn weld_key_q(v: Vec3, quant: f64) -> (i64, i64, i64) {
     (
         (v.x * quant).round() as i64,
         (v.y * quant).round() as i64,
@@ -305,13 +306,16 @@ fn obj_header_yup(text: &str) -> Option<bool> {
 }
 
 /// The format named in a warning when `yup=` is given for a file whose import ignores it:
-/// `.stl` and `.3mf` are Z-up by convention and a `.blend` keeps Blender's own (Z-up) axes.
-/// `None` for `.glb` and `.obj` (and asset keys without an extension, read as `.glb`).
+/// `.stl`, `.3mf`, `.ply` and `.off` are Z-up by convention and a `.blend` keeps Blender's own
+/// (Z-up) axes. `None` for `.glb`, `.gltf` and `.obj` (and asset keys without an extension, read
+/// as `.glb`).
 pub fn yup_ignored_format(path_or_key: &str) -> Option<&'static str> {
     let ext = Path::new(path_or_key).extension().and_then(|e| e.to_str())?;
     match ext.to_ascii_lowercase().as_str() {
         "stl" => Some("STL"),
         "3mf" => Some("3MF"),
+        "ply" => Some("PLY"),
+        "off" => Some("OFF"),
         "blend" => Some(".blend"),
         _ => None,
     }
@@ -1461,40 +1465,69 @@ pub fn union_glb_parts(parts: Vec<(String, PolyMesh)>) -> Result<PolyMesh, Strin
     operands.try_fold(first, |out, shell| boolean_op(&out, &shell, BoolOp::Union, None, 0))
 }
 
-/// Import mesh bytes by format extension (`glb`, `3mf`, `obj`, `stl`) with optional `yup` override
-/// for `.glb` and `.obj` (`.3mf` and `.stl` are Z-up and ignore it). `.glb` and `.3mf` positions
-/// come back in metres (both formats carry a unit); `.obj`/`.stl` carry none and keep their numbers.
+/// The mesh formats `load()` and `inspect` read, as named in error messages.
+pub const IMPORT_EXTS: &str = ".glb, .gltf, .3mf, .obj, .stl, .ply, .off";
+
+/// Import mesh bytes by format extension (`glb`, `gltf`, `3mf`, `obj`, `stl`, `ply`, `off`) with
+/// optional `yup` override for `.glb`, `.gltf` and `.obj` (`.3mf`, `.stl`, `.ply` and `.off` are
+/// Z-up and ignore it). `.glb`/`.gltf` and `.3mf` positions come back in metres (the formats carry
+/// a unit); `.obj`, `.stl`, `.ply` and `.off` carry none and keep their numbers. A `.gltf` given as
+/// bytes must hold its buffers as `data:` URIs (see [`import_mesh_with_opts`] for `.bin` files).
 pub fn import_mesh_bytes_with_opts(bytes: &[u8], ext: &str, yup: Option<bool>) -> Result<PolyMesh, String> {
     match ext.trim_start_matches('.').to_lowercase().as_str() {
         "glb" => read_glb_bytes_with_opts(bytes, yup),
+        "gltf" => {
+            let glb = crate::formats::gltf::gltf_to_glb(bytes, &mut |rel| {
+                Err(format!("glTF buffer '{rel}' is a separate file: load the .gltf by its path, or embed its buffers (data: URIs, or a .glb)"))
+            })?;
+            read_glb_bytes_with_opts(&glb, yup)
+        }
         "3mf" => crate::import_3mf::read_3mf_mesh(bytes, crate::units::Unit::Meter),
         "obj" => read_obj_bytes_with_opts(bytes, yup),
         "stl" => read_stl_bytes(bytes),
+        "ply" => crate::formats::ply::read_ply(bytes),
+        "off" => crate::formats::off::read_off(bytes),
         // STEP export is in core, STEP import is only in the opt-in codesculpt-cad: name the way there.
         ext @ ("step" | "stp") => Err(format!(
-            "unsupported import extension '.{ext}' (supported: .glb, .3mf, .obj, .stl); STEP import is in the opt-in codesculpt-cad: codesculpt-cad import-step part.{ext} --out part.glb, then load the .glb"
+            "unsupported import extension '.{ext}' (supported: {IMPORT_EXTS}); STEP import is in the opt-in codesculpt-cad: codesculpt-cad import-step part.{ext} --out part.glb, then load the .glb"
         )),
-        other => Err(format!("unsupported import extension '.{other}' (supported: .glb, .3mf, .obj, .stl)")),
+        other => Err(format!("unsupported import extension '.{other}' (supported: {IMPORT_EXTS})")),
     }
 }
 
-/// Import mesh bytes by format extension (`glb`, `3mf`, `obj`, `stl`).
+/// Import mesh bytes by format extension (`glb`, `gltf`, `3mf`, `obj`, `stl`, `ply`, `off`).
 pub fn import_mesh_bytes(bytes: &[u8], ext: &str) -> Result<PolyMesh, String> {
     import_mesh_bytes_with_opts(bytes, ext, None)
 }
 
-/// Import mesh file from disk by extension (`.glb`, `.3mf`, `.obj`, `.stl`) with optional `yup` override
-/// for `.glb` and `.obj`.
+/// At most `MAX_IMPORT_BYTES + 1` bytes of a file (one more than the importers accept, so an
+/// oversized file is refused by size without reading all of it).
+pub(crate) fn read_capped(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IMPORT_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|e| format!("read {}: {e}", path.display()))?;
+    Ok(bytes)
+}
+
+/// Import mesh file from disk by extension (`.glb`, `.gltf`, `.3mf`, `.obj`, `.stl`, `.ply`,
+/// `.off`) with optional `yup` override for `.glb`, `.gltf` and `.obj`. A `.gltf`'s buffer files
+/// are read from its folder (see [`crate::formats::gltf`]).
 pub fn import_mesh_with_opts(path: &Path, yup: Option<bool>) -> Result<PolyMesh, String> {
     let ext = path
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or("");
+    if ext.eq_ignore_ascii_case("gltf") {
+        let dir = path.parent().unwrap_or(Path::new(""));
+        let glb = crate::formats::gltf::gltf_to_glb(&read_capped(path)?, &mut |rel| read_capped(&dir.join(rel)))?;
+        return read_glb_bytes_with_opts(&glb, yup);
+    }
     let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     import_mesh_bytes_with_opts(&bytes, ext, yup)
 }
 
-/// Import mesh file from disk by extension (`.glb`, `.3mf`, `.obj`, `.stl`).
+/// Import mesh file from disk by extension (`.glb`, `.gltf`, `.3mf`, `.obj`, `.stl`, `.ply`, `.off`).
 pub fn import_mesh(path: &Path) -> Result<PolyMesh, String> {
     import_mesh_with_opts(path, None)
 }

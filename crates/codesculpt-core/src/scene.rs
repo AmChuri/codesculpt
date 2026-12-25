@@ -463,21 +463,38 @@ impl Scene {
             }
             return Ok(all);
         }
-        let mut mesh = if let Some(bytes) = self.assets.get(path_or_key) {
+        let is_gltf = ext.is_some_and(|e| e.eq_ignore_ascii_case("gltf"));
+        let mut mesh = if is_gltf {
+            crate::import::read_glb_bytes_with_opts(&self.load_gltf_as_glb(path_or_key)?, yup)?
+        } else if let Some(bytes) = self.assets.get(path_or_key) {
             crate::import::import_mesh_bytes_with_opts(bytes, ext.unwrap_or("glb"), yup)?
         } else {
             crate::import::import_mesh_with_opts(&self.resolve_import_path(path_or_key)?, yup)?
         };
         // glTF positions are always metres (and `.glb` export scales to
-        // metres), so convert them back to the scene unit. `.obj`/`.stl`
+        // metres), so convert them back to the scene unit. `.obj`/`.stl`/`.ply`/`.off`
         // carry no unit and are read as model units, matching their export.
-        let is_glb = ext.map_or(self.assets.contains_key(path_or_key), |e| e.eq_ignore_ascii_case("glb"));
+        let is_glb = is_gltf || ext.map_or(self.assets.contains_key(path_or_key), |e| e.eq_ignore_ascii_case("glb"));
         let k = self.unit.meters_per_unit();
         if is_glb && k != 1.0 {
             let s = 1.0 / k;
             mesh.scale(Vec3::new(s, s, s));
         }
         Ok(mesh)
+    }
+
+    /// A `.gltf` (attached, or a file inside the allowed roots) packed into `.glb` bytes. Its
+    /// buffer files are found next to it by the same rules: attached under the `.gltf`'s folder
+    /// plus the buffer's relative uri, or read inside the roots (see [`crate::formats::gltf`]).
+    pub fn load_gltf_as_glb(&self, path_or_key: &str) -> Result<Vec<u8>, String> {
+        let read = |key: &str| -> Result<Vec<u8>, String> {
+            match self.assets.get(key) {
+                Some(bytes) => Ok(bytes.clone()),
+                None => crate::import::read_capped(&self.resolve_import_path(key)?),
+            }
+        };
+        let json = read(path_or_key)?;
+        crate::formats::gltf::gltf_to_glb(&json, &mut |rel| read(&crate::formats::gltf::sibling_key(path_or_key, rel)))
     }
 
     /// Raw bytes of an attached asset or (if `allow_fs_import`, inside the allowed roots) a file,
@@ -576,8 +593,8 @@ impl Scene {
         crate::import_3mf::read_3mf_plates(&self.load_asset_bytes(path_or_key)?, self.unit, plate)
     }
 
-    /// Read a GLB (or a `.3mf`: one part per build item, slicer colours as materials) as named,
-    /// static CAD parts. Positions use the current scene's unit.
+    /// Read a GLB or `.gltf` (or a `.3mf`: one part per build item, slicer colours as materials)
+    /// as named, static CAD parts. Positions use the current scene's unit.
     pub fn load_glb_parts(&self, path_or_key: &str, yup: Option<bool>) -> Result<Vec<(String, PolyMesh)>, String> {
         Ok(self
             .load_glb_parts_with_groups(path_or_key, yup)?
@@ -600,7 +617,9 @@ impl Scene {
         if crate::blender::is_blend_path(path_or_key) {
             return self.load_blend_parts(path_or_key).map(no_groups);
         }
-        let mut parts = if let Some(bytes) = self.assets.get(path_or_key) {
+        let mut parts = if Path::new(path_or_key).extension().is_some_and(|e| e.eq_ignore_ascii_case("gltf")) {
+            crate::import::read_glb_parts_with_groups(&self.load_gltf_as_glb(path_or_key)?, yup)?
+        } else if let Some(bytes) = self.assets.get(path_or_key) {
             crate::import::read_glb_parts_with_groups(bytes, yup)?
         } else {
             let path = self.resolve_import_path(path_or_key)?;
@@ -1149,7 +1168,8 @@ impl Scene {
     }
 
     /// Export ALL named scene parts and lightweight instances to in-memory bytes by extension
-    /// (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`, `png`, `svg`).
+    /// (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`, `png`, `svg`, `html`, and the
+    /// [`crate::formats`] extensions: `ply`/`off` merged, the others one object per part).
     pub fn export_scene_bytes(&self, ext: &str) -> Result<Vec<u8>, SceneError> {
         match ext.trim_start_matches('.').to_lowercase().as_str() {
             "glb" => self.export_scene_glb_bytes(true),
@@ -1227,8 +1247,30 @@ impl Scene {
             "svg" => self
                 .export_blueprint_svg_scene_string()
                 .map(String::into_bytes),
+            other if crate::formats::is_export_ext(other) => {
+                if self.parts.is_empty() && self.instances.is_empty() {
+                    return Err(SceneError::EmptyScene);
+                }
+                // every part and instance where it is placed, with its `group()` path and the
+                // smoothing it exports with (as `.obj` and `.glb`)
+                let meshes: Vec<_> = self
+                    .placed_nodes()
+                    .map(|node| {
+                        let mut mesh = node.world_mesh().into_owned();
+                        (mesh.smooth_angle_deg, mesh.weighted_normals) =
+                            crate::export_opts::effective_smoothing(&mesh, &self.export_settings);
+                        (node.name, node.group, mesh)
+                    })
+                    .collect();
+                let parts: Vec<crate::formats::OutPart<'_>> =
+                    meshes.iter().map(|(name, group, mesh)| crate::formats::OutPart { name, group: *group, mesh }).collect();
+                crate::formats::write_parts(&parts, other, self.unit)
+                    .unwrap_or_else(|| Err(format!("unsupported scene export extension '.{other}'")))
+                    .map_err(SceneError::OpFailed)
+            }
             other => Err(SceneError::OpFailed(format!(
-                "unsupported scene export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .html){}",
+                "unsupported scene export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .html, {}){}",
+                crate::formats::EXPORT_LIST,
                 crate::export::export_route_hint(other)
             ))),
         }
@@ -1322,7 +1364,7 @@ impl Scene {
 
     /// Export all named scene parts as a multi-part scene file
     /// (`.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.stp`, `.png`, `.svg`, `.html`,
-    /// `.bambu.3mf`, `.studio.png`).
+    /// `.bambu.3mf`, `.studio.png`, and the [`crate::formats`] extensions).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_scene_path(&self, path: &Path) -> Result<usize, SceneError> {
         crate::overwrite_guard::check(path).map_err(SceneError::OpFailed)?;
@@ -1354,8 +1396,14 @@ impl Scene {
                 std::fs::write(path, &bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
                 Ok(bytes.len())
             }
+            e if crate::formats::is_export_ext(e) => {
+                let bytes = self.export_scene_bytes(e)?;
+                std::fs::write(path, &bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
+                Ok(bytes.len())
+            }
             _ => Err(SceneError::OpFailed(format!(
-                "unsupported scene export extension '.{ext}' (supported: .glb, .blend, .obj, .3mf, .stl, .step, .png, .svg, .html){}",
+                "unsupported scene export extension '.{ext}' (supported: .glb, .blend, .obj, .3mf, .stl, .step, .png, .svg, .html, {}){}",
+                crate::formats::EXPORT_LIST,
                 crate::export::export_route_hint(&ext)
             ))),
         }
