@@ -8,7 +8,7 @@ Worked examples: [`examples/gallery/`](examples/gallery/) holds 58 scripts of 6-
 
 ## 1. Connect via MCP (`codesculpt-mcp`) — Recommended
 
-`codesculpt-mcp` is a stateful stdio JSON-RPC 2.0 server with **4 tools** totaling **~1,400 `o200k` tokens** (including the compact `CodeSculpt-Pipe` syntax spec and advertised topic ops), with full Native ↔ WASM parity, automatic zero-token-when-clean lint on `eval`, and optional `--log <path>` / `CODESCULPT_MCP_LOG` JSONL session journaling.
+`codesculpt-mcp` is a stateful stdio JSON-RPC 2.0 server with **4 tools** totaling **~1,430 `o200k` tokens** (including the compact `CodeSculpt-Pipe` syntax spec and advertised topic ops), with full Native ↔ WASM parity, automatic zero-token-when-clean lint on `eval`, and optional `--log <path>` / `CODESCULPT_MCP_LOG` JSONL session journaling.
 
 Build the binary once:
 ```bash
@@ -44,7 +44,7 @@ Add to your MCP client config (Claude Code, Cursor, Codex, Antigravity, etc.) �
 If your agent already has a shell tool, you don't even need MCP—pipe scripts directly into `codesculpt`:
 
 ```bash
-# 1. Read the compact zero-shot language spec (~910 o200k tokens) and optional topics
+# 1. Read the compact zero-shot language spec (~940 o200k tokens) and optional topics
 codesculpt spec
 codesculpt spec --topic maker    # also: deform, curves, uv, remesh, scene
 

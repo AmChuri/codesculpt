@@ -264,7 +264,7 @@ pub fn is_invariant_violation_err(err: &str) -> bool {
 pub const SPEC_PIPE_GBNF: &str = include_str!("../../../grammar/codesculpt_pipe.gbnf");
 
 /// Concise reference for CodeSculpt-Pipe (~1,040 o200k tokens).
-/// It is part of the MCP `eval` tool description (the four tools are ~1,400 o200k tokens in all), so it
+/// It is part of the MCP `eval` tool description (the four tools are ~1,430 o200k tokens in all), so it
 /// stays short; advanced topics load on demand via `spec_topic`.
 pub const SPEC_PIPE: &str = r#"CodeSculpt-Pipe (Z-up, watertight, default m; scalars persist):
 name = expr | op (multi-line: leading |, trailing op or ( ); _tmp local; del("name"); def f(a=1)=expr; [e for x in xs for y in range(x) if c], (a, b) unpack (a mesh list pipes as its union; add/cut/union([..])); # or line-start // comments; math +-*/ // % sqrt sin cos tan asin acos atan atan2 abs exp log hypot sign pi linspace; a if c else b, < > <= >= == != and or not; list+list, "tile_"+i, xs[i], xs[a:b], a, b = [..], len sum; assert cond[, "msg"] fails the run; last part exports, --scene / scene=true = all parts).
