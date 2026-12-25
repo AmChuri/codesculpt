@@ -60,6 +60,7 @@ pub mod repair;
 pub mod render;
 pub mod scene;
 pub mod selector;
+pub mod sketch;
 pub(crate) mod simd;
 pub(crate) mod sort_util;
 pub mod spatial;

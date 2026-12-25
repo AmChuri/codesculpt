@@ -184,7 +184,7 @@ fn tools_schema() -> Value {
                 "properties": {
                     "topic": {
                         "type": "string",
-                        "enum": ["maker", "deform", "curves", "uv", "normals", "remesh", "scene", "expect", "params", "anim"],
+                        "enum": ["maker", "deform", "curves", "sketch", "uv", "normals", "remesh", "scene", "expect", "params", "anim"],
                         "description": "Spec topic."
                     },
                     "part": { "type": "string" },
@@ -1492,7 +1492,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["maker", "deform", "curves", "uv", "normals", "remesh", "scene", "expect", "params", "anim"])
+            json!(["maker", "deform", "curves", "sketch", "uv", "normals", "remesh", "scene", "expect", "params", "anim"])
         );
         assert!(topic_prop["description"].as_str().is_some());
 
@@ -1888,7 +1888,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         std::fs::create_dir_all(&tmp_dir).unwrap();
         let log_file = tmp_dir.join("fuzz_session.jsonl");
         let views = ["quad", "front", "back", "right", "left", "top", "iso"];
-        let topics = ["maker", "deform", "curves", "uv", "remesh", "scene", "expect", "params", "anim"];
+        let topics = ["maker", "deform", "curves", "sketch", "uv", "remesh", "scene", "expect", "params", "anim"];
 
         let mut rng: u64 = 0x5A6E_4721_CAFE_BEEF;
         let mut next_u64 = || -> u64 {

@@ -321,6 +321,8 @@ pub(crate) enum Val {
     Mesh(Arc<PolyMesh>),
     /// A function for `fn=`: `(p, n) -> expr`, `p -> expr` or the name of a `def`.
     Lambda(Arc<Lambda>),
+    /// A flat 2D region with holes (`rect2d`, `circle2d`, ...; see `sketch_ops`).
+    Sketch(Arc<codesculpt_core::sketch::Sketch>),
 }
 
 /// A function value. Its body is a token range of the running script (as a `def` body is), so it
@@ -431,6 +433,7 @@ impl Val {
     fn as_mesh(&self, ctx: &str) -> Result<PolyMesh, String> {
         match self {
             Val::Mesh(m) => Ok((**m).clone()),
+            Val::Sketch(_) => Err(crate::sketch_ops::not_a_mesh(ctx)),
             _ => Err(format!("{ctx}: expected mesh")),
         }
     }
@@ -455,6 +458,7 @@ fn mesh_list(items: Vec<Val>, ctx: &str) -> Result<Vec<PolyMesh>, String> {
         .enumerate()
         .map(|(i, v)| match v {
             Val::Mesh(m) => Ok(Arc::unwrap_or_clone(m)),
+            Val::Sketch(_) => Err(crate::sketch_ops::not_a_mesh(&format!("{ctx} (item {i})"))),
             _ => Err(format!("{ctx}: expected mesh or list of meshes (item {i} is not a mesh)")),
         })
         .collect()
@@ -612,6 +616,7 @@ fn axis_letter(v: Option<&Val>, ctx: &str) -> Result<char, String> {
         Some(Val::List(_)) => "a list".to_string(),
         Some(Val::Mesh(_)) => "a mesh".to_string(),
         Some(Val::Lambda(_)) => "a function".to_string(),
+        Some(Val::Sketch(_)) => "a sketch".to_string(),
     };
     Err(format!("{ctx}: invalid axis: got {got}, not x, y or z (quote the axis if a variable or part has that name)"))
 }
@@ -639,6 +644,7 @@ fn shear_dir(v: Option<&Val>, axis: char, ctx: &str) -> Result<(char, f64), Stri
         Some(Val::List(_)) => "a list".to_string(),
         Some(Val::Mesh(_)) => "a mesh".to_string(),
         Some(Val::Lambda(_)) => "a function".to_string(),
+        Some(Val::Sketch(_)) => "a sketch".to_string(),
     };
     Err(format!("{ctx}: invalid shear dir: got {got}, not x, y or z (quote the axis if a variable or part has that name)"))
 }
@@ -707,7 +713,7 @@ pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
     prev[bb.len()]
 }
 
-fn check_allowed_kwargs(kw: &HashMap<String, Val>, allowed: &[&str], ctx: &str) -> Result<(), String> {
+pub(crate) fn check_allowed_kwargs(kw: &HashMap<String, Val>, allowed: &[&str], ctx: &str) -> Result<(), String> {
     if kw.is_empty() {
         return Ok(());
     }
@@ -898,6 +904,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
 fn max_pipe_positional(op_name: &str) -> Option<usize> {
     Some(match op_name {
         "add" | "union" | "cut" | "sub" | "diff" | "intersect" => 1,
+        "smooth_add" | "smooth_cut" | "smooth_intersect" => 2,
         "bevel" => 3,
         "fillet" | "chamfer" => 3,
         "displace" => 2,
@@ -927,7 +934,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
     })
 }
 
-fn check_positional_count(n: usize, max: Option<usize>, allowed_kw: Option<&[&str]>, ctx: &str) -> Result<(), String> {
+pub(crate) fn check_positional_count(n: usize, max: Option<usize>, allowed_kw: Option<&[&str]>, ctx: &str) -> Result<(), String> {
     let Some(max) = max else { return Ok(()) };
     if n <= max {
         return Ok(());
@@ -959,13 +966,17 @@ const CALL_NAMES: &[&str] = &[
     "bspline", "spline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "chord_tol", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum", "exp", "log", "sign", "hypot", "linspace",
     "arrange", "copies", "print", "obj_up", "camera", "light", "lights", "world", "animate", "lerp", "ease", "pingpong", "wave", "param",
+    "rect2d", "circle2d", "poly2d", "slot2d", "text2d", "union2d", "add2d", "cut2d", "intersect2d", "offset2d", "fillet2d", "chamfer2d",
+    "mirror2d", "move2d", "rot2d", "scale2d", "array2d", "radial2d",
 ];
 
 /// Helpers a script may still define for itself (`def lerp(a, b, x) = ...` predates them): a
 /// `def` of one of these names shadows the built-in instead of being refused.
 const SHADOWABLE_CALLS: &[&str] = &[
     "animate", "lerp", "ease", "pingpong", "wave", "exp", "log", "sign", "hypot", "linspace", "ellipse", "superellipse",
-    "lens", "hull", "nurbs_surface", "chord_tol",
+    "lens", "hull", "nurbs_surface", "chord_tol", "rect2d", "circle2d", "poly2d", "slot2d", "text2d", "union2d", "add2d", "cut2d",
+    "intersect2d", "offset2d", "fillet2d", "chamfer2d", "mirror2d", "move2d", "rot2d", "scale2d", "array2d", "radial2d", "smooth_add",
+    "smooth_cut", "smooth_intersect",
 ];
 
 /// Time variables every run defines (a still: `t = 0`, `frame = 0`, `frames = 1`, `fps = 24`).
@@ -994,7 +1005,8 @@ const PIPE_OP_NAMES: &[&str] = &[
     "subdiv", "move", "translate", "rot", "rotate", "scale", "align_z0", "align", "on", "place_on", "mat", "material",
     "color", "mirror", "pattern_linear", "array", "pattern_radial", "radial", "decimate", "lod", "smooth", "flat",
     "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "repair", "fillet", "chamfer", "displace", "lay_flat",
-    "print", "emboss", "deboss", "hull", "box_uv",
+    "print", "emboss", "deboss", "hull", "box_uv", "smooth_add", "smooth_cut", "smooth_intersect", "union2d", "add2d", "cut2d",
+    "intersect2d", "offset2d", "fillet2d", "chamfer2d", "mirror2d", "move2d", "rot2d", "scale2d", "array2d", "radial2d",
 ];
 
 /// Names an agent reaches for to set up a shot; a near-miss suggestion for them (`sun` -> `sin`) would mislead.
@@ -1188,6 +1200,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
 fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
     Some(match op_name {
         "add" | "union" | "cut" | "sub" | "diff" | "intersect" => &["other", "at", "fillet", "blend", "segs", "segments"],
+        "smooth_add" | "smooth_cut" | "smooth_intersect" => &["other", "r", "radius", "at", "segs", "segments"],
         "bevel" | "fillet" => &["edges", "w", "width", "r", "radius", "segs", "segments", "shape"],
         "chamfer" => &["edges", "w", "width", "r", "radius", "segs", "segments"],
         "displace" => &["image", "pattern", "depth", "map", "where", "repeat", "edge", "invert"],
@@ -1316,7 +1329,7 @@ struct Parser<'a> {
 
 #[inline]
 fn is_boolean_op(name: &str) -> bool {
-    matches!(name, "add" | "union" | "cut" | "sub" | "diff" | "intersect")
+    matches!(name, "add" | "union" | "cut" | "sub" | "diff" | "intersect" | "smooth_add" | "smooth_cut" | "smooth_intersect")
 }
 
 #[inline]
@@ -1421,6 +1434,17 @@ impl<'a> Parser<'a> {
             self.scene.push_warning(format!(
                 "line {line}: '{name} = {sel}' evaluates to selector keyword '{sel}', not a part; exporting '{fallback}'"
             ));
+        }
+        if self.scene.last_part_name().is_none() {
+            // a script that only drew sketches exports nothing: say how to make a part
+            let mut sketches: Vec<&String> =
+                self.vars.iter().filter(|(k, v)| !k.starts_with('_') && matches!(v, Val::Sketch(_))).map(|(k, _)| k).collect();
+            sketches.sort();
+            if let Some(name) = sketches.first() {
+                self.scene.push_warning(format!(
+                    "'{name}' is a 2D sketch, not a part, so nothing is exported: make it a solid, e.g. part = extrude2d({name}, 0, 5) (or revolve, loft, sweep; topic sketch)"
+                ));
+            }
         }
         self.warn_name_only_mats();
         crate::param_ops::finish(self.scene, std::mem::take(&mut self.declared_params));
@@ -2100,6 +2124,7 @@ impl<'a> Parser<'a> {
                             Val::List(_) => "a list".into(),
                             Val::Mesh(_) => "a mesh".into(),
                             Val::Lambda(_) => "a function".into(),
+                            Val::Sketch(_) => "a sketch".into(),
                             Val::Bool(_) => unreachable!(),
                         }
                     ))
@@ -2203,6 +2228,20 @@ impl<'a> Parser<'a> {
                     used_bool_op = true;
                 }
                 let (pos_args, kw_args) = args_res?;
+                // 2D sketch ops (topic sketch); a sketch piped into a 3D op says how to make it a solid
+                if crate::sketch_ops::is_op(&op_name) {
+                    cur = crate::sketch_ops::eval_pipe(self.scene, &cur, &op_name, pos_args, kw_args, line)
+                        .map_err(|e| attach_topic_usage_hint(&op_name, e))?;
+                    first_pipe = false;
+                    pipe_certs = None;
+                    pipe_checks = (None, None);
+                    continue;
+                }
+                if matches!(cur, Val::Sketch(_)) {
+                    let twin = format!("{op_name}2d");
+                    let ctx = crate::sketch_ops::not_a_mesh(&format!("line {line}: | {op_name}()"));
+                    return Err(if crate::sketch_ops::is_op(&twin) { format!("{ctx}; or use the 2D op | {twin}(...)") } else { ctx });
+                }
                 // `[a, b] | merge()` / `a | merge(b)`: the parts in one mesh, no boolean.
                 if op_name == "merge" {
                     let ctx = format!("line {line}: | merge()");
@@ -3128,6 +3167,9 @@ impl<'a> Parser<'a> {
         if let Some(mdef) = self.macros.get(name).cloned() {
             return self.eval_macro_call(name, mdef, pos, kw, line);
         }
+        if crate::sketch_ops::is_call(name) {
+            return crate::sketch_ops::eval_call(self.scene, name, pos, kw, line);
+        }
         let ctx = format!("line {line}: {name}()");
         if let Some(allowed) = allowed_call_kwargs(name) {
             check_allowed_kwargs(&kw, allowed, &ctx)?;
@@ -3781,8 +3823,8 @@ impl<'a> Parser<'a> {
                 return Ok(Val::Num(added as f64));
             }
             // Functional call equivalents of pipeline ops: e.g. cut(base, cyl(...)), bevel(nut, top_rim, 0.1)
-            "add" | "union" | "cut" | "sub" | "diff" | "intersect" | "bevel" | "shell"
-            | "extrude" | "inset" | "subsurf" | "subdiv" | "move" | "translate" | "rot"
+            "add" | "union" | "cut" | "sub" | "diff" | "intersect" | "smooth_add" | "smooth_cut" | "smooth_intersect"
+            | "bevel" | "shell" | "extrude" | "inset" | "subsurf" | "subdiv" | "move" | "translate" | "rot"
             | "rotate" | "scale" | "align_z0" | "align" | "on" | "place_on" | "mirror"
             | "pattern_linear" | "pattern_radial" | "array" | "radial"
             | "mat" | "material" | "color"
@@ -4002,6 +4044,9 @@ impl<'a> Parser<'a> {
                     },
                 };
                 codesculpt_core::primitives::make_torus(maj, min, segs, rings, op_id)
+            }
+            "extrude2d" | "revolve" | "loft" | "sweep" if crate::sketch_ops::takes_sketch(name, &pos, &kw) => {
+                crate::sketch_ops::solid(self.scene, name, &pos, &kw, op_id, &ctx)?
             }
             "revolve" => curve_profile::revolve(self.scene, &pos, &kw, get_num_any, op_id, &ctx)?,
             "arc_tube" => {
@@ -4622,8 +4667,8 @@ impl<'a> Parser<'a> {
         check_positional_count(pos.len(), max_pipe_positional(op_name), allowed_pipe_kwargs(op_name), &ctx)?;
         let op_id = self.scene.next_op();
         let kind = match op_name {
-            "add" | "union" => BoolOp::Union,
-            "intersect" => BoolOp::Intersect,
+            "add" | "union" | "smooth_add" => BoolOp::Union,
+            "intersect" | "smooth_intersect" => BoolOp::Intersect,
             _ => BoolOp::Difference,
         };
         let operand = pos.first().or_else(|| kw.get("other")).ok_or(format!("{ctx}: missing operand"))?;
@@ -4655,13 +4700,22 @@ impl<'a> Parser<'a> {
         } else {
             vec![Vec3::ZERO]
         };
-        // `fillet=r` rounds the seam where the two solids meet (`segs` strips, 1 = chamfer)
-        let fillet = kw
-            .get("fillet")
-            .or_else(|| kw.get("blend"))
-            .map(|v| v.as_num(&ctx))
-            .transpose()?
-            .filter(|r| *r > 0.0);
+        // `fillet=r` rounds the seam where the two solids meet (`segs` strips, 1 = chamfer);
+        // `smooth_add(b, r)` and its kin are the same with the radius required
+        let fillet = if op_name.starts_with("smooth_") {
+            let r = kw
+                .get("r")
+                .or_else(|| kw.get("radius"))
+                .or_else(|| pos.get(1))
+                .ok_or(format!("{ctx}: missing radius: {op_name}(b, r)"))?
+                .as_num(&ctx)?;
+            if !(r.is_finite() && r > 0.0) {
+                return Err(format!("{ctx}: radius must be > 0 (got {r})"));
+            }
+            Some(r)
+        } else {
+            kw.get("fillet").or_else(|| kw.get("blend")).map(|v| v.as_num(&ctx)).transpose()?.filter(|r| *r > 0.0)
+        };
         let fillet_segs = whole_count(
             kw.get("segs").or_else(|| kw.get("segments")).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(6.0),
             &ctx,

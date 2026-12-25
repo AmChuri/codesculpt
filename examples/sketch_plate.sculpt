@@ -1,0 +1,18 @@
+units("mm")
+# A mounting plate drawn as a 2D sketch, then made solid: rect2d(), fillet2d(), cut2d() with
+# copies at=, slot2d(), offset2d() for a raised rim, and smooth_add() for a rounded boss.
+W = 80
+D = 50
+T = 4
+# outline: a rounded rectangle with a notch in one long side, every corner then rounded
+outline = rect2d(W, D) | cut2d(rect2d(20, 20, at=(0, D / 2))) | fillet2d(4)
+# four corner holes and a slot for a cable
+holes = [(x, y) for x in [-W / 2 + 8, W / 2 - 8] for y in [-D / 2 + 8, D / 2 - 8]]
+face = outline | cut2d(circle2d(2.2), at=holes) | cut2d(slot2d(16, 5, at=(0, -14)))
+plate = extrude2d(face, 0, T)
+# a raised rim 2 mm wide just inside the edge
+rim = outline | cut2d(outline | offset2d(-2))
+plate = plate | add(extrude2d(rim, T, T + 2))
+# a round boss in the middle with its seam to the plate rounded
+plate = plate | smooth_add(cyl(6, 8, at=(0, 2, T + 3)), 1.5) | cut(cyl(2.2, 20, at=(0, 2, 5)))
+expect(plate, size=(80, 50, 11), watertight=true, bodies=1)

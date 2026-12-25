@@ -229,7 +229,7 @@ land = heightfield("dem.asc", cell=0.5, z_scale=2)
 | `sheet` | `sheet([[(x, y, z), ...], ...], t=0.02, closed=false)` | Thickened surface through a grid of points (rows of equal length). |
 | `arc_tube` | `arc_tube(center=(x, y, z), rx=, rz=, start=-90, end=90, r=0.08)` | Swept tube along an XZ elliptical arc (degrees). |
 | `tube` | `tube([(x, y, z), ...], r=0.08)` | Circular tube along a 3D polyline or `bezier()`/`nurbs()` path. |
-| `extrude2d` | `extrude2d([(x, y), ...], z0, z1, holes=)` | Watertight 2D polygon extrusion with optional inner hole loops (up to 32), each strictly inside the outline and apart from the others, with walls of at least 1e-6 of the part's size. |
+| `extrude2d` | `extrude2d([(x, y), ...], z0, z1, holes=)` | Also takes a [2D sketch](#2d-sketches) with its holes: `extrude2d(s, z0, z1)`. Watertight 2D polygon extrusion with optional inner hole loops (up to 32), each strictly inside the outline and apart from the others, with walls of at least 1e-6 of the part's size. |
 | `pipe` | `pipe(ro, ri, h)` | Hollow cylinder (outer radius `ro`, inner radius `ri`); `segs=32`, range 3-128. |
 | `gear` | `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0, helix=0, helix_steps=)` | Involute spur gear; `bore` is the shaft hole's radius (0 = none; a 5 mm shaft is `bore=2.5 + fit("hole")`). Tooth 0 on `+X`; meshing pair at center distance `m*(z1+z2)/2` with gear 2 rotated `180/z2` degrees when `z2` is even, `0` degrees when `z2` is odd). `helix=deg` (-60 to 60) twists the teeth into a helical gear; its mate takes `-helix`. `helix_steps` sets the number of twist bands (default one per 4 degrees of twist, 4-32). |
 | `hull` | `hull(a, b, ...)`, `[a, b] \| hull()`, `part \| hull()` | Convex hull of parts and `(x, y, z)` points (lists of them too), as one watertight solid. Two cylinders give a rounded slot; spheres give a capsule. Up to 50,000 points: `decimate()` large parts first. Points that all lie in one plane are an error. |
@@ -244,7 +244,7 @@ land = heightfield("dem.asc", cell=0.5, z_scale=2)
 
 | Category | Operators |
 | --- | --- |
-| Booleans | `add(b, at=)`, `cut(b, at=)`, `intersect(b)` (`at` accepts `(x,y,z)` or `[(x,y,z), ...]`; `fillet=r, segs=6` rounds the seam where the two solids meet) |
+| Booleans | `add(b, at=)`, `cut(b, at=)`, `intersect(b)` (`at` accepts `(x,y,z)` or `[(x,y,z), ...]`; `fillet=r, segs=6` rounds the seam where the two solids meet). `smooth_add(b, r)`, `smooth_cut(b, r)` and `smooth_intersect(b, r)` (or `smooth_add(a, b, r)`) are the same booleans with `fillet=r`. |
 | Patterns and symmetry | `mirror(x\|y\|z)`, `array(n, step)` / `pattern_linear(n, step)`, `radial(n, r=, axis=z)` / `pattern_radial(n, r=, axis=z)` |
 | Combining without a boolean | `merge([a, b])`, `[a, b] \| merge()`, `a \| merge(b)`: one mesh holding every part as it is (materials kept), for parts that touch or are far apart; overlapping parts stay overlapping, so union them with `add` instead. |
 | Offset | `part \| offset(d)` or `offset(part, d)`: every side moves out by `d` (in for a negative `d`); a box stays a box, corners are mitred. A shrink that would turn the part inside out is an error. |
@@ -259,6 +259,33 @@ land = heightfield("dem.asc", cell=0.5, z_scale=2)
 | Light rigs | `lights("studio"\|"product"\|"rim"\|"outdoor"\|"night")` adds a rig sized to the parts: `studio` key, fill and rim area lights; `product` a key and two tall strip lights; `rim` two back lights and a dim fill; `outdoor` a warm sun plus a cool sky fill; `night` a dim cool moon and a warm lamp. A later `lights()` replaces the earlier rig and keeps hand-made lights; `lights("none")` removes every light. |
 | World | `world("studio"\|"dark"\|"white"\|"sky")`, `world(color=(r, g, b), strength=1)`, or `world(hdri="studio.hdr", strength=1, rotate=0)` (also `world("studio.hdr")`); `backdrop=false` removes the floor. See [Camera, lights and world](#camera-lights-and-world). |
 | Removing them | `del("light:key")`, `del("light:*")`, `del("camera")`, `del("world")` (a part with that name is deleted first) |
+
+## 2D sketches
+
+A sketch is a flat region with holes. Draw it, combine and round it in 2D, then make it a solid.
+The booleans are exact: holes are kept, edges that touch merge, and an outline that crosses itself
+is an error that names the point (unless `fill=` says how to fill it). Topic `sketch` holds the
+same list for agents.
+
+| Kind | Calls |
+| --- | --- |
+| Make | `rect2d(w, h=w, at=(x, y), r=0, segs=32)` (centred; `r` rounds the corners), `circle2d(r, at=, segs=32)` (or `d=`), `slot2d(len, w, at=, angle=0)` (`len` between the centres of the round ends, along x), `poly2d([(x, y), ...], fill=)` (one outline that must not cross itself, or with `fill="nonzero"\|"evenodd"` filled like SVG; a list of rings fills even-odd, so nested rings are holes), `text2d("Text", height=, font="x.ttf", at=)` |
+| Combine | `s \| union2d(b, ...)` (alias `add2d`), `s \| cut2d(b, ..., at=(x, y)\|[(x, y), ...])` (`at=` places copies of `b`), `s \| intersect2d(b)`; each also as a call, `cut2d(s, b)`. A list of operands stands for their union. `fillet=r` or `chamfer=d` rounds only the corners where the two shapes meet. |
+| Shape | `offset2d(d, round=true, segs=32)` (out by `d`, in for a negative `d`; `round=false` mitres), `fillet2d(r, segs=32)` (every corner, convex and concave; a corner whose sides are too short gets a smaller radius and a `WARN`), `chamfer2d(d)`. `segs` is points per full turn; `chord_tol()` sets it from the radius. |
+| Place | `move2d(x, y)`, `rot2d(deg, at=)`, `scale2d(sx, sy=sx)`, `mirror2d(x\|y, union=true)`, `array2d(n, (dx, dy))`, `radial2d(n, r=0, at=)` |
+| Solids | `extrude2d(s, z0, z1)`, `revolve(s, segs=32)` (x is the radius and y the height; nothing may lie at x < 0), `loft([(z, s), ...])` (every section has the same number of outlines and holes; they are matched by position), `sweep(s, path3d, scale_end=1, twist=0, closed=false)`. All keep the holes and are watertight. |
+
+An outline `[(x, y), ...]` (from `ellipse`, `rrect`, `bezier`, `spline` ...) works wherever a sketch
+does, and so does a list of sketches (their union). A sketch is not a part: a script that only draws
+sketches exports nothing and says so; a sketch piped into a 3D op is an error that names the 2D op.
+
+```python
+units("mm")
+plate = extrude2d(rect2d(60, 40) | fillet2d(6) | cut2d(circle2d(5), at=[(20, 10), (-20, 10)]), 0, 5)
+flange = extrude2d(circle2d(30) | cut2d(circle2d(12)) | cut2d(circle2d(3) | radial2d(6, r=22)), 0, 4)
+l = rect2d(40, 8, at=(20, 4)) | union2d(rect2d(8, 30, at=(4, 15)), fillet=5) | fillet2d(1)
+bracket = extrude2d(l, 0, 10) | smooth_add(cyl(2, 6, at=(20, 4, 12)), 1)
+```
 
 ## Requirements: `expect()`
 
@@ -401,6 +428,7 @@ Query via `codesculpt spec --topic <name>`, `npx codesculpt spec --topic <name>`
 | `maker` | `maker`, `recipes` | Printable parts in mm, on z=0 and centred: `pot`, `tray`, `lidbox`, `plaque`, `star`, `teardrop`, `rrect`, `polyhedron`, `ellipsoid`, `capsule`; joints `peg`, `dovetail`, `snap_hook`, `magnet` and `fit("press"\|"snug"\|"slip"\|"loose"\|"magnet"\|"hole")`; `text3d` fonts; `outline("f.svg", ...)`, `heightmap("img.png", ...)`, `trace("img.png", z0, z1, ...)`; `lithophane("photo.png", ...)`; `\| emboss(...)` / `\| deboss(...)` text on curved faces; `\| displace(...)`, `\| lay_flat()`; `.bambu.3mf` filament slots, `group()` objects, `color_change(z, slot)` and `layer_colors([(z, colour), ...])`; `split_for_bed(part, printer=)`; print plates `copies(part, n)`, `arrange(printer=, bed=, gap=)`, per-object `\| print(layer=, infill=, ...)`; `.html` viewer, `.studio.png` still and `.svg` / `.pdf` drawing; `chord_tol(d)` circle accuracy; `fillet(..., shape=)` / `bevel(..., shape=)` profile. Full reference: [Maker toolkit](maker.md), plates in [Print plates](maker.md#print-plates). |
 | `deform` | `deform` | `solidify(t, offset=-1.0, open_top=false)`, `deform("bend"\|"twist"\|"taper", axis=, angle=, factor=, subdivs=)`, `deform("shear", axis=z, factor=0.5 \| angle=, dir=x\|-x\|y\|-y)` (lean with the low end of `axis` kept in place; volume unchanged), `deform("curve", path=, axis=)`, `deform("lattice", corners=[8 Vec3 points in (x,y,z) bit order])`, `deform("noise", amount, scale=1, octaves=4, seed=0)` (seeded bumps along the normals, at most `amount` high and about `1/scale` across, on a dense mesh), `noise(x, y, z, seed=)`, `offset(d)`, `conform(outline, onto=, t=, dir=)` |
 | `curves` | `curves` | `bezier([(x,y,z), ...], segs=24)`, `nurbs([(x,y,z), ...], degree=3, segs=32, weights=)` (alias `bspline`, `spline`; passes through the end points only, `interp=true` through every point), `extrude2d(outer, z0, z1, holes=...)`, `outline(...)`, `heightmap(...)`, `trace(...)`, `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)`, `ellipse`, `superellipse`, `lens` outlines, `hull(...)`, `nurbs_surface(grid, ...)`, `gear(..., helix=)` |
+| `sketch` | `sketch`, `sketches`, `2d` | 2D sketches: `rect2d`, `circle2d`, `slot2d`, `poly2d`, `text2d`; `union2d`/`add2d`, `cut2d`, `intersect2d` (`at=`, `fillet=`, `chamfer=`); `offset2d`, `fillet2d`, `chamfer2d`; `move2d`, `rot2d`, `scale2d`, `mirror2d`, `array2d`, `radial2d`; sketches into `extrude2d`, `revolve`, `loft`, `sweep`; `smooth_add`, `smooth_cut`, `smooth_intersect` (see [2D sketches](#2d-sketches)) |
 | `uv` | `uv`, `normals` | `smooth(angle=35, weighted=true)`, `flat()`, `unwrap(angle=45, margin=0.01)`, `vcolor(color=, low=, high=, axis=z, sun=, ...)` (glTF `COLOR_0`; `ramp=[(pos, (r, g, b)), ...]` colour stops at model-unit positions along `axis`, two stops at one position give a sharp line), `decimate(ratio=0.5, faces=)`, your own mapping with a [function value](#function-values) `uv(fn=(p, n) -> (u, v), faces=)` and `vcolor(fn=(p, n) -> (r, g, b), faces=, multiply=false)`, `box_uv(scale=1, axis=x\|y\|z, rect=(u0, v0, u1, v1))` (see [Box UVs](#box-uvs)) |
 | `remesh` | `remesh` | `repair(tol=, holes=true, max_hole=500, min_part=0)`, `remesh(voxel_size=0.0)` (`0` = auto `diag/28`), `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)`, `load("path.glb\|3mf\|obj\|stl", yup=, plate=)`, `load("x.blend")` (native, local Blender), `features(part)`, `load_csv`, `load_json`, `heightfield` (see [Data files](#data-files)) |
 | `scene` | `scene` | `camera()`, `light()`, `lights()`, `world()` (the shot, see below), `group("a/b")` parent nodes, `inst(proto, at=[...], rot=, scale=, group=)` shared-mesh copies, `pivot("base"\|"center"\|"origin")`, `merge(...)`, `scatter(part, n, seed=)`, `\| intent(...)`. Multi-object export & rendering (`--scene` in CLI, `scene: true` in MCP `eval`/`export`, for `.glb`, `.blend`, `.obj`, `.3mf`, `.bambu.3mf`, `.stl`, `.step`, `.html`, `.png`, `.studio.png`, and `.svg`; `exportSceneBytes(format)` in JS/TS); `_`-prefixed locals and `del("name")`. |
