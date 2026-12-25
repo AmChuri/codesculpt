@@ -49,6 +49,10 @@ pub(crate) fn synonym(name: &str) -> Option<Synonym> {
         "hull" => Hint("no hull op; use loft([(z,[(x,y),...]),...]) or revolve(...)"),
         "minkowski" => Hint("no minkowski op; use bevel(edges, w, segs=3) or shell(t)"),
         "workplane" => Hint("no workplanes: name = box(...) | cut(...)"),
+        "smoothstep" => Rename("ease"),
+        "mix" => Rename("lerp"),
+        "animation" | "anim" => Rename("animate"),
+        "keyframe" | "keyframes" | "timeline" => Hint("no keyframes: animate(frames=48) once, then move parts with t (seconds), e.g. | rot(0, 0, 180 * t)"),
         _ => return None,
     };
     Some(s)

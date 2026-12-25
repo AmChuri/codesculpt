@@ -274,7 +274,7 @@ Available engines include CodeSculpt for geometry and CAD export, [Hullyeah](htt
 
 ### MCP Server Setup (`codesculpt-mcp` / `npx -p codesculpt codesculpt-mcp`)
 
-Add CodeSculpt's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1,280 `o200k` tokens** total, most of it the language spec in `eval`'s description, with fused `eval(out=[])`, batched `export(paths=[])`, named `view`, `inspect(part/lint)`, delta-first `observe()`, staleness `sync:`, and opt-in `--log` JSONL session journaling across native & WASM) to any MCP client:
+Add CodeSculpt's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1,450 `o200k` tokens** total, most of it the language spec in `eval`'s description, with fused `eval(out=[])`, batched `export(paths=[])`, named `view`, `inspect(part/lint)`, delta-first `observe()`, staleness `sync:`, and opt-in `--log` JSONL session journaling across native & WASM) to any MCP client:
 
 ```json
 {
@@ -291,7 +291,7 @@ Add CodeSculpt's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1
 
 Or invoke directly from any shell-capable agent:
 ```bash
-codesculpt spec                                                # ~830-token language reference
+codesculpt spec                                                # ~980-token language reference
 codesculpt eval --strict --critique --out out.glb script.sculpt # transactional eval + 0-tok clean critique
 codesculpt inspect part.stl                                    # invariants + compiled CAD facts (planes, bores, wall thickness)
 codesculpt lint --json script.sculpt                            # Layer A geometric lint + contact graph

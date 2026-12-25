@@ -49,6 +49,13 @@ pub struct StudioOpts {
     /// Use the scene's `camera()` when it has one; off when a view was asked for explicitly
     /// (`--view`, `CODESCULPT_STUDIO_VIEW`), which then wins.
     pub use_camera: bool,
+    /// Frame this box (low, high corner) instead of the parts: camera, floor and lights then stay
+    /// put while parts move or turn, so every frame of an animation shares one shot.
+    pub fit: Option<(Vec3, Vec3)>,
+    /// Turn the scene's `camera()` this many degrees about the vertical axis through the middle
+    /// of the framed parts (`fit` when set): a turntable that orbits the camera instead of the
+    /// parts, so lights and floor stay where they are.
+    pub turn: f64,
 }
 
 impl StudioOpts {
@@ -95,6 +102,8 @@ impl Default for StudioOpts {
             seed: 1,
             backdrop: Backdrop::Light,
             use_camera: true,
+            fit: None,
+            turn: 0.0,
         }
     }
 }
@@ -639,6 +648,17 @@ pub fn render_rgb_with(meshes: &[&PolyMesh], o: &StudioOpts, st: &ResolvedStage)
             hi = vmax(hi, p);
         }
     }
+    // an animation frames the box every frame fits in (its 8 corners stand in for the vertices)
+    let fit_corners: Option<Vec<Vec3>> = o.fit.map(|(a, b)| {
+        (lo, hi) = (vmin(a, b), vmax(a, b));
+        crate::anim::box_corners(lo, hi).to_vec()
+    });
+    let points = || -> Box<dyn Iterator<Item = Vec3> + '_> {
+        match &fit_corners {
+            Some(c) => Box::new(c.iter().copied()),
+            None => Box::new(tris.iter().flat_map(|t| t.p)),
+        }
+    };
     let radius = (hi - lo).len() * 0.5;
     let aspect = o.width as f64 / o.height as f64;
     let scene_cam = st.camera.filter(|_| o.use_camera);
@@ -673,22 +693,18 @@ pub fn render_rgb_with(meshes: &[&PolyMesh], o: &StudioOpts, st: &ResolvedStage)
         // re-aim at the middle of the parts as seen from this side, then take the closest distance
         // at which every vertex stays inside the frame (8% margin)
         let (mut rx, mut ry) = ((f64::MAX, f64::MIN), (f64::MAX, f64::MIN));
-        for t in &tris {
-            for p in t.p {
-                let q = p - center;
-                let (x, y) = (q.dot(right), q.dot(up));
-                rx = (rx.0.min(x), rx.1.max(x));
-                ry = (ry.0.min(y), ry.1.max(y));
-            }
+        for p in points() {
+            let q = p - center;
+            let (x, y) = (q.dot(right), q.dot(up));
+            rx = (rx.0.min(x), rx.1.max(x));
+            ry = (ry.0.min(y), ry.1.max(y));
         }
         let center = center + right * ((rx.0 + rx.1) * 0.5) + up * ((ry.0 + ry.1) * 0.5);
         let mut dist = radius * 0.5;
-        for t in &tris {
-            for p in t.p {
-                let q = p - center;
-                let (x, y, z) = (q.dot(right).abs(), q.dot(up).abs(), q.dot(fwd));
-                dist = dist.max(x / (th * aspect * 0.92) - z).max(y / (th * 0.92) - z);
-            }
+        for p in points() {
+            let q = p - center;
+            let (x, y, z) = (q.dot(right).abs(), q.dot(up).abs(), q.dot(fwd));
+            dist = dist.max(x / (th * aspect * 0.92) - z).max(y / (th * 0.92) - z);
         }
         (center + dir * dist, fwd, right, up, th, None, center)
     };

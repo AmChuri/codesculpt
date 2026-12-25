@@ -84,6 +84,62 @@ tiles  = box(0.9, 0.9, 0.1, at=[(i % 3, floor(i / 3), 0) for i in range(12)])
 apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in range(21)])
 ```
 
+## Animation
+
+One bare `animate()` line turns a script into a clip. The script runs once per frame, each time in a fresh scene, with the time variables set for that frame:
+
+```text
+units("mm")
+animate()                                            # 48 frames at 24 fps (2 s)
+arm = box(40, 4, 4, at=(20, 0, 2)) | rot(0, 0, 180 * t)
+ball = sphere(6) | move(0, 0, 6 + 30 * abs(wave()))
+```
+
+`codesculpt eval clip.sculpt --scene --render clip.gif` writes the clip and prints frame 0's usual summary plus one line, for example `ANIM: 48 frames @ 24 fps (2.0 s) -> clip.gif 110 KB in 0.3 s`.
+
+| Name | Value in a clip | Value in a still |
+| --- | --- | --- |
+| `t` | Seconds from the start of the clip: `frame / fps` | `0` |
+| `frame` | Frame number, from `0` | `0` |
+| `frames` | Frames in the clip | `1` |
+| `fps` | Frames per second | `24` |
+
+A script that assigns one of these names (`t = 6`), or a part with that name, keeps its own value. Keyword arguments such as `plaque(..., t=3)` and loop variables such as `for t in range(4)` are not affected.
+
+`animate(frames=48, fps=24, seconds=, turntable=false)`:
+
+- `animate()` gives 48 frames at 24 fps. `animate(seconds=3)` gives `3 * fps` frames; give `frames` or `seconds`, not both. `animate(96, 30)` is `frames=96, fps=30`.
+- `turntable=true` turns the whole scene once about the vertical axis through frame 0's centre over the clip. The model turns, not the camera, so the light stays put. With a script `camera()`, that camera circles the parts' centre instead (lights stay where they are).
+- The CLI flags `--frames N`, `--fps F` and `--turntable` win over the script. `--turntable` alone (or `--frames N`) animates a script that has no `animate()`.
+- Limits: 1 to 3000 frames, fps above 0 and at most 120.
+
+Helpers for motion (all take and give numbers, so they work anywhere an expression does):
+
+| Helper | Meaning |
+| --- | --- |
+| `lerp(a, b, x)` | `a + (b - a) * x`. |
+| `ease(x)` | Smooth 0 to 1 S-curve, `3x² - 2x³` with `x` held to `0..1`. `lerp(0, 90, ease(t / 2))` eases in and out over 2 s. |
+| `pingpong(x)` | Triangle wave from 0 up to 1 at `x = 1` and back to 0 at `x = 2`. `ease(pingpong(t))` swings out and back over the default 2 s clip. |
+| `wave(period=clip)` | `sin(2π t / period)`, from -1 to 1. The default period is the clip length, so the clip loops without a jump. |
+| `clamp(x, lo, hi)` | `x` held inside `[lo, hi]` (see the table above). |
+
+One-line recipes: turntable `animate(turntable=true)`; spin `| rot(0, 0, 180 * t)`; bounce `| move(0, 0, 30 * abs(wave()))`; swing a lid `| rot(-110 * ease(pingpong(t)), 0, 0)`; grow `box(10, 10, 10 + 40 * ease(t / 2))`.
+Camera orbit: `camera(dir=(cos(pi * t), sin(pi * t), 0.5))` circles the model once in a 2 s clip. `camera()`, `light()` and `world()` run again in every frame like the rest of the script.
+
+The output's extension picks the format. Every frame uses one camera, fitted to the union of all frames, so the view does not jump as parts move. A script `camera()` is used as written in each frame (it frames the union of all frames); a `--view` (MCP `view`) wins over it.
+
+| Output | Clip written |
+| --- | --- |
+| `x.gif` | Looping GIF from the preview renderer: 480 x 480 by default (`--size` wins; 480 x 373 through a script `camera()`), the script's `camera()` or else the `iso` view (`--view` wins; `quad` gives `iso`). Pixels that do not change are stored once, so a 480 px turntable of one model is about 100-800 KB. |
+| `x.studio.gif` | Path-traced GIF: 480 x 373 at 16 samples per pixel by default (`--size`, `--spp` win). Each frame takes about as long as a `.studio.png` still at that size, so the CLI notes the expected time; a clip estimated at over 30 minutes is refused with the flags to lower. |
+| `x.y4m`, `x.studio.y4m` | Uncompressed YUV4MPEG2 4:2:0 video, BT.601: `ffmpeg -i x.y4m x.mp4` makes an MP4. |
+| `x.png`, `x.studio.png` | Numbered frames `x_0000.png`, `x_0001.png`, ... (`x_0000.studio.png` ...). |
+| `.glb`, `.stl`, `.3mf` and other model files | Frame 0 (`t = 0`), with a `NOTE` that says so. |
+
+A frame that fails stops the run and names the frame, its time and the fix, for example `ERR: animation: frame 5 (t=0.208 s): line 3: box(): ... ; fix: keep it valid for every frame, e.g. max(1, 10 - 2 * frame) or clamp(x, lo, hi)`. A warning that later frames repeat is printed once (`WARN: later frames: ...`), and a clip whose frames are all the same gets a `NOTE` with an example of motion. Animated outputs follow the same overwrite rules as other outputs.
+
+Frames are evaluated and drawn on every core in the native CLI and MCP server. The npm package's WebAssembly session has `session.animate(code, { format: "gif" })`, which runs on one core; the npm CLI and npm MCP server render frame 0 only.
+
 ## Core `CodeSculpt-Pipe` primitives
 
 | Primitive | Signature | Notes |
@@ -245,6 +301,8 @@ Import and export support are tracked separately below for core CodeSculpt (the 
 | HTML viewer | `.html` | No | Yes (`--out`, `--scene`; `codesculpt view` for several models) | Shows sizes in the scene unit | One self-contained offline WebGL page with the model embedded as glTF. |
 | PNG preview | `.png` | No (`heightmap()` and `trace()` read PNG pictures, not meshes) | Yes (`--render`, `codesculpt render`) | Scale-invariant framed view | Pure-Rust software rasterizer (4-view `quad` default; single views `front\|back\|right\|left\|top\|iso`); supports `--scene` / `scene: true`. |
 | Studio still | `.studio.png` | No | Yes (`--out`, `--render`, `--scene`) | Scale-invariant framed view | Path-traced product shot (`--spp`, `--view`, `--size`; `--bg dark` on the native CLI). |
+| Animated GIF | `.gif`, `.studio.gif` | No | Yes (`--out`, `--render`; native CLI and MCP, WASM `session.animate`) | One framing for the whole clip | Looping clip of an [animated script](#animation) or a turntable (`--turntable`): preview renderer, or path-traced for `.studio.gif`. |
+| YUV4MPEG2 video | `.y4m`, `.studio.y4m` | No | Yes (as `.gif`) | One framing for the whole clip | Uncompressed 4:2:0 frames for `ffmpeg`. A `.png` / `.studio.png` output of a clip writes numbered frames instead. |
 | SVG blueprint | `.svg` | No (`outline()` extrudes SVG shapes) | Yes (`--draw`, `codesculpt draw`) | Dimensioned in model units | 3-view orthographic engineering drawing; supports `--scene` / `scene: true`. |
 | Blender scene | `.blend` | Native only, through a local Blender (`load()`, `load_scene()`, `codesculpt from-blender`) | Yes (CLI & MCP via local Blender bridge) | Scaled to meters via `.glb` bridge on export; the file's unit scale converted on import | Both directions run a local Blender executable (`BLENDER_BIN` or `blender` on `PATH`): export imports CodeSculpt's `.glb` and saves `.blend`; import reads every visible object with its modifiers applied, on a scratch copy. Refused in WASM and with `--no-fs`. |
 | Autodesk FBX | `.fbx` | No | No | — | Not supported directly; convert to or from `.glb` in Blender or your DCC tool. |
