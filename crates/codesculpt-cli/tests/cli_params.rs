@@ -7,12 +7,12 @@ const SCRIPT: &str = "units(\"mm\")\nw = param(\"width\", 60, min=40, max=120, s
 fn dir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("codesculpt_params_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
+    std::fs::create_dir_all(&d).expect("temp dir");
     d
 }
 
 fn eval(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_codesculpt")).current_dir(dir).arg("eval").args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_codesculpt")).current_dir(dir).arg("eval").args(args).output().expect("run codesculpt")
 }
 
 fn text(o: &Output) -> String {
