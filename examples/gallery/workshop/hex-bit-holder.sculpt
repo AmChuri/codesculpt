@@ -7,3 +7,6 @@ holder = [box(_w, 14, 14 + 6 * j, z0=0, at=(0, (j - 1) * 14, 0)) for j in range(
   | cut(cyl(_r, 12, segs=6, at=[((i - (COLS - 1) / 2) * 10, (j - 1) * 14, 10 + 6 * j)
                                  for i in range(COLS) for j in range(3)]))
   | color(0.85, 0.2, 0.2)
+_bit = cyl(6.35 / sqrt(3), 10, segs=6, at=(-35, -14, 10))   # a 1/4" bit in the front-left hole
+expect(_bit, fits=holder, clearance="snug")
+expect(holder, size=(84, 42, 26), on_bed=true)

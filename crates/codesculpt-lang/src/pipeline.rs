@@ -720,6 +720,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "bezier" => 2,
         "nurbs" | "bspline" | "spline" => 3,
         "clearance" | "section" => 2,
+        "expect" => 1,
         "features" | "facts" => 1,
         "checkpoint" | "rollback" | "del" | "remove" | "units" | "unit" => 1,
         "undo" => 0,
@@ -811,6 +812,7 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
 }
 
 const CALL_NAMES: &[&str] = &[
+    "expect",
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "icosphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "trace", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "lithophane", "layer_colors", "split_for_bed", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "spline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
@@ -970,6 +972,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "bezier" => &["points", "pts", "segs", "segments"],
         "nurbs" | "bspline" | "spline" => &["points", "pts", "degree", "deg", "segs", "segments", "weights", "interp"],
         "clearance" => &["a", "b"],
+        "expect" => crate::expect::EXPECT_KEYS,
         "section" => &["part", "p", "z"],
         "features" | "facts" => &["part", "p"],
         "checkpoint" | "rollback" | "del" | "remove" => &["name", "tag"],
@@ -1119,6 +1122,10 @@ struct Parser<'a> {
     invariant_err: Option<crate::LangError>,
     /// First name-only assignment for each material in this evaluation.
     name_only_mats: HashMap<String, NameOnlyMaterial>,
+    /// `expect()` results so far, in script order.
+    expects: Vec<crate::expect::ExpectCheck>,
+    /// Runs `expect(..., printable=)` (codesculpt-print, passed in by the CLI and MCP server).
+    print_check: Option<crate::expect::PrintCheck>,
     /// Lights named automatically in this run (`light1`, `light2` ...).
     light_seq: usize,
 }
@@ -2909,6 +2916,27 @@ impl<'a> Parser<'a> {
                 let rep = codesculpt_core::spatial::clearance(&ma, &mb);
                 self.scene.push_note(rep.summary(a_name, b_name));
                 return Ok(Val::Num(rep.min_distance));
+            }
+            "expect" => {
+                let part = match pos.first() {
+                    None => None,
+                    Some(Val::Mesh(m)) => Some((m, arg_names.pos.first().and_then(|o| o.as_deref()))),
+                    Some(Val::List(_)) => {
+                        return Err(format!("{ctx}: takes one part, not a list (write one expect() per part)"))
+                    }
+                    Some(_) => return Err(format!("{ctx}: the first argument must be a part, e.g. expect(lid, fits=box)")),
+                };
+                let call = crate::expect::ExpectCall {
+                    part,
+                    kw: &kw,
+                    kw_names: &arg_names.kw,
+                    line,
+                    print_check: self.print_check,
+                };
+                let checks = crate::expect::eval_expect(self.scene, &call)?;
+                let ok = checks.iter().all(|c| c.ok || c.skipped);
+                self.expects.extend(checks);
+                return Ok(Val::Bool(ok));
             }
             "section" => {
                 let (m, part_name) = if let Some(v) = pos.first() {
@@ -4788,6 +4816,16 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
     eval_prepared(scene, &prepared)
 }
 
+/// Evaluate a Pipe script and return its `expect()` results (empty when it has none).
+pub(crate) fn eval_pipe_report(
+    scene: &mut Scene,
+    src: &str,
+    print_check: Option<crate::expect::PrintCheck>,
+) -> Result<crate::expect::ExpectReport, crate::LangError> {
+    let prepared = Prepared::new(src).map_err(crate::LangError::Message)?;
+    eval_prepared_report(scene, &prepared, print_check)
+}
+
 /// A tokenized script, so an animation reads its text once and evaluates it once per frame.
 pub struct Prepared {
     toks: Vec<(Tok, usize)>,
@@ -4817,6 +4855,14 @@ impl Prepared {
 
 /// Evaluate a [`Prepared`] script against `scene` (no transaction; see `eval_script_*`).
 pub fn eval_prepared(scene: &mut Scene, prepared: &Prepared) -> Result<(), crate::LangError> {
+    eval_prepared_report(scene, prepared, None).map(|_| ())
+}
+
+fn eval_prepared_report(
+    scene: &mut Scene,
+    prepared: &Prepared,
+    print_check: Option<crate::expect::PrintCheck>,
+) -> Result<crate::expect::ExpectReport, crate::LangError> {
     let vars = seed_vars(scene);
     let mut p = Parser {
         toks: &prepared.toks,
@@ -4840,7 +4886,10 @@ pub fn eval_prepared(scene: &mut Scene, prepared: &Prepared) -> Result<(), crate
         refined_reads: Vec::new(),
         invariant_err: None,
         name_only_mats: HashMap::new(),
+        expects: Vec::new(),
+        print_check,
         light_seq: 0,
     };
-    p.run().map_err(|msg| p.invariant_err.take().unwrap_or(crate::LangError::Message(msg)))
+    p.run().map_err(|msg| p.invariant_err.take().unwrap_or(crate::LangError::Message(msg)))?;
+    Ok(crate::expect::ExpectReport { checks: std::mem::take(&mut p.expects) })
 }

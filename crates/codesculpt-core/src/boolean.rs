@@ -6529,7 +6529,7 @@ pub fn has_overlapping_components(mesh: &PolyMesh) -> bool {
 /// `box(4, 4, 4) | cut(box(2, 2, 2))` leaves: inward-facing (negative signed volume) and
 /// enclosed by the other shells (their winding number at one of its vertices is about 1).
 /// They belong to the body around them, so lint does not count them as floating shells.
-pub(crate) fn count_sealed_cavities(mesh: &PolyMesh) -> usize {
+pub fn count_sealed_cavities(mesh: &PolyMesh) -> usize {
     let groups = connected_face_groups(mesh);
     if groups.len() < 2 {
         return 0;
