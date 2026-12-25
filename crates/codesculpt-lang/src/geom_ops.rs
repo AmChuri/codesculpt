@@ -142,7 +142,7 @@ pub(crate) fn eval_conform(pos: &[Val], kw: &HashMap<String, Val>, op_id: u32, c
         .ok_or_else(|| format!("{ctx}: missing 2D outline: conform([(x, y), ...], onto=part)"))?
         .as_vec2_list(ctx)?;
     let target = match kw.get("onto").or_else(|| pos.get(1)) {
-        Some(Val::Mesh(m)) => m.clone(),
+        Some(Val::Mesh(m)) => std::sync::Arc::clone(m),
         Some(_) => return Err(format!("{ctx}: onto= is the part to lay the outline on")),
         None => return Err(format!("{ctx}: missing onto=part")),
     };
@@ -280,7 +280,7 @@ pub(crate) fn eval_noise(pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> R
 /// selector picks), even per area, as `(x, y, z)` for `inst(..., at=)`.
 pub(crate) fn eval_scatter(pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
     let mesh = match kw.get("part").or_else(|| pos.first()) {
-        Some(Val::Mesh(m)) => m.clone(),
+        Some(Val::Mesh(m)) => std::sync::Arc::clone(m),
         Some(_) => return Err(format!("{ctx}: the first argument is the part to scatter on: scatter(part, 20, seed=1)")),
         None => return Err(format!("{ctx}: missing part: scatter(part, 20, seed=1)")),
     };
