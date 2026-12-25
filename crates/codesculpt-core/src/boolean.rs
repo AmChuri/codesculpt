@@ -2617,8 +2617,7 @@ fn assemble_clean_mesh(
 
     m.weld_and_clean(1e-6);
     cancel_opposing_and_dup_tris(&mut m);
-    let mut did_split = split_touching_solids(&mut m);
-    let mut bad = count_bad_or_unoriented_edges(&m, fz);
+    let (mut did_split, mut bad) = split_touching_solids(&mut m, fz);
     if bad > 0 {
         eliminate_t_junctions(&mut m, 1e-5, fz);
         cancel_opposing_and_dup_tris(&mut m);
@@ -2644,11 +2643,11 @@ fn assemble_clean_mesh(
     // Vertices `split_touching_solids` duplicated (two shells touching along a seam) must keep
     // their place: simplifying or flipping across them can fold one shell into the other (#802).
     let pinned = if bad == 0 && did_split { coincident_vertex_mask(&m) } else { Vec::new() };
+    let mut slivers_changed = false;
     if bad == 0 && m.faces.len() > 12 {
         let mut undo: Vec<(usize, SmallVec<[usize; 4]>)> = Vec::new();
-        if unfold_coplanar_slivers(&mut m, Some(&mut undo), &pinned)
-            && count_bad_or_unoriented_edges(&m, fz) > 0
-        {
+        slivers_changed = unfold_coplanar_slivers(&mut m, Some(&mut undo), &pinned);
+        if slivers_changed && count_bad_or_unoriented_edges(&m, fz) > 0 {
             for (fi, verts) in undo {
                 m.faces[fi].verts = verts;
             }
@@ -2657,7 +2656,10 @@ fn assemble_clean_mesh(
     if bad == 0 && m.faces.len() > 24 {
         let saved = m.clone();
         let mut changed = simplify_coplanar_mesh(&mut m, fz, &pinned);
-        changed |= unfold_coplanar_slivers(&mut m, None, &pinned);
+        // Repeat only if the first pass flipped an edge or simplification changed the mesh.
+        if slivers_changed || changed {
+            changed |= unfold_coplanar_slivers(&mut m, None, &pinned);
+        }
         if !fz.keys.is_empty() {
             // Localized rebuilds only: a whole-mesh boolean keeps its established triangulation,
             // which later operators (bevel, selectors) are tuned against.
@@ -3379,7 +3381,9 @@ fn simplify_coplanar_mesh(mesh: &mut PolyMesh, fz: &Frozen, pinned: &[bool]) -> 
 
     let mut total_collapsed = 0usize;
     let mut nbrs_u: SmallVec<[usize; 16]> = SmallVec::new();
-    let mut nbrs_v: SmallVec<[usize; 16]> = SmallVec::new();
+    // Mark the current candidate's neighbors without clearing the full array each time.
+    let mut neighbor_stamp = vec![0usize; nv];
+    let mut stamp = 0usize;
     // Track which vertices are dirty (need re-checking) and which have dead faces to prune.
     let mut dirty_v = vec![true; nv];
     let mut needs_prune = vec![false; nv];
@@ -3402,7 +3406,6 @@ fn simplify_coplanar_mesh(mesh: &mut PolyMesh, fz: &Frozen, pinned: &[bool]) -> 
                 continue;
             }
             // Check distinct plane normals, consistent material, and analytic surface groups across incident faces of `u`
-            let mut planes: SmallVec<[Vec3; 3]> = SmallVec::new();
             let mut surfs: SmallVec<[Option<SurfaceRef>; 3]> = SmallVec::new();
             let mat0 = mesh.faces[v_faces[u][0] as usize].mat_id;
             let mut skip = false;
@@ -3427,14 +3430,6 @@ fn simplify_coplanar_mesh(mesh: &mut PolyMesh, fz: &Frozen, pinned: &[bool]) -> 
                     skip = true;
                     break;
                 }
-                if !planes.iter().any(|p| p.dot(n) > 1.0 - 1e-6) {
-                    if planes.len() >= 2 {
-                        // Corner with >=3 distinct planes: preserve exact geometry!
-                        skip = true;
-                        break;
-                    }
-                    planes.push(n);
-                }
                 // A collapse reshapes the faces of one plane among themselves; between two source
                 // faces, one of them colored, that would stretch one face's colors over the other.
                 let src = mesh.faces[fi].op_id;
@@ -3444,10 +3439,15 @@ fn simplify_coplanar_mesh(mesh: &mut PolyMesh, fz: &Frozen, pinned: &[bool]) -> 
                         break;
                     }
                     Some(_) => {}
+                    None if plane_srcs.len() == 2 => {
+                        // Preserve corners where three distinct planes meet.
+                        skip = true;
+                        break;
+                    }
                     None => plane_srcs.push((n, src)),
                 }
             }
-            if skip || planes.is_empty() || surfs.len() > planes.len() {
+            if skip || plane_srcs.is_empty() || surfs.len() > plane_srcs.len() {
                 continue;
             }
 
@@ -3477,7 +3477,7 @@ fn simplify_coplanar_mesh(mesh: &mut PolyMesh, fz: &Frozen, pinned: &[bool]) -> 
                 }
                 let udir = dir / dlen;
                 // Exact zero-error plane/ridge constraint
-                if planes.iter().any(|p| p.dot(udir).abs() > 1e-5) {
+                if plane_srcs.iter().any(|(p, _)| p.dot(udir).abs() > 1e-5) {
                     continue;
                 }
                 // Count shared alive faces between u and v (must be exactly 2)
@@ -3500,15 +3500,14 @@ fn simplify_coplanar_mesh(mesh: &mut PolyMesh, fz: &Frozen, pinned: &[bool]) -> 
                     v_faces[v].retain(|fi| alive[*fi as usize]);
                     needs_prune[v] = false;
                 }
-                nbrs_v.clear();
+                stamp += 1;
                 for &fi32 in &v_faces[v] {
                     for &vi in &mesh.faces[fi32 as usize].verts {
-                        if vi != v && !nbrs_v.contains(&vi) {
-                            nbrs_v.push(vi);
-                        }
+                        neighbor_stamp[vi] = stamp;
                     }
                 }
-                let common = nbrs_u.iter().filter(|x| nbrs_v.contains(x)).count();
+                neighbor_stamp[v] = 0;
+                let common = nbrs_u.iter().filter(|&&vi| neighbor_stamp[vi] == stamp).count();
                 if common != 2 {
                     continue;
                 }
@@ -3722,8 +3721,7 @@ fn cancel_opposing_and_dup_tris(mesh: &mut PolyMesh) {
 /// seam micro-edge, folded-flap, micro-hole and flipped-face repairs. Returns the bad-edge count.
 fn finish_seam_repair(m: &mut PolyMesh, fz: &Frozen) -> (usize, bool) {
     cancel_opposing_and_dup_tris(m);
-    let split = split_touching_solids(m);
-    let mut bad = count_bad_or_unoriented_edges(m, fz);
+    let (split, mut bad) = split_touching_solids(m, fz);
     if bad > 0 {
         repair_seam_micro_edges(m, fz);
         prune_folded_flaps(m, fz);
@@ -3851,19 +3849,6 @@ fn conform_touching_edges(mesh: &mut PolyMesh, fz: &Frozen) -> bool {
     any
 }
 
-/// Separate solids that touch only along an edge or at a vertex (#190).
-///
-/// Welding makes two shells that touch along an edge share it: the edge then has four half-edges
-/// (non-manifold), and two shells that touch at a corner share a vertex whose faces form two
-/// separate fans (a non-manifold vertex). Both are exact results of the boolean, not defects, and
-/// repairing them by snapping or perturbing the operands moves vertices and changes the volume.
-///
-/// Instead, the faces around an edge with `k` forward and `k` backward half-edges are ordered by
-/// angle and paired with a neighbour, which alternates in direction, so every pair bounds one
-/// wedge of solid (or, if that leaves the edge shared, one wedge of empty space). Every vertex
-/// whose edges are all paired then gets one copy per fan of faces connected through those pairs.
-/// Geometry is never moved. Vertices next to an edge that cannot be paired are left alone for the
-/// later repairs. Returns true when anything was split.
 /// Mark every referenced vertex whose position coincides with another distinct referenced vertex
 /// (e.g. vertices duplicated by `split_touching_solids`). Collapsing or flipping across such a
 /// vertex or edge destroys the conforming split and lets the twin shell touch the interior of the
@@ -3905,7 +3890,21 @@ fn coincident_vertex_mask(mesh: &PolyMesh) -> Vec<bool> {
     if any { mask } else { Vec::new() }
 }
 
-fn split_touching_solids(mesh: &mut PolyMesh) -> bool {
+/// Separate solids that touch only along an edge or at a vertex (#190).
+///
+/// Welding makes two shells that touch along an edge share it: the edge then has four half-edges
+/// (non-manifold), and two shells that touch at a corner share a vertex whose faces form two
+/// separate fans (a non-manifold vertex). Both are exact results of the boolean, not defects, and
+/// repairing them by snapping or perturbing the operands moves vertices and changes the volume.
+///
+/// Instead, the faces around an edge with `k` forward and `k` backward half-edges are ordered by
+/// angle and paired with a neighbour, which alternates in direction, so every pair bounds one
+/// wedge of solid (or, if that leaves the edge shared, one wedge of empty space). Every vertex
+/// whose edges are all paired then gets one copy per fan of faces connected through those pairs.
+/// Geometry is never moved. Vertices next to an edge that cannot be paired are left alone for the
+/// later repairs. Returns whether anything was split, and the count of bad or inconsistently
+/// wound edges after splitting.
+fn split_touching_solids(mesh: &mut PolyMesh, fz: &Frozen) -> (bool, usize) {
     const NONE: u32 = u32::MAX;
     let nv = mesh.verts.len();
     // Half-edge `h` is corner `k` of face `f` going `f[k] -> f[k + 1]`; `base[f] + k` indexes it.
@@ -3918,7 +3917,7 @@ fn split_touching_solids(mesh: &mut PolyMesh) -> bool {
     base.push(total);
     let nh = total as usize;
     if nh == 0 {
-        return false;
+        return (false, usize::from(mesh.faces.is_empty()));
     }
     let mut he_face: Vec<u32> = Vec::with_capacity(nh);
     let mut keys: Vec<(u64, u32)> = Vec::with_capacity(nh);
@@ -3943,15 +3942,16 @@ fn split_touching_solids(mesh: &mut PolyMesh) -> bool {
     };
     let next_he = |h: u32| -> u32 {
         let fi = he_face[h as usize] as usize;
-        let n = base[fi + 1] - base[fi];
-        base[fi] + (h - base[fi] + 1) % n
+        if h + 1 == base[fi + 1] { base[fi] } else { h + 1 }
     };
 
     let mut mate: Vec<u32> = vec![NONE; nh];
     // Non-manifold edges: half-edges sorted by angle around the edge, starting with one that has
     // solid on its positive-angle side, so pairs (0,1),(2,3).. bound solid and (1,2)..(m-1,0) gaps.
     let mut nm_fans: Vec<SmallVec<[u32; 8]>> = Vec::new();
-    let mut normals: Vec<Option<Vec3>> = vec![None; mesh.faces.len()];
+    let mut normals: Vec<Option<Vec3>> = Vec::new();
+    let fmask = fz.mask(&mesh.verts);
+    let mut bad = 0;
     let mut i = 0;
     while i < keys.len() {
         let mut j = i + 1;
@@ -3967,6 +3967,11 @@ fn split_touching_solids(mesh: &mut PolyMesh) -> bool {
             mate[group[1].1 as usize] = group[0].1;
             continue;
         }
+        // The paired case above already checked winding. A lone half-edge is valid
+        // only on the seam of a localized rebuild.
+        if group.len() != 1 || !fz.seam_edge(&fmask, &mesh.verts, group[0].0) {
+            bad += 1;
+        }
         if group.len() < 4 || 2 * fwd != group.len() {
             continue;
         }
@@ -3977,6 +3982,9 @@ fn split_touching_solids(mesh: &mut PolyMesh) -> bool {
         }
         // (angle around the edge, solid on the positive-angle side, half-edge)
         let mut fan: SmallVec<[(f64, bool, u32); 8]> = SmallVec::new();
+        if normals.is_empty() {
+            normals.resize(mesh.faces.len(), None);
+        }
         let mut r = Vec3::ZERO;
         for &(_, h) in group {
             let fi = he_face[h as usize] as usize;
@@ -4030,14 +4038,13 @@ fn split_touching_solids(mesh: &mut PolyMesh) -> bool {
         parent.extend(0..nh as u32);
         blocked.fill(false);
         for h in 0..nh as u32 {
-            let (u, v) = he_verts(h);
-            if u >= nv || v >= nv {
-                continue;
-            }
             let m = mate[h as usize];
-            if u == v || m == NONE {
-                blocked[u] = true;
-                blocked[v] = true;
+            if m == NONE {
+                let (u, v) = he_verts(h);
+                if u < nv && v < nv {
+                    blocked[u] = true;
+                    blocked[v] = true;
+                }
                 continue;
             }
             // `h` leaves corner `h` at `u`; its mate (v -> u) enters `u` at corner `next_he(m)`.
@@ -4094,7 +4101,13 @@ fn split_touching_solids(mesh: &mut PolyMesh) -> bool {
             }
         }
     }
-    split_any
+    // Reuse the sorted groups only when they still describe every half-edge.
+    if split_any || keys.len() != nh {
+        (split_any, count_bad_or_unoriented_edges(mesh, fz))
+    } else {
+        debug_assert_eq!(bad, count_bad_or_unoriented_edges(mesh, fz));
+        (split_any, bad)
+    }
 }
 
 #[inline]
@@ -7991,6 +8004,28 @@ fn self_intersection_pass_up_to(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_edge_counts_match_full_check_with_winding_and_seams() {
+        let mut mesh = crate::primitives::make_box(2.0, 2.0, 1.0, 1);
+        let check = |mesh: &mut PolyMesh, fz: &Frozen, expected| {
+            let (_, bad) = split_touching_solids(mesh, fz);
+            assert_eq!(bad, expected);
+            assert_eq!(bad, count_bad_or_unoriented_edges(mesh, fz));
+        };
+        check(&mut mesh, &NO_FROZEN, 0);
+        mesh.faces[0].verts.reverse();
+        check(&mut mesh, &NO_FROZEN, 4);
+        let missing = mesh.faces.remove(0);
+        check(&mut mesh, &NO_FROZEN, 4);
+
+        // A patch may leave a single half-edge on each designated seam.
+        let [u, v] = [missing.verts[0], missing.verts[1]];
+        let mut keys = vec![Frozen::key(mesh.verts[u]), Frozen::key(mesh.verts[v])];
+        keys.sort_unstable();
+        let edges = vec![(keys[0], keys[1])];
+        check(&mut mesh, &Frozen { keys, edges }, 3);
+    }
 
     #[test]
     fn vertex_buckets_match_total_order_for_dense_and_sparse_records() {
