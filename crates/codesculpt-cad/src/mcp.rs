@@ -1,6 +1,6 @@
 //! Opt-in JSON-RPC 2.0 stdio MCP server for `codesculpt-cad`.
 //!
-//! Exposes 7 focused mechanical CAD tools without touching `codesculpt-mcp`'s core token budget:
+//! Exposes 8 focused mechanical CAD tools without touching `codesculpt-mcp`'s core token budget:
 //! - `cad_inspect_step`: Inspect STEP AP203/AP214/AP242 schema, units, assembly tree, colors, surfaces.
 //! - `cad_import_step`: Import a STEP file into CodeSculpt geometry and optionally export `.glb`/`.png`/`.svg`/`.3mf`/`.stl`/`.step`.
 //! - `cad_cnc_check`: Run 6 deterministic subtractive CNC DFM checks powered by `AnalyticSurface`.
@@ -8,6 +8,7 @@
 //! - `cad_params`: Extract bidirectional parametric slider schema from a `.codesculpt` script, apply bounded overrides, check drift, and optionally re-export.
 //! - `cad_probe`: Point-at-the-part analytic surface classification (`Plane`, `Cylinder` Ø, `Cone`, `Sphere`, `Torus`) and Named Spot anchor rebuild verification.
 //! - `cad_solve_sketch`: Solve a dimensioned 2D sketch (points, circles, rects) and report degrees of freedom or conflicts.
+//! - `cad_resolve_workplane`: Resolve persistent face references to local workplanes after a rebuild, or report split/ambiguous/missing faces.
 
 use crate::cnc_dfm::{audit_cnc_mesh, audit_cnc_scene, CncMachine, CncMaterial, CncOptions};
 use crate::fits::{compute_iso_fit, list_metric_fasteners, lookup_metric_fastener};
@@ -139,6 +140,22 @@ pub fn tools_list_json() -> Value {
                 },
                 "required": ["entities", "constraints"]
             }
+        },
+        {
+            "name": "cad_resolve_workplane",
+            "description": "Find each referenced planar face on a rebuilt part and return its local frame (origin, normal, x_axis, y_axis), or status split/ambiguous/missing with the dependent features that need attention.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string", "description": "Path to .codesculpt/.step/.glb/.obj/.stl or inline CodeSculpt-Pipe script" },
+                    "references": {
+                        "type": "array",
+                        "description": "{id, part, face_tag?, expected_normal?:[x,y,z], normal_tol_deg?:30, anchor_hint?:[x,y,z], edge_axis_hint?:[x,y,z], dependent_features?:[ids]}",
+                        "items": { "type": "object" }
+                    }
+                },
+                "required": ["input", "references"]
+            }
         }
     ])
 }
@@ -260,6 +277,7 @@ fn dispatch_tool(
         "cad_params" => tool_params(args, roots),
         "cad_probe" => tool_probe(args, roots),
         "cad_solve_sketch" => tool_solve_sketch(args),
+        "cad_resolve_workplane" => tool_resolve_workplane(args, roots),
         other => Err(format!("unknown tool '{other}'")),
     }
 }
@@ -488,6 +506,36 @@ fn tool_solve_sketch(args: &Value) -> std::result::Result<Value, String> {
     })?;
     let res = crate::sketch_solver::solve_sketch(&spec).map_err(|e| e.to_string())?;
     serde_json::to_value(res).map_err(|e| e.to_string())
+}
+
+/// Most face references one `cad_resolve_workplane` call resolves.
+const MAX_WORKPLANE_REFERENCES: usize = 256;
+
+fn tool_resolve_workplane(args: &Value, roots: &[PathBuf]) -> std::result::Result<Value, String> {
+    let input = req_str(args, "input")?;
+    let refs_val = args.get("references").ok_or_else(|| {
+        "missing required 'references' array: [{id, part, face_tag?, expected_normal?, ...}]".to_string()
+    })?;
+    let refs: Vec<crate::workplane::FaceReference> = serde_json::from_value(refs_val.clone()).map_err(|e| {
+        format!("invalid references: {e}. Each is {{id, part, face_tag?, expected_normal?:[x,y,z], normal_tol_deg?, anchor_hint?:[x,y,z], edge_axis_hint?:[x,y,z], dependent_features?:[ids]}}")
+    })?;
+    if refs.len() > MAX_WORKPLANE_REFERENCES {
+        return Err(format!("too many references ({}, limit {MAX_WORKPLANE_REFERENCES})", refs.len()));
+    }
+    for r in &refs {
+        r.check()?;
+    }
+    let scene = match load_cad_path_or_inline_with_roots(input, roots).map_err(|e| e.to_string())? {
+        LoadedCadInput::Scene(s) => s,
+        LoadedCadInput::Mesh(m) => {
+            let mut s = codesculpt_core::Scene::new();
+            s.strict_manifold = false;
+            s.set_part("part", m).map_err(|e| e.to_string())?;
+            s
+        }
+    };
+    let resolutions = crate::workplane::verify_workplane_references(&scene, &refs);
+    Ok(json!({ "parts": scene.part_names(), "resolutions": resolutions }))
 }
 
 fn req_str<'a>(args: &'a Value, key: &str) -> std::result::Result<&'a str, String> {

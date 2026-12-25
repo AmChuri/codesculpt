@@ -1,15 +1,19 @@
 //! codesculpt-cad: Opt-in pure-Rust mechanical CAD, STEP/NURBS import, NURBS surfacing,
-//! CNC machinability DFM, ISO 286 fit analysis, 2D sketch constraint solving, CLI, and stdio MCP
-//! plugin for CodeSculpt.
+//! CNC machinability DFM, ISO 286 fit analysis, 2D sketch constraint solving, face-attached
+//! workplanes, assembly joints, analytic trimmed solids, CLI, and stdio MCP plugin for CodeSculpt.
 
 pub mod cnc_dfm;
 pub mod fits;
+pub mod joints;
 pub mod mcp;
 pub mod nurbs;
 pub mod params;
+mod rigid;
 pub mod sketch_solver;
 pub mod spatial;
 pub mod step_import;
+pub mod trimmed_solid;
+pub mod workplane;
 
 pub use cnc_dfm::{
     audit_cnc_mesh, audit_cnc_scene, CncCheck, CncCheckStatus, CncMachine, CncMaterial,
@@ -18,6 +22,9 @@ pub use cnc_dfm::{
 pub use fits::{
     compute_iso_fit, list_metric_fasteners, lookup_metric_fastener, FitClass, IsoFitResult,
     MetricFastenerSpec, ToleranceBand,
+};
+pub use joints::{
+    evaluate_joint_motion, place_by_joint, JointFrame, JointKind, JointMotionReport, JointSpec,
 };
 pub use nurbs::{NurbsSurface, NurbsTessOptions};
 pub use params::{
@@ -35,6 +42,12 @@ pub use spatial::{
 pub use step_import::{
     import_step_bytes, inspect_step_bytes, StepAssemblyNode, StepColor, StepDocumentSummary,
     StepImportedScene, StepSolidSummary,
+};
+
+pub use trimmed_solid::{AnalyticAudit, AnalyticFaceSummary, AnalyticSolid};
+pub use workplane::{
+    resolve_face_reference, verify_workplane_references, FaceReference, ReferenceResolution,
+    ReferenceStatus, Workplane,
 };
 
 use codesculpt_core::import::import_mesh_bytes;
