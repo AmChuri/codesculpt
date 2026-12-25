@@ -617,9 +617,13 @@ impl ParsedStep {
         }
 
         let mut psa_color: HashMap<usize, StepColor> = HashMap::new();
+        let mut dead_depth: HashMap<usize, usize> = HashMap::new();
         for (&id, ent) in &self.entities {
             if ent.kind == "PRESENTATION_STYLE_ASSIGNMENT" {
-                if let Some(col) = self.find_color_recursive(id, &colour_rgb, 0) {
+                let mut visits = 0usize;
+                if let Some(col) =
+                    self.find_color_recursive(id, &colour_rgb, 0, &mut dead_depth, &mut visits)
+                {
                     psa_color.insert(id, col);
                 }
             }
@@ -633,11 +637,16 @@ impl ParsedStep {
                     let style_refs = parse_ref_list(parts[1]);
                     if let Some(target_id) = parse_ref(parts[2]) {
                         for sr in style_refs {
-                            if let Some(col) = psa_color
-                                .get(&sr)
-                                .cloned()
-                                .or_else(|| self.find_color_recursive(sr, &colour_rgb, 0))
-                            {
+                            if let Some(col) = psa_color.get(&sr).cloned().or_else(|| {
+                                let mut visits = 0usize;
+                                self.find_color_recursive(
+                                    sr,
+                                    &colour_rgb,
+                                    0,
+                                    &mut dead_depth,
+                                    &mut visits,
+                                )
+                            }) {
                                 out.insert(target_id, col);
                                 break;
                             }
@@ -654,16 +663,30 @@ impl ParsedStep {
         id: usize,
         colours: &HashMap<usize, StepColor>,
         depth: usize,
+        dead_depth: &mut HashMap<usize, usize>,
+        visits: &mut usize,
     ) -> Option<StepColor> {
-        if depth > 8 {
+        const MAX_COLOR_DEPTH: usize = 8;
+        const MAX_COLOR_VISITS: usize = 1024;
+        if depth > MAX_COLOR_DEPTH || *visits >= MAX_COLOR_VISITS {
             return None;
         }
         if let Some(c) = colours.get(&id) {
             return Some(c.clone());
         }
+        if dead_depth.get(&id).is_some_and(|&d| d <= depth) {
+            return None;
+        }
+        dead_depth.insert(id, depth);
+        *visits += 1;
         let ent = self.entities.get(&id)?;
         for child in extract_all_refs(&ent.args) {
-            if let Some(c) = self.find_color_recursive(child, colours, depth + 1) {
+            if let Some(c) =
+                self.find_color_recursive(child, colours, depth + 1, dead_depth, visits)
+            {
+                // The memo is shared by every style lookup: only entities that led nowhere stay
+                // marked, so a style chain shared by two assignments still resolves twice.
+                dead_depth.remove(&id);
                 return Some(c);
             }
         }

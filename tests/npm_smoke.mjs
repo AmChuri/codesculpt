@@ -401,6 +401,41 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   const edgeObs = await evalEdgePipe(flangeCode, { wasm: wasmModule, strict: true });
   assert.equal(edgeObs.ok, true);
   assert.ok(edgeObs.text.includes("WT=ok") && edgeObs.text.includes("NM=0"), edgeObs.text);
+
+  // Unsigned wasm32 pointers (> 2 GiB return as negative i32 in JS) must be decoded with >>> 0 (#816).
+  {
+    const { CodeSculptEngine } = await import("../lib/edge.mjs");
+    const highPtr = 0x8000_0010 | 0; // -2147483632 signed, 2147483664 unsigned
+    let deallocPtr = null;
+    const fakeInstance = {
+      exports: {
+        memory: new WebAssembly.Memory({ initial: 1 }),
+        codesculpt_boolean_nudge_policy_version: () => 2,
+        codesculpt_session_new: () => 1,
+        codesculpt_alloc: () => highPtr,
+        codesculpt_dealloc: (p) => { deallocPtr = p; },
+        codesculpt_result_ptr: () => highPtr,
+        codesculpt_result_len: () => 0,
+        codesculpt_result_is_err: () => 0,
+      },
+    };
+    const fakeEngine = new CodeSculptEngine(fakeInstance);
+    let seenPtr = null;
+    fakeEngine._withBytes(new Uint8Array(0), (p) => { seenPtr = p; });
+    assert.equal(seenPtr, 0x8000_0010, "_withBytes must pass unsigned ptr > 2 GiB");
+    assert.equal(deallocPtr, 0x8000_0010, "_withBytes must dealloc unsigned ptr > 2 GiB");
+    // With signed i32, V8 reports "Start offset -2147483632 ..."; with >>> 0 it sees unsigned +2147483664.
+    assert.throws(
+      () => fakeEngine._readResultBytes(),
+      (err) => err instanceof RangeError && !err.message.includes("-")
+    );
+    fakeInstance.exports.codesculpt_result_ptr = () => 0;
+    fakeInstance.exports.codesculpt_result_len = () => (0x8000_0004 | 0);
+    assert.throws(
+      () => fakeEngine._readResultBytes(),
+      (err) => err instanceof RangeError && err.message.includes("2147483652") && !err.message.includes("-")
+    );
+  }
   const edgeGlb = await exportEdgeMesh(flangeCode, "glb", { wasm: wasmModule, strict: true });
   assert.ok(edgeGlb instanceof Uint8Array && edgeGlb.length > 500, "edge GLB non-empty");
   const edgePng = await renderEdgePng(flangeCode, 128, { wasm: wasmModule, strict: true });

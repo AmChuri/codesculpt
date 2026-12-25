@@ -479,13 +479,17 @@ fn multi_part_single_export_note(scene: &Scene, part: Option<&str>, is_scene: bo
     if is_scene || part.is_some() {
         return None;
     }
-    let count = scene.part_names().len();
-    if count <= 1 {
-        return None;
+    // names what was left out, instances included (#808)
+    let (last, omitted, total_omitted) = scene.implicit_single_export_omitted()?;
+    let parts = scene.part_names().len();
+    let insts = scene.total_instance_count();
+    let mut omitted_str = omitted.join(", ");
+    if total_omitted > omitted.len() {
+        omitted_str.push_str(&format!(", ... (+{} more)", total_omitted - omitted.len()));
     }
-    let last = scene.last_part_name().unwrap_or("last");
+    let counts = if insts == 0 { format!("parts={parts}") } else { format!("parts={parts}, instances={insts}") };
     Some(format!(
-        "NOTE: exported last part '{last}' only (parts={count}); pass scene=true for all parts"
+        "NOTE: exported last part '{last}' only ({counts}); pass scene=true for all parts [omitted: {omitted_str}]"
     ))
 }
 
@@ -649,9 +653,10 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value, sink: &m
                 Ok(ToolOk::text(rep.full_text()))
             } else if let Some(part) = part {
                 let mut text = scene.observe_part(part).map_err(|e| format!("ERR: {e}"))?;
-                if let Ok((name, feats)) = scene.features(Some(part)) {
+                // a part or an instance node named by lint (`s_0`, #809)
+                if let Ok((name, feats)) = scene.features_owned(Some(part)) {
                     text.push('\n');
-                    text.push_str(&feats.summary(name, scene.unit));
+                    text.push_str(&feats.summary(&name, scene.unit));
                 }
                 Ok(ToolOk::text(text))
             } else {
@@ -2157,5 +2162,86 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         let mut r = reader(b"0123456789", 4);
         assert!(matches!(read(&mut r, 8), Frame::TooLong));
         assert!(matches!(read(&mut r, 8), Frame::Eof));
+    }
+
+    #[test]
+    fn issue_809_inspect_and_export_address_lint_instance_names() {
+        let dir = std::env::temp_dir().join(format!("codesculpt-mcp-809-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out_glb = dir.join("s_1.glb");
+
+        let mut scene = Scene::new();
+        let ev = handle_tool_call(
+            &mut scene,
+            "eval",
+            &json!({ "code": "_s = box(1, 1, 1)\ninst(_s, at=[(1, 0, 0), (2, 0, 0)])" }),
+        );
+        assert!(!ev.is_error, "{}", ev.text);
+
+        let lint = handle_tool_call(&mut scene, "inspect", &json!({ "lint": true }));
+        assert!(!lint.is_error, "{}", lint.text);
+        assert!(lint.text.contains("s_0<->s_1=CONTACT"), "{}", lint.text);
+
+        let insp = handle_tool_call(&mut scene, "inspect", &json!({ "part": "s_0" }));
+        assert!(!insp.is_error, "{}", insp.text);
+        assert!(insp.text.contains("bbox=[0.50,-0.50,-0.50]..[1.50,0.50,0.50]"), "{}", insp.text);
+        assert!(insp.text.contains("features(s_0):"), "{}", insp.text);
+
+        let exp = handle_tool_call(
+            &mut scene,
+            "export",
+            &json!({ "part": "s_1", "path": out_glb.to_str().unwrap() }),
+        );
+        assert!(!exp.is_error, "{}", exp.text);
+        let bytes = std::fs::read(&out_glb).unwrap();
+        let loaded = codesculpt_core::import::read_glb_bytes(&bytes).unwrap();
+        let bb = loaded.aabb();
+        assert!((bb.min.x - 1.5).abs() < 1e-4 && (bb.max.x - 2.5).abs() < 1e-4, "{bb:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn issue_808_single_export_note_lists_omitted_parts_and_instances() {
+        let dir = std::env::temp_dir().join(format!("codesculpt-mcp-808-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p1 = dir.join("one.glb");
+        let p2 = dir.join("two.glb");
+        let p3 = dir.join("three.glb");
+
+        // Mixed scene: 1 named part + 2 instances -> implicit export omits s_0, s_1.
+        let mut scene = Scene::new();
+        let ev = handle_tool_call(
+            &mut scene,
+            "eval",
+            &json!({ "code": "a = box(1, 1, 1)\n_s = box(0.5, 0.5, 0.5)\ninst(_s, at=[(2, 0, 0), (4, 0, 0)])" }),
+        );
+        assert!(!ev.is_error, "{}", ev.text);
+        let implicit = handle_tool_call(&mut scene, "export", &json!({ "path": p1.to_str().unwrap() }));
+        assert!(!implicit.is_error, "{}", implicit.text);
+        assert!(
+            implicit.text.contains("NOTE: exported last part 'a' only")
+                && implicit.text.contains("omitted: s_0, s_1")
+                && implicit.text.contains("pass scene=true"),
+            "{}",
+            implicit.text
+        );
+
+        // Explicit part or scene=true stays quiet.
+        let explicit = handle_tool_call(
+            &mut scene,
+            "export",
+            &json!({ "part": "a", "path": p2.to_str().unwrap() }),
+        );
+        assert!(!explicit.is_error && !explicit.text.contains("NOTE:"), "{}", explicit.text);
+
+        let whole = handle_tool_call(
+            &mut scene,
+            "export",
+            &json!({ "scene": true, "path": p3.to_str().unwrap() }),
+        );
+        assert!(!whole.is_error && !whole.text.contains("NOTE:"), "{}", whole.text);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

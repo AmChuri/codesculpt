@@ -181,3 +181,59 @@ fn glb_carries_provenance_and_per_node_qa_extras() {
     assert_eq!(codesculpt["pivot"], "base");
     assert!((codesculpt["size"][2].as_f64().unwrap() - 40.0).abs() < 1e-9, "size is in model units");
 }
+
+#[test]
+fn issue_897_obj_export_honors_scene_smooth_and_flat_defaults() {
+    let mut s_smooth = Scene::new();
+    eval_script(
+        &mut s_smooth,
+        Dialect::Pipe,
+        r#"
+smooth(60)
+a = cyl(0.5, 1.0, segs=12)
+"#,
+    )
+    .expect("eval smooth");
+    let mut s_flat = Scene::new();
+    eval_script(
+        &mut s_flat,
+        Dialect::Pipe,
+        r#"
+flat()
+a = cyl(0.5, 1.0, segs=12)
+"#,
+    )
+    .expect("eval flat");
+
+    let obj_smooth = String::from_utf8(s_smooth.export_scene_bytes("obj").expect("smooth obj"))
+        .expect("utf8");
+    let obj_flat =
+        String::from_utf8(s_flat.export_scene_bytes("obj").expect("flat obj")).expect("utf8");
+    assert_ne!(
+        obj_smooth, obj_flat,
+        "scene-level smooth(60) vs flat() must change exported OBJ vn records"
+    );
+
+    // Single-part export_mesh_bytes_opts also honors scene ExportSettings.
+    let p_smooth = s_smooth.get_part("a").expect("part");
+    let opts_smooth = s_smooth.glb_options(true);
+    let opts_flat = s_flat.glb_options(true);
+    let single_smooth =
+        codesculpt_core::export_opts::export_mesh_bytes_opts(p_smooth, "obj", &opts_smooth)
+            .expect("single smooth obj");
+    let single_flat =
+        codesculpt_core::export_opts::export_mesh_bytes_opts(p_smooth, "obj", &opts_flat)
+            .expect("single flat obj");
+    assert_ne!(
+        single_smooth, single_flat,
+        "export_mesh_bytes_opts(obj) must honor ExportSettings smoothing"
+    );
+
+    // obj_up("y") keeps working with the scene smoothing: Y-up header, normals turned too.
+    let mut s_yup = Scene::new();
+    eval_script(&mut s_yup, Dialect::Pipe, "smooth(60)\nobj_up(\"y\")\na = cyl(0.5, 1.0, segs=12)\n")
+        .expect("eval yup");
+    let obj_yup = String::from_utf8(s_yup.export_scene_bytes("obj").expect("yup obj")).expect("utf8");
+    assert!(obj_yup.contains("# up: Y") && obj_yup.contains("\nvn 0.000000 1.000000 0.000000\n"), "{obj_yup}");
+    assert_ne!(obj_yup, obj_smooth);
+}
