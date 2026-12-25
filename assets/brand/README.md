@@ -131,9 +131,12 @@ Social preview, Edit, upload `assets/social-card.png`.
 One story: your AI agent designs the part over MCP, checks it, and hands you a sliced,
 multi-colour print file. `assets/demo.gif` (960 x 540, 15 fps, 18.4 s, loops) sits under the README
 banner; its loop starts at the end of the first scene, so its first frame shows the whole MCP turn.
-The same story, a little slower, is an MP4 for X, Hacker News and Product Hunt (1280 x 720, H.264,
-no audio, 28.6 s) that opens and ends on the logo card, with four Product Hunt stills (1270 x 760)
-and a 240 x 240 thumbnail. All of it is built by [`make_demo.py`](make_demo.py), which shoots
+The same story, a little slower, is an MP4 for X, Hacker News and Product Hunt (28.6 s, opening and
+ending on the logo card) in three files: 1080p and 720p (H.264, no audio) and an X upload (1080p,
+H.264 High 4.2, at most 12 Mbit/s, a silent AAC track). A short GIF (800 x 450, 13.6 s: the MCP turn
+and the slice) suits the npm page and posts. Four Product Hunt stills (1270 x 760), a 240 x 240
+thumbnail, and `SHOTLIST.md`, which lists every shot with the exact command or JSON-RPC message
+behind it and its real output. All of it is built by [`make_demo.py`](make_demo.py), which shoots
 [`demo.html`](demo.html) in headless Chrome one frame at a time.
 
 1. **design, over MCP** ([`demo/tag.sculpt`](demo/tag.sculpt)): a chat request ("a two-colour key
@@ -146,9 +149,9 @@ and a 240 x 240 thumbnail. All of it is built by [`make_demo.py`](make_demo.py),
 3. **slice**: `codesculpt slice tag.bambu.3mf --slicer orca --out tag.gcode.3mf` on the file the
    MCP call wrote in scene 1: its output (print time, grams per filament slot, colour changes), the
    G-code toolpaths drawn layer by layer from the sliced file, and the same numbers as tiles.
-4. **end card**: the logo, the pitch, the benchmark numbers (binary size and the token, speed and
-   size factors against Blender bpy, read from the newest `bench/results/three_way_*.json` with the
-   banner's own code in `build.py`), the install line, the MCP setup line
+4. **end card**: the logo, the pitch, the benchmark numbers (the token, speed and size factors
+   against Blender bpy with the measured pairs, for example 505 vs 7,158 script tokens, read from
+   the newest `bench/results/three_way_*.json` with the banner's own code in `build.py`), the install line, the MCP setup line
    (`claude mcp add codesculpt -- codesculpt-mcp --terse`, as `install.sh` prints it) and the links.
    The install lines are the native ones (`install.sh`, Homebrew): they install `codesculpt-mcp`,
    and the npm build's MCP server and CLI have no print check or `slice` in 0.7.0.
@@ -189,11 +192,11 @@ install (`CODESCULPT_MCP_BIN` if `codesculpt-mcp` is not next to `codesculpt`):
 
 ```bash
 CODESCULPT_BIN=/path/to/codesculpt python3 assets/brand/make_demo.py   # renders, checks, data, frames, GIF + MP4, stills
-python3 assets/brand/make_demo.py --only frames   # one step: renders|checks|data|frames|encode|ph
+python3 assets/brand/make_demo.py --only frames   # one step: renders|checks|data|frames|encode|ph|shotlist
 ```
 
-The MP4 and the Product Hunt stills go to `launch/` at the top of the repository
-(`launch/codesculpt-demo.mp4`, `launch/ph/`), the renders, frames, data and the files the runs wrote
+The videos, the Product Hunt stills and `SHOTLIST.md` go to `launch/` at the top of the repository
+(`launch/codesculpt-demo*.mp4`, `launch/codesculpt-demo*.gif`, `launch/ph/`), the renders, frames, data and the files the runs wrote
 (`work/files/`: the `.bambu.3mf` and the sliced `.gcode.3mf`) to `launch/work/`. The folder is
 git-ignored (`CODESCULPT_DEMO_DIR` moves it); only `../demo.gif` and `demo/checks.json` are
 committed. Preview a frame by opening `demo.html?data=<file URL of demo.data.js>&cut=mp4&t=6`.

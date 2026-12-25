@@ -131,8 +131,11 @@ pre, .args, .install, .tile span, .slot span, .badge, .chip, .lyr { font-variant
 .end .wm { height: 52px; }
 .end .tag { font: 500 26px/1.28 var(--cs-font-display); letter-spacing: var(--cs-tracking-display); margin: 20px 0 0; }
 .end .tag b { color: var(--cs-accent-ink); font-weight: 700; }
-.end .nums { margin: 12px 0 0; font: 500 13px/1.4 var(--cs-font-body); color: var(--cs-ink-3); }
-.end .nums b { color: var(--cs-ink-2); font-weight: 600; }
+.end .nums { margin: 16px 0 0; display: flex; gap: 10px; justify-content: center; }
+.end .nums span { font: 500 13.5px/1 var(--cs-font-body); color: var(--cs-ink-2); background: var(--cs-bg-raised); border: 1px solid var(--cs-line); border-radius: 9px; padding: 8px 11px; white-space: nowrap; }
+.end .nums b { font: 700 15px/1 var(--cs-font-display); color: var(--cs-ink); }
+.end .nums i { font: 500 12px/1 var(--cs-font-mono); font-style: normal; color: var(--cs-ink-3); margin-left: 4px; }
+.end .numsrc { margin: 7px 0 0; font: 500 11.5px/1.3 var(--cs-font-body); color: var(--cs-ink-3); }
 .setup { margin-top: 22px; display: grid; grid-template-columns: auto auto; column-gap: 12px; row-gap: 9px; align-items: center; justify-content: center; }
 .setup .lbl { white-space: nowrap; font: 700 11px/1 var(--cs-font-mono); letter-spacing: var(--cs-tracking-caps); text-transform: uppercase; color: var(--cs-ink-3); text-align: right; }
 .setup .lbl i { font-style: normal; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--cs-accent); color: var(--cs-on-accent); margin-right: 7px; font-size: 11px; letter-spacing: 0; }
@@ -215,7 +218,8 @@ pre, .args, .install, .tile span, .slot span, .badge, .chip, .lyr { font-variant
   <section class="end" id="end">
     <img class="wm" src="logo/wordmark-dark.svg" alt="CodeSculpt">
     <p class="tag" id="pitch"></p>
-    <p class="nums" id="nums"></p>
+    <div class="nums" id="nums"></div>
+    <p class="numsrc" id="numsrc"></p>
     <div class="setup">
       <span class="lbl"><i>1</i>install</span><div class="install"><span class="pr">$</span><span id="install"></span></div>
       <span></span><div class="alt" id="alt"></div>
@@ -369,13 +373,15 @@ function drawToolpaths(cv, s, upto) {
 }
 
 // ------------------------------------------------------------------ stage timeline
+// the scenes of this cut: those it has timings for (the short GIF leaves the check out)
+const cutScenes = () => D.scenes.filter((s) => CUT.scenes[s.id]);
 function timeline() {
   let t = 0;
-  const starts = D.scenes.map((s) => { const a = t; t += CUT.scenes[s.id].dur; return a; });
-  return { starts, scenes: t, total: t + CUT.end, n: D.scenes.length };
+  const starts = cutScenes().map((s) => { const a = t; t += CUT.scenes[s.id].dur; return a; });
+  return { starts, scenes: t, total: t + CUT.end, n: starts.length };
 }
 function steps(k, end) {
-  $("steps").innerHTML = D.scenes.map((s, i) => `<span class="${i === k ? "on" : i < k || end ? "done" : ""}"><i>${i < k || end ? "✓" : i + 1}</i>${esc(s.step)}</span>`).join("");
+  $("steps").innerHTML = cutScenes().map((s, i) => `<span class="${i === k ? "on" : i < k || end ? "done" : ""}"><i>${i < k || end ? "✓" : i + 1}</i>${esc(s.step)}</span>`).join("");
 }
 // cut options: start (the loop begins this far in, so a GIF's first frame is a finished scene),
 // intro (seconds of end card before the first scene, for a video poster frame), end_hold (no fade at the end)
@@ -391,7 +397,8 @@ function stageAt(t) {
   const last = c.end_hold && t - (c.intro || 0) >= T.total - 1e-3;
   t = last ? T.total - 1e-3 : t - (c.intro || 0) + (c.start || 0);
   t = ((t % T.total) + T.total) % T.total;
-  let k = T.starts.findIndex((a, i) => t < a + c.scenes[D.scenes[i].id].dur);
+  const SC = cutScenes();
+  let k = T.starts.findIndex((a, i) => t < a + c.scenes[SC[i].id].dur);
   if (k < 0) k = T.n;
   if (k >= T.n) { // end card
     steps(T.n, true);
@@ -403,7 +410,7 @@ function stageAt(t) {
   }
   steps(k, false);
   $("end").style.display = "none";
-  const s = D.scenes[k], ct = c.scenes[s.id], u = t - T.starts[k];
+  const s = SC[k], ct = c.scenes[s.id], u = t - T.starts[k];
   $("scene").style.opacity = ease(u / c.fade_in) * (1 - ease((u - (ct.dur - c.fade_out)) / c.fade_out));
   const caretOn = Math.floor(t / 0.45) % 2 === 0;
   for (const m of ["mcp", "cli", "slice"]) $(`m-${m}`).classList.toggle("on", m === s.kind);
@@ -507,7 +514,10 @@ function initStage() {
   $("ver").textContent = D.version.replace(/^codesculpt /, "v");
   $("pitch").innerHTML = D.pitch.join("<br>");
   const B = D.bench;
-  $("nums").innerHTML = `<b>${B.binary_mb} MB</b> binary · <b>${B.tokens}</b> fewer script tokens, about <b>${B.faster}</b> faster and <b>${B.smaller}</b> smaller than Blender ${B.blender} bpy on ${B.tasks} print tasks (measured with ${B.measured_with})`;
+  $("nums").innerHTML = [[B.tokens, "fewer script tokens", `${B.tokens_cs} vs ${B.tokens_bl}`],
+    [`about ${B.faster}`, "faster", `${B.ms_cs} vs ${B.ms_bl} ms a task`], [B.smaller, "smaller", `${B.binary_mb} vs ${B.mb_bl} MB`]]
+    .map(([v, l, m]) => `<span><b>${esc(v)}</b> ${esc(l)} <i>${esc(m)}</i></span>`).join("");
+  $("numsrc").textContent = `vs Blender ${B.blender} bpy on ${B.tasks} print tasks · measured ${B.date} with codesculpt ${B.measured_with}`;
   $("install").textContent = D.install;
   $("alt").innerHTML = D.install_alt.map((a) => `or <code>${esc(a)}</code>`).join("&nbsp;&nbsp;·&nbsp;&nbsp;");
   $("mcpsetup").textContent = D.mcp_setup;
