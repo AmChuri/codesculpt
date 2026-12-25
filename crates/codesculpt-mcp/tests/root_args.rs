@@ -176,7 +176,7 @@ fn prompts_and_resources_read_no_files() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn codesculpt-mcp");
-    child.stdin.take().unwrap().write_all((requests.join("\n") + "\n").as_bytes()).unwrap();
+    child.stdin.take().unwrap().write_all(format!("{}\n", requests.join("\n")).as_bytes()).unwrap();
     let out = child.wait_with_output().unwrap();
     let lines: Vec<serde_json::Value> = String::from_utf8_lossy(&out.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(lines.len(), 5, "{lines:?}");
