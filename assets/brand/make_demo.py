@@ -1,33 +1,52 @@
 #!/usr/bin/env python3
 """Build the README demo GIF, the launch MP4 and the Product Hunt stills from real CodeSculpt runs.
 
-Three scenes (demo/knob.sculpt, demo/tag.sculpt, demo/box.sculpt): a request line, the script typed
-out, the studio render turning, then the real `--terse` check output. An end card shows the logo,
-the pitch, the install lines and the links. Everything on screen comes from a run of the binary:
+The story: your AI agent designs the part over MCP, checks it, and hands you a sliced, multi-colour
+print file. Three scenes, then an end card:
+
+  design  (demo/tag.sculpt)  A chat request, the MCP tool call the agent makes (codesculpt-mcp's
+          `eval` tool: the script, `scene`, `print: "a1"` and `out: ["tag.bambu.3mf"]`), the real
+          tool result, and the studio render of the key tag turning.
+  check   (demo/knob.sculpt) A request, the script typed out, `codesculpt eval --terse --print`
+          and its real output with the `PRINT a1/pla` printability line, the knob turning.
+  slice   `codesculpt slice tag.bambu.3mf --slicer orca --out tag.gcode.3mf` on the very file the
+          MCP call wrote: its real output (time, grams per filament, colour changes), the G-code
+          toolpaths drawn layer by layer from the sliced file, and the numbers as tiles.
+  end     The logo, the pitch, the benchmark numbers (from bench/results via build.py), the install
+          and MCP setup lines, and the links.
+
+Everything on screen comes from a run of the binaries:
 
   1. renders  path-traced studio frames (`--bg dark`) of each script, turned with `| rot(0, 0, a)`
               lines appended after the script (the turntable; nothing else is added). The studio
               camera frames every render on its own, so the frame list also carries the scale and
               shift that hold the camera still (computed from the part's vertices with the same rule
               as studio.rs).
-  2. checks   wait for a quiet machine (1-minute load average under --max-load), then run the command
-              shown in each scene on the script shown, in a scratch folder, five times, and keep the
-              output of the median run; count the script's tokens (tiktoken o200k_base); slice the tag
-              in OrcaSlicer (for the print still); write demo/checks.json with the load averages.
-  3. data     demo.data.js in the work folder: scripts, output lines, tokens, frame paths, timings.
+  2. checks   wait for a quiet machine (1-minute load average under --max-load), then, in scratch
+              folders, five times each: start codesculpt-mcp and talk to it over stdio JSON-RPC
+              2.0 as an MCP client does (initialize, notifications/initialized, tools/list,
+              tools/call), and run the CLI command of the check scene. The screen shows the median
+              run. Count each script's tokens (tiktoken o200k_base). Slice the .bambu.3mf that the
+              median MCP run wrote, in OrcaSlicer. Write demo/checks.json with the load averages.
+  3. data     demo.data.js in the work folder: scripts, tool call, output lines, tokens, frame
+              paths, toolpaths, timings, benchmark numbers.
   4. frames   headless Chrome (over CDP, driven by node) shoots demo.html frame by frame.
-  5. encode   ffmpeg: ../demo.gif (palettegen/paletteuse) and codesculpt-demo.mp4 (H.264).
+  5. encode   ffmpeg: ../demo.gif (palettegen/paletteuse, also copied to codesculpt-demo.gif), the short
+              GIF codesculpt-demo-short.gif (shots 1 and 3), codesculpt-demo.mp4 (720p) and
+              codesculpt-demo-1080p.mp4 (H.264), and codesculpt-demo-x.mp4 (1080p in the X upload spec).
   6. ph       Product Hunt stills (1270 x 760) and the 240 x 240 thumbnail.
+  7. shotlist SHOTLIST.md: every shot, the exact command or JSON-RPC message behind it, its real output.
 
 Usage:
   python3 assets/brand/make_demo.py                 # everything (renders take 10 to 20 minutes)
-  python3 assets/brand/make_demo.py --only frames   # one step: renders|checks|data|frames|encode|ph
+  python3 assets/brand/make_demo.py --only frames   # one step: renders|checks|data|frames|encode|ph|shotlist
   python3 assets/brand/make_demo.py --keep-frames   # keep the frame PNGs after encoding
   python3 assets/brand/make_demo.py --max-load 4 --max-wait 120   # timings wait for load < 4, 2 h at most
   CODESCULPT_GALLERY_ROOT=/path/to/checkout ...      # gallery still from another tree's gallery.json + renders
-Needs: codesculpt (CODESCULPT_BIN, else PATH, else ~/.local/bin), OrcaSlicer, Google Chrome (CHROME),
-node 22+, ffmpeg (FFMPEG, PATH, or the imageio-ffmpeg package), tiktoken (here or TIKTOKEN_PYTHON).
-The MP4 and the stills go to launch/ in the repository (git-ignored; CODESCULPT_DEMO_DIR moves it),
+Needs: codesculpt (CODESCULPT_BIN, else PATH, else ~/.local/bin) and codesculpt-mcp (CODESCULPT_MCP_BIN,
+else next to codesculpt, else PATH), OrcaSlicer, Google Chrome (CHROME), node 22+, ffmpeg (FFMPEG,
+PATH, or the imageio-ffmpeg package), tiktoken (here or TIKTOKEN_PYTHON).
+The videos, the stills and SHOTLIST.md go to launch/ in the repository (git-ignored; CODESCULPT_DEMO_DIR moves it),
 the work files (renders, frames, data) to launch/work/.
 Bambu Studio is never run: slicing uses OrcaSlicer.
 """
@@ -48,6 +67,7 @@ import tempfile
 import time
 import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -60,42 +80,85 @@ WORK = OUT / "work"
 SITE = "https://amchuri.github.io/codesculpt"
 REPO = "https://github.com/AmChuri/codesculpt"
 INSTALL = "curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/install.sh | sh"
-INSTALL_ALT = ["npx -y codesculpt", "brew install AmChuri/codesculpt/codesculpt"]
+# Both install the native CLI and codesculpt-mcp. (npx -y codesculpt is the WASM build: in 0.7.0 its
+# MCP server has no `print` argument and its CLI has no `--print` or `slice`, so it is not offered here.)
+INSTALL_ALT = ["brew install AmChuri/codesculpt/codesculpt"]
+# The server the design scene talks to, started as the setup line on the end card starts it
+# (install.sh prints the same line with the full path of codesculpt-mcp).
+MCP_ARGS = ["--terse"]
+MCP_SETUP = "claude mcp add codesculpt -- codesculpt-mcp --terse"
+PITCH = ["Your AI agent designs the part over <b>MCP</b>, checks it,",
+         "and hands you a <b>sliced, multi-colour print file</b>."]
 
-# id, request line, command shown (and run) for the script, turntable start angle (picked so the
-# studio's own framing changes least over the turn: 1.5% for the tag, 6% for the box)
+# kind: mcp (chat request, tool call, tool result), cli (script, command, output), slice (command,
+# output, toolpaths). turn: (start angle, degrees per frame) of the studio turntable, picked so the
+# studio's own framing changes little over the turn.
 SCENES = [
-    ("knob", "make a knurled knob for a 6 mm D-shaft", ["eval", "--terse", "--print", "knob.sculpt"], 0),
-    ("tag", "a two-colour key tag that says ADA",
-     ["eval", "--scene", "--terse", "--print", "--out", "tag.bambu.3mf", "tag.sculpt"], 0),
-    ("box", "a box with a slip-fit lid, teal and gold", ["eval", "--terse", "--print", "box.sculpt"], 6),
+    {"id": "tag", "kind": "mcp", "step": "design · MCP", "script": "tag.sculpt",
+     "ask": "a two-colour key tag that says ADA, ready to print on my A1",
+     "tool": "eval", "args": {"scene": True, "print": "a1", "out": ["tag.bambu.3mf"]}, "turn": (0, 1.0)},
+    {"id": "knob", "kind": "cli", "step": "check", "script": "knob.sculpt",
+     "ask": "a knurled knob for a 6 mm D-shaft. Will it print?",
+     "cmd": ["eval", "--terse", "--print", "knob.sculpt"], "turn": (0, 2.0)},
+    {"id": "slice", "kind": "slice", "step": "slice", "of": "tag",
+     "ask": "slice the tag: how long, and how much filament?",
+     "cmd": ["slice", "tag.bambu.3mf", "--slicer", "orca", "--out", "tag.gcode.3mf"]},
 ]
-PRINT_SCENE = "tag"            # the multi-colour still
-RUNS = 5                       # each command runs this often; the screen shows the median run
+BYID = {s["id"]: s for s in SCENES}
+RUNS = 5                       # each check runs this often; the screen shows the median run
 TURN_FPS = 15                  # studio frames per second of turntable
-TURN_STEP = 2.0                # degrees per frame (30 degrees a second)
-TURN_FRAMES = 37               # enough for the longest cut (2.4 s of model in the MP4)
-RENDER_SIZE = (480, 520)       # the render card is 368 x 412 CSS px; 4/3 of that in the MP4
+RENDER_SIZE = (680, 825)       # the render card is 340 x 412 CSS px: 1:1 in the 1080p MP4 (2x)
 RENDER_SPP = 32
-STILL_SIZE = (500, 610)        # hook still card (368 x 447 CSS px at 1270 x 760)
+STILL_SIZE = (460, 604)        # hook still card (340 x 446 CSS px at 1270 x 760)
+STILL_ANGLE = 30               # turntable angle of the hook still
+PRINT_SIZE = (760, 400)        # multi-colour still card
+PRINT_ANGLE = 40
 STILL_SPP = 96
 STUDIO_BG = "dark"             # `--bg dark`: the model sits on the dark page, no light card
 LOAD_POLL_S = 120              # checks: poll the load average this often while waiting for a quiet machine
 GALLERY_ROOT = Path(os.environ.get("CODESCULPT_GALLERY_ROOT") or ROOT)   # gallery.json + assets/gallery/
 
-# seconds from the start of each scene; the end card follows the last scene
+# Seconds from the start of each scene (dur = its length); the end card follows the last scene.
+#   req: the request typed; code: the script typed; call/args: the tool call header and its other
+#   arguments; cmd: the command typed; line0/line_dt: output lines appear; model: the render fades
+#   in; build: the toolpaths drawn layer by layer; stats: the slice tiles appear.
 CUTS = {
-    # the GIF loop starts 2.6 s in (scene 1 finished), so its first frame shows script, model and check
-    "gif": {"fps": 15, "scene": 3.8, "end": 2.4, "req": [0.10, 0.50], "code": [0.60, 1.55], "cmd": [1.60, 1.78],
-            "model": 1.85, "line0": 1.95, "line_dt": 0.09, "fade_in": 0.18, "fade_out": 0.22, "start": 2.6},
+    # the GIF loop starts at the end of the design scene, so its first frame shows the whole MCP turn
+    "gif": {"fps": 15, "end": 2.8, "fade_in": 0.18, "fade_out": 0.22, "scenes": {
+        "tag": {"dur": 6.6, "req": [0.10, 0.60], "call": 0.70, "code": [0.80, 2.00], "args": [2.05, 2.30],
+                "line0": 2.50, "line_dt": 0.09, "model": 2.45},
+        "knob": {"dur": 4.0, "req": [0.10, 0.55], "code": [0.65, 1.60], "cmd": [1.65, 1.85],
+                 "line0": 2.05, "line_dt": 0.09, "model": 1.95},
+        "slice": {"dur": 5.0, "req": [0.10, 0.55], "cmd": [0.65, 0.95], "build": [1.00, 2.60],
+                  "line0": 2.65, "line_dt": 0.12, "stats": 2.80, "stat_dt": 0.08}}},
     # the video opens on the logo card (its poster frame) and ends holding it
-    "mp4": {"fps": 30, "scene": 5.2, "end": 3.6, "req": [0.15, 0.85], "code": [0.95, 2.35], "cmd": [2.45, 2.70],
-            "model": 2.80, "line0": 2.92, "line_dt": 0.13, "fade_in": 0.25, "fade_out": 0.30, "intro": 1.5,
-            "end_hold": True},
+    "mp4": {"fps": 30, "end": 4.8, "fade_in": 0.25, "fade_out": 0.30, "intro": 1.6, "end_hold": True, "scenes": {
+        "tag": {"dur": 9.0, "req": [0.15, 1.10], "call": 1.25, "code": [1.40, 3.20], "args": [3.25, 3.60],
+                "line0": 3.85, "line_dt": 0.14, "model": 3.80},
+        "knob": {"dur": 5.8, "req": [0.15, 0.95], "code": [1.05, 2.40], "cmd": [2.50, 2.75],
+                 "line0": 2.95, "line_dt": 0.14, "model": 2.85},
+        "slice": {"dur": 7.4, "req": [0.15, 0.95], "cmd": [1.05, 1.45], "build": [1.55, 3.85],
+                  "line0": 3.95, "line_dt": 0.16, "stats": 4.20, "stat_dt": 0.12}}},
 }
+# the short GIF (npm page, posts): the MCP turn and the slice only, then a brief end card
+CUTS["short"] = {"fps": 15, "end": 2.0, "fade_in": 0.18, "fade_out": 0.22,
+                 "scenes": {k: CUTS["gif"]["scenes"][k] for k in ("tag", "slice")}}
+for _c in ("gif", "short"):
+    CUTS[_c]["start"] = round(CUTS[_c]["scenes"]["tag"]["dur"] - CUTS[_c]["fade_out"] - 0.05, 3)
 GIF_SIZE = (960, 540)
+SHORT_SIZE = (800, 450)
 MP4_SIZE = (1280, 720)
+HD_SIZE = (1920, 1080)
 PH_SIZE = (1270, 760)
+# frame sets: folder, cut, size. A cut shows the scenes it has timings for, in SCENES order.
+FRAMESETS = [("gif", "gif", GIF_SIZE), ("short", "short", SHORT_SIZE), ("mp4", "mp4", MP4_SIZE), ("mp4-1080", "mp4", HD_SIZE)]
+X_MAX_S = 140                  # X (Twitter) plays up to 2:20 without a subscription
+
+
+def turn_frames(sid: str) -> int:
+    """Studio frames a scene needs: from the model's fade-in to the end of the scene, in the longest cut."""
+    return max(math.ceil((c["scenes"][sid]["dur"] - c["scenes"][sid]["model"]) * TURN_FPS)
+               for c in CUTS.values() if sid in c["scenes"]) + 1
 
 
 def run(cmd, **kw) -> subprocess.CompletedProcess:
@@ -107,6 +170,13 @@ def codesculpt_bin() -> Path:
         if c and Path(c).exists():
             return Path(c)
     sys.exit("codesculpt not found: set CODESCULPT_BIN or install it (see README)")
+
+
+def mcp_bin(exe: Path) -> Path:
+    for c in (os.environ.get("CODESCULPT_MCP_BIN"), exe.parent / "codesculpt-mcp", shutil.which("codesculpt-mcp")):
+        if c and Path(c).exists():
+            return Path(c)
+    sys.exit("codesculpt-mcp not found: set CODESCULPT_MCP_BIN or put it next to codesculpt")
 
 
 def chrome_bin() -> str:
@@ -211,7 +281,22 @@ def gcode_paths(gcode: str, keep_every: float = 0.25) -> dict:
     ys = [v for p in part for v in p["xy"][1::2]]
     paths.sort(key=lambda p: p["z"])
     return {"paths": paths, "bounds": [min(xs), min(ys), max(xs), max(ys)], "zmax": max(p["z"] for p in paths),
-            "features": sorted({p["f"] for p in paths})}
+            "layers": sorted({p["z"] for p in part}), "features": sorted({p["f"] for p in paths})}
+
+
+def bambu_slots(path: Path) -> list[dict]:
+    """Filament slots of a .bambu.3mf as written: slot colours (basematerials, in slot order) and the
+    parts on each slot (Metadata/model_settings.config)."""
+    with zipfile.ZipFile(path) as z:
+        model = ElementTree.fromstring(z.read("3D/3dmodel.model"))
+        settings = ElementTree.fromstring(z.read("Metadata/model_settings.config"))
+    ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+    colours = [b.get("displaycolor")[:7] for b in model.iterfind("m:resources/m:basematerials/m:base", ns)]
+    slots = [{"slot": i + 1, "hex": h, "parts": []} for i, h in enumerate(colours)]
+    for part in settings.iter("part"):
+        meta = {m.get("key"): m.get("value") for m in part.iter("metadata")}
+        slots[int(meta["extruder"]) - 1]["parts"].append(meta["name"])
+    return slots
 
 
 def load_avg() -> list[float]:
@@ -238,68 +323,173 @@ def wait_quiet(max_load: float, max_wait_min: float) -> dict:
             "poll_s": LOAD_POLL_S, "polls": polls}
 
 
+def ok_ms(lines: list[str]) -> float:
+    return next((float(m.group(1)) for l in lines if (m := re.match(r"OK \[([\d.]+)ms\]", l))), 0.0)
+
+
+def mcp_session(mcp: Path, cwd: Path, tool: str, args: dict) -> dict:
+    """One MCP client session over stdio (JSON-RPC 2.0, one message per line), request by request:
+    initialize, notifications/initialized, tools/list, tools/call. Returns the replies."""
+    p = subprocess.Popen([str(mcp), *MCP_ARGS], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True)
+
+    def send(msg: dict) -> dict | None:
+        p.stdin.write(json.dumps(msg) + "\n")
+        p.stdin.flush()
+        if "id" not in msg:
+            return None
+        line = p.stdout.readline()
+        if not line:
+            sys.exit(f"codesculpt-mcp closed the pipe:\n{p.stderr.read()[-800:]}")
+        reply = json.loads(line)
+        if reply.get("id") != msg["id"] or "error" in reply:
+            sys.exit(f"codesculpt-mcp: unexpected reply to {msg['method']}: {line[:800]}")
+        return reply["result"]
+
+    try:
+        init = send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                     "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                                "clientInfo": {"name": "make_demo", "version": "1"}}})
+        send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        tools = send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})["tools"]
+        call = {"name": tool, "arguments": args}
+        result = send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": call})
+    finally:
+        p.stdin.close()
+        try:
+            p.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            p.kill()
+    return {"init": init, "tools": tools, "call": call, "result": result}
+
+
+def check_mcp(mcp: Path, sc: dict, keep: Path) -> dict:
+    src = DEMO / sc["script"]
+    text = src.read_text()
+    args = {"code": text, **sc["args"]}
+    runs = []
+    for i in range(RUNS):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = mcp_session(mcp, Path(tmp), sc["tool"], args)
+            res = s["result"]
+            if res.get("isError"):
+                sys.exit(f"{sc['id']}: MCP {sc['tool']} returned an error:\n{json.dumps(res)[:800]}")
+            lines = "\n".join(c["text"] for c in res["content"] if c.get("type") == "text").strip().splitlines()
+            # keep every run's exported files; the median run's go on to the slice scene
+            for f in sc["args"].get("out", []):
+                (keep / f"run{i}").mkdir(parents=True, exist_ok=True)
+                shutil.copy(Path(tmp) / f, keep / f"run{i}" / f)
+        runs.append((ok_ms(lines), i, lines, s))  # (an isError result stops the build above)
+    runs.sort(key=lambda x: x[0])
+    ms, i, lines, s = runs[len(runs) // 2]
+    for f in sc["args"].get("out", []):
+        shutil.copy(keep / f"run{i}" / f, keep / f)
+    eval_tool = next(t for t in s["tools"] if t["name"] == sc["tool"])
+    missing = [k for k in sc["args"] if k not in eval_tool["inputSchema"]["properties"]]
+    if missing:
+        sys.exit(f"codesculpt-mcp's {sc['tool']} tool has no {missing} argument")
+    parts = [l for l in lines if l.startswith("- ")]
+    bambu = next((f for f in sc["args"].get("out", []) if f.endswith(".bambu.3mf")), None)
+    return {
+        "kind": "mcp",
+        "script": f"assets/brand/demo/{src.name}",
+        "ask": sc["ask"],
+        "server": " ".join(["codesculpt-mcp", *MCP_ARGS]),
+        "server_info": s["init"]["serverInfo"],
+        "protocol": s["init"]["protocolVersion"],
+        "tools": [t["name"] for t in s["tools"]],
+        "request": {"method": "tools/call", "params": {**s["call"], "arguments": {**s["call"]["arguments"],
+                                                                                    "code": f"<{src.name}>"}}},
+        "output": lines,
+        "is_error": bool(s["result"].get("isError")),
+        "lines": len(text.rstrip("\n").split("\n")),
+        "tokens": count_tokens(text),
+        "run_ms": [x[0] for x in runs],
+        "token_method": "tiktoken o200k_base",
+        "watertight": bool(parts) and all(" ok " in l for l in parts),
+        "print": next((l for l in lines if l.startswith("PRINT ")), ""),
+        "bbox_xy": bbox_of(parts),
+        "slots": bambu_slots(keep / bambu) if bambu else [],
+    }
+
+
+def check_cli(exe: Path, sc: dict) -> dict:
+    src = DEMO / sc["script"]
+    text = src.read_text()
+    runs = []
+    for _ in range(RUNS):
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copy(src, Path(tmp) / src.name)
+            # stdout and stderr in one stream, in the order a terminal shows them
+            r = subprocess.run([str(exe), *sc["cmd"]], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        lines = r.stdout.strip().splitlines()
+        if r.returncode:
+            sys.exit(f"{sc['id']}: `codesculpt {' '.join(sc['cmd'])}` failed:\n" + "\n".join(lines))
+        runs.append((ok_ms(lines), lines))
+    # show one whole run: the one with the median time (the machine may be busy with other work)
+    runs.sort(key=lambda x: x[0])
+    lines = runs[len(runs) // 2][1]
+    parts = [l for l in lines if l.startswith("- ")]
+    return {
+        "kind": "cli",
+        "script": f"assets/brand/demo/{src.name}",
+        "ask": sc["ask"],
+        "cmd": "codesculpt " + " ".join(sc["cmd"]),
+        "output": lines,
+        "lines": len(text.rstrip("\n").split("\n")),
+        "tokens": count_tokens(text),
+        "run_ms": [x[0] for x in runs],
+        "token_method": "tiktoken o200k_base",
+        "watertight": bool(parts) and all(" ok " in l for l in parts),
+        "print": next((l for l in lines if l.startswith("PRINT ")), ""),
+        "bbox_xy": bbox_of(parts),
+    }
+
+
+def check_slice(exe: Path, sc: dict, keep: Path) -> dict:
+    """Slice the file the MCP call wrote (OrcaSlicer; Bambu Studio is never run)."""
+    src = keep / sc["cmd"][1]
+    out_name = sc["cmd"][sc["cmd"].index("--out") + 1]
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copy(src, Path(tmp) / src.name)
+        r = run([exe, *sc["cmd"]], cwd=tmp, timeout=900)
+        lines = (r.stdout + r.stderr).strip().splitlines()
+        g3 = Path(tmp) / out_name
+        if r.returncode or not g3.exists():
+            sys.exit("slice failed:\n" + "\n".join(lines))
+        shutil.copy(g3, keep / out_name)
+        with zipfile.ZipFile(g3) as z:
+            gcode = z.read("Metadata/plate_1.gcode").decode()
+        # the last line ends with the absolute path of the output: the scratch folder becomes "…"
+        lines = [l.replace(str(Path(tmp).resolve()) + os.sep, "…/").replace(tmp + os.sep, "…/") for l in lines]
+    (WORK / "toolpaths.json").write_text(json.dumps(gcode_paths(gcode)))
+    return {"kind": "slice", "of": sc["of"], "file": src.name, "ask": sc["ask"],
+            "cmd": "codesculpt " + " ".join(sc["cmd"]), "output": lines,
+            "sha256_input": hashlib.sha256(src.read_bytes()).hexdigest()}
+
+
 def do_checks(exe: Path, max_load: float = 4.0, max_wait_min: float = 120) -> dict:
+    mcp = mcp_bin(exe)
     wait = wait_quiet(max_load, max_wait_min)
     out = {"version": run([exe, "version"]).stdout.strip(), "date": time.strftime("%Y-%m-%d"),
            "load_avg_1_5_15": load_avg(), "load_wait": wait, "runs": RUNS, "scenes": {}}
-    (WORK / "stl").mkdir(parents=True, exist_ok=True)
-    for sid, ask, cmd, _a0 in SCENES:
-        src = DEMO / f"{sid}.sculpt"
-        text = src.read_text()
-        runs = []
-        load_before = load_avg()
-        for _ in range(RUNS):
-            with tempfile.TemporaryDirectory() as tmp:
-                shutil.copy(src, Path(tmp) / src.name)
-                # stdout and stderr in one stream, in the order a terminal shows them
-                r = subprocess.run([str(exe), *cmd], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            lines = r.stdout.strip().splitlines()
-            if r.returncode:
-                sys.exit(f"{sid}: `codesculpt {' '.join(cmd)}` failed:\n" + "\n".join(lines))
-            ms = next((float(m.group(1)) for l in lines if (m := re.match(r"OK \[([\d.]+)ms\]", l))), 0.0)
-            runs.append((ms, lines))
-        # show one whole run: the one with the median time (the machine may be busy with other work)
-        runs.sort(key=lambda x: x[0])
-        lines = runs[len(runs) // 2][1]
-        stl = WORK / "stl" / f"{sid}.stl"
-        r2 = run([exe, "eval", "--scene", "--out", stl, src])
-        if r2.returncode:
-            sys.exit(f"{sid}: stl export failed:\n{r2.stdout}{r2.stderr}")
-        parts = [l for l in lines if l.startswith("- ")]
-        rec = {
-            "script": f"assets/brand/demo/{src.name}",
-            "ask": ask,
-            "cmd": "codesculpt " + " ".join(cmd),
-            "output": lines,
-            "lines": len(text.rstrip("\n").split("\n")),
-            "tokens": count_tokens(text),
-            "run_ms": [x[0] for x in runs],
-            "load_avg_1_5_15": {"before": load_before, "after": load_avg()},
-            "token_method": "tiktoken o200k_base",
-            "watertight": bool(parts) and all(" ok " in l for l in parts),
-            "print": next((l for l in lines if l.startswith("PRINT ")), ""),
-            "bbox_xy": bbox_of(parts),
-        }
-        out["scenes"][sid] = rec
-        print(f"[check] {sid:5s} {rec['tokens']} tokens  {lines[0] if lines else ''}  {rec['print']}", flush=True)
+    keep = WORK / "files"
+    shutil.rmtree(keep, ignore_errors=True)
+    keep.mkdir(parents=True)
+    for sc in SCENES:
+        before = load_avg()
+        if sc["kind"] == "mcp":
+            rec = check_mcp(mcp, sc, keep)
+            out["mcp_version"] = f"{rec['server_info']['name']} {rec['server_info']['version']}"
+        elif sc["kind"] == "cli":
+            rec = check_cli(exe, sc)
+        else:
+            rec = check_slice(exe, sc, keep)
+        rec["load_avg_1_5_15"] = {"before": before, "after": load_avg()}
+        out["scenes"][sc["id"]] = rec
+        print(f"[check] {sc['id']:5s} {rec.get('tokens', '-')} tokens  " + " | ".join(rec["output"][:1] + [rec.get("print", "")]),
+              flush=True)
     out["load_avg_after"] = load_avg()
-    # slice the multi-colour scene for the print still (OrcaSlicer; Bambu Studio is never run)
-    src = DEMO / f"{PRINT_SCENE}.sculpt"
-    slice_cmd = ["slice", src.name, "--slicer", "orca", "--out", f"{PRINT_SCENE}.gcode.3mf"]
-    with tempfile.TemporaryDirectory() as tmp:
-        shutil.copy(src, Path(tmp) / src.name)
-        r = run([exe, *slice_cmd], cwd=tmp, timeout=900)
-        lines = (r.stdout + r.stderr).strip().splitlines()
-        g3 = Path(tmp) / f"{PRINT_SCENE}.gcode.3mf"
-        if r.returncode or not g3.exists():
-            sys.exit("slice failed:\n" + "\n".join(lines))
-        with zipfile.ZipFile(g3) as z:
-            gcode = z.read("Metadata/plate_1.gcode").decode()
-        # the last line ends with the absolute output path: keep everything before " -> "
-        lines = [l.split(" -> ")[0] + " -> …" if " -> " in l else l for l in lines]
-    (WORK / "toolpaths.json").write_text(json.dumps(gcode_paths(gcode)))
-    out["slice"] = {"scene": PRINT_SCENE, "cmd": "codesculpt " + " ".join(slice_cmd), "output": lines}
-    print(f"[check] slice {lines[0] if lines else ''}", flush=True)
     (DEMO / "checks.json").write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n")
     return out
 
@@ -307,7 +497,7 @@ def do_checks(exe: Path, max_load: float = 4.0, max_wait_min: float = 120) -> di
 # ---------------------------------------------------------------------------------------- camera
 # studio.rs frames each render itself: iso direction, 28 degree fov, every vertex inside 92% of the
 # frame. Rotating a part changes that framing, so each frame gets the scale and shift that map it onto
-# one fixed camera for the whole turn (exact at the aim point, close enough elsewhere for a 76 degree turn).
+# one fixed camera for the whole turn (exact at the aim point, close enough elsewhere for a 90 degree turn).
 def _norm(v):
     n = math.sqrt(sum(c * c for c in v))
     return tuple(c / n for c in v)
@@ -371,7 +561,7 @@ def hold_camera(stl: Path, angles: list[float], cx: float, cy: float, aspect: fl
 
 
 # ---------------------------------------------------------------------------------------- renders
-def turntable_script(sid: str, text: str, angle: float, cx: float, cy: float) -> str:
+def turntable_script(text: str, angle: float, cx: float, cy: float) -> str:
     """The scene script plus one turntable line per part (render only)."""
     names = [m.group(1) for m in re.finditer(r"^([A-Za-z]\w*(?:\s*,\s*[A-Za-z]\w*)*)\s*=", text, re.M)]
     parts = []
@@ -398,37 +588,37 @@ def render(exe: Path, script: str, out: Path, size: tuple[int, int], spp: int) -
     return dt
 
 
-def scene_bbox(exe: Path, sid: str, cmd: list[str]) -> list[float]:
-    """One untimed run of the scene command: the XY bounds of its parts (the turntable centre), plus the
-    scene STL that holds the camera still. Same output as the timed runs in `checks`."""
-    src = DEMO / f"{sid}.sculpt"
-    with tempfile.TemporaryDirectory() as tmp:
-        shutil.copy(src, Path(tmp) / src.name)
-        r = subprocess.run([str(exe), *cmd], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+def scene_bbox(exe: Path, sc: dict) -> list[float]:
+    """The XY bounds of a scene script's parts (the turntable centre) from one untimed
+    `eval --scene --terse`, plus the scene STL that holds the camera still."""
+    src = DEMO / sc["script"]
+    r = run([exe, "eval", "--scene", "--terse", src])
     if r.returncode:
-        sys.exit(f"{sid}: `codesculpt {' '.join(cmd)}` failed:\n{r.stdout}")
+        sys.exit(f"{sc['id']}: eval failed:\n{r.stdout}{r.stderr}")
     (WORK / "stl").mkdir(parents=True, exist_ok=True)
-    r2 = run([exe, "eval", "--scene", "--out", WORK / "stl" / f"{sid}.stl", src])
+    r2 = run([exe, "eval", "--scene", "--out", WORK / "stl" / f"{sc['id']}.stl", src])
     if r2.returncode:
-        sys.exit(f"{sid}: stl export failed:\n{r2.stdout}{r2.stderr}")
-    return bbox_of([l for l in r.stdout.splitlines() if l.startswith("- ")])
+        sys.exit(f"{sc['id']}: stl export failed:\n{r2.stdout}{r2.stderr}")
+    return bbox_of([l for l in (r.stdout + r.stderr).splitlines() if l.startswith("- ")])
 
 
 def do_renders(exe: Path) -> dict:
     log_path = WORK / "renders" / "log.json"
     log = json.loads(log_path.read_text()) if log_path.exists() else {}
     version = run([exe, "version"]).stdout.strip()
-    for sid, _ask, cmd, a0 in SCENES:
-        text = (DEMO / f"{sid}.sculpt").read_text()
-        b = scene_bbox(exe, sid, cmd)
+    for sc in SCENES:
+        if "script" not in sc:
+            continue
+        sid, (a0, step) = sc["id"], sc["turn"]
+        text = (DEMO / sc["script"]).read_text()
+        b = scene_bbox(exe, sc)
         cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
-        jobs = [(f"{i:03d}", a0 + TURN_STEP * i, RENDER_SIZE, RENDER_SPP) for i in range(TURN_FRAMES)]
-        if sid == SCENES[0][0]:
-            jobs.append(("still", a0 + TURN_STEP * 18, STILL_SIZE, STILL_SPP))   # hook still
-        if sid == PRINT_SCENE:
-            jobs.append(("print", a0 + 40, (760, 400), STILL_SPP))                # print still
+        jobs = [(f"{i:03d}", a0 + step * i, RENDER_SIZE, RENDER_SPP) for i in range(turn_frames(sid))]
+        if sid == SCENES[0]["id"]:
+            jobs.append(("still", a0 + STILL_ANGLE, STILL_SIZE, STILL_SPP))   # hook still
+            jobs.append(("print", a0 + PRINT_ANGLE, PRINT_SIZE, STILL_SPP))   # multi-colour still
         for name, angle, size, spp in jobs:
-            script = turntable_script(sid, text, angle, cx, cy)
+            script = turntable_script(text, angle, cx, cy)
             key = hashlib.sha256(f"{script}|{size}|{spp}|{STUDIO_BG}|{version}".encode()).hexdigest()[:16]
             out = WORK / "renders" / sid / f"{name}.studio.png"
             if out.exists() and log.get(f"{sid}/{name}", {}).get("key") == key:
@@ -444,32 +634,82 @@ def do_renders(exe: Path) -> dict:
 
 
 # ---------------------------------------------------------------------------------------- data
+def bench_numbers() -> dict:
+    """The end card's supporting numbers, from the same benchmark files and rounding as the banner."""
+    sys.path.insert(0, str(HERE))
+    from build import bench_stats  # noqa: E402  (build.py sits next to this file)
+
+    st = bench_stats()
+    cs, bl = st["arms"]["codesculpt"], st["arms"]["blender"]
+    tiles = {t["label"]: t["value"] for t in st["tiles"]}
+    blender = re.match(r"Blender (\d+\.\d+)", bl["version"]).group(1)
+    return {"binary_mb": f"{cs['install_mb']:.1f}", "tokens": tiles["fewer tokens"], "faster": tiles["faster"],
+            "smaller": tiles["smaller"], "tasks": cs["tasks"], "blender": blender,
+            "tokens_cs": f"{cs['tokens']:,}", "tokens_bl": f"{bl['tokens']:,}",
+            "ms_cs": f"{cs['task_ms']:.1f}", "ms_bl": f"{bl['task_ms']:.1f}", "mb_bl": f"{bl['install_mb']:,.0f}",
+            "date": st["date"], "measured_with": cs["version"].split()[-1], "source": st["sources"]["three_way"]}
+
+
+def scene_frames(sc: dict, c: dict) -> list[dict]:
+    a0, step = sc["turn"]
+    b = c["bbox_xy"]
+    n = turn_frames(sc["id"])
+    hold = hold_camera(WORK / "stl" / f"{sc['id']}.stl", [a0 + step * i for i in range(n)],
+                       (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, RENDER_SIZE[0] / RENDER_SIZE[1])
+    return [{"src": (WORK / "renders" / sc["id"] / f"{i:03d}.studio.png").as_uri(), **{k: round(v, 5) for k, v in h.items()}}
+            for i, h in enumerate(hold)]
+
+
+def cmd_lines(cmd: str) -> list[str]:
+    """A long command wraps after its fifth word, like a shell line with a backslash."""
+    words = cmd.split(" ")
+    return [cmd] if len(cmd) <= 46 else [" ".join(words[:5]) + " \\", "    " + " ".join(words[5:])]
+
+
+def parse_slice(lines: list[str]) -> dict:
+    s = lines[0]
+    m = re.match(r"print (\S+), ([\d.]+) g: ", s)
+    return {"time": m.group(1), "grams": m.group(2),
+            "slots": [{"slot": int(n), "grams": g, "type": t, "hex": h}
+                      for n, g, t, h in re.findall(r"slot(\d+) ([\d.]+) g (\S+) (#[0-9A-Fa-f]{6})", s)],
+            "colour_changes": re.search(r"(\d+) colour changes", s).group(1),
+            "flush": (re.search(r"flush ([\d.]+) g", s) or [None, None])[1],
+            "layers": re.search(r"(\d+) layers", s).group(1)}
+
+
 def do_data(checks: dict) -> None:
     scenes = []
-    for sid, ask, cmd, a0 in SCENES:
-        c = checks["scenes"][sid]
-        text = (DEMO / f"{sid}.sculpt").read_text().rstrip("\n")
-        b = c["bbox_xy"]
-        hold = hold_camera(WORK / "stl" / f"{sid}.stl", [a0 + TURN_STEP * i for i in range(TURN_FRAMES)],
-                           (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, RENDER_SIZE[0] / RENDER_SIZE[1])
-        frames = [{"src": (WORK / "renders" / sid / f"{i:03d}.studio.png").as_uri(), **{k: round(v, 5) for k, v in h.items()}}
-                  for i, h in enumerate(hold)]
-        out = [l for l in c["output"] if l.startswith(("NOTE: bambu slots:", "OK ", "- ", "PRINT "))]
-        # the long command wraps after --print, like a shell line with a backslash
-        words = c["cmd"].split(" ")
-        cmd_lines = [c["cmd"]] if len(c["cmd"]) <= 46 else [" ".join(words[:5]) + " \\", "    " + " ".join(words[5:])]
-        badges = []
-        if c["watertight"]:
-            badges.append({"text": "watertight", "kind": "ok"})
-        if c["print"].endswith(": ok"):
-            badges.append({"text": c["print"].replace(": ok", " ok"), "kind": "ok"})
-        note = next((l for l in c["output"] if l.startswith("NOTE: bambu slots:")), None)
-        if note:
-            hexes = re.findall(r"#[0-9A-Fa-f]{6}", note)
-            badges.append({"text": f"{len(hexes)} filaments · .bambu.3mf", "kind": "", "sw": hexes})
-        scenes.append({"id": sid, "ask": ask, "file": f"{sid}.sculpt", "lines": text.split("\n"), "tokens": c["tokens"],
-                       "cmd": c["cmd"], "cmd_lines": cmd_lines, "out": out, "badges": badges, "frames": frames,
-                       "thumb": frames[len(frames) // 2]["src"]})
+    for sc in SCENES:
+        c = checks["scenes"][sc["id"]]
+        rec = {"id": sc["id"], "kind": sc["kind"], "step": sc["step"], "ask": sc["ask"], "out": c["output"]}
+        if "script" in sc:
+            text = (DEMO / sc["script"]).read_text().rstrip("\n")
+            frames = scene_frames(sc, c)
+            badges = []
+            if c["watertight"]:
+                badges.append({"text": "watertight", "kind": "ok"})
+            if c["print"].endswith(": ok"):
+                badges.append({"text": c["print"].replace(": ok", " ok"), "kind": "ok"})
+            if c.get("slots"):
+                out = next(f for f in sc["args"]["out"] if f.endswith(".bambu.3mf"))
+                badges.append({"text": f"{len(c['slots'])} filaments · {out}", "kind": "", "sw": [s["hex"] for s in c["slots"]]})
+            rec.update({"file": sc["script"], "lines": text.split("\n"), "tokens": c["tokens"], "badges": badges,
+                        "frames": frames, "thumb": frames[len(frames) // 2]["src"]})
+        if sc["kind"] == "mcp":
+            rec.update({"server": "codesculpt", "tool": sc["tool"], "args": sc["args"], "is_error": c.get("is_error", False),
+                        "mcp_version": checks["mcp_version"]})
+        elif sc["kind"] == "cli":
+            rec.update({"cmd": c["cmd"], "cmd_lines": cmd_lines(c["cmd"])})
+        else:
+            tp = json.loads((WORK / "toolpaths.json").read_text())
+            st = parse_slice(c["output"])
+            src_slots = checks["scenes"][sc["of"]]["slots"]
+            for s in st["slots"]:
+                s["parts"] = next((x["parts"] for x in src_slots if x["slot"] == s["slot"]), [])
+            tp["colors"] = {str(s["slot"] - 1): s["hex"] for s in st["slots"]}
+            rec.update({"cmd": c["cmd"], "cmd_lines": cmd_lines(c["cmd"]), "stats": st, "toolpaths": tp,
+                        "gcode_label": "OrcaSlicer G-code, top view, by filament"})
+        scenes.append(rec)
     gallery = json.loads((GALLERY_ROOT / "examples/gallery/gallery.json").read_text())
     models = gallery["models"]
     pick = ["pen-cup", "fidget-spinner", "desk-tidy", "plant-pot", "dice-tower", "wall-hook",
@@ -478,27 +718,20 @@ def do_data(checks: dict) -> None:
     byid = {m["id"]: m for m in models}
     tiles = [{"title": byid[i]["title"], "lines": byid[i]["lines"], "src": (GALLERY_ROOT / byid[i]["renders"]["dark"]).as_uri()}
              for i in pick if i in byid]
-    tp = json.loads((WORK / "toolpaths.json").read_text())
-    note = next(l for l in checks["scenes"][PRINT_SCENE]["output"] if l.startswith("NOTE: bambu slots:"))
-    slot_parts = re.findall(r"(\d+)=(#[0-9A-Fa-f]{6}) \(([^)]+)\)", note)
-    grams = dict(re.findall(r"slot(\d+) ([\d.]+) g", checks["slice"]["output"][0]))
-    tp["colors"] = {str(int(n) - 1): h for n, h, _ in slot_parts}
+    first = SCENES[0]["id"]
     data = {
         "version": checks["version"],
-        "site": SITE, "repo": REPO, "install": INSTALL, "install_alt": INSTALL_ALT,
+        "site": SITE, "repo": REPO, "install": INSTALL, "install_alt": INSTALL_ALT, "mcp_setup": MCP_SETUP,
+        "pitch": PITCH, "bench": bench_numbers(),
         "turn_fps": TURN_FPS,
         "cuts": CUTS,
         "scenes": scenes,
-        "still": (WORK / "renders" / SCENES[0][0] / "still.studio.png").as_uri(),
+        "still": (WORK / "renders" / first / "still.studio.png").as_uri(),
+        "print_still": (WORK / "renders" / first / "print.studio.png").as_uri(),
         "gallery": {"count": len(models), "print": sum(m["kind"] == "print" and bool(m.get("slice")) for m in models),
                     "model": sum(m["kind"] == "model" for m in models),
                     "median_lines": statistics.median(m["lines"] for m in models), "tiles": tiles,
                     "url": SITE + "/gallery.html"},
-        "print": {"scene": PRINT_SCENE, "still": (WORK / "renders" / PRINT_SCENE / "print.studio.png").as_uri(),
-                  "slice_cmd": checks["slice"]["cmd"], "slice_out": checks["slice"]["output"],
-                  "slots": [{"slot": int(n), "hex": h, "part": p, "grams": grams.get(n, "?")} for n, h, p in slot_parts],
-                  "toolpaths": tp,
-                  "gcode_label": "OrcaSlicer G-code, top view, by filament"},
     }
     (WORK / "demo.data.js").write_text("// Written by assets/brand/make_demo.py from real runs.\nwindow.DEMO = " +
                                        json.dumps(data, ensure_ascii=False) + ";\n")
@@ -531,9 +764,11 @@ const evaluate = async (expression) => {
 let code = 0;
 try {
   let target;
-  for (let k = 0; k < 150 && !target; k++) {
-    try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === "page"); } catch { await sleep(100); }
+  for (let k = 0; k < 600 && !target; k++) {   // up to a minute on a busy machine
+    try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === "page"); } catch {}
+    if (!target) await sleep(100);
   }
+  if (!target) throw new Error("Chrome did not start (no page target)");
   ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   ws.onmessage = (ev) => {
@@ -552,8 +787,13 @@ try {
     if (err) throw new Error(err);
     const overflow = await evaluate("document.documentElement.dataset.overflow || '[]'");
     if (overflow !== "[]") console.log(`overflow in ${job.url.split("?")[1]}: ${overflow}`);
+    const seen = new Set();
     for (const s of job.shots) {
       if (s.expr) await evaluate(s.expr);
+      if (job.check) {
+        const o = await evaluate("window.demoOverflow()");
+        if (o !== "[]" && !seen.has(o)) { seen.add(o); console.log(`overflow at ${s.expr}: ${o}`); }
+      }
       const shot = await send("Page.captureScreenshot", { format: "png" });
       writeFileSync(s.out, Buffer.from(shot.data, "base64"));
     }
@@ -583,47 +823,90 @@ def page_url(**q) -> str:
     return (HERE / "demo.html").as_uri() + "?" + "&".join(f"{k}={v}" for k, v in q.items())
 
 
-def cut_frames(cut: str) -> int:
+def scene_start(cut: str, sid: str) -> float:
+    """Seconds into the cut at which a scene starts (after the intro card)."""
     c = CUTS[cut]
-    return round((c.get("intro", 0) + len(SCENES) * c["scene"] + c["end"]) * c["fps"])
+    t = c.get("intro", 0)
+    for sc in SCENES:
+        if sc["id"] not in c["scenes"]:
+            continue
+        if sc["id"] == sid:
+            return t
+        t += c["scenes"][sc["id"]]["dur"]
+    raise KeyError(sid)
+
+
+def cut_seconds(cut: str) -> float:
+    c = CUTS[cut]
+    return c.get("intro", 0) + sum(s["dur"] for s in c["scenes"].values()) + c["end"]
+
+
+def cut_frames(cut: str) -> int:
+    return round(cut_seconds(cut) * CUTS[cut]["fps"])
 
 
 def do_frames() -> None:
     jobs = []
-    for cut, size in (("gif", GIF_SIZE), ("mp4", MP4_SIZE)):
-        d = WORK / "frames" / cut
+    for name, cut, size in FRAMESETS:
+        d = WORK / "frames" / name
         if d.exists():
             shutil.rmtree(d)
         d.mkdir(parents=True)
         fps = CUTS[cut]["fps"]
-        jobs.append({"url": page_url(cut=cut), "w": size[0], "h": size[1],
+        jobs.append({"url": page_url(cut=cut), "w": size[0], "h": size[1], "check": True,
                      "shots": [{"expr": f"window.demoSet({i / fps + 1e-6})", "out": str(d / f"{i:04d}.png")}
                                for i in range(cut_frames(cut))]})
     shoot(jobs)
 
 
 # ---------------------------------------------------------------------------------------- encode
-def do_encode(keep_frames: bool) -> None:
-    ff = ffmpeg_bin()
-    gif = ROOT / "assets" / "demo.gif"
-    g = CUTS["gif"]
-    r = run([ff, "-y", "-v", "error", "-framerate", g["fps"], "-i", WORK / "frames/gif/%04d.png", "-vf",
+def gif_encode(ff: str, frames: Path, fps: int, out: Path) -> None:
+    r = run([ff, "-y", "-v", "error", "-framerate", fps, "-i", frames / "%04d.png", "-vf",
              "split[a][b];[a]palettegen=max_colors=256:stats_mode=full[p];"
              # bayer_scale=4: a finer pattern on the dark backdrop's gradients, 15% smaller than 3
              "[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle",
-             "-loop", "0", gif])
+             "-loop", "0", out])
     if r.returncode:
-        sys.exit(f"gif encode failed:\n{r.stderr}")
-    mp4 = OUT / "codesculpt-demo.mp4"
-    m = CUTS["mp4"]
-    r = run([ff, "-y", "-v", "error", "-framerate", m["fps"], "-i", WORK / "frames/mp4/%04d.png", "-c:v", "libx264",
-             "-preset", "slow", "-crf", "18", "-tune", "animation", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", mp4])
+        sys.exit(f"gif encode failed ({out.name}):\n{r.stderr}")
+
+
+def mp4_encode(ff: str, frames: Path, fps: int, out: Path, x: bool = False) -> None:
+    """H.264 for the web; x=True: the X (Twitter) upload spec, High profile level 4.2, at most 12 Mbit/s,
+    a key frame every 2 s and a silent AAC track (some apps refuse a video with no audio track)."""
+    cmd = [ff, "-y", "-v", "error", "-framerate", fps, "-i", frames / "%04d.png"]
+    if x:
+        cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
+    cmd += ["-c:v", "libx264", "-preset", "slow", "-crf", "18" if not x else "19", "-tune", "animation", "-pix_fmt", "yuv420p"]
+    if x:
+        cmd += ["-profile:v", "high", "-level", "4.2", "-maxrate", "12M", "-bufsize", "24M", "-g", str(2 * fps),
+                "-c:a", "aac", "-b:a", "128k", "-shortest"]
+    else:
+        cmd += ["-an"]
+    r = run(cmd + ["-movflags", "+faststart", out])
     if r.returncode:
-        sys.exit(f"mp4 encode failed:\n{r.stderr}")
-    for f, n, fps in ((gif, cut_frames("gif"), g["fps"]), (mp4, cut_frames("mp4"), m["fps"])):
-        print(f"[encode] {f}  {f.stat().st_size / 1e6:.2f} MB  {n} frames  {n / fps:.1f} s", flush=True)
+        sys.exit(f"mp4 encode failed ({out.name}):\n{r.stderr}")
+
+
+def do_encode(keep_frames: bool) -> None:
+    ff = ffmpeg_bin()
+    F = WORK / "frames"
+    outs = []
+    readme_gif = ROOT / "assets" / "demo.gif"
+    gif_encode(ff, F / "gif", CUTS["gif"]["fps"], readme_gif)
+    shutil.copy(readme_gif, OUT / "codesculpt-demo.gif")
+    outs += [(readme_gif, "gif"), (OUT / "codesculpt-demo.gif", "gif")]
+    gif_encode(ff, F / "short", CUTS["short"]["fps"], OUT / "codesculpt-demo-short.gif")
+    outs.append((OUT / "codesculpt-demo-short.gif", "short"))
+    mp4_encode(ff, F / "mp4", CUTS["mp4"]["fps"], OUT / "codesculpt-demo.mp4")
+    mp4_encode(ff, F / "mp4-1080", CUTS["mp4"]["fps"], OUT / "codesculpt-demo-1080p.mp4")
+    if cut_seconds("mp4") > X_MAX_S:
+        sys.exit(f"the mp4 cut is {cut_seconds('mp4'):.1f} s, over X's {X_MAX_S} s")
+    mp4_encode(ff, F / "mp4-1080", CUTS["mp4"]["fps"], OUT / "codesculpt-demo-x.mp4", x=True)
+    outs += [(OUT / f"codesculpt-demo{n}.mp4", "mp4") for n in ("", "-1080p", "-x")]
+    for f, cut in outs:
+        print(f"[encode] {f}  {f.stat().st_size / 1e6:.2f} MB  {cut_frames(cut)} frames  {cut_seconds(cut):.1f} s", flush=True)
     if not keep_frames:
-        shutil.rmtree(WORK / "frames", ignore_errors=True)
+        shutil.rmtree(F, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------------------- ph
@@ -631,12 +914,16 @@ def do_ph() -> None:
     ph = OUT / "ph"
     ph.mkdir(parents=True, exist_ok=True)
     c = CUTS["mp4"]
-    hook_t = c.get("intro", 0) + c["scene"] - c["fade_out"] - 0.05   # end of scene 1: script, output and model
+    end_of = lambda sid: scene_start("mp4", sid) + c["scenes"][sid]["dur"] - c["fade_out"] - 0.05  # noqa: E731
     jobs = [
+        # the design scene, finished: request, MCP tool call, tool result, the tag's high-sample still
         {"url": page_url(cut="mp4", still="1"), "w": PH_SIZE[0], "h": PH_SIZE[1],
-         "shots": [{"expr": f"window.demoSet({hook_t})", "out": str(ph / "1-hook.png")}]},
+         "shots": [{"expr": f"window.demoSet({end_of(SCENES[0]['id'])})", "out": str(ph / "1-hook.png")}]},
         {"url": page_url(layout="gallery"), "w": PH_SIZE[0], "h": PH_SIZE[1], "shots": [{"out": str(ph / "2-gallery.png")}]},
         {"url": page_url(layout="print"), "w": PH_SIZE[0], "h": PH_SIZE[1], "shots": [{"out": str(ph / "3-multicolour.png")}]},
+        # the slice scene, finished: command, output, every layer drawn, the numbers
+        {"url": page_url(cut="mp4"), "w": PH_SIZE[0], "h": PH_SIZE[1],
+         "shots": [{"expr": f"window.demoSet({end_of('slice')})", "out": str(ph / "4-slice.png")}]},
         {"url": page_url(layout="thumb"), "w": 240, "h": 240, "shots": [{"out": str(ph / "thumbnail.png")}]},
     ]
     shoot(jobs)
@@ -644,15 +931,153 @@ def do_ph() -> None:
         print(f"[ph] {f}  {f.stat().st_size // 1024} KB", flush=True)
 
 
+# ---------------------------------------------------------------------------------------- shot list
+def do_shotlist(checks: dict) -> None:
+    """OUT/SHOTLIST.md: every shot of every cut, the exact command or JSON-RPC message behind it, and its
+    real output, written from demo/checks.json (so it always matches what the frames show)."""
+    sc = checks["scenes"]
+    B = bench_numbers()
+    mcp = sc[BYID["tag"]["id"]]
+    tag, knob, sl = BYID["tag"], BYID["knob"], BYID["slice"]
+    code = (DEMO / tag["script"]).read_text()
+    req = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+            "clientInfo": {"name": "make_demo", "version": "1"}}},
+           {"jsonrpc": "2.0", "method": "notifications/initialized"},
+           {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+           {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": tag["tool"], "arguments": {"code": code, **tag["args"]}}}]
+    w = checks["load_wait"]
+
+    def times(cut):
+        c, rows = CUTS[cut], []
+        t = 0.0
+        if c.get("intro"):
+            rows.append((0.0, c["intro"], "intro", "logo card (the end card, fading into shot 1)"))
+            t = c["intro"]
+        for s_ in SCENES:
+            if s_["id"] in c["scenes"]:
+                d = c["scenes"][s_["id"]]["dur"]
+                rows.append((t, t + d, s_["step"], f"shot {SCENES.index(s_) + 1}: {s_['ask']}"))
+                t += d
+        rows.append((t, t + c["end"], "end", "end card" + (" (held)" if c.get("end_hold") else "")))
+        return rows
+
+    def block(lines):
+        return "```\n" + "\n".join(lines) + "\n```"
+
+    b = mcp["bbox_xy"]
+    tt = turntable_script(code, tag["turn"][0], (b[0] + b[2]) / 2, (b[1] + b[3]) / 2).split("# turntable (render only)\n")[1].strip()
+    md = [f"# CodeSculpt launch video: shot list",
+          "",
+          f"Written by `assets/brand/make_demo.py` from `assets/brand/demo/checks.json`. Every line of output on screen is"
+          f" the real output of the command or MCP call below, run with the released binaries: `{checks['version']}` and"
+          f" `{checks['mcp_version']}` (MCP protocol {mcp['protocol']}). Checks run {checks['date']}.",
+          "",
+          "Story: your AI agent designs the part over MCP, checks it, and hands you a sliced, multi-colour print file.",
+          "",
+          "## Files", "",
+          "| File | What | Size | Length | Pixels |", "|---|---|---|---|---|"]
+    files = [("codesculpt-demo-1080p.mp4", "launch video, 1080p, H.264, no audio", "mp4", HD_SIZE),
+             ("codesculpt-demo-x.mp4", f"X cut: 1080p, H.264 High 4.2, max 12 Mbit/s, silent AAC track, under {X_MAX_S // 60}:{X_MAX_S % 60:02d}", "mp4", HD_SIZE),
+             ("codesculpt-demo.mp4", "launch video, 720p, H.264, no audio", "mp4", MP4_SIZE),
+             ("codesculpt-demo.gif", "README GIF (same file as assets/demo.gif), loops", "gif", GIF_SIZE),
+             ("codesculpt-demo-short.gif", "short GIF for the npm page and posts: shots 1 and 3, loops", "short", SHORT_SIZE)]
+    for f, what, cut, size in files:
+        fp = OUT / f
+        sz = f"{fp.stat().st_size / 1e6:.2f} MB" if fp.exists() else "(not built)"
+        md.append(f"| `{f}` | {what} | {sz} | {cut_seconds(cut):.1f} s | {size[0]} x {size[1]} |")
+    for f, what in (("1-hook.png", "shot 1 finished, with a 96-sample still of the tag"), ("2-gallery.png", "18 gallery renders and their line counts"),
+                    ("3-multicolour.png", "the MCP call and result, the tag, its two filament slots with sliced grams"),
+                    ("4-slice.png", "shot 3 finished: slice output, all 21 layers, the numbers"), ("thumbnail.png", "the mark, 240 x 240")):
+        fp = OUT / "ph" / f
+        sz = f"{fp.stat().st_size // 1024} KB" if fp.exists() else "(not built)"
+        md.append(f"| `ph/{f}` | still: {what} | {sz} | | {'240 x 240' if f.startswith('thumb') else f'{PH_SIZE[0]} x {PH_SIZE[1]}'} |")
+    md += ["", "## Timing", ""]
+    for cut, label in (("mp4", "MP4 (all three MP4 files)"),
+                       ("gif", f"README GIF (times from the start of shot 1; the file starts at {CUTS['gif']['start']:g} s, shot 1 finished)"),
+                       ("short", f"Short GIF (times from the start of shot 1; the file starts at {CUTS['short']['start']:g} s)")):
+        md += [f"**{label}**, {cut_seconds(cut):.1f} s:", "", "| From | To | Shot | On screen |", "|---|---|---|---|"]
+        md += [f"| {a:.1f} s | {z:.1f} s | {st} | {what} |" for a, z, st, what in times(cut)]
+        md.append("")
+    md += [f"## Shot 1: design over MCP", "",
+           f"On screen: the request \"{tag['ask']}\"; the tool call the agent makes (server `codesculpt`, tool `{tag['tool']}`,"
+           f" arguments `code`, " + ", ".join(f"`{k}`" for k in tag["args"]) + "); the tool result; the studio render turning,"
+           " with badges for watertight, the PRINT line and the filament slots.", "",
+           f"Command: start the server in an empty scratch folder (it writes `{tag['args']['out'][0]}` there), as the end card's setup"
+           f" line starts it:", "", block([f"{mcp['server']}"]), "",
+           "Send these lines on its stdin, one JSON-RPC message per line, waiting for each reply"
+           " (`code` is the file `assets/brand/demo/tag.sculpt`, verbatim):", "",
+           block([json.dumps(m, ensure_ascii=False) for m in req]), "",
+           f"Reply to `tools/list`: tools {', '.join('`' + t + '`' for t in mcp['tools'])}. Reply to `tools/call`"
+           f" (`isError: {str(mcp['is_error']).lower()}`), the text shown, median of {checks['runs']} sessions"
+           f" (eval times {', '.join(f'{x:g}' for x in mcp['run_ms'])} ms):", "", block(mcp["output"]), "",
+           "Shown as is, except that part lines stop at ` at=` (marked `…`). The badges: `watertight` (every part line says `ok`),"
+           f" `{mcp['print'].replace(': ok', ' ok')}` (the PRINT line), and the slots read from the written file"
+           f" (`3D/3dmodel.model` colours, `Metadata/model_settings.config` parts): "
+           + ", ".join(f"slot {x['slot']} {x['hex']} ({', '.join(x['parts'])})" for x in mcp["slots"]) + ".", "",
+           f"Script: {mcp['lines']} lines, {mcp['tokens']} tokens ({mcp['token_method']}).", "",
+           f"## Shot 2: check", "",
+           f"On screen: the request \"{knob['ask']}\", `knob.sculpt` typed out, the command, its output, the knob turning.", "",
+           "Command, in a scratch folder holding a copy of `assets/brand/demo/knob.sculpt`:", "",
+           block([sc['knob']['cmd']]), "",
+           f"Output (stdout and stderr in terminal order), median of {checks['runs']} runs"
+           f" ({', '.join(f'{x:g}' for x in sc['knob']['run_ms'])} ms):", "", block(sc["knob"]["output"]), "",
+           f"Script: {sc['knob']['lines']} lines, {sc['knob']['tokens']} tokens.", "",
+           f"## Shot 3: slice", "",
+           f"On screen: the request \"{sl['ask']}\", the command, its output, the G-code toolpaths drawn layer by layer"
+           " (top view, coloured by filament), the numbers as tiles and the two slots.", "",
+           f"Command, in a scratch folder holding the `{sc['slice']['file']}` that the median MCP session of shot 1 wrote"
+           f" (sha256 `{sc['slice']['sha256_input'][:16]}…`). OrcaSlicer only; Bambu Studio is never run:", "",
+           block([sc["slice"]["cmd"]]), "", "Output:", "", block(sc["slice"]["output"]), "",
+           "The scratch folder in the output path is shown as `…/`. The toolpaths are the extrusion moves of"
+           " `Metadata/plate_1.gcode` inside the written `tag.gcode.3mf` (prime tower left out of the picture). The tiles"
+           " (time, grams, colour changes, layers) and the slot grams are the numbers of the first output line.", "",
+           "## Shot 4: end card", "",
+           "- Pitch: " + " ".join(re.sub("<[^>]+>", "", l) for l in PITCH),
+           f"- Numbers, from `{B['source']}` (read by `assets/brand/build.py`, as on the README banner): {B['tokens']} fewer script"
+           f" tokens ({B['tokens_cs']} vs {B['tokens_bl']}), about {B['faster']} faster ({B['ms_cs']} vs {B['ms_bl']} ms, median task"
+           f" incl. process start), {B['smaller']} smaller ({B['binary_mb']} MB vs {B['mb_bl']} MB) than Blender {B['blender']} bpy on"
+           f" {B['tasks']} print tasks, measured {B['date']} with codesculpt {B['measured_with']}.",
+           f"- Install: `{INSTALL}`, or `{'`, or `'.join(INSTALL_ALT)}` (both install `codesculpt` and `codesculpt-mcp`).",
+           f"- MCP setup: `{MCP_SETUP}` (install.sh prints the same line with the full path).",
+           f"- Links: {SITE} and {REPO}.", "",
+           "## Renders", "",
+           f"Each turntable frame is a path-traced studio render of the scene script with one line per part appended,"
+           f" for example frame 0 of shot 1 (the turn centre is the middle of the parts' XY bounds):", "",
+           block([tt]), "",
+           "Rendered with (frame.sculpt = the script plus those lines):", "",
+           block([f"CODESCULPT_STUDIO_SIZE={RENDER_SIZE[0]}x{RENDER_SIZE[1]} codesculpt eval --strict --terse --scene"
+                  f" --spp {RENDER_SPP} --bg {STUDIO_BG} --out NNN.studio.png frame.sculpt"]), "",
+           f"Shot 1: {turn_frames('tag')} frames, {tag['turn'][1]:g} degree(s) apart; shot 2: {turn_frames('knob')} frames,"
+           f" {knob['turn'][1]:g} degree(s) apart; played at {TURN_FPS} frames a second. The hook still: {STILL_SIZE[0]}x{STILL_SIZE[1]},"
+           f" {STILL_SPP} samples, at {STILL_ANGLE} degrees; the multi-colour still: {PRINT_SIZE[0]}x{PRINT_SIZE[1]} at {PRINT_ANGLE}"
+           " degrees.", "",
+           "## Not shown, and caveats", "",
+           f"- The `OK [.. ms]` times depend on the machine's load. These checks waited {w['waited_min']:g} minutes for a 1-minute"
+           f" load average under {w['max_load']:g} and " + ("got it" if w["quiet"] else
+           f"did not get it (other builds were running), so they measured anyway at a load of {checks['load_avg_1_5_15'][0]:g}"
+           " (8 cores): the times on screen are slower than on a quiet machine") + ". Every run's time is above.",
+           "- The typing of the request, the script and the command is animated; what is typed is the real text sent.",
+           "- The npm build (`npx -y codesculpt`) is not offered on the end card: in 0.7.0 its MCP `eval` tool has no `print`"
+           " argument and its CLI has no `--print` or `slice`.",
+           "- No physical print is shown: the sliced file was not printed for this video.",
+           "- Bambu Studio is never run; slicing is OrcaSlicer through `codesculpt slice --slicer orca`.", "",
+           "## Rebuild", "",
+           block(["CODESCULPT_BIN=launch/bin070/codesculpt CODESCULPT_DEMO_DIR=launch/v2 \\",
+                  "  python3 assets/brand/make_demo.py            # renders, checks, data, frames, encode, ph, shotlist",
+                  "python3 assets/brand/make_demo.py --only frames  # one step"])]
+    (OUT / "SHOTLIST.md").write_text("\n".join(md) + "\n")
+    print(f"[shotlist] {OUT / 'SHOTLIST.md'}", flush=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--only", choices=["renders", "checks", "data", "frames", "encode", "ph"])
+    ap.add_argument("--only", choices=["renders", "checks", "data", "frames", "encode", "ph", "shotlist"])
     ap.add_argument("--keep-frames", action="store_true")
     ap.add_argument("--max-load", type=float, default=4.0, help="checks wait until the 1-minute load average is under this")
     ap.add_argument("--max-wait", type=float, default=120, help="minutes to wait for that, then measure anyway")
     a = ap.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
-    steps = [a.only] if a.only else ["renders", "checks", "data", "frames", "encode", "ph"]
+    steps = [a.only] if a.only else ["renders", "checks", "data", "frames", "encode", "ph", "shotlist"]
     exe = codesculpt_bin() if {"checks", "renders"} & set(steps) else None
     # renders first: they are heavy, and the timings in `checks` want a quiet machine afterwards
     if "renders" in steps:
@@ -666,6 +1091,8 @@ def main() -> int:
         do_encode(a.keep_frames)
     if "ph" in steps:
         do_ph()
+    if "shotlist" in steps:
+        do_shotlist(checks)
     return 0
 
 

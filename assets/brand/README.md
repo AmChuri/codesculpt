@@ -128,48 +128,75 @@ Social preview, Edit, upload `assets/social-card.png`.
 
 ## Demo GIF and launch video
 
-`assets/demo.gif` (960 x 540, 15 fps, 13.8 s, loops) sits under the README banner; its loop starts
-at the end of the first scene, so the first frame shows a script, its render and the check. The same
-story, a little slower, is an MP4 for X, Hacker News and Product Hunt (1280 x 720, H.264, no audio,
-about 21 s) that opens and ends on the logo card (the pitch, the install lines and both links), with
-three Product Hunt stills (1270 x 760) and a 240 x 240 thumbnail. All of it is built by
-[`make_demo.py`](make_demo.py), which shoots [`demo.html`](demo.html) in headless Chrome one frame
-at a time. Three scenes: a request line, the script typed out, its studio render turning, then the
-check output.
+One story: your AI agent designs the part over MCP, checks it, and hands you a sliced,
+multi-colour print file. `assets/demo.gif` (960 x 540, 15 fps, 18.4 s, loops) sits under the README
+banner; its loop starts at the end of the first scene, so its first frame shows the whole MCP turn.
+The same story, a little slower, is an MP4 for X, Hacker News and Product Hunt (28.6 s, opening and
+ending on the logo card) in three files: 1080p and 720p (H.264, no audio) and an X upload (1080p,
+H.264 High 4.2, at most 12 Mbit/s, a silent AAC track). A short GIF (800 x 450, 13.6 s: the MCP turn
+and the slice) suits the npm page and posts. Four Product Hunt stills (1270 x 760), a 240 x 240
+thumbnail, and `SHOTLIST.md`, which lists every shot with the exact command or JSON-RPC message
+behind it and its real output. All of it is built by [`make_demo.py`](make_demo.py), which shoots
+[`demo.html`](demo.html) in headless Chrome one frame at a time.
 
-- The scripts on screen are the files in [`demo/`](demo/): `knob.sculpt` (knurled knob, D-shaft
-  hole with `fit("snug")`), `tag.sculpt` (two-colour key tag) and `box.sculpt` (box with a
-  `fit="slip"` lid).
-- The output lines are the real output of the command shown, run on that file in a scratch folder
-  with the installed `codesculpt` (part lines are cut at ` at=`, marked `…`; the `diff:` line is left
-  out). The `OK [.. ms]` time depends on what else the machine is doing, so the timings run after the
+1. **design, over MCP** ([`demo/tag.sculpt`](demo/tag.sculpt)): a chat request ("a two-colour key
+   tag that says ADA, ready to print on my A1"), the tool call the agent makes (codesculpt-mcp's
+   `eval` tool with the script as `code`, `scene: true`, `print: "a1"`, `out: ["tag.bambu.3mf"]`),
+   the tool result, and the key tag's studio render turning.
+2. **check** ([`demo/knob.sculpt`](demo/knob.sculpt), a knurled knob with a `fit("snug")` D-shaft
+   hole): the script typed out, `codesculpt eval --terse --print knob.sculpt`, its output with the
+   `PRINT a1/pla` printability line, the knob turning.
+3. **slice**: `codesculpt slice tag.bambu.3mf --slicer orca --out tag.gcode.3mf` on the file the
+   MCP call wrote in scene 1: its output (print time, grams per filament slot, colour changes), the
+   G-code toolpaths drawn layer by layer from the sliced file, and the same numbers as tiles.
+4. **end card**: the logo, the pitch, the benchmark numbers (the token, speed and size factors
+   against Blender bpy with the measured pairs, for example 505 vs 7,158 script tokens, read from
+   the newest `bench/results/three_way_*.json` with the banner's own code in `build.py`), the install line, the MCP setup line
+   (`claude mcp add codesculpt -- codesculpt-mcp --terse`, as `install.sh` prints it) and the links.
+   The install lines are the native ones (`install.sh`, Homebrew): they install `codesculpt-mcp`,
+   and the npm build's MCP server and CLI have no print check or `slice` in 0.7.0.
+
+Where the text on screen comes from:
+
+- The tool call shows the arguments sent; the tool result is the text of the real `tools/call`
+  reply. `make_demo.py` starts `codesculpt-mcp --terse` (the server the setup line adds) in a scratch
+  folder and talks to it over stdio JSON-RPC 2.0 the way an MCP client does: `initialize`,
+  `notifications/initialized`, `tools/list` (it stops if the `eval` tool lacks an argument the scene
+  uses), `tools/call`. `isError` in the result header is the reply's own field.
+- The check and slice output is the real output of the command shown, run in a scratch folder.
+  The slice runs on the `.bambu.3mf` the median MCP run wrote; its slot colours and the parts on each
+  slot are read from that file. Nothing is edited: part lines are cut at ` at=` (marked `…`), the
+  scratch folder in the slicer's output path is shown as `…/`, and long lines wrap.
+- The `OK [.. ms]` time depends on what else the machine is doing, so the checks run after the
   renders and first wait for a quiet machine: a 1-minute load average under 4 (`--max-load`), polled
   every 2 minutes for up to 2 hours (`--max-wait`), after which they measure anyway and say so. Each
-  command then runs five times and the screen shows the whole output of the median run. Token counts
-  are exact `o200k_base` counts of the file. Everything is saved in
-  [`demo/checks.json`](demo/checks.json), with all five times, the load averages (the wait, then
-  before and after each scene) and the OrcaSlicer slice of the key tag.
+  MCP session and each check command runs five times and the screen shows the whole output of the
+  median run. Token counts are exact `o200k_base` counts of the script. Everything is saved in
+  [`demo/checks.json`](demo/checks.json): the server and protocol versions, the tool list, the
+  request (with the script as `<tag.sculpt>`), all five times, the load averages and the slice.
 - The turning model is a studio render per frame (`--out x.studio.png`) of the same script with
   one turntable line per part appended: `part = part | move(-cx, -cy, 0) | rot(0, 0, a)`. The
   studio camera frames each render on its own, so `make_demo.py` works out, from the part's
   vertices and the camera rule in `studio.rs`, the scale and shift that hold the camera still.
   The renders use the dark studio backdrop (`--bg dark`), and `demo.html` fills the card around
   the photo with the same greys, so the model sits on the dark page with no light card.
-- The Product Hunt stills: the first scene at full size, the gallery (renders from
-  [`../gallery/`](../gallery/), line counts from `examples/gallery/gallery.json`; set
-  `CODESCULPT_GALLERY_ROOT` to read both from another checkout), and the key tag
-  with its `.bambu.3mf` filament slots, the slice summary and its G-code toolpaths drawn from the
-  sliced file.
+- The Product Hunt stills: `1-hook.png` (the design scene, finished, with a high-sample still of the
+  tag), `2-gallery.png` (renders from [`../gallery/`](../gallery/), line counts from
+  `examples/gallery/gallery.json`; set `CODESCULPT_GALLERY_ROOT` to read both from another
+  checkout), `3-multicolour.png` (the MCP call and result, the tag, its two filament slots with the
+  sliced grams), `4-slice.png` (the slice scene, finished) and `thumbnail.png` (the mark).
 
 Rebuild (renders take 10 to 20 minutes; needs node 22+, Google Chrome, OrcaSlicer, ffmpeg or the
-`imageio-ffmpeg` package, and `tiktoken`):
+`imageio-ffmpeg` package, and `tiktoken`). Use released binaries, so the video shows what people
+install (`CODESCULPT_MCP_BIN` if `codesculpt-mcp` is not next to `codesculpt`):
 
 ```bash
-python3 assets/brand/make_demo.py                 # renders, checks, data, frames, GIF + MP4, stills
-python3 assets/brand/make_demo.py --only frames   # one step: renders|checks|data|frames|encode|ph
+CODESCULPT_BIN=/path/to/codesculpt python3 assets/brand/make_demo.py   # renders, checks, data, frames, GIF + MP4, stills
+python3 assets/brand/make_demo.py --only frames   # one step: renders|checks|data|frames|encode|ph|shotlist
 ```
 
-The MP4 and the Product Hunt stills go to `launch/` at the top of the repository
-(`launch/codesculpt-demo.mp4`, `launch/ph/`), the renders, frames and data to `launch/work/`. The folder
-is git-ignored (`CODESCULPT_DEMO_DIR` moves it); only `../demo.gif` and `demo/checks.json` are
-committed. Preview a frame by opening `demo.html?data=<file URL of demo.data.js>&cut=mp4&t=4.5`.
+The videos, the Product Hunt stills and `SHOTLIST.md` go to `launch/` at the top of the repository
+(`launch/codesculpt-demo*.mp4`, `launch/codesculpt-demo*.gif`, `launch/ph/`), the renders, frames, data and the files the runs wrote
+(`work/files/`: the `.bambu.3mf` and the sliced `.gcode.3mf`) to `launch/work/`. The folder is
+git-ignored (`CODESCULPT_DEMO_DIR` moves it); only `../demo.gif` and `demo/checks.json` are
+committed. Preview a frame by opening `demo.html?data=<file URL of demo.data.js>&cut=mp4&t=6`.
