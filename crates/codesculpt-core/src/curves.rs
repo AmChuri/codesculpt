@@ -476,6 +476,22 @@ fn triangulate_rings_2d(rings: &[&[(f64, f64)]], ids: &[&[usize]], all_holes: &[
     }
 }
 
+/// Cap triangles of the region inside `rings[0]` (counter-clockwise) and outside the other rings
+/// (clockwise holes), as indices into the rings' points taken in order (see
+/// [`triangulate_rings_2d`]).
+pub(crate) fn ring_cap_triangles(rings: &[&[(f64, f64)]]) -> Vec<[usize; 3]> {
+    let mut first = 0;
+    let ids: Vec<Vec<usize>> = rings
+        .iter()
+        .map(|r| {
+            first += r.len();
+            (first - r.len()..first).collect()
+        })
+        .collect();
+    let id_rings: Vec<&[usize]> = ids.iter().map(Vec::as_slice).collect();
+    triangulate_rings_2d(rings, &id_rings, &rings[1..])
+}
+
 /// Whether triangles `tris` (positions in `pts`, whose point ids are `ids`) tile the region
 /// bounded by `rings` (point ids, region on the left of each): every ring edge is used once and
 /// never backwards, every other edge once each way, and no triangle is turned over (beyond
