@@ -2,7 +2,7 @@
 //! orientation, diagnostic heatmaps, and slicer-ready .3mf / .step export.
 
 use codesculpt_print::{
-    compute_checked_pose, default_material_for_printer, get_material, list_heat_inserts,
+    check_heatmap_out, check_model_out, compute_checked_pose, default_material_for_printer, get_material, list_heat_inserts,
     list_materials, list_printers, load_input_path, mcp, parse_tech, resolve_bore_fit,
     verify_spec_on_mesh, BoreOrientation, CheckedPose, DfmCheckStatus, DfmOptions,
     Export3mfOptions, FitCalibrationProfile, MaterialProfile, OrientCandidate, PlacementMode,
@@ -30,6 +30,14 @@ impl CliErr {
         Self {
             code: ExitCode::UsageErr,
             message: msg.into(),
+        }
+    }
+
+    /// A refused output path (overwrite guard): its message goes out unchanged.
+    fn refused(msg: String) -> Self {
+        Self {
+            code: ExitCode::RuntimeErr,
+            message: msg,
         }
     }
 
@@ -364,6 +372,9 @@ fn run_check(args: &[String]) -> Result<ExitCode, CliErr> {
         .input
         .as_deref()
         .ok_or_else(|| CliErr::usage("missing <input> path (or '-' for stdin)"))?;
+    if let Some(ref hm) = heatmap_path {
+        check_heatmap_out(Path::new(hm)).map_err(CliErr::refused)?;
+    }
     let (printer, material) =
         resolve_printer_and_material(&common.printer, common.material.as_deref())?;
     let spec_contract = match spec_path.as_deref() {
@@ -404,6 +415,7 @@ fn run_check(args: &[String]) -> Result<ExitCode, CliErr> {
 
     if let Some(ref hm) = heatmap_path {
         let png = mm_input.render_heatmap_png(&report, 512)?;
+        check_heatmap_out(Path::new(hm)).map_err(CliErr::refused)?;
         std::fs::write(hm, &png).map_err(PrintError::Io)?;
     }
 
@@ -536,6 +548,9 @@ fn run_orient(args: &[String]) -> Result<ExitCode, CliErr> {
         .input
         .as_deref()
         .ok_or_else(|| CliErr::usage("missing <input> path (or '-' for stdin)"))?;
+    if let Some(ref out_str) = out_path {
+        check_model_out(Path::new(out_str)).map_err(CliErr::refused)?;
+    }
     let (printer, material) =
         resolve_printer_and_material(&common.printer, common.material.as_deref())?;
 
@@ -561,6 +576,7 @@ fn run_orient(args: &[String]) -> Result<ExitCode, CliErr> {
             ..Default::default()
         };
         let bytes = oriented.export_to_format_bytes(ext, printer, material, &opts_3mf)?;
+        check_model_out(p).map_err(CliErr::refused)?;
         std::fs::write(p, &bytes).map_err(PrintError::Io)?;
     }
 
@@ -702,6 +718,7 @@ fn run_export(args: &[String]) -> Result<ExitCode, CliErr> {
     let out_str = out_path
         .as_deref()
         .ok_or_else(|| CliErr::usage("export requires --out <path>"))?;
+    check_model_out(Path::new(out_str)).map_err(CliErr::refused)?;
     let (printer, material) =
         resolve_printer_and_material(&common.printer, common.material.as_deref())?;
 
@@ -760,6 +777,7 @@ fn run_export(args: &[String]) -> Result<ExitCode, CliErr> {
     };
 
     let bytes = target.export_to_format_bytes(&ext, printer, material, &opts_3mf)?;
+    check_model_out(p).map_err(CliErr::refused)?;
     std::fs::write(p, &bytes).map_err(PrintError::Io)?;
 
     let sz = bb.size();

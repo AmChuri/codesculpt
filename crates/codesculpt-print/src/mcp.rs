@@ -14,7 +14,8 @@ use crate::profiles::{
 };
 use crate::units::{UnitMode, UnitScale};
 use crate::{
-    load_input_or_inline_with_roots, parse_tech, LoadedInput, PrintError, DEFAULT_PRINTER_ID,
+    check_heatmap_out, check_model_out, load_input_or_inline_with_roots, parse_tech, LoadedInput,
+    PrintError, DEFAULT_PRINTER_ID,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -302,6 +303,19 @@ fn check_out_paths(roots: &[PathBuf], paths: &[Option<&String>]) -> std::result:
     Ok(())
 }
 
+/// Write a model file; an existing `.3mf` the overwrite guard protects is left alone.
+fn write_model_out(path_str: &str, bytes: &[u8]) -> std::result::Result<(), String> {
+    let p = Path::new(path_str);
+    check_model_out(p)?;
+    std::fs::write(p, bytes).map_err(|e| format!("failed writing '{path_str}': {e}"))
+}
+
+/// Write a heatmap PNG; never over an existing `.3mf`.
+fn write_heatmap_out(path_str: &str, bytes: &[u8]) -> std::result::Result<(), String> {
+    check_heatmap_out(Path::new(path_str))?;
+    std::fs::write(path_str, bytes).map_err(|e| format!("failed writing heatmap '{path_str}': {e}"))
+}
+
 /// A JSON argument given inline (object or JSON text) or as a path to a `.json` file; a path
 /// must be inside the roots like every other file the tools read.
 fn json_or_file_arg<T>(
@@ -351,6 +365,9 @@ fn placement_arg(args: &Value, default: PlacementMode) -> std::result::Result<Pl
 fn handle_print_check(args: &Value, roots: &[PathBuf]) -> std::result::Result<ToolReply, String> {
     let heatmap_out = opt_nonempty_str_arg(args, &["heatmap_out"], "heatmap_out")?.map(str::to_string);
     check_out_paths(roots, &[heatmap_out.as_ref()])?;
+    if let Some(ref hm) = heatmap_out {
+        check_heatmap_out(Path::new(hm))?;
+    }
     let placement = placement_arg(args, PlacementMode::Auto)?;
     let nozzle = opt_f64_arg(args, "nozzle")?;
     let spec = spec_arg(args, roots)?;
@@ -375,8 +392,7 @@ fn handle_print_check(args: &Value, roots: &[PathBuf]) -> std::result::Result<To
             .loaded_mm
             .render_heatmap_png(&report, 512)
             .map_err(|e| e.to_string())?;
-        std::fs::write(hm_path, &bytes)
-            .map_err(|e| format!("failed writing heatmap '{hm_path}': {e}"))?;
+        write_heatmap_out(hm_path, &bytes)?;
         png = Some(bytes);
     }
 
@@ -394,6 +410,12 @@ fn handle_print_prep(args: &Value, roots: &[PathBuf]) -> std::result::Result<Too
     let out_path = opt_nonempty_str_arg(args, &["out", "output", "out_path"], "out")?.map(str::to_string);
     let heatmap_out = opt_nonempty_str_arg(args, &["heatmap_out"], "heatmap_out")?.map(str::to_string);
     check_out_paths(roots, &[out_path.as_ref(), heatmap_out.as_ref()])?;
+    if let Some(ref p) = out_path {
+        check_model_out(Path::new(p))?;
+    }
+    if let Some(ref hm) = heatmap_out {
+        check_heatmap_out(Path::new(hm))?;
+    }
     let resolved = resolve_common(args, roots)?;
 
     let (oriented, orient_res) = resolved
@@ -412,7 +434,7 @@ fn handle_print_prep(args: &Value, roots: &[PathBuf]) -> std::result::Result<Too
         let bytes = oriented
             .export_to_format_bytes(ext, resolved.printer, resolved.material, &opts_3mf)
             .map_err(|e| e.to_string())?;
-        std::fs::write(p, &bytes).map_err(|e| format!("failed writing '{path_str}': {e}"))?;
+        write_model_out(path_str, &bytes)?;
     }
 
     let mut png = None;
@@ -420,8 +442,7 @@ fn handle_print_prep(args: &Value, roots: &[PathBuf]) -> std::result::Result<Too
         let bytes = oriented
             .render_heatmap_png(&orient_res.report, 512)
             .map_err(|e| e.to_string())?;
-        std::fs::write(hm_path, &bytes)
-            .map_err(|e| format!("failed writing heatmap '{hm_path}': {e}"))?;
+        write_heatmap_out(hm_path, &bytes)?;
         png = Some(bytes);
     }
 
@@ -450,6 +471,7 @@ fn handle_print_export(args: &Value, roots: &[PathBuf]) -> std::result::Result<T
         .ok_or_else(|| "missing 'out' path".to_string())?
         .to_string();
     check_out_paths(roots, &[Some(&out_path)])?;
+    check_model_out(Path::new(&out_path))?;
     let orient = opt_bool_arg(args, "orient", false)?;
     let placement = placement_arg(args, PlacementMode::Fixed)?;
     let nozzle = opt_f64_arg(args, "nozzle")?;
@@ -488,7 +510,7 @@ fn handle_print_export(args: &Value, roots: &[PathBuf]) -> std::result::Result<T
     let bytes = target
         .export_to_format_bytes(&ext, resolved.printer, resolved.material, &opts_3mf)
         .map_err(|e| e.to_string())?;
-    std::fs::write(p, &bytes).map_err(|e| format!("failed writing '{out_path}': {e}"))?;
+    write_model_out(&out_path, &bytes)?;
 
     let sz = bb.size();
     let output_unit = crate::export_format_output_unit(&ext).to_string();

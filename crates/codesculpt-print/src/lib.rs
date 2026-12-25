@@ -60,6 +60,28 @@ use std::path::{Path, PathBuf};
 
 pub const DEFAULT_PRINTER_ID: &str = "bambu_p1s";
 
+/// Call before writing a model file (and again just before the write). An existing `.3mf` that
+/// CodeSculpt did not write, or that a slicer has saved, is never replaced:
+/// `codesculpt_core::overwrite_guard` decides, and its message is passed on unchanged. The
+/// print 3MF holds `Metadata/project_settings.config`, so a re-export over an earlier
+/// codesculpt-print 3MF is refused too (new name, or the guard's env override).
+pub fn check_model_out(path: &Path) -> std::result::Result<(), String> {
+    codesculpt_core::overwrite_guard::check(path)
+}
+
+/// Call before writing a heatmap PNG: never over an existing `.3mf`, whoever wrote it (the
+/// overwrite env override does not apply, a PNG is never meant to replace a project).
+pub fn check_heatmap_out(path: &Path) -> std::result::Result<(), String> {
+    let is_3mf = path.to_string_lossy().to_lowercase().ends_with(".3mf");
+    if is_3mf && path.exists() {
+        return Err(format!(
+            "'{}' is an existing .3mf; the heatmap PNG will not be written over it. Give a .png path",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 /// Canonical length unit written inside exported file coordinates for a given format extension.
 /// glTF 2.0 (`.glb`/`.gltf`) is metres by specification; slicer/CAD formats (`.3mf`/`.step`/`.stl`/`.obj`) are millimetres.
 pub fn export_format_output_unit(ext: &str) -> &'static str {
