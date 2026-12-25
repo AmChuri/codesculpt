@@ -30,6 +30,8 @@ const FILE_CALLS = new Map([
   ["displace", { kw: ["image", "pattern"], pos: true, file: (p) => p.includes(".") }],
   // font="pixel" is the built-in block font
   ["text3d", { kw: ["font"], pos: false, file: (p) => p !== "pixel" }],
+  // world("white") is a preset; only a Radiance .hdr map is a file
+  ["world", { kw: ["hdri"], pos: true, file: (p) => /\.(hdr|pic)$/i.test(p) }],
 ]);
 
 /** The largest file handed to the engine (the 3MF importer's own limit; WASM holds it in memory). */

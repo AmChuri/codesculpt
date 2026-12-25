@@ -425,6 +425,36 @@ pub fn fit_camera(view: &str, b: &ViewBox, w: usize, h: usize) -> Option<Camera>
     })
 }
 
+/// The 8 corners of the box `lo..hi` (bit 0: x, bit 1: y, bit 2: z).
+pub fn box_corners(lo: Vec3, hi: Vec3) -> [Vec3; 8] {
+    std::array::from_fn(|k| {
+        Vec3::new(
+            if k & 1 == 0 { lo.x } else { hi.x },
+            if k & 2 == 0 { lo.y } else { hi.y },
+            if k & 4 == 0 { lo.z } else { hi.z },
+        )
+    })
+}
+
+/// Low and high corner of every vertex of `meshes`.
+pub fn bounds_of_meshes(meshes: &[&PolyMesh]) -> (Vec3, Vec3) {
+    let mut lo = Vec3::new(f64::MAX, f64::MAX, f64::MAX);
+    let mut hi = Vec3::new(f64::MIN, f64::MIN, f64::MIN);
+    for p in meshes.iter().flat_map(|m| m.verts.iter()) {
+        lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+        hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+    }
+    (lo, hi)
+}
+
+/// Orbit a resolved scene camera `deg` degrees about the vertical axis through `pivot` (x, y):
+/// eye, aim point and up vector turn together.
+pub fn orbit_camera(c: &mut crate::stage::ResolvedCamera, deg: f64, pivot: (f64, f64)) {
+    c.eye = spin_point(c.eye, deg, pivot);
+    c.target = spin_point(c.target, deg, pivot);
+    c.up = spin_point(c.up, deg, (0.0, 0.0));
+}
+
 /// `p` turned by `deg` about the vertical axis through `pivot` (x, y).
 pub fn spin_point(p: Vec3, deg: f64, pivot: (f64, f64)) -> Vec3 {
     let (s, c) = deg.to_radians().sin_cos();

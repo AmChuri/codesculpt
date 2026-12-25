@@ -121,17 +121,23 @@ fn opts(size: usize) -> FrameOpts {
         mode: RenderMode::Default,
         camera: None,
         studio: None,
+        max_bytes: 0,
+        max_faces: 0,
     }
 }
 
 /// Frame 0 the way the CLI and MCP server run it, then the clip.
 fn clip(src: &str, cli: Request, size: usize) -> Result<Frames, String> {
+    clip_with(src, cli, opts(size))
+}
+
+fn clip_with(src: &str, cli: Request, opts: FrameOpts) -> Result<Frames, String> {
     let base = Scene::new();
     let mut frame0 = base.clone();
     eval_script(&mut frame0, Dialect::Pipe, src)?;
     let plan = Plan::resolve(&cli, frame0.anim.request.as_ref())?;
     let script = Script { src, dialect: Dialect::Pipe, unit: None };
-    render_clip(&base, &frame0, Some(script), &plan, &opts(size), &[], &|_| {})
+    render_clip(&base, &frame0, Some(script), &plan, &opts, &[], &|_| {})
 }
 
 #[test]
@@ -197,4 +203,48 @@ fn guards_refuse_clips_that_are_too_big() {
     let src = "animate(frames=3000)\nb = box(1, 1, 1) | rot(0, 0, t)";
     let e = clip(src, Request::default(), 2048).unwrap_err();
     assert!(e.contains("memory") && e.contains("--size"), "{e}");
+}
+
+#[test]
+fn a_script_camera_is_re_evaluated_per_frame_and_a_named_view_wins() {
+    // camera(dir=...) moving with t orbits the model; each frame is the still of that moment
+    let src = "units(\"mm\")\nanimate(frames=4)\nb = box(40, 20, 10) | color(0.8, 0.3, 0.2)\ncamera(dir=(cos(pi * t), sin(pi * t), 0.5))";
+    let auto = FrameOpts { view: "auto".into(), ..opts(160) };
+    let frames = clip_with(src, Request::default(), auto).unwrap();
+    assert_eq!(frames.raster.len(), 4);
+    assert_eq!((frames.raster[0].w, frames.raster[0].h), (160, 124), "a camera frame is size x 7/9 size");
+    assert!(frames.raster[1] != frames.raster[0], "the camera moves");
+    for k in [0u32, 2] {
+        let s = run_at(src, Clock { frame: k, frames: 4, fps: 24.0 }).unwrap();
+        let still = s.render_preview_scene_view_bytes(160, "auto").unwrap();
+        let still = RgbFrame::from_png(&still).unwrap();
+        assert!(still == frames.raster[k as usize], "frame {k} differs from the still through the same camera");
+    }
+    // a named view wins over the script's camera: the box never moves, so every frame is the same
+    let iso = clip_with(src, Request::default(), FrameOpts { view: "iso".into(), ..opts(160) }).unwrap();
+    assert_eq!((iso.raster[0].w, iso.raster[0].h), (160, 160));
+    assert!(iso.notes.iter().any(|n| n.contains("are the same")), "{:?}", iso.notes);
+    // view 'camera' needs a camera
+    let e = clip_with("animate(frames=2)\nb = box(1, 1, t + 1)", Request::default(), FrameOpts { view: "camera".into(), ..opts(128) })
+        .unwrap_err();
+    assert!(e.contains("needs a camera"), "{e}");
+}
+
+#[test]
+fn a_turntable_with_a_script_camera_orbits_the_camera() {
+    let src = "units(\"mm\")\nb = box(40, 20, 10)\ncamera(\"iso\")";
+    let turn = Request { frames: Some(4), turntable: true, ..Request::default() };
+    let frames = clip_with(src, turn, FrameOpts { view: "auto".into(), ..opts(160) }).unwrap();
+    assert_eq!(frames.raster.len(), 4);
+    assert_eq!(frames.raster[0].h, 124, "drawn through the script camera");
+    assert!(frames.raster[1] != frames.raster[0]);
+    // half a turn round a box that is symmetric under a half turn looks the same
+    assert!(frames.raster[2] == frames.raster[0], "the camera orbits the parts' centre");
+}
+
+#[test]
+fn a_frame_over_the_face_limit_is_refused() {
+    let src = "animate(frames=4)\nb = sphere(1, segs=8 + 8 * frame)";
+    let e = clip_with(src, Request::default(), FrameOpts { max_faces: 300, ..opts(128) }).unwrap_err();
+    assert!(e.starts_with("frame ") && e.contains("over the limit of 300 per frame"), "{e}");
 }

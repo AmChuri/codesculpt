@@ -107,6 +107,7 @@ CodeSculpt's MCP server exposes **4 tools** (`eval`, `inspect`, `tx`, `export`) 
 Choose the command matching Step 3:
 - **Path A (npm WASM):** command `"npx"`, args `["-y", "-p", "codesculpt", "codesculpt-mcp"]`
 - **Path B or C (native binary):** command `"/absolute/path/to/codesculpt-mcp"`, args `["--terse"]`
+- **Hosted server (nothing installed):** if the person runs or was given a CodeSculpt server URL (`codesculpt-mcp --http`, see [docs/how-to/remote-mcp.md](https://github.com/AmChuri/codesculpt/blob/main/docs/how-to/remote-mcp.md)), connect by URL instead of a command: `"url": "https://<host>/mcp"` in the JSON config, or `claude mcp add --transport http codesculpt https://<host>/mcp`. A private server also needs `--header "Authorization: Bearer <token>"` (or the `https://<host>/mcp/<token>` URL); ask the person for the token rather than guessing it. Exported files then come back as download links instead of files on this machine.
 
 `--terse` (or env `CODESCULPT_TERSE=1`) makes the native server answer with one short line per healthy part, which saves tokens on every `eval`. Parts with problems keep the full diagnostic line.
 

@@ -202,11 +202,17 @@ function parseGLB(buf) {
     return { data: out, n };
   }
   const parts = new Map();
+  let cam = null;
   function visit(ni, parent, label) {
     const node = json.nodes[ni];
     const local = node.matrix || M.trs(node.translation, node.rotation, node.scale);
     const world = M.mul(parent, local);
     const name = node.name || label || ("part " + (parts.size + 1));
+    // the scene camera (codesculpt writes its aim point in extras): start the orbit there
+    if (node.camera !== undefined && !cam) {
+      const c = (json.cameras || [])[node.camera] || {}, t = node.extras?.codesculpt?.target;
+      cam = { eye: M.xf(world, [0, 0, 0]), target: t ? M.xf(parent, t) : null, yfov: c.perspective?.yfov };
+    }
     if (node.mesh !== undefined) {
       const mesh = json.meshes[node.mesh];
       for (const pr of mesh.primitives) {
@@ -235,7 +241,9 @@ function parseGLB(buf) {
   }
   const sc = json.scenes ? json.scenes[json.scene || 0] : { nodes: json.nodes.map((_, i) => i) };
   for (const ni of sc.nodes) visit(ni, M.ident(), null);
-  return [...parts.values()];
+  const out = [...parts.values()];
+  out.cam = cam;
+  return out;
 }
 
 function flatNormals(pos, idx, nrm) {
@@ -343,7 +351,7 @@ function featureEdges(pr) {
 }
 
 // ---------------------------------------------------------------- state & camera
-const st = { model: 0, parts: [], bb: null, center: [0,0,0], radius: 1, yaw: 0.75, pitch: 0.45, dist: 3, target: [0,0,0], explode: 0, grid: true, edges: false, spin: false, flat: false };
+const st = { model: 0, parts: [], bb: null, center: [0,0,0], radius: 1, yaw: 0.75, pitch: 0.45, dist: 3, target: [0,0,0], explode: 0, grid: true, edges: false, spin: false, flat: false, fov: Math.PI / 4 };
 let gridVao = null, gridCount = 0;
 function bounds(parts) {
   let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
@@ -361,7 +369,14 @@ function setView(name) {
   const views = { iso: [0.75, 0.45], front: [0, 0], right: [Math.PI/2, 0], top: [0, Math.PI/2 - 1e-3], bottom: [0, -Math.PI/2 + 1e-3] };
   [st.yaw, st.pitch] = views[name] || views.iso; fit();
 }
-function fit() { st.target = st.center.slice(); st.dist = st.radius / Math.sin(Math.PI / 8) * 1.05; }
+function fit() { st.target = st.center.slice(); st.dist = st.radius / Math.sin(st.fov / 2) * 1.05; }
+// start at the scene camera: orbit its aim point from where it stands
+function useCamera(c) {
+  if (c.yfov > 0 && c.yfov < 3) st.fov = c.yfov;
+  st.target = (c.target || st.center).slice();
+  const v = sub(c.eye, st.target), d = Math.hypot(...v) || st.radius;
+  st.dist = d; st.pitch = Math.asin(Math.max(-1, Math.min(1, v[1] / d))); st.yaw = Math.atan2(v[0], v[2]);
+}
 function eye() { const cp = Math.cos(st.pitch); return add(st.target, scl([Math.sin(st.yaw) * cp, Math.sin(st.pitch), Math.cos(st.yaw) * cp], st.dist)); }
 
 function load(i) {
@@ -372,7 +387,8 @@ function load(i) {
   if (!st.parts[0]?.prims[0]?.vao) upload(st.parts);
   st.bb = bounds(st.parts); st.center = scl(add(st.bb.lo, st.bb.hi), 0.5); st.radius = Math.hypot(...sub(st.bb.hi, st.bb.lo)) / 2 || 1;
   for (const p of st.parts) { p.visible = p.visible ?? true; let c = [0,0,0], n = 0; for (const pr of p.prims) { c = add(c, pr.centroid); n++; } p.centroid = scl(c, 1 / n); }
-  makeGrid(); fit();
+  st.fov = Math.PI / 4; makeGrid(); fit();
+  if (st.parts.cam) useCamera(st.parts.cam);
   const mpu = m.mpu || 0.001, sz = sub(st.bb.hi, st.bb.lo).map((x) => x / mpu);
   let tris = 0; for (const p of st.parts) for (const pr of p.prims) tris += pr.count / 3;
   $("title").textContent = m.name;
@@ -419,7 +435,7 @@ function draw() {
   if (!st.bb) return;
   if (st.spin) st.yaw += 0.006;
   const e = eye(), near = Math.max(st.dist - st.radius * 4, st.radius * 0.002), far = st.dist + st.radius * 6;
-  const vp = M.mul(M.persp(Math.PI / 4, w / h, near, far), M.lookAt(e, st.target, [0, 1, 0]));
+  const vp = M.mul(M.persp(st.fov, w / h, near, far), M.lookAt(e, st.target, [0, 1, 0]));
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   if (st.grid && gridVao) {
     gl.useProgram(PL); gl.uniformMatrix4fv(U(PL, "uVP"), false, vp); gl.uniform3f(U(PL, "uOff"), 0, 0, 0);

@@ -40,6 +40,10 @@ pub struct FrameOpts {
     pub camera: Option<Camera>,
     /// Draw path-traced frames (`.studio.gif`, `.studio.y4m`, `.studio.png`).
     pub studio: Option<StudioOpts>,
+    /// Most bytes of frames held at once (0: [`anim::MAX_FRAME_BYTES`]); a hosted server sets less.
+    pub max_bytes: usize,
+    /// Most faces in one frame's scene (0: no limit), as a hosted server's per-session limit.
+    pub max_faces: usize,
 }
 
 /// Drawn frames, in order, plus at most a few lines worth telling the caller.
@@ -86,12 +90,13 @@ pub fn check_budget(plan: &Plan, opts: &FrameOpts) -> Result<(), String> {
             ));
         }
     }
-    if n.saturating_mul(per_frame) > anim::MAX_FRAME_BYTES {
+    let max_bytes = if opts.max_bytes == 0 { anim::MAX_FRAME_BYTES } else { opts.max_bytes };
+    if n.saturating_mul(per_frame) > max_bytes {
         return Err(format!(
             "{n} frames of {} KB each need {} MB of memory (max {} MB): use a smaller --size or fewer frames",
             per_frame / 1024,
             (n * per_frame) >> 20,
-            anim::MAX_FRAME_BYTES >> 20
+            max_bytes >> 20
         ));
     }
     Ok(())
@@ -145,6 +150,16 @@ pub fn render_clip(
         Some(s) if s.dialect == Dialect::Pipe => Some(Prepared::new(s.src)?),
         _ => None,
     };
+    // the script's camera() frames the clip unless a view or a camera file was asked for
+    let auto_view = matches!(opts.view.as_str(), "auto" | "camera");
+    if opts.view == "camera" && frame0.stage.camera.is_none() {
+        return Err("view 'camera' needs a camera(...) in the script".into());
+    }
+    let cam_mode = opts.camera.is_none()
+        && auto_view
+        && frame0.stage.camera.is_some()
+        && opts.studio.as_ref().is_none_or(|so| so.use_camera);
+    let fit_view = if auto_view { "iso" } else { opts.view.as_str() };
     let bb0 = frame_mesh(frame0, opts.all)?.aabb();
     let pivot = ((bb0.min.x + bb0.max.x) * 0.5, (bb0.min.y + bb0.max.y) * 0.5);
     let faces0 = frame_mesh(frame0, opts.all).map_or(0, |m| m.faces.len()).max(1);
@@ -158,19 +173,30 @@ pub fn render_clip(
             Some(s) if i > 0 => eval_frame(base, s, prepared.as_ref(), plan.clock(i as u32))?,
             _ => (frame0.clone(), Vec::new()),
         };
-        let deg = plan.spin_deg(i as u32);
+        if opts.max_faces > 0 {
+            let faces: usize = scene.placed_nodes().map(|node| node.mesh.faces.len()).sum();
+            if faces > opts.max_faces {
+                return Err(at_frame(
+                    plan,
+                    i,
+                    &format!("the scene would hold {faces} faces, over the limit of {} per frame: use fewer segments", opts.max_faces),
+                ));
+            }
+        }
+        // a turntable turns the parts, or with a script camera() orbits the camera instead
+        let deg = if cam_mode { 0.0 } else { plan.spin_deg(i as u32) };
         let mut mesh = frame_mesh(&scene, opts.all).map_err(|e| at_frame(plan, i, &e))?;
         anim::spin_mesh(&mut mesh, deg, pivot);
         let bounds = mesh.aabb();
-        let view_box = (opts.raster && opts.camera.is_none()).then(|| anim::ViewBox::of(&opts.view, &mesh.verts)).flatten();
-        let scene = opts.studio.as_ref().map(|_| {
+        let view_box = (opts.raster && opts.camera.is_none() && !cam_mode).then(|| anim::ViewBox::of(fit_view, &mesh.verts)).flatten();
+        let scene = (opts.studio.is_some() || cam_mode).then(|| {
             if deg == 0.0 {
                 scene
             } else {
                 scene.map_world_vertices(|p| anim::spin_point(p, deg, pivot))
             }
         });
-        Ok(Built { mesh: opts.raster.then_some(mesh), scene, bounds, view_box, warnings })
+        Ok(Built { mesh: (opts.raster || cam_mode).then_some(mesh), scene, bounds, view_box, warnings })
     };
 
     // pass 1: evaluate every frame for the box the camera must hold (kept when small enough)
@@ -195,31 +221,84 @@ pub fn render_clip(
     if !fit.is_valid() {
         return Err("animation: nothing to draw".into());
     }
+    let centre = ((fit.min.x + fit.max.x) * 0.5, (fit.min.y + fit.max.y) * 0.5);
     let mut frames = Frames { warnings, ..Frames::default() };
+
+    // the script's camera is placed for what every frame holds (all their vertices when kept,
+    // else the box around them), so it does not move unless the script moves it
+    let framing = (cam_mode && built.iter().all(|b| b.mesh.is_some())).then(|| {
+        let mut all = PolyMesh::new();
+        all.verts = built.iter().filter_map(|b| b.mesh.as_ref()).flat_map(|m| m.verts.iter().copied()).collect();
+        all
+    });
 
     // pass 2: draw (frames not kept are evaluated again)
     if opts.raster {
-        // one camera for the whole clip (a camera the caller gives, e.g. `--camera`, wins)
-        let fitted = match opts.camera {
-            Some(_) => None,
-            None => {
-                let (w, h) = raster_size(opts);
-                anim::fit_camera(&opts.view, &view_fit, w, h)
-            }
-        };
-        let camera = opts.camera.as_ref().or(fitted.as_ref());
         let built = &built;
-        frames.raster = par_map(n, |i| {
-            let rebuilt;
-            let mesh = match &built[i].mesh {
-                Some(m) => m,
+        if cam_mode {
+            let corners;
+            let framing: &PolyMesh = match framing.as_ref() {
+                Some(all) => all,
                 None => {
-                    rebuilt = build(i)?;
-                    rebuilt.mesh.as_ref().ok_or("animation: frame has no mesh")?
+                    let mut m = PolyMesh::new();
+                    m.verts = anim::box_corners(fit.min, fit.max).to_vec();
+                    corners = m;
+                    &corners
                 }
             };
-            draw_raster(mesh, camera, opts).map_err(|e| at_frame(plan, i, &e))
-        })?;
+            let w = opts.size.clamp(128, 2048);
+            let h = (w * 7 / 9).max(1);
+            frames.raster = par_map(n, |i| {
+                let rebuilt;
+                let (mesh, scene) = match (&built[i].mesh, &built[i].scene) {
+                    (Some(m), Some(s)) => (m, s),
+                    _ => {
+                        rebuilt = build(i)?;
+                        match (&rebuilt.mesh, &rebuilt.scene) {
+                            (Some(m), Some(s)) => (m, s),
+                            _ => return Err("animation: frame has no mesh".into()),
+                        }
+                    }
+                };
+                let stage_of = if scene.stage.camera.is_some() { scene } else { frame0 };
+                let st = stage_of.resolve_stage(&[framing], w as f64 / h as f64).map_err(|e| at_frame(plan, i, &e.to_string()))?;
+                let mut c = st.camera.ok_or("animation: the camera did not resolve")?;
+                anim::orbit_camera(&mut c, -plan.spin_deg(i as u32), centre);
+                let camera = Camera {
+                    eye: c.eye.to_array(),
+                    target: c.target.to_array(),
+                    up: c.up.to_array(),
+                    width: w,
+                    height: h,
+                    ortho_height: c.ortho,
+                    fov_y_degrees: if c.ortho.is_some() { None } else { Some(c.fov) },
+                };
+                let png = codesculpt_core::render::render_camera_png_bytes_keyed(mesh, &camera, opts.mode, st.key_dir())
+                    .map_err(|e| at_frame(plan, i, &e))?;
+                RgbFrame::from_png(&png)
+            })?;
+        } else {
+            // one camera for the whole clip (a camera the caller gives, e.g. `--camera`, wins)
+            let fitted = match opts.camera {
+                Some(_) => None,
+                None => {
+                    let (w, h) = raster_size(opts);
+                    anim::fit_camera(fit_view, &view_fit, w, h)
+                }
+            };
+            let camera = opts.camera.as_ref().or(fitted.as_ref());
+            frames.raster = par_map(n, |i| {
+                let rebuilt;
+                let mesh = match &built[i].mesh {
+                    Some(m) => m,
+                    None => {
+                        rebuilt = build(i)?;
+                        rebuilt.mesh.as_ref().ok_or("animation: frame has no mesh")?
+                    }
+                };
+                draw_raster(mesh, camera, fit_view, opts).map_err(|e| at_frame(plan, i, &e))
+            })?;
+        }
     }
     if let Some(so) = &opts.studio {
         let mut so = so.clone();
@@ -239,7 +318,8 @@ pub fn render_clip(
                     &rebuilt
                 }
             };
-            let png = scene.render_studio_png_bytes(opts.all, None, &so).map_err(|e| at_frame(plan, i, &e.to_string()))?;
+            so.turn = if cam_mode { -plan.spin_deg(i as u32) } else { 0.0 };
+            let png = scene.render_studio_png_bytes_framed(opts.all, None, &so, framing.as_ref()).map_err(|e| at_frame(plan, i, &e.to_string()))?;
             frames.studio.push(RgbFrame::from_png(&png)?);
             #[cfg(not(target_arch = "wasm32"))]
             if i == 0 && n > 1 {
@@ -274,10 +354,10 @@ fn at_frame(plan: &Plan, i: usize, err: &str) -> String {
     format!("frame {i} (t={} s): {err}", anim::fmt_num((t * 1000.0).round() / 1000.0))
 }
 
-fn draw_raster(mesh: &PolyMesh, camera: Option<&Camera>, opts: &FrameOpts) -> Result<RgbFrame, String> {
+fn draw_raster(mesh: &PolyMesh, camera: Option<&Camera>, view: &str, opts: &FrameOpts) -> Result<RgbFrame, String> {
     let png = match camera {
         Some(c) => codesculpt_core::render::render_camera_png_bytes_with_mode(mesh, c, opts.mode)?,
-        None => codesculpt_core::render::render_view_png_bytes_with_mode(mesh, opts.size, &opts.view, opts.mode)?,
+        None => codesculpt_core::render::render_view_png_bytes_with_mode(mesh, opts.size, view, opts.mode)?,
     };
     RgbFrame::from_png(&png)
 }
@@ -388,24 +468,27 @@ pub fn is_studio(path: &std::path::Path) -> bool {
     matches!(anim::output_kind(path, true), Some((_, anim::Renderer::Studio)))
 }
 
-/// Raster view of an animation: a named `--view`, else `iso` (`quad`, the still default, is four
-/// small panels that would each frame themselves, so it gives `iso` too).
+/// View of an animation: `auto` (the script's `camera()`, else `iso`), `camera`, or a named
+/// view, which wins over the script's camera. `quad`, the still default, is four small panels
+/// that would each frame themselves, so it gives `iso`.
 pub fn anim_view(view: Option<&str>) -> String {
     match view.map(|v| v.trim().to_ascii_lowercase()) {
-        Some(v) if !v.is_empty() && v != "quad" => v,
-        _ => "iso".into(),
+        Some(v) if v == "quad" => "iso".into(),
+        Some(v) if !v.is_empty() => v,
+        _ => "auto".into(),
     }
 }
 
-/// Studio frames: `width` (height 7/9 of it), view and spp from the caller, else the animation
-/// defaults ([`anim::DEFAULT_SIZE`], [`anim::DEFAULT_STUDIO_SPP`]).
+/// Studio settings for clip frames: `width` (default 480, height 7/9 of it), `view` (a named
+/// view turns the script's camera off; `auto`/`camera` keep it) and `spp` (default 16).
 pub fn studio_frame_opts(base: &StudioOpts, width: Option<usize>, view: &str, spp: Option<usize>) -> StudioOpts {
     let mut so = base.clone();
     let w = width.unwrap_or(anim::DEFAULT_SIZE).max(16);
     so.width = w;
     so.height = (w * 7 / 9).max(16);
-    if view != "quad" {
+    if !matches!(view, "auto" | "camera" | "quad") {
         so.view = view.to_string();
+        so.use_camera = false;
     }
     so.spp = spp.unwrap_or(anim::DEFAULT_STUDIO_SPP);
     so

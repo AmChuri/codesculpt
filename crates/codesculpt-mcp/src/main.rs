@@ -1,10 +1,15 @@
-//! codesculpt-mcp: Compact stdio JSON-RPC 2.0 MCP server (~1,280 o200k tokens across 4 tools).
+//! codesculpt-mcp: Compact stdio JSON-RPC 2.0 MCP server (~1,430 o200k tokens across 4 tools).
 //!
 //! Tools:
 //!   1. `eval`    — Execute transactional CodeSculpt-Pipe code; returns compact state & spatial diff
 //!   2. `inspect` — Return scene invariants/tags or a domain topic spec without mutating state
 //!   3. `tx`      — Copy-on-write snapshot control (`checkpoint`, `rollback`, `undo`, `reset`)
 //!   4. `export`  — Export `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via Blender bridge), or 4-view `.png`
+//!
+//! `--http [ADDR]` serves the same tools as a remote MCP server (Streamable HTTP, see `remote.rs`).
+
+mod http;
+mod remote;
 
 use codesculpt_core::anim;
 use codesculpt_core::invariants::DisplayVolume;
@@ -46,14 +51,17 @@ struct ToolCallResult {
     is_error: bool,
     text: String,
     png_blocks: Vec<Vec<u8>>,
+    /// Extra MCP content blocks (remote mode: embedded export files).
+    resources: Vec<Value>,
 }
 
 impl ToolCallResult {
-    fn ok_with_pngs(text: impl Into<String>, png_blocks: Vec<Vec<u8>>) -> Self {
+    fn ok(ok: ToolOk) -> Self {
         Self {
             is_error: false,
-            text: text.into(),
-            png_blocks,
+            text: ok.text,
+            png_blocks: ok.png_blocks,
+            resources: ok.resources,
         }
     }
 
@@ -62,6 +70,47 @@ impl ToolCallResult {
             is_error: true,
             text: text.into(),
             png_blocks: Vec::new(),
+            resources: Vec::new(),
+        }
+    }
+}
+
+/// Where `eval(out=[...])` and `export` files go.
+enum Sink<'a> {
+    /// stdio: files are written to disk (inside `--root` when set).
+    Disk,
+    /// `--http`: files become download links (small ones also embedded) of one remote session.
+    Remote(&'a mut remote::Delivery),
+}
+
+impl Sink<'_> {
+    /// Check the requested paths before anything runs; remote paths become plain file names.
+    fn prepare(&self, paths: Vec<String>) -> Result<Vec<String>, String> {
+        match self {
+            Sink::Disk => check_out_paths(&paths).map(|()| paths),
+            Sink::Remote(_) => remote::file_names(paths),
+        }
+    }
+
+    fn export_one(
+        &mut self,
+        scene: &mut Scene,
+        p: &str,
+        part: Option<&str>,
+        is_scene: bool,
+        size: usize,
+        view: &str,
+    ) -> Result<(String, Option<Vec<u8>>), String> {
+        match self {
+            Sink::Disk => export_single_path(scene, p, part, is_scene, size, view),
+            Sink::Remote(delivery) => remote::export_one(scene, delivery, p, part, is_scene, size, view),
+        }
+    }
+
+    fn take_resources(&mut self) -> Vec<Value> {
+        match self {
+            Sink::Disk => Vec::new(),
+            Sink::Remote(delivery) => delivery.take_resources(),
         }
     }
 }
@@ -104,7 +153,7 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer" },
-                    "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso"] },
+                    "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso", "camera"] },
                     "print": { "type": "string", "description": "Print check of the plate: a1, a1/petg, p1s..." }
                 },
                 "required": ["code"]
@@ -149,7 +198,7 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer", "description": "PNG px." },
-                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso" }
+                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso|camera" }
                 }
             }
         }
@@ -254,15 +303,16 @@ fn export_options<'a>(args: &'a Value, paths: &[String]) -> Result<ExportOptions
     // JSON numbers like 256.0 are integers too. Only PNG output uses the u32 size.
     let size = opt_arg(args, "size", "an integer", |v| v.as_f64().filter(|n| n.fract() == 0.0))?
         .unwrap_or(512.0);
-    let view = opt_arg(args, "view", "a string", Value::as_str)?.unwrap_or("quad").trim();
+    // no view: the script's camera() when it has one, else the quad sheet
+    let view = opt_arg(args, "view", "a string", Value::as_str)?.unwrap_or("auto").trim();
     if paths.iter().any(|p| Path::new(p).extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))) {
         if !(0.0..=u32::MAX as f64).contains(&size) {
             return Err(format!("ERR: 'size' must be a non-negative 32-bit integer, got {size}"));
         }
         if !matches!(view.to_ascii_lowercase().as_str(),
-            "quad" | "all" | "front" | "f" | "back" | "b" | "right" | "r" | "left" | "l" | "top" | "t" | "iso" | "hero"
+            "quad" | "all" | "front" | "f" | "back" | "b" | "right" | "r" | "left" | "l" | "top" | "t" | "iso" | "hero" | "auto" | "camera"
         ) {
-            return Err("ERR: 'view' must name a preview angle: quad, front, back, right, left, top, or iso".into());
+            return Err("ERR: 'view' must name a preview angle: quad, front, back, right, left, top, iso, or camera".into());
         }
     }
     Ok(ExportOptions { part, is_scene, size: size as usize, view })
@@ -295,6 +345,50 @@ fn export_single_path(
         .map(|s| s.to_lowercase())
         .unwrap_or_default();
 
+    if p.to_ascii_lowercase().ends_with(".studio.png") {
+        // path-traced still: the script's camera, lights and world unless a view was named
+        let t0 = Instant::now();
+        let mut opts = codesculpt_core::studio::StudioOpts::from_env();
+        if size != 512 {
+            opts.set_size(&size.clamp(16, 4096).to_string());
+        }
+        let label = scene.preview_view_label(view).to_string();
+        if !matches!(label.as_str(), "camera" | "quad" | "all") {
+            opts.view = match label.to_ascii_lowercase().as_str() {
+                "f" => "front",
+                "b" => "back",
+                "r" => "right",
+                "l" => "left",
+                "t" => "top",
+                "front" => "front",
+                "back" => "back",
+                "right" => "right",
+                "left" => "left",
+                "top" => "top",
+                _ => "iso",
+            }
+            .to_string();
+            opts.use_camera = false;
+        }
+        let bytes = scene
+            .render_studio_png_bytes(is_scene, part, &opts)
+            .and_then(|bytes| {
+                std::fs::write(&path, &bytes)
+                    .map(|()| bytes)
+                    .map_err(|e| SceneError::OpFailed(e.to_string()))
+            })
+            .map_err(|e| format!("ERR: {e}"))?;
+        scene.mark_rendered();
+        let (w, h) = png_dimensions(&bytes).unwrap_or((opts.width as u32, opts.height as u32));
+        let shown = if label == "camera" { "camera" } else { opts.view.as_str() };
+        let msg = format!(
+            "OK rendered {w}x{h} studio {shown} '{p}' (spp={}) [{:.0}ms]",
+            opts.spp,
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+        return Ok((msg, Some(bytes)));
+    }
+    let note = scene.stage_export_note(&path).map(|n| format!("\nWARN: {n}")).unwrap_or_default();
     if is_scene {
         if ext == "png" {
             let t0 = Instant::now();
@@ -309,7 +403,8 @@ fn export_single_path(
             scene.mark_rendered();
             let (w, h) = png_dimensions(&bytes).unwrap_or((size as u32, size as u32));
             let msg = format!(
-                "OK rendered {w}x{h} scene {view} preview '{p}' (parts={}) [{:.2}ms]",
+                "OK rendered {w}x{h} scene {} preview '{p}' (parts={}) [{:.2}ms]",
+                scene.preview_view_label(view),
                 scene.part_names().len(),
                 t0.elapsed().as_secs_f64() * 1000.0
             );
@@ -332,7 +427,7 @@ fn export_single_path(
                 .map_err(|e| format!("ERR: {e}"))?;
             scene.mark_exported();
             let msg = format!(
-                "OK exported multi-node scene '{p}' ({byte_len} bytes, parts={})",
+                "OK exported multi-node scene '{p}' ({byte_len} bytes, parts={}){note}",
                 scene.part_names().len()
             );
             Ok((msg, None))
@@ -350,7 +445,8 @@ fn export_single_path(
         scene.mark_rendered();
         let (w, h) = png_dimensions(&bytes).unwrap_or((size as u32, size as u32));
         let msg = format!(
-            "OK rendered {w}x{h} {view} preview '{p}' [{:.2}ms]",
+            "OK rendered {w}x{h} {} preview '{p}' [{:.2}ms]",
+            scene.preview_view_label(view),
             t0.elapsed().as_secs_f64() * 1000.0
         );
         Ok((msg, Some(bytes)))
@@ -369,7 +465,7 @@ fn export_single_path(
         let inv = scene.export(&path, part).map_err(|e| format!("ERR: {e}"))?;
         scene.mark_exported();
         let msg = format!(
-            "OK exported '{p}' V={} F={} WT={} NM={} vol={}",
+            "OK exported '{p}' V={} F={} WT={} NM={} vol={}{note}",
             inv.verts,
             inv.faces,
             if inv.watertight { "ok" } else { "BAD" },
@@ -412,6 +508,7 @@ fn consumed_helper_export_note(scene: &Scene, is_scene: bool) -> Option<String> 
 struct ToolOk {
     text: String,
     png_blocks: Vec<Vec<u8>>,
+    resources: Vec<Value>,
 }
 
 impl ToolOk {
@@ -419,20 +516,18 @@ impl ToolOk {
         Self {
             text: text.into(),
             png_blocks: Vec::new(),
-        }
-    }
-
-    fn with_pngs(text: impl Into<String>, png_blocks: Vec<Vec<u8>>) -> Self {
-        Self {
-            text: text.into(),
-            png_blocks,
+            resources: Vec::new(),
         }
     }
 }
 
 fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResult {
-    match handle_tool_call_result(scene, name, args) {
-        Ok(ok) => ToolCallResult::ok_with_pngs(ok.text, ok.png_blocks),
+    handle_tool_call_in(scene, name, args, &mut Sink::Disk)
+}
+
+fn handle_tool_call_in(scene: &mut Scene, name: &str, args: &Value, sink: &mut Sink<'_>) -> ToolCallResult {
+    match handle_tool_call_result(scene, name, args, sink) {
+        Ok(ok) => ToolCallResult::ok(ok),
         Err(msg) => ToolCallResult::err(msg),
     }
 }
@@ -442,12 +537,13 @@ fn export_paths(
     paths: &[String],
     options: ExportOptions<'_>,
     mut lines: Vec<String>,
+    sink: &mut Sink<'_>,
 ) -> Result<ToolOk, String> {
     let after_eval = !lines.is_empty();
     let ExportOptions { part, is_scene, size, view } = options;
     let mut pngs = Vec::new();
     for p in paths {
-        match export_single_path(scene, p, part, is_scene, size, view) {
+        match sink.export_one(scene, p, part, is_scene, size, view) {
             Ok((msg, maybe_png)) => {
                 lines.push(msg);
                 if let Some(bytes) = maybe_png {
@@ -472,11 +568,18 @@ fn export_paths(
     if let Some(note) = consumed_helper_export_note(scene, is_scene) {
         lines.push(note);
     }
-    Ok(ToolOk::with_pngs(lines.join("\n"), pngs))
+    Ok(ToolOk {
+        text: lines.join("\n"),
+        png_blocks: pngs,
+        resources: sink.take_resources(),
+    })
 }
 
 /// Draw an animation into `paths` (all animated outputs) and return the one `ANIM:` line plus
-/// frame 0 as an inline PNG. `script = None` turns the scene as it is (a turntable).
+/// frame 0 as an inline PNG. `script = None` turns the scene as it is (a turntable). On disk
+/// every file a clip writes (each frame of a PNG sequence too) passes the `--root` and
+/// overwrite checks before any frame is drawn; a hosted server encodes in memory and hands
+/// out download links instead.
 #[expect(clippy::too_many_arguments, reason = "one call site per tool; the options are the tool arguments")]
 fn animate_paths(
     scene: &mut Scene,
@@ -487,6 +590,7 @@ fn animate_paths(
     args: &Value,
     options: &ExportOptions<'_>,
     frame0_warnings: &[String],
+    sink: &mut Sink<'_>,
 ) -> Result<(String, Option<Vec<u8>>), String> {
     let t0 = Instant::now();
     if options.part.is_some() {
@@ -498,10 +602,41 @@ fn animate_paths(
         .iter()
         .filter_map(|p| anim::output_kind(Path::new(p), plan.animated()).map(|(f, r)| (p, f, r)))
         .collect();
+    let (mut max_bytes, mut max_faces) = (0, 0);
+    match sink {
+        Sink::Disk => {
+            let mut files = Vec::new();
+            for (p, format, _) in &kinds {
+                if *format == anim::Format::PngSequence {
+                    files.extend((0..plan.frames).map(|i| anim::sequence_path(Path::new(p.as_str()), i, plan.frames).to_string_lossy().into_owned()));
+                } else {
+                    files.push((*p).clone());
+                }
+            }
+            check_out_paths(&files)?;
+            for f in &files {
+                codesculpt_core::overwrite_guard::check(Path::new(f)).map_err(|e| format!("ERR: export '{f}' failed: {e}"))?;
+            }
+        }
+        Sink::Remote(delivery) => {
+            for (p, format, renderer) in &kinds {
+                if *renderer == anim::Renderer::Studio {
+                    return Err(format!(
+                        "ERR: '{p}': a path-traced clip takes minutes, over this server's {} limit per call: write clip.gif (or clip.y4m) instead",
+                        delivery.call_limit()
+                    ));
+                }
+                if *format == anim::Format::PngSequence {
+                    return Err(format!("ERR: '{p}': this server does not hand out one file per frame: write clip.gif or clip.y4m instead"));
+                }
+            }
+            (max_bytes, max_faces) = (remote::MAX_CLIP_BYTES, delivery.max_faces());
+        }
+    }
     let studio = kinds.iter().any(|k| k.2 == anim::Renderer::Studio).then(|| {
         let base = codesculpt_core::studio::StudioOpts::from_env();
         let spp = std::env::var("CODESCULPT_SPP").ok().and_then(|v| v.parse().ok());
-        codesculpt_lang::anim::studio_frame_opts(&base, size_given.then_some(options.size), if view == "quad" { "iso" } else { &view }, spp)
+        codesculpt_lang::anim::studio_frame_opts(&base, size_given.then_some(options.size), &view, spp)
     });
     let spp = studio.as_ref().map(|so| so.spp);
     let opts = codesculpt_lang::anim::FrameOpts {
@@ -512,24 +647,45 @@ fn animate_paths(
         mode: codesculpt_core::render::RenderMode::Default,
         camera: None,
         studio,
+        max_bytes,
+        max_faces,
     };
     let frames = codesculpt_lang::anim::render_clip(base, scene, script, plan, &opts, frame0_warnings, &|_| {})
         .map_err(|e| format!("ERR: animation: {e}"))?;
     let mut written = Vec::new();
+    let mut links = Vec::new();
     for (p, format, renderer) in &kinds {
-        let path = Path::new(p.as_str());
-        if let Some(parent) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).map_err(|e| format!("ERR: {e}"))?;
-        }
         let drawn = if *renderer == anim::Renderer::Studio { &frames.studio } else { &frames.raster };
-        written.push(
-            anim::write_output(path, *format, drawn, plan.fps, *renderer == anim::Renderer::Studio)
-                .map_err(|e| format!("ERR: export '{p}' failed: {e}"))?,
-        );
+        let dither = *renderer == anim::Renderer::Studio;
+        match sink {
+            Sink::Disk => {
+                let path = Path::new(p.as_str());
+                if let Some(parent) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(parent).map_err(|e| format!("ERR: {e}"))?;
+                }
+                written.push(
+                    anim::write_output(path, *format, drawn, plan.fps, dither).map_err(|e| format!("ERR: export '{p}' failed: {e}"))?,
+                );
+            }
+            Sink::Remote(delivery) => {
+                let bytes = anim::encode(*format, drawn, plan.fps, dither).map_err(|e| format!("ERR: export '{p}' failed: {e}"))?;
+                written.push(anim::Written { label: (*p).clone(), bytes: bytes.len() as u64 });
+                // the per-file limit's advice is about meshes; a clip shrinks with fewer frames or pixels
+                links.push(
+                    delivery
+                        .deliver(p, bytes)
+                        .map_err(|e| e.replace("export one part, or use fewer segments", "use fewer frames or a smaller size"))?,
+                );
+            }
+        }
     }
     scene.mark_rendered();
     let extra = spp.map(|n| format!("studio {n} spp")).unwrap_or_default();
     let mut line = anim::anim_line(plan, &extra, &written, Some(t0.elapsed().as_secs_f64()));
+    for l in &links {
+        line.push('\n');
+        line.push_str(l);
+    }
     if let Some(w) = frames.warnings.first() {
         let more = frames.warnings.len() - 1;
         line.push_str(&format!("\nWARN: later frames: {w}{}", if more > 0 { format!(" (+{more} more)") } else { String::new() }));
@@ -567,7 +723,7 @@ fn check_known_arguments(name: &str, args: &Value) -> Result<(), String> {
     }
 }
 
-fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Result<ToolOk, String> {
+fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value, sink: &mut Sink<'_>) -> Result<ToolOk, String> {
     if !args.is_object() && !args.is_null() {
         return Err("ERR: tool arguments must be an object".into());
     }
@@ -578,8 +734,7 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                 .get("code")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "ERR: missing 'code' string".to_string())?;
-            let out_paths = collect_eval_out_paths(args)?;
-            check_out_paths(&out_paths)?;
+            let out_paths = sink.prepare(collect_eval_out_paths(args)?)?;
             let options = export_options(args, &out_paths)?;
             scene.strict_manifold = opt_bool(args, "strict")?.unwrap_or(true);
             // An animated `out` (.gif, .y4m, a .png sequence) runs `code` once per frame on a
@@ -636,14 +791,21 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             }
             let mut pngs = Vec::new();
             if let (false, Some(base)) = (anim_paths.is_empty(), base.as_ref()) {
-                let (line, png) = animate_paths(scene, base, Some(script), &plan, &anim_paths, args, &options, &obs.warnings)?;
+                // a refused model file stops the call before the clip is drawn and written
+                if matches!(sink, Sink::Disk) {
+                    for p in &out_paths {
+                        codesculpt_core::overwrite_guard::check(Path::new(p)).map_err(|e| format!("ERR: export '{p}' failed: {e}"))?;
+                    }
+                }
+                let (line, png) =
+                    animate_paths(scene, base, Some(script), &plan, &anim_paths, args, &options, &obs.warnings, sink)?;
                 lines.push(line);
                 pngs.extend(png);
             }
             if out_paths.is_empty() {
-                return Ok(ToolOk::with_pngs(lines.join("\n"), pngs));
+                return Ok(ToolOk { text: lines.join("\n"), png_blocks: pngs, resources: sink.take_resources() });
             }
-            let mut done = export_paths(scene, &out_paths, options, lines)?;
+            let mut done = export_paths(scene, &out_paths, options, lines, sink)?;
             pngs.append(&mut done.png_blocks);
             done.png_blocks = pngs;
             Ok(done)
@@ -704,14 +866,17 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                     .map(|_| format!("OK undo\n{}", scene.observe(0.0, None).text))
                     .map_err(|e| format!("ERR: {e}"))?,
                 "reset" => {
-                    // A fresh scene keeps the --root limit on load()/import().
+                    // A fresh scene keeps the --root limit on load()/import(), and a remote
+                    // session's limits and uploaded files.
                     let roots = scene.fs_import_roots().to_vec();
-                    let allow = scene.allow_fs_import;
-                    let terse = scene.terse;
-                    *scene = Scene::new();
-                    scene.set_fs_import_roots(roots);
-                    scene.allow_fs_import = allow;
-                    scene.terse = terse;
+                    let mut fresh = Scene::new();
+                    fresh.set_fs_import_roots(roots);
+                    fresh.allow_fs_import = scene.allow_fs_import;
+                    fresh.terse = scene.terse;
+                    fresh.max_faces_per_part = scene.max_faces_per_part;
+                    fresh.max_statements = scene.max_statements;
+                    fresh.assets = std::mem::take(&mut scene.assets);
+                    *scene = fresh;
                     "OK scene reset".into()
                 }
                 _ => {
@@ -723,8 +888,7 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             Ok(ToolOk::text(msg))
         }
         "export" => {
-            let paths = collect_export_paths(args)?;
-            check_out_paths(&paths)?;
+            let paths = sink.prepare(collect_export_paths(args)?)?;
             let options = export_options(args, &paths)?;
             // `.gif` / `.y4m` without code: a turntable of the scene as it is
             let (anim_paths, paths): (Vec<String>, Vec<String>) =
@@ -734,14 +898,14 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             if !anim_paths.is_empty() {
                 let plan = anim::Plan { frames: anim::DEFAULT_FRAMES, fps: anim::DEFAULT_FPS, turntable: true };
                 let base = scene.clone();
-                let (line, png) = animate_paths(scene, &base, None, &plan, &anim_paths, args, &options, &[])?;
+                let (line, png) = animate_paths(scene, &base, None, &plan, &anim_paths, args, &options, &[], sink)?;
                 lines.push(line);
                 pngs.extend(png);
             }
             if paths.is_empty() {
-                return Ok(ToolOk::with_pngs(lines.join("\n"), pngs));
+                return Ok(ToolOk { text: lines.join("\n"), png_blocks: pngs, resources: sink.take_resources() });
             }
-            let mut done = export_paths(scene, &paths, options, lines)?;
+            let mut done = export_paths(scene, &paths, options, lines, sink)?;
             pngs.append(&mut done.png_blocks);
             done.png_blocks = pngs;
             Ok(done)
@@ -764,6 +928,7 @@ fn tool_call_content(res: ToolCallResult) -> (Vec<Value>, bool) {
                 }));
             }
         }
+        content.extend(res.resources);
     }
     (content, res.is_error)
 }
@@ -885,6 +1050,26 @@ fn frame_from_bytes(raw: Vec<u8>, too_long: bool) -> io::Result<Frame> {
 }
 
 fn main() {
+    // `--http [ADDR]` (or CODESCULPT_MCP_HTTP): the remote MCP server instead of stdio.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--http" || a.starts_with("--http=")) && args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{}", remote::HELP);
+        return;
+    }
+    match remote::Config::from_args(&args, |k| std::env::var(k).ok()) {
+        Ok(Some(cfg)) => {
+            if let Err(e) = remote::serve(cfg) {
+                eprintln!("ERR: {e}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("ERR: {e}");
+            std::process::exit(2);
+        }
+    }
     let log_path = parse_log_path_from(std::env::args().skip(1), std::env::var("CODESCULPT_MCP_LOG").ok());
     // A blank, bare or missing --root stops the server: dropping it would start with no limit.
     let roots = match parse_roots_from(std::env::args().skip(1), std::env::var("CODESCULPT_MCP_ROOT").ok()) {
@@ -1883,7 +2068,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         assert!(eval_tool["inputSchema"]["properties"]["out"]["description"].as_str().is_some());
         assert_eq!(
             eval_tool["inputSchema"]["properties"]["view"]["enum"],
-            json!(["quad", "front", "back", "right", "left", "top", "iso"])
+            json!(["quad", "front", "back", "right", "left", "top", "iso", "camera"])
         );
 
         let tmp_dir = std::env::temp_dir().join(format!("codesculpt-mcp-ax-{}", std::process::id()));
@@ -2185,6 +2370,19 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         assert_eq!(scene.anim.clock, anim::Clock::default());
         let bb = scene.get_part("arm").unwrap().aabb();
         assert!((bb.max.x - bb.min.x - 40.0).abs() < 1e-9, "{bb:?}");
+
+        // a model file the overwrite guard refuses stops the call before the clip is written
+        let foreign = dir.join("foreign.3mf");
+        std::fs::write(&foreign, b"PK not ours").unwrap();
+        let clip = dir.join("held.gif");
+        let res = handle_tool_call(
+            &mut scene,
+            "eval",
+            &json!({ "code": "animate(frames=2)\nb = box(1, 1, 1 + t)", "out": [clip.to_str().unwrap(), foreign.to_str().unwrap()], "size": 128 }),
+        );
+        assert!(res.is_error && res.text.contains("not written by CodeSculpt"), "{}", res.text);
+        assert!(!clip.exists(), "nothing is written when one output is refused");
+        assert_eq!(std::fs::read(&foreign).unwrap(), b"PK not ours");
 
         // export of a .gif is a turntable of the session scene
         let turn = dir.join("turn.gif");

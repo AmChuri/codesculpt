@@ -2,6 +2,58 @@
 
 ## Unreleased
 
+### Upgrade notes
+
+- `inset()` on several flat faces that touch (for example a top cap that a boolean split into
+  triangles, a `pipe` top or a `text3d` cap) now borders the whole flat region once, instead of
+  each face. A selection that used to make one pit per face now makes one groove.
+- Face selectors `max_z`, `min_x`, ... and the rim edge selectors use a tolerance scaled to the
+  part. Parts under about 1.1 mm (or thinner than 0.011 mm along the tested axis) select only the
+  faces at the extreme; larger parts select exactly as before.
+- Flat-shaded faces turned away from the key light no longer get key light in `--render` previews,
+  so the front face of a box in the iso view is a little darker.
+
+### Added
+
+- Scene camera, lights and world in scripts: `camera("hero")` (or `iso`, `front`, `top`, ...,
+  `dir=`, or `at`/`look`/`fov`), `lights("studio"|"product"|"rim"|"outdoor"|"night")`,
+  `light("area"|"point"|"spot"|"sun", at=, power=)` placed and powered from the parts when only
+  the kind is given, and `world("white"|"dark"|"sky")` or `world(hdri="x.hdr")` (Radiance `.hdr`,
+  importance-sampled). `.studio.png` renders through them, the `.png` preview uses the camera and
+  key light, and `.glb`/`.html` carry the camera and `KHR_lights_punctual` lights. Re-running a
+  script replaces them instead of adding more; `del("light:*")`, `del("camera")`, `del("world")`
+  remove them. A script without them renders exactly as before. Example:
+  `examples/scene/lit_product.sculpt`.
+- Hosted MCP server: `codesculpt-mcp --http` serves the same tools over Streamable HTTP for
+  claude.ai and ChatGPT connectors (files come back as download links; optional bearer token,
+  per-session limits, `Dockerfile.mcp`). See `docs/how-to/remote-mcp.md`.
+- `load("x.obj", yup=true)` stands a Y-up OBJ (Blender, three.js) on Z; a `# up: Y` or `# up: Z`
+  comment in the file is honoured when `yup=` is not given. OBJ exports carry `# up: Z`, and
+  `obj_up("y")` in a script (or `eval --obj-up y` on the native CLI) writes Y-up OBJ. `yup=` on
+  STL, 3MF or `.blend` now warns instead of being ignored (upstream #801).
+- npm CLI: `codesculpt inspect [--unit] [--yup|--no-yup] [--json] [--full] FILE`, the same report
+  as the native CLI, and `session.inspectAsset()` in the library (upstream #794).
+- Print MCP (`codesculpt-print --mcp`): with `heatmap_out` the heatmap PNG also comes back inline
+  as an image block (upstream #797).
+
+### Changed
+
+- Print MCP replies are compact JSON (about 30% fewer bytes), and `top_candidates` lists up to 5
+  runner-up orientations by score without repeating `best` (upstream #797).
+
+### Fixed
+
+- MCP `export` of a `.studio.png` ran the quick preview renderer; it now runs the path tracer.
+- The repair hints for `cboreHole(...)` and `cskHole(...)` never showed (the name was lowercased
+  before matching).
+- Scripts with Windows line endings (CRLF): `\` line continuation works, and strings that span a
+  line break no longer keep the carriage return (upstream #798).
+- `inset()` after `cut`, `union` or `bisect` no longer fails with "amount does not fit face" on the
+  triangulated cap (upstream #799).
+- `faces="max_z"` (and the other extreme selectors) no longer select every face of a sub-millimetre
+  part in a metre scene; `X>0`, `Y<1`, `Z>0` work in upper case (upstream #795).
+- Flat shading used `abs()` of the key-light angle, lighting faces from behind (upstream #796).
+
 ## 0.7.0 — 2026-12-17
 
 ### Upgrade notes
