@@ -190,6 +190,36 @@ mod tests {
         assert!(prompt_get(&json!({ "name": "print-part", "arguments": "x" })).is_err());
     }
 
+    /// bin/codesculpt-mcp.mjs serves the same prompts (names, arguments, text) and resources.
+    #[test]
+    fn npm_server_has_the_same_prompts_and_resources() {
+        let js_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bin/codesculpt-mcp.mjs");
+        let js = std::fs::read_to_string(js_path).expect("read bin/codesculpt-mcp.mjs");
+        for p in PROMPTS {
+            assert!(js.contains(&format!("name: \"{}\",", p.name)), "npm prompt {}", p.name);
+            assert!(js.contains(&format!("description: \"{}\",", p.description)), "npm description of {}", p.name);
+            assert!(js.contains(&format!("text: `{}`,", p.text)), "npm text of {} differs", p.name);
+            for (arg, description, default) in p.args {
+                assert!(js.contains(&format!("[\"{arg}\", \"{description}\", \"{default}\"]")), "npm {} argument {arg}", p.name);
+            }
+        }
+        assert_eq!(js.matches("text: `").count(), PROMPTS.len(), "npm has another prompt");
+        for (topic, description) in SPEC_RESOURCES {
+            assert!(js.contains(&format!("[\"{topic}\", \"{description}\"],")), "npm resource {topic}");
+        }
+        let start = js.find("const SPEC_RESOURCES = [").expect("npm SPEC_RESOURCES");
+        let end = start + js[start..].find("];").unwrap();
+        assert_eq!(js[start..end].matches("\n  [").count(), SPEC_RESOURCES.len(), "npm has another resource");
+        for line in [
+            format!("const SPEC_URI = \"{SPEC_URI}\";"),
+            format!("const RESOURCE_NOT_FOUND = {RESOURCE_NOT_FOUND};"),
+            format!("const INVALID_PARAMS = {INVALID_PARAMS};"),
+            "description: \"The language reference (the same text as the eval tool's description)\",".to_string(),
+        ] {
+            assert!(js.contains(&line), "npm lacks {line}");
+        }
+    }
+
     #[test]
     fn resources_are_the_spec_and_its_topics_only() {
         let list = resources_list();
