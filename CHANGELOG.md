@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-12-25
 
 ### Upgrade notes
 
@@ -16,6 +16,17 @@
   faces at the extreme; larger parts select exactly as before.
 - Flat-shaded faces turned away from the key light no longer get key light in `--render` previews,
   so the front face of a box in the iso view is a little darker.
+- `codesculpt-print export` keeps the part where the script put it (`--placement fixed`, the new
+  default) instead of re-centring it on the bed; pass `--placement auto` for the old behaviour.
+- codesculpt-print no longer writes over an existing `.3mf` that a slicer saved or another program
+  wrote. Its own print `.3mf` holds slicer settings, so re-exporting over it is refused too: write to
+  a new name, or set `CODESCULPT_OVERWRITE_SLICER_3MF=1`.
+- `| smooth(0)` now means flat shading. List comprehensions may make up to 2,048 items (was 512).
+- New built-in names (`rect2d`, `circle2d`, `offset`, `merge`, `hull`, `noise`, `scatter`,
+  `capsule`, `ellipsoid`, ...): a script's own `def` with the same name still wins.
+- Native builds do not embed the customizer engine by default: an `.html` output of a script with
+  `param()` is the plain viewer (with a NOTE) unless the binary is built with `--features customizer`.
+  The npm CLI and MCP, the playground and the hosted MCP image make customizer pages.
 
 ### Added
 

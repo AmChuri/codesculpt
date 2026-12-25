@@ -1,6 +1,6 @@
 # CLI reference (codesculpt and codesculpt-mcp)
 
-CodeSculpt ships two command-line executables backed by the same `codesculpt-lang` and `codesculpt-core` crates (`v0.7.0`):
+CodeSculpt ships two command-line executables backed by the same `codesculpt-lang` and `codesculpt-core` crates (`v0.8.0`):
 
 - `codesculpt`: native Rust binary compiled from `crates/codesculpt-cli/src/main.rs`.
 - `codesculpt` from the npm package: Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/codesculpt.mjs`.

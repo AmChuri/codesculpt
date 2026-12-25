@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/AmChuri/codesculpt/main/install.sh | sh
 #
 # Options (environment variables):
-#   CODESCULPT_VERSION      release tag to install, e.g. v0.7.0 (default: the latest release)
+#   CODESCULPT_VERSION      release tag to install, e.g. v0.8.0 (default: the latest release)
 #   CODESCULPT_INSTALL_DIR  where codesculpt and codesculpt-mcp go (default: ~/.local/bin)
 #
 # Supports macOS (Apple silicon, Intel) and Linux (x86_64, aarch64; static musl builds).
