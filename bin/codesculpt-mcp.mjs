@@ -4,6 +4,7 @@
  * Powered by CodeSculpt's bundled pure-Rust WebAssembly engine (zero external dependencies).
  * Full parity with native `codesculpt-mcp`: fused `eval(out=[...])`, batched `export(paths=[...])`,
  * named `view`, single-part `inspect(part=...)`, staleness tracking, and `--log`/`CODESCULPT_MCP_LOG`.
+ * Also the native server's prompts and spec resources (`prompts/*`, `resources/*`).
  */
 
 import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
@@ -91,6 +92,132 @@ function buildToolsSchema(specPipe) {
       },
     },
   ];
+}
+
+// MCP prompts and resources, the same as the native server's (crates/codesculpt-mcp/src/prompts.rs).
+// All of it is text in this file and the engine: a resource URI names a spec topic, never a
+// file, so resources/read reads nothing from disk. tools/list does not change.
+const RESOURCE_NOT_FOUND = -32002;
+const INVALID_PARAMS = -32602;
+const SPEC_URI = "codesculpt://spec";
+const SPEC_RESOURCES = [
+  ["maker", "Maker recipes: pots, trays, boxes with lids, joints and fits, text, SVG and picture input, print checks, Bambu files"],
+  ["deform", "solidify and deform: bend, twist, taper, curve, lattice"],
+  ["curves", "Curves and outlines: bezier, nurbs, extrude2d holes, outline, heightmap, trace, sweep"],
+  ["uv", "Normals, UV unwrap, decimate, vertex colours, photo textures"],
+  ["remesh", "repair, remesh, bisect and load for imported meshes"],
+  ["scene", "Groups, instances, pivots, camera, lights, world"],
+  ["expect", "expect() requirements: size, fits, walls, holes, printable"],
+  ["params", "param() values, --set and customizer pages"],
+  ["anim", "animate(), t and frame, GIF and video output"],
+];
+// args: [name, description, default]; `{name}` in text is replaced by the value or the default.
+const PROMPTS = [
+  {
+    name: "print-part",
+    description: "Model a part for 3D printing in millimetres, check it, and write the print files.",
+    args: [
+      ["part", "What to make, e.g. a 60 mm pen holder", "the part"],
+      ["printer", "Printer for the print check: a1, a1_mini, p1s, mk4s ... (default a1)", "a1"],
+    ],
+    text: `Make {part} for 3D printing with CodeSculpt. Start the code with units("mm") and build it standing on z=0. Write the requirements into the script with expect(): size=, min_wall=0.84, on_bed=true, fits= for parts that go together, and printable="{printer}" for the print check (where the server cannot run it, it reports SKIP). Run eval until it reports WT=ok NM=0 and EXPECT n/n ok, fixing what each EXPECT FAIL line names. inspect(topic="maker") lists the recipes, fits and print options. Finish with one eval whose out=[...] writes a .bambu.3mf and a .png preview, and look at the preview.`,
+  },
+  {
+    name: "fit-parts",
+    description: "Make parts that fit together (lid and box, peg and hole) with measured FDM clearances.",
+    args: [
+      ["parts", "The parts, e.g. a lid for a 50 mm box", "the parts"],
+      ["fit", "press, snug, slip or loose (default slip)", "slip"],
+    ],
+    text: `Make {parts} so they fit together after printing on an FDM printer. Use the recipes that build both halves with a measured clearance (lidbox, peg, dovetail, snap_hook, magnet; inspect(topic="maker")) or fit("{fit}"), the clearance per side in mm: press 0.10, snug 0.15, slip 0.25, loose 0.40. Check the fit with the parts assembled, before laying them out: expect(a, fits=b, clearance="{fit}"). Then lay each part flat on z=0 for printing (lay_flat(), arrange()), check them again, and export them together with scene=true.`,
+  },
+  {
+    name: "review-model",
+    description: "Look at the model from several sides and check it before the final export.",
+    args: [["part", "Part name (default: every part)", "every part"]],
+    text: `Review {part} before the final export. Run inspect(lint=true) for watertightness, thin walls and parts that touch or overlap. Then export(paths=["review.png"], view="quad", scene=true) and a second picture with view="iso", and look for wrong proportions, pieces floating in the air, missing holes or faces that point the wrong way. Fix what you find with eval and look again.`,
+  },
+];
+
+class RpcError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function promptsList() {
+  return {
+    prompts: PROMPTS.map((p) => ({
+      name: p.name,
+      description: p.description,
+      arguments: p.args.map(([name, description]) => ({ name, description, required: false })),
+    })),
+  };
+}
+
+function promptGet(params) {
+  const name = typeof params?.name === "string" ? params.name : "";
+  const p = PROMPTS.find((x) => x.name === name);
+  if (!p) {
+    const valid = PROMPTS.map((x) => x.name).join(", ");
+    throw new RpcError(INVALID_PARAMS, `unknown prompt '${[...name].slice(0, 64).join("")}' (valid: ${valid})`);
+  }
+  const raw = params.arguments;
+  if (raw !== undefined && raw !== null && (typeof raw !== "object" || Array.isArray(raw))) {
+    throw new RpcError(INVALID_PARAMS, "prompt arguments must be an object of strings");
+  }
+  const given = raw ?? {};
+  const names = p.args.map(([a]) => a);
+  const extra = Object.keys(given).find((k) => !names.includes(k));
+  if (extra !== undefined) {
+    throw new RpcError(INVALID_PARAMS, `prompt '${p.name}' has no argument '${extra}' (valid: ${names.join(", ")})`);
+  }
+  let text = p.text;
+  for (const [arg, , fallback] of p.args) {
+    const v = given[arg];
+    if (v !== undefined && v !== null && typeof v !== "string") {
+      throw new RpcError(INVALID_PARAMS, `prompt argument '${arg}' must be a string`);
+    }
+    const value = typeof v === "string" && v.trim() !== "" ? v.trim() : fallback;
+    // split/join: a plain replacement, `$` in the value means nothing
+    text = text.split(`{${arg}}`).join(value);
+  }
+  return { description: p.description, messages: [{ role: "user", content: { type: "text", text } }] };
+}
+
+function resourcesList() {
+  const resources = [
+    {
+      uri: SPEC_URI,
+      name: "CodeSculpt-Pipe spec",
+      description: "The language reference (the same text as the eval tool's description)",
+      mimeType: "text/plain",
+    },
+  ];
+  for (const [topic, description] of SPEC_RESOURCES) {
+    resources.push({ uri: `${SPEC_URI}/${topic}`, name: `Spec topic: ${topic}`, description, mimeType: "text/plain" });
+  }
+  return { resources };
+}
+
+function resourceRead(engine, specPipe, params) {
+  const uri = params?.uri;
+  if (typeof uri !== "string") throw new RpcError(INVALID_PARAMS, "resources/read needs params.uri");
+  let text = null;
+  if (uri === SPEC_URI) {
+    text = specPipe;
+  } else if (uri.startsWith(`${SPEC_URI}/`)) {
+    const topic = uri.slice(SPEC_URI.length + 1);
+    if (SPEC_RESOURCES.some(([t]) => t === topic)) text = engine.specTopic(topic);
+  }
+  if (text === null) {
+    throw new RpcError(
+      RESOURCE_NOT_FOUND,
+      `unknown resource '${[...uri].slice(0, 80).join("")}': resources/list names the spec URIs (${SPEC_URI} and ${SPEC_URI}/<topic>)`
+    );
+  }
+  return { contents: [{ uri, mimeType: "text/plain", text }] };
 }
 
 function parseRoots(argv, envRoot) {
@@ -646,7 +773,7 @@ async function runServer() {
         id,
         result: {
           protocolVersion: "2024-11-05",
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, prompts: {}, resources: {} },
           serverInfo: { name: "codesculpt-mcp", version: VERSION },
         },
       });
@@ -654,6 +781,21 @@ async function runServer() {
       send({ jsonrpc: "2.0", id, result: {} });
     } else if (method === "tools/list") {
       send({ jsonrpc: "2.0", id, result: { tools } });
+    } else if (method === "prompts/list" || method === "prompts/get" || method === "resources/list" || method === "resources/read") {
+      try {
+        const result =
+          method === "prompts/list"
+            ? promptsList()
+            : method === "prompts/get"
+              ? promptGet(req.params)
+              : method === "resources/list"
+                ? resourcesList()
+                : resourceRead(engine, specPipe, req.params);
+        send({ jsonrpc: "2.0", id, result });
+      } catch (err) {
+        const code = err instanceof RpcError ? err.code : -32603;
+        send({ jsonrpc: "2.0", id, error: { code, message: err instanceof Error ? err.message : String(err) } });
+      }
     } else if (method === "tools/call") {
       const name = req.params?.name ?? "";
       const args = req.params?.arguments ?? {};
