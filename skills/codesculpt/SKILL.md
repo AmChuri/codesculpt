@@ -72,7 +72,7 @@ Exposed tools (4 tools, ~1,280 `o200k` tokens total, Native = WASM parity; optio
 ### Option B — CLI (single-shot Unix pipes)
 Use either the compiled native binary (`codesculpt`) or the cross-platform npm CLI (`npx -y codesculpt`):
 ```bash
-codesculpt spec                                       # Print ~830-token core language reference
+codesculpt spec                                       # Print ~890-token core language reference
 codesculpt spec --topic maker                         # Load a topic: maker | deform | curves | uv | remesh | scene
 codesculpt spec --gbnf                                # Print GBNF grammar for constrained decoding
 codesculpt lint --json script.sculpt                   # Deterministic Layer A lint + contact graph
@@ -82,6 +82,7 @@ codesculpt lint --json script.sculpt                   # Deterministic Layer A l
 # --out (repeatable, one path each): .glb .blend .obj .3mf .bambu.3mf .stl .step .html .studio.png
 # --terse: one short line per healthy part
 # --render: --view quad|front|back|right|left|top|iso
+# Clips (native CLI/MCP): --render x.gif (or .studio.gif, .y4m, .png = x_0000.png...) after animate() or with --turntable
 codesculpt eval --strict --terse --critique --scene \
   --out scene.glb --out scene.html \
   --render preview.png \
@@ -118,6 +119,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - Local mesh helpers: `_tmp = ...` stays local to the script and is excluded from `scene.parts` and `scene: true` exports.
   - Delete named part: `del("name")`.
   - Variants and lists: `a if cond else b` (only the chosen branch is built; chains), `< > <= >= == !=`, `and`/`or`/`not`, `xs[i]` (`xs[-1]` is the last), `a, b = [x, y]` or `a, b = lidbox(...)`, `[..] + [..]` and `"a" + "b"` join, `len(xs)`, `sum(xs)`, string escapes `\n \t`, `assert clearance(lid, base) >= 0.25, "lid fit"` (fails the run).
+- **Animation:** one bare `animate()` line (48 frames at 24 fps; `frames=`, `fps=`, `seconds=`, `turntable=true`) re-runs the script per frame with `t` (seconds), `frame`, `frames`, `fps`. Helpers: `lerp(a, b, x)`, `ease(x)`, `pingpong(x)`, `wave(period)`. Spin `| rot(0, 0, 180 * t)`, bounce `| move(0, 0, 30 * abs(wave()))`, swing `| rot(-110 * ease(pingpong(t)), 0, 0)`. Write it with `--scene --render clip.gif` (CLI; `--frames N --fps F --turntable` win) or MCP `eval(code, scene=true, out=["clip.gif"])`: frame 0's diff plus one `ANIM: 48 frames @ 24 fps (2.0 s) -> clip.gif 110 KB in 0.3 s` line. Model exports hold frame 0; the npm CLI renders frame 0 only.
 - **Math:** `+ - * / // % sqrt sin cos tan asin acos atan atan2 abs pi floor ceil round min max clamp pow rand(i, seed=0)`; `%` is floored as in Python (`-1 % 3` is `2`) and `rand` is a seeded hash in `[0, 1)` of whole numbers (loop index, literal seed), so `at=[(i % 3, floor(i / 3), 0) for i in range(12)]` is a grid and `at=[(rand(i, 1), rand(i, 2), 0) for i in range(n)]` a repeatable scatter.
 - **Common primitive kwargs:** `at=(x,y,z)` or `at=[(x,y,z), ...]` (batch), `z0=Z`, `rot=(rx,ry,rz)`.
 

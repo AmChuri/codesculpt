@@ -281,7 +281,7 @@ Add CodeSculpt's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1
 
 Or invoke directly from any shell-capable agent:
 ```bash
-codesculpt spec                                                # ~830-token language reference
+codesculpt spec                                                # ~890-token language reference
 codesculpt eval --strict --critique --out out.glb script.sculpt # transactional eval + 0-tok clean critique
 codesculpt inspect part.stl                                    # invariants + compiled CAD facts (planes, bores, wall thickness)
 codesculpt lint --json script.sculpt                            # Layer A geometric lint + contact graph
