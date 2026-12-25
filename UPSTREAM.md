@@ -7,7 +7,7 @@ CodeSculpt forked, and what is worth bringing over.
 
 | | |
 |---|---|
-| Date | 2026-12-25 (Sculta 0.4.8 + 0.5.0: 86 commits to `1c43ab1`, issues #802-#929; hardening + bug fixes ported, speed series in progress); 2026-12-19 (issues #792-#801); 2026-12-18 (issues #790-#791); 2026-12-15 (merge triage) |
+| Date | 2026-12-25 (Sculta 0.4.8 + 0.5.0: 86 commits to `1c43ab1`, issues #802-#929; hardening, bug fixes and the speed series ported; feature commits being ported); 2026-12-19 (issues #792-#801); 2026-12-18 (issues #790-#791); 2026-12-15 (merge triage) |
 | Fork point | `ef4024e` (Sculta 0.4.6) |
 | upstream/main head | `bdf8553` (docs only: issues-only contributions, pull request instructions removed); triaged up to `f50ff23` (post-release 0.4.8-dev, #746; release 0.4.7 is `72f85d5`, #376) |
 | Highest number seen on GitHub | **#929** (issue; 2026-12-25); 2026-12-19, 2026-12-18 and 2026-12-17: no new commits on upstream/main (guard on `bdf8553..upstream/main`: 0 changes, 0 BLOCK). Earlier: 73 open issues, 164 in all (`gh issue list -R wrong-nebula/sculta`). Pull requests are turned off on the repository (`has_pull_requests: false`; `gh pr list` returns nothing and the pulls API answers 404; head `bdf8553` documents issues-only contributions); former PRs come back as issues ("Former PR #194" is #760, "Former PR #621" is #761) |
@@ -46,7 +46,7 @@ Upstream released v0.4.8 and v0.5.0: 86 commits `bdf8553..1c43ab1` (tags `v0.4.8
 Guard on the range: 22 BLOCK, 14 REVIEW, 50 clean commits (BLOCK rules: npm-bin 12, binary 12,
 new-crate 10, ci 9, shell-script 4, tooling 3, blob 3, build-script 1). The BLOCK commits mix kernel
 work with CI/npm/packaging/new crates. Hardening and bug fixes ported 2026-12-25 (merge `2fb81b5`, see
-"Ported" below); the speed series is in progress on `port-050-speed`. Issue text #802-#929: no hidden
+"Ported" below); the speed series is ported too (merge `ed4b898`, see "Speed series" below). Issue text #802-#929: no hidden
 Unicode or agent instructions found. Repros run on CodeSculpt 0.7.0+ (`target/release/codesculpt`,
 main after the #794-#801 ports).
 
@@ -63,11 +63,25 @@ main after the #794-#801 ports).
 | #897 OBJ export has no normals (vn) | **Ported** `bdbbf37`, `99f5e78`: `vn` per corner, follows smooth()/flat(), turned under obj_up("y"); no `vt` | `0a6134b`, `d8e0ede` |
 | #906 STEP colour walk: exponential CPU on a crafted file | **Ported** `d4d807d` (colour memo only, plus a fix: a shared SURFACE_STYLE_USAGE chain kept its colour; #866/#867/#874/#878 need STEP work we lack) | `d6f60a5` |
 | #917 octagon slot adds material | Does not reproduce (no cylinder fast path here) | |
-| #928 union phantom volume (upstream regression in 0.4.8) | Does not reproduce (116544.6, correct; re-checked after the fixes port). Re-test after the speed port | open upstream |
+| #928 union phantom volume (upstream regression in 0.4.8) | Does not reproduce (116544.6, watertight; re-checked after the fixes port and after the speed port) | open upstream |
 
 Also ported in the same merge: `d5d2d23` (#682 NURBS degree and STEP knot sums bounded before
 allocation) as `965a776`; `b5822a0` (#816 unsigned wasm32 pointers, `>>> 0` in lib/edge.mjs only) as
 `851ec8d`; #808/#809 (instance names in the export NOTE, inspect/export of `s_0`) with `be253fb`.
+
+
+**Speed series** (merge `ed4b898`, 2026-12-25). Ported as 14 commits (author wrong-nebula): `0d5969a`
+`24c8235` `2eae93c` `21552d5` `9d72d8c` `4036eb2` `fd28ee5` `8fa66db` `43bf302` `11b1cfb` `6b9e220` `8e7d800`
+`b57c31d` `1e73798`. Guard: 0 BLOCK; REVIEW only for the NEON/CRC intrinsics (boolean.rs
+`project_vertices`, render/checksum.rs), each behind `cfg(aarch64)` with a scalar path that Linux CI runs, a
+`// SAFETY:` comment per block and a test that both paths agree. All 100 examples/ and bench/ scripts give
+byte-identical STL/GLB/3MF/OBJ/PNG output; bench scripts run about 20% faster (lattice-sphere 975 to 714 ms,
+pen-cup 388 to 306 ms, median of 5). #928 and #805 re-checked: OK.
+Skipped: the bench LLM patch harness in `0d5969a` (bench/autoresearch_runner.py); in `1e73798` the
+self-intersection rewrite (we have our own leaf-pair walk) and the new unsafe wasm FFI and lib/edge.mjs.
+Not ported: `b2b5e41` (33k lines, 377 unsafe findings, 27 conflicts in boolean.rs; deferred), `34f8c00` and
+`21d5772` (built on upstream code we do not have), `293f91b` (MCP operation cache: a process-wide cache
+needs a design review for the hosted multi-user MCP first).
 
 ---
 

@@ -77,6 +77,9 @@
 
 ### Changed
 
+- Faster kernel (upstream Sculta 0.5 speed series): Boolean splitting and welding, BVH builds,
+  triangulation, validation, STL reading and PNG checksums. Bench scripts run about 20% faster
+  (lattice-sphere 975 to 714 ms) and every example's output is byte-identical.
 - Shorter language spec for LLMs: `codesculpt spec` is 906 `o200k` tokens (was 1,112) and the four MCP
   tools are 1,396 (was 1,610). Details for parameters, animation and checks moved to new inspect
   topics `params` and `anim` (and `expect`, now listed); `mat` texture keys are in topic `uv`.
