@@ -32,7 +32,7 @@ flowchart LR
 - **`codesculpt-core`**: The double-precision (`f64`) polyhedral modeling kernel. It owns `PolyMesh` storage, semantic face/edge selectors, BVH-localized tolerance-guided CSG booleans with coplanar tie-breaking and perturbation retry, subdivision and bevel/shell/deform/curve/UV/remesh modifiers, the `Scene` transaction manager, `MeshInvariants`, the pure-Rust software PNG rasterizer and SVG orthographic drafter, the `Unit` model, and all native exporters/importers.
 - **`codesculpt-lang`**: The language front end. It implements the `CodeSculpt-Pipe` pipeline dialect, the line-oriented `CodeSculpt-DSL` compact dialect, the embedded GBNF grammar (`grammar/codesculpt_pipe.gbnf`), and the compiled core and on-demand topic specifications.
 - **`codesculpt-cli`**: The native command-line binary (`codesculpt`). It wires terminal flags and exit codes onto `codesculpt-lang` and `codesculpt-core` (including the `.blend` Blender bridge in `codesculpt-core::export`).
-- **`codesculpt-mcp`**: The native stdio JSON-RPC 2.0 MCP server (`codesculpt-mcp`). It exposes exactly four tools (`eval`, `inspect`, `tx`, `export`), about 1,280 `o200k` tokens in all.
+- **`codesculpt-mcp`**: The native stdio JSON-RPC 2.0 MCP server (`codesculpt-mcp`). It exposes exactly four tools (`eval`, `inspect`, `tx`, `export`), about 1,430 `o200k` tokens in all.
 
 ### Opt-in surfaces (excluded from `default-members`)
 
@@ -90,7 +90,7 @@ flowchart LR
   STATE --> EXP["export(path, scene?) -> GLB / STEP / 3MF / BLEND / PNG / SVG"]
 ```
 
-- The base tool catalog (`eval`, `inspect`, `tx`, `export`) carries only the compact `CodeSculpt-Pipe` core grammar inside `eval`'s description (~1,280 `o200k` tokens in all, 832 of them the spec).
+- The base tool catalog (`eval`, `inspect`, `tx`, `export`) carries only the compact `CodeSculpt-Pipe` core grammar inside `eval`'s description (~1,430 `o200k` tokens in all, 963 of them the spec).
 - Specialized domain capabilities (deformers and solidify, Bezier/NURBS curves, LSCM UV unwrapping and QEM decimation, Surface Nets remeshing and bisect, and multi-object glTF/Blender scene graphs) remain compiled inside `codesculpt-lang` at zero base-prompt cost and are fetched on demand through `inspect(topic)`.
 - Explicit checkpoints (`tx` with `checkpoint`, `rollback`, `undo`, `reset`) complement per-evaluation auto-rollback, letting an agent branch a design safely before exporting meshes or 4-view visual renders.
 

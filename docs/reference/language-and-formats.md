@@ -109,7 +109,7 @@ A script that assigns one of these names (`t = 6`), or a part with that name, ke
 `animate(frames=48, fps=24, seconds=, turntable=false)`:
 
 - `animate()` gives 48 frames at 24 fps. `animate(seconds=3)` gives `3 * fps` frames; give `frames` or `seconds`, not both. `animate(96, 30)` is `frames=96, fps=30`.
-- `turntable=true` turns the whole scene once about the vertical axis through frame 0's centre over the clip. The model turns, not the camera, so the light stays put.
+- `turntable=true` turns the whole scene once about the vertical axis through frame 0's centre over the clip. The model turns, not the camera, so the light stays put. With a script `camera()`, that camera circles the parts' centre instead (lights stay where they are).
 - The CLI flags `--frames N`, `--fps F` and `--turntable` win over the script. `--turntable` alone (or `--frames N`) animates a script that has no `animate()`.
 - Limits: 1 to 3000 frames, fps above 0 and at most 120.
 
@@ -124,13 +124,13 @@ Helpers for motion (all take and give numbers, so they work anywhere an expressi
 | `clamp(x, lo, hi)` | `x` held inside `[lo, hi]` (see the table above). |
 
 One-line recipes: turntable `animate(turntable=true)`; spin `| rot(0, 0, 180 * t)`; bounce `| move(0, 0, 30 * abs(wave()))`; swing a lid `| rot(-110 * ease(pingpong(t)), 0, 0)`; grow `box(10, 10, 10 + 40 * ease(t / 2))`.
-Camera orbit, once `camera()` is available in the same build (not tested yet): `camera(at=(300 * cos(pi * t), 300 * sin(pi * t), 150))` circles the model once in a 2 s clip.
+Camera orbit: `camera(dir=(cos(pi * t), sin(pi * t), 0.5))` circles the model once in a 2 s clip. `camera()`, `light()` and `world()` run again in every frame like the rest of the script.
 
-The output's extension picks the format. Every frame uses one camera, fitted to the union of all frames, so the view does not jump as parts move.
+The output's extension picks the format. Every frame uses one camera, fitted to the union of all frames, so the view does not jump as parts move. A script `camera()` is used as written in each frame (it frames the union of all frames); a `--view` (MCP `view`) wins over it.
 
 | Output | Clip written |
 | --- | --- |
-| `x.gif` | Looping GIF from the preview renderer: 480 x 480 by default (`--size` wins), `iso` view by default (`--view` wins; `quad` gives `iso`). Pixels that do not change are stored once, so a 480 px turntable of one model is about 100-800 KB. |
+| `x.gif` | Looping GIF from the preview renderer: 480 x 480 by default (`--size` wins; 480 x 373 through a script `camera()`), the script's `camera()` or else the `iso` view (`--view` wins; `quad` gives `iso`). Pixels that do not change are stored once, so a 480 px turntable of one model is about 100-800 KB. |
 | `x.studio.gif` | Path-traced GIF: 480 x 373 at 16 samples per pixel by default (`--size`, `--spp` win). Each frame takes about as long as a `.studio.png` still at that size, so the CLI notes the expected time; a clip estimated at over 30 minutes is refused with the flags to lower. |
 | `x.y4m`, `x.studio.y4m` | Uncompressed YUV4MPEG2 4:2:0 video, BT.601: `ffmpeg -i x.y4m x.mp4` makes an MP4. |
 | `x.png`, `x.studio.png` | Numbered frames `x_0000.png`, `x_0001.png`, ... (`x_0000.studio.png` ...). |
