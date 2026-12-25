@@ -1,0 +1,16 @@
+{
+  "letter": "a",
+  "title": "Studio still: gallery mug, path traced 900x700 at 64 spp",
+  "source": "examples/gallery/product/mug.sculpt",
+  "model": "studio_still/codesculpt.sculpt",
+  "params": {"W": 900, "H": 700, "SPP": 64},
+  "codesculpt": [
+    {"name": "studio", "label": "studio path tracer", "status": "ready", "vs": ["cycles", "cycles_raw"],
+     "cmd": ["eval", "--scene", "--render", "{out}", "--spp", "{SPP}", "--size", "{W}", "{script}"],
+     "out": "out.studio.png"}
+  ],
+  "blender": [
+    {"name": "cycles", "label": "Cycles CPU + OIDN", "params": {"DENOISE": true}, "out": "out.png"},
+    {"name": "cycles_raw", "label": "Cycles CPU, no denoiser", "params": {"DENOISE": false}, "out": "out.png"}
+  ]
+}
