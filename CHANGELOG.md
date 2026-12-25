@@ -124,6 +124,13 @@
   mesh file we read to any format we write. An existing OUT needs `--force`, and a `.3mf` that a
   slicer saved or another program wrote is never replaced, even with `--force`.
 
+- Geometry and data features from upstream Sculta 0.5: `ellipsoid()`, `capsule()`, `merge()` (one
+  mesh without a boolean), `heightfield()` (`.asc` grids or lists), `load_csv()` and `load_json()`
+  (through the same file checks as `load()`), `offset(d)`, `conform()`, seeded `noise()` and
+  `deform("noise")` (same bits native and WASM), `scatter()`, `vcolor(ramp=)`, `| intent()` to mark
+  lint findings as wanted, and A4 PDF blueprints (`--draw x.pdf`). Example:
+  `examples/scene/rock-garden.sculpt`.
+
 ### Fixed
 
 - codesculpt-print never writes over a `.3mf` that a slicer saved or another program wrote

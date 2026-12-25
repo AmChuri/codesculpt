@@ -123,6 +123,15 @@ sketch solver only: guard BLOCK `.github/workflows/server-release.yml` and REVIE
 not taken, nor `flake.nix`, `packaging/` or `python/`.
 Not ported (BLOCK, needs a decision): `be371b8` (new crates sculta-sheet and sculta-fem).
 
+**Geometry and IO** (merge of `port-050-geom`, 2026-12-25), author wrong-nebula, committer Amay:
+`058d7f4` as `5b72046` (our camera/lights/turntable kept; upstream's not taken), `12e53c6` as `a6d1233`
+(guard REVIEW: upstream's serde_json move into the lang crate not taken; JSON parsed in core; our
+own PDF writer; gear internal/bevel/worm, `texture=` and the TTF parser not taken), `af60582` as `9c653d8`
+(`**` came with the language port; `load(union=true)`, repeatable `--render`/`--draw` and clamp
+warnings not taken). Own npm commit `c705a3f` (guard BLOCK npm-bin): reviewed line by line, `.pdf`
+for `--draw` and three data readers passed through the existing root checks; no spawn, network or
+dependency.
+
 ---
 
 ## 00000. Upstream issues #792-#801 (filed 2026-12-18)
