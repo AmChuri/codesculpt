@@ -22,7 +22,8 @@ export type CodeSculptDialect = "pipe" | "codesculpt-pipe" | "a" | "default" | "
 export type CodeSculptUnit = "m" | "cm" | "mm" | "um" | "in" | "ft";
 /** `html` = self-contained viewer page, `bambu.3mf` = Bambu Studio project, `studio.png` = path-traced still. */
 export type CodeSculptExportFormat =
-  | "glb" | "step" | "stp" | "3mf" | "stl" | "obj" | "svg" | "png" | "html" | "htm" | "bambu.3mf" | "studio.png";
+  | "glb" | "step" | "stp" | "3mf" | "stl" | "obj" | "svg" | "png" | "html" | "htm" | "bambu.3mf" | "studio.png"
+  | "ply" | "off" | "amf" | "x3d" | "dae" | "usda" | "usdz";
 export type CodeSculptView = "quad" | "front" | "back" | "right" | "left" | "top" | "iso" | "camera";
 export type CodeSculptRenderView = CodeSculptView;
 
@@ -146,6 +147,19 @@ export interface CodeSculptFileInspection {
   plates?: number;
   /** One entry per node of a multi-node `.glb`. */
   parts?: { name: string; invariants: CodeSculptInvariants }[];
+}
+
+/** Report of `session.convertAsset(...)`, as native `codesculpt convert` prints it. */
+export interface CodeSculptConvertReport {
+  ok: boolean;
+  /** `OK convert 'in' -> 'out' (unit, N parts)`, a line per part, then any NOTE lines. */
+  text: string;
+  /** Output unit. */
+  unit: CodeSculptUnit | string;
+  parts: { name: string; invariants: CodeSculptInvariants }[];
+  notes: string[];
+  /** Output format, from the output name: `glb`, `ply`, `usdz`, `bambu.3mf`, ... */
+  format: string;
 }
 
 /** A value of a script parameter: number, switch or text. */
@@ -297,7 +311,7 @@ export class CodeSculptSession {
     format: CodeSculptExportFormat,
     opts?: { part?: string; size?: number; view?: CodeSculptRenderView | string; spp?: number }
   ): Uint8Array;
-  /** Export all named scene parts as bytes (`.glb` default; also `.obj`, `.3mf`, `.stl`, `.step`, `.svg`, `.png`, `.html`, `.bambu.3mf`, `.studio.png`). */
+  /** Export all named scene parts as bytes (`.glb` default; also `.obj`, `.3mf`, `.stl`, `.step`, `.ply`, `.off`, `.amf`, `.x3d`, `.dae`, `.usda`, `.usdz`, `.svg`, `.png`, `.html`, `.bambu.3mf`, `.studio.png`). */
   exportSceneBytes(format?: CodeSculptExportFormat, opts?: { size?: number; view?: CodeSculptView | string; spp?: number }): Uint8Array;
   /** Path-traced studio still (`.studio.png`) of a part or the whole scene. */
   exportStudioPngBytes(opts?: StudioPngOptions): Uint8Array;
@@ -322,11 +336,22 @@ export class CodeSculptSession {
   /** Compile (lazily cached) geometric features (planes, bores/bosses, symmetry, wall thickness). */
   features(part?: string): CodeSculptFeaturesResult;
   /**
-   * Inspect a mesh file attached with `insertAsset(name, bytes)` (`.glb`, `.3mf`, `.obj`, `.stl`) in the
+   * Inspect a mesh file attached with `insertAsset(name, bytes)` (`.glb`, `.gltf`, `.3mf`, `.obj`, `.stl`, `.ply`, `.off`) in the
    * session unit, like native `codesculpt inspect --json`. `yup` overrides the GLB axis guess; `full`
    * searches planes and cylinders on meshes over 300,000 faces too.
    */
   inspectAsset(name: string, opts?: { yup?: boolean | null; full?: boolean }): CodeSculptFileInspection;
+  /**
+   * Convert a mesh file attached with `insertAsset(key, bytes)` (a `.gltf`'s buffer files attached
+   * next to it) in this new, empty session, like native `codesculpt convert`: the bytes are in the
+   * format of `output`'s extension. `from` is the unit of files without one (default `"mm"`), `to`
+   * the output unit (default `from`); `scene` keeps every part, else they are merged into one.
+   */
+  convertAsset(
+    key: string,
+    output: string,
+    opts?: { from?: CodeSculptUnit | string; to?: CodeSculptUnit | string | null; scene?: boolean; yup?: boolean | null; input?: string | null }
+  ): { report: CodeSculptConvertReport; bytes: Uint8Array };
   /** Release this session's memory from the WASM heap. */
   free(): void;
 }

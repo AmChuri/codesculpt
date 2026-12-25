@@ -8,7 +8,7 @@ Worked examples: [`examples/gallery/`](examples/gallery/) holds 58 scripts of 6-
 
 ## 1. Connect via MCP (`codesculpt-mcp`) — Recommended
 
-`codesculpt-mcp` is a stateful stdio JSON-RPC 2.0 server with **4 tools** totaling **~1,400 `o200k` tokens** (including the compact `CodeSculpt-Pipe` syntax spec and advertised topic ops), with full Native ↔ WASM parity, automatic zero-token-when-clean lint on `eval`, and optional `--log <path>` / `CODESCULPT_MCP_LOG` JSONL session journaling.
+`codesculpt-mcp` is a stateful stdio JSON-RPC 2.0 server with **4 tools** totaling **~1,430 `o200k` tokens** (including the compact `CodeSculpt-Pipe` syntax spec and advertised topic ops), with full Native ↔ WASM parity, automatic zero-token-when-clean lint on `eval`, and optional `--log <path>` / `CODESCULPT_MCP_LOG` JSONL session journaling.
 
 Build the binary once:
 ```bash
@@ -35,7 +35,7 @@ Add to your MCP client config (Claude Code, Cursor, Codex, Antigravity, etc.) �
 | `eval` | Execute transactional `CodeSculpt-Pipe` code (`strict: true` auto-rolls back any non-manifold result); scalar variables persist across `eval` calls; delta-first `observe()` collapses unchanged healthy parts on >2-part incremental edits and emits `sync:` only when prior renders/exports go stale. Pass `out: ["preview.png", "part.glb", ...]` (with optional `scene`, `size`, `view`) to build, render, and export in **1 turn**. `print: "a1"` (or `"p1s/petg"`, or `true`) appends one `PRINT a1/pla: ok` / `PRINT ...: N issues: ...` print-check line (native `codesculpt-mcp`). |
 | `inspect` | Inspect scene invariants without mutating state, drill into one part with compiled CAD facts (`part: "name"` — invariants, sync status, planes, cylindrical bores/bosses, symmetry, `min`/`p01`/`med` wall thickness), run deterministic Layer A craftsmanship lint + pairwise assembly contact graph (`lint: true`), or load a progressive spec (`topic`: `maker`, `deform`, `curves`, `uv`, `remesh`, `scene`). |
 | `tx` | O(1) copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset` (rolls back both geometry and scalar variables). |
-| `export` | Export to `.glb` (glTF 2.0 Y-up, PBR + UVs via `unwrap()`), analytic B-Rep `.step` (AP214), `.3mf`, `.bambu.3mf` (multi-colour project for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura), `.html` (offline 3D viewer), `.studio.png` (path-traced still), `.stl`, `.obj`, `.svg` blueprint, `.blend` (via Blender bridge), or render a zero-GPU studio `.png` preview (`~20–75 KB` in ~2.8 ms). Supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad\|front\|back\|right\|left\|top\|iso"`. |
+| `export` | Export to `.glb` (glTF 2.0 Y-up, PBR + UVs via `unwrap()`), analytic B-Rep `.step` (AP214), `.3mf`, `.bambu.3mf` (multi-colour project for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura), `.html` (offline 3D viewer), `.studio.png` (path-traced still), `.stl`, `.obj`, `.ply`, `.off`, `.amf`, `.x3d`, `.dae`, `.usda`/`.usdz` (USD, AR Quick Look), `.svg` blueprint, `.blend` (via Blender bridge), or render a zero-GPU studio `.png` preview (`~20–75 KB` in ~2.8 ms). Supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad\|front\|back\|right\|left\|top\|iso"`. |
 
 ---
 
@@ -44,7 +44,7 @@ Add to your MCP client config (Claude Code, Cursor, Codex, Antigravity, etc.) �
 If your agent already has a shell tool, you don't even need MCP—pipe scripts directly into `codesculpt`:
 
 ```bash
-# 1. Read the compact zero-shot language spec (~910 o200k tokens) and optional topics
+# 1. Read the compact zero-shot language spec (~940 o200k tokens) and optional topics
 codesculpt spec
 codesculpt spec --topic maker    # also: deform, curves, uv, remesh, scene
 

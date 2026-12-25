@@ -192,7 +192,7 @@ fn a_def_may_still_use_a_sketch_name() {
 #[test]
 fn the_spec_lists_the_sketch_topic_and_its_recipes_run() {
     let line = SPEC_PIPE.lines().find(|l| l.starts_with("Topics (inspect):")).unwrap();
-    assert!(line.contains("sketch(rect2d,circle2d,cut2d,fillet2d,smooth_add)"), "{line}");
+    assert!(line.contains("sketch(rect2d,cut2d,smooth_add)"), "{line}");
     let topic = spec_topic("sketch").unwrap();
     for name in ["rect2d", "poly2d", "offset2d", "fillet2d", "chamfer2d", "radial2d", "smooth_cut", "revolve(s", "loft([(z, s)"] {
         assert!(topic.contains(name), "{name} missing from the sketch topic");

@@ -9,6 +9,9 @@ use crate::mesh::{edge_key, PolyMesh};
 use smallvec::{smallvec, SmallVec};
 use std::collections::HashMap;
 
+mod samplers;
+pub use samplers::{taper_positions, wave_heights, WaveMotion};
+
 /// Subdivide edges longer than `max_edge_len` via midpoint triangle splitting (preserving watertightness).
 pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u32) -> PolyMesh {
     let steps = steps.clamp(1, 24);
@@ -1427,5 +1430,130 @@ pub fn deform_lattice(mesh: &PolyMesh, corners: &[Vec3; 8], op_id: u32) -> Resul
         *v = c0 * (1.0 - t) + c1 * t;
     }
     restore_deformed_shell_winding(&mut out, &pre_shells);
+    Ok(out)
+}
+
+// ---- Seeded gradient noise (from upstream Sculta #463, #771) ----
+//
+// Only integer hashing, `+`, `-`, `*` and `floor` go into a value, so native and WASM builds give
+// the same bits for the same inputs.
+
+#[inline]
+fn splitmix64(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Dot product of the lattice corner's gradient (one of the 12 cube-edge directions of improved
+/// Perlin noise, picked by a hash of the corner and the seed) with the offset `(dx, dy, dz)`.
+#[inline]
+fn noise_grad3(ix: i64, iy: i64, iz: i64, seed: u64, dx: f64, dy: f64, dz: f64) -> f64 {
+    let mut h = seed ^ 0x243F_6A88_85A3_08D3;
+    h = splitmix64(h ^ (ix as u64));
+    h = splitmix64(h ^ (iy as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    h = splitmix64(h ^ (iz as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9));
+    match h & 15 {
+        0 | 12 => dx + dy,
+        1 | 13 => -dx + dy,
+        2 => dx - dy,
+        3 => -dx - dy,
+        4 => dx + dz,
+        5 => -dx + dz,
+        6 => dx - dz,
+        7 => -dx - dz,
+        8 => dy + dz,
+        9 | 14 => -dy + dz,
+        10 => dy - dz,
+        _ => -dy - dz,
+    }
+}
+
+#[inline]
+fn noise_fade(t: f64) -> f64 {
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+/// Smooth seeded 3D gradient noise in `[0, 1]` (0.5 on average), one feature per unit: the same
+/// point and seed give the same value on every run and platform. The lattice is offset by a fixed
+/// irrational amount so whole-number points do not all land on 0.5.
+pub fn noise3(x: f64, y: f64, z: f64, seed: u64) -> f64 {
+    let px = x + 0.314_159_265_358_979_3;
+    let py = y + 0.271_828_182_845_904_5;
+    let pz = z + 0.161_803_398_874_989_5;
+    let (xi, yi, zi) = (px.floor() as i64, py.floor() as i64, pz.floor() as i64);
+    let (xf, yf, zf) = (px - xi as f64, py - yi as f64, pz - zi as f64);
+    let (u, v, w) = (noise_fade(xf), noise_fade(yf), noise_fade(zf));
+    let n000 = noise_grad3(xi, yi, zi, seed, xf, yf, zf);
+    let n100 = noise_grad3(xi + 1, yi, zi, seed, xf - 1.0, yf, zf);
+    let n010 = noise_grad3(xi, yi + 1, zi, seed, xf, yf - 1.0, zf);
+    let n110 = noise_grad3(xi + 1, yi + 1, zi, seed, xf - 1.0, yf - 1.0, zf);
+    let n001 = noise_grad3(xi, yi, zi + 1, seed, xf, yf, zf - 1.0);
+    let n101 = noise_grad3(xi + 1, yi, zi + 1, seed, xf - 1.0, yf, zf - 1.0);
+    let n011 = noise_grad3(xi, yi + 1, zi + 1, seed, xf, yf - 1.0, zf - 1.0);
+    let n111 = noise_grad3(xi + 1, yi + 1, zi + 1, seed, xf - 1.0, yf - 1.0, zf - 1.0);
+    let x00 = n000 + u * (n100 - n000);
+    let x10 = n010 + u * (n110 - n010);
+    let x01 = n001 + u * (n101 - n001);
+    let x11 = n011 + u * (n111 - n011);
+    let y0 = x00 + v * (x10 - x00);
+    let y1 = x01 + v * (x11 - x01);
+    (0.5 + 0.5 * (y0 + w * (y1 - y0))).clamp(0.0, 1.0)
+}
+
+/// Fractal noise in `[-1, 1]` (0 on average): `octaves` layers of [`noise3`], each at twice the
+/// frequency and half the weight of the one before (1..=12 octaves).
+pub fn fbm3(p: Vec3, octaves: usize, seed: u64) -> f64 {
+    let (mut sum, mut amp, mut freq, mut norm) = (0.0, 1.0, 1.0, 0.0);
+    for oct in 0..octaves.clamp(1, 12) {
+        let s = splitmix64(seed.wrapping_add((oct as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
+        sum += amp * (2.0 * noise3(p.x * freq, p.y * freq, p.z * freq, s) - 1.0);
+        norm += amp;
+        amp *= 0.5;
+        freq *= 2.0;
+    }
+    (sum / norm).clamp(-1.0, 1.0)
+}
+
+/// Rough up a surface: every vertex moves along its area-weighted normal by
+/// `amount * fbm3(p * scale, octaves, seed)`, so bumps are at most `amount` high and about
+/// `1 / scale` across. Only vertices move, so a mesh needs enough of them (an `icosphere`, a
+/// `subsurf` or a `remesh` first) to show the noise.
+pub fn deform_noise(mesh: &PolyMesh, amount: f64, scale: f64, octaves: usize, seed: u64) -> Result<PolyMesh, String> {
+    if !amount.is_finite() {
+        return Err(format!("deform(\"noise\"): amount must be finite (got {amount})"));
+    }
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(format!("deform(\"noise\"): scale must be a number above 0 (got {scale})"));
+    }
+    if !(1..=12).contains(&octaves) {
+        return Err(format!("deform(\"noise\"): octaves must be 1 to 12 (got {octaves})"));
+    }
+    if mesh.verts.is_empty() || mesh.faces.is_empty() {
+        return Err("deform(\"noise\"): the part has no faces".into());
+    }
+    let mut acc = vec![Vec3::ZERO; mesh.verts.len()];
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        let n = mesh.face_normal(fi);
+        let a = mesh.face_area(fi);
+        if n.len_sq() <= 1e-24 || !a.is_finite() || a <= 0.0 {
+            continue;
+        }
+        let w = n.normalized() * a;
+        for &vi in &f.verts {
+            acc[vi] += w;
+        }
+    }
+    let shells = capture_shell_signs(mesh);
+    let mut out = mesh.clone();
+    out.clear_surfaces();
+    for (vi, v) in out.verts.iter_mut().enumerate() {
+        let len = acc[vi].len();
+        if len > 1e-12 {
+            *v += acc[vi] / len * (amount * fbm3(*v * scale, octaves, seed));
+        }
+    }
+    restore_deformed_shell_winding(&mut out, &shells);
     Ok(out)
 }

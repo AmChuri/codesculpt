@@ -68,7 +68,7 @@ jobs:
         run: |
           git show origin/main:scripts/upstream_guard.py > "$RUNNER_TEMP/guard.py"
           # reviewed: the hosted MCP server reads its own bearer token from CODESCULPT_MCP_TOKEN (UPSTREAM.md, guard allows)
-          python3 "$RUNNER_TEMP/guard.py" --tree --allow "secret-env:crates/codesculpt-mcp/src/remote/config.rs"
+          python3 "$RUNNER_TEMP/guard.py" --tree --allow "secret-env:crates/codesculpt-mcp/src/remote/config.rs" --allow "blob:crates/codesculpt-cli/tests/cli_convert_formats.rs" --allow "blob:tests/npm_smoke.mjs"
       - name: Scan the pull request's changes (CI, build, install, npm, binaries, agent-facing text)
         if: github.event_name == 'pull_request'
         run: |

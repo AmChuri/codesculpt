@@ -463,21 +463,38 @@ impl Scene {
             }
             return Ok(all);
         }
-        let mut mesh = if let Some(bytes) = self.assets.get(path_or_key) {
+        let is_gltf = ext.is_some_and(|e| e.eq_ignore_ascii_case("gltf"));
+        let mut mesh = if is_gltf {
+            crate::import::read_glb_bytes_with_opts(&self.load_gltf_as_glb(path_or_key)?, yup)?
+        } else if let Some(bytes) = self.assets.get(path_or_key) {
             crate::import::import_mesh_bytes_with_opts(bytes, ext.unwrap_or("glb"), yup)?
         } else {
             crate::import::import_mesh_with_opts(&self.resolve_import_path(path_or_key)?, yup)?
         };
         // glTF positions are always metres (and `.glb` export scales to
-        // metres), so convert them back to the scene unit. `.obj`/`.stl`
+        // metres), so convert them back to the scene unit. `.obj`/`.stl`/`.ply`/`.off`
         // carry no unit and are read as model units, matching their export.
-        let is_glb = ext.map_or(self.assets.contains_key(path_or_key), |e| e.eq_ignore_ascii_case("glb"));
+        let is_glb = is_gltf || ext.map_or(self.assets.contains_key(path_or_key), |e| e.eq_ignore_ascii_case("glb"));
         let k = self.unit.meters_per_unit();
         if is_glb && k != 1.0 {
             let s = 1.0 / k;
             mesh.scale(Vec3::new(s, s, s));
         }
         Ok(mesh)
+    }
+
+    /// A `.gltf` (attached, or a file inside the allowed roots) packed into `.glb` bytes. Its
+    /// buffer files are found next to it by the same rules: attached under the `.gltf`'s folder
+    /// plus the buffer's relative uri, or read inside the roots (see [`crate::formats::gltf`]).
+    pub fn load_gltf_as_glb(&self, path_or_key: &str) -> Result<Vec<u8>, String> {
+        let read = |key: &str| -> Result<Vec<u8>, String> {
+            match self.assets.get(key) {
+                Some(bytes) => Ok(bytes.clone()),
+                None => crate::import::read_capped(&self.resolve_import_path(key)?),
+            }
+        };
+        let json = read(path_or_key)?;
+        crate::formats::gltf::gltf_to_glb(&json, &mut |rel| read(&crate::formats::gltf::sibling_key(path_or_key, rel)))
     }
 
     /// Raw bytes of an attached asset or (if `allow_fs_import`, inside the allowed roots) a file,
@@ -488,6 +505,23 @@ impl Scene {
         }
         let p = self.resolve_import_path(path_or_key)?;
         std::fs::read(&p).map_err(|e| format!("cannot read '{path_or_key}': {e}"))
+    }
+
+    /// [`Scene::load_asset_bytes`] refusing anything over `max` bytes (a file is read no further).
+    pub fn load_asset_bytes_max(&self, path_or_key: &str, max: usize) -> Result<Vec<u8>, String> {
+        let too_big = || format!("'{path_or_key}' is larger than {max} bytes");
+        if let Some(bytes) = self.assets.get(path_or_key) {
+            return if bytes.len() > max { Err(too_big()) } else { Ok(bytes.clone()) };
+        }
+        let p = self.resolve_import_path(path_or_key)?;
+        let file = std::fs::File::open(&p).map_err(|e| format!("cannot read '{path_or_key}': {e}"))?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, max as u64 + 1), &mut bytes)
+            .map_err(|e| format!("cannot read '{path_or_key}': {e}"))?;
+        if bytes.len() > max {
+            return Err(too_big());
+        }
+        Ok(bytes)
     }
 
     /// File names in `dir` (`""` = the current folder, else ending in `/`) for `mat(maps=...)`:
@@ -576,8 +610,8 @@ impl Scene {
         crate::import_3mf::read_3mf_plates(&self.load_asset_bytes(path_or_key)?, self.unit, plate)
     }
 
-    /// Read a GLB (or a `.3mf`: one part per build item, slicer colours as materials) as named,
-    /// static CAD parts. Positions use the current scene's unit.
+    /// Read a GLB or `.gltf` (or a `.3mf`: one part per build item, slicer colours as materials)
+    /// as named, static CAD parts. Positions use the current scene's unit.
     pub fn load_glb_parts(&self, path_or_key: &str, yup: Option<bool>) -> Result<Vec<(String, PolyMesh)>, String> {
         Ok(self
             .load_glb_parts_with_groups(path_or_key, yup)?
@@ -600,7 +634,9 @@ impl Scene {
         if crate::blender::is_blend_path(path_or_key) {
             return self.load_blend_parts(path_or_key).map(no_groups);
         }
-        let mut parts = if let Some(bytes) = self.assets.get(path_or_key) {
+        let mut parts = if Path::new(path_or_key).extension().is_some_and(|e| e.eq_ignore_ascii_case("gltf")) {
+            crate::import::read_glb_parts_with_groups(&self.load_gltf_as_glb(path_or_key)?, yup)?
+        } else if let Some(bytes) = self.assets.get(path_or_key) {
             crate::import::read_glb_parts_with_groups(bytes, yup)?
         } else {
             let path = self.resolve_import_path(path_or_key)?;
@@ -923,6 +959,36 @@ impl Scene {
             .map_err(SceneError::OpFailed)
     }
 
+    /// The blueprint of one part (or the last part) as `.svg` or `.pdf`, by `path`'s extension.
+    pub fn export_blueprint(&self, path: &Path, part_opt: Option<&str>) -> Result<(), SceneError> {
+        if !Self::is_pdf(path) {
+            return self.export_blueprint_svg(path, part_opt);
+        }
+        let pdf = self.blueprint_pdf_bytes(part_opt)?;
+        std::fs::write(path, pdf).map_err(|e| SceneError::OpFailed(format!("create {}: {e}", path.display())))
+    }
+
+    /// The A4 PDF blueprint of one part (or the last part), titled with the part's name like
+    /// [`Scene::export_blueprint_svg`].
+    pub fn blueprint_pdf_bytes(&self, part_opt: Option<&str>) -> Result<Vec<u8>, SceneError> {
+        let mesh = self.merged_mesh(part_opt)?;
+        let title = part_opt.or_else(|| self.last_part_name()).unwrap_or("codesculpt_part");
+        crate::render::render_blueprint_pdf_bytes_with_unit(&mesh, title, self.unit).map_err(SceneError::OpFailed)
+    }
+
+    /// The blueprint of every named part as `.svg` or `.pdf`, by `path`'s extension.
+    pub fn export_blueprint_scene(&self, path: &Path) -> Result<(), SceneError> {
+        if !Self::is_pdf(path) {
+            return self.export_blueprint_svg_scene(path);
+        }
+        let pdf = self.export_scene_bytes("pdf")?;
+        std::fs::write(path, pdf).map_err(|e| SceneError::OpFailed(format!("create {}: {e}", path.display())))
+    }
+
+    fn is_pdf(path: &Path) -> bool {
+        path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+    }
+
     /// Render a 1200x900 engineering SVG blueprint of ALL named parts in the scene as a String.
     pub fn export_blueprint_svg_scene_string(&self) -> Result<String, SceneError> {
         let mesh = self.merged_scene_mesh()?;
@@ -1149,7 +1215,8 @@ impl Scene {
     }
 
     /// Export ALL named scene parts and lightweight instances to in-memory bytes by extension
-    /// (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`, `png`, `svg`).
+    /// (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`, `png`, `svg`, `html`, and the
+    /// [`crate::formats`] extensions: `ply`/`off` merged, the others one object per part).
     pub fn export_scene_bytes(&self, ext: &str) -> Result<Vec<u8>, SceneError> {
         match ext.trim_start_matches('.').to_lowercase().as_str() {
             "glb" => self.export_scene_glb_bytes(true),
@@ -1227,8 +1294,34 @@ impl Scene {
             "svg" => self
                 .export_blueprint_svg_scene_string()
                 .map(String::into_bytes),
+            "pdf" => {
+                let mesh = self.merged_scene_mesh()?;
+                crate::render::render_blueprint_pdf_bytes_with_unit(&mesh, "codesculpt_scene", self.unit).map_err(SceneError::OpFailed)
+            }
+            other if crate::formats::is_export_ext(other) => {
+                if self.parts.is_empty() && self.instances.is_empty() {
+                    return Err(SceneError::EmptyScene);
+                }
+                // every part and instance where it is placed, with its `group()` path and the
+                // smoothing it exports with (as `.obj` and `.glb`)
+                let meshes: Vec<_> = self
+                    .placed_nodes()
+                    .map(|node| {
+                        let mut mesh = node.world_mesh().into_owned();
+                        (mesh.smooth_angle_deg, mesh.weighted_normals) =
+                            crate::export_opts::effective_smoothing(&mesh, &self.export_settings);
+                        (node.name, node.group, mesh)
+                    })
+                    .collect();
+                let parts: Vec<crate::formats::OutPart<'_>> =
+                    meshes.iter().map(|(name, group, mesh)| crate::formats::OutPart { name, group: *group, mesh }).collect();
+                crate::formats::write_parts(&parts, other, self.unit)
+                    .unwrap_or_else(|| Err(format!("unsupported scene export extension '.{other}'")))
+                    .map_err(SceneError::OpFailed)
+            }
             other => Err(SceneError::OpFailed(format!(
-                "unsupported scene export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .html){}",
+                "unsupported scene export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .stp, .png, .svg, .pdf, .html, {}){}",
+                crate::formats::EXPORT_LIST,
                 crate::export::export_route_hint(other)
             ))),
         }
@@ -1322,7 +1415,7 @@ impl Scene {
 
     /// Export all named scene parts as a multi-part scene file
     /// (`.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.stp`, `.png`, `.svg`, `.html`,
-    /// `.bambu.3mf`, `.studio.png`).
+    /// `.bambu.3mf`, `.studio.png`, and the [`crate::formats`] extensions).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_scene_path(&self, path: &Path) -> Result<usize, SceneError> {
         crate::overwrite_guard::check(path).map_err(SceneError::OpFailed)?;
@@ -1349,13 +1442,19 @@ impl Scene {
                 let len = std::fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0);
                 Ok(len)
             }
-            "glb" | "obj" | "3mf" | "stl" | "step" | "stp" | "png" | "svg" | "html" | "htm" => {
+            "glb" | "obj" | "3mf" | "stl" | "step" | "stp" | "png" | "svg" | "pdf" | "html" | "htm" => {
                 let bytes = self.export_scene_bytes(&ext)?;
                 std::fs::write(path, &bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
                 Ok(bytes.len())
             }
+            e if crate::formats::is_export_ext(e) => {
+                let bytes = self.export_scene_bytes(e)?;
+                std::fs::write(path, &bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
+                Ok(bytes.len())
+            }
             _ => Err(SceneError::OpFailed(format!(
-                "unsupported scene export extension '.{ext}' (supported: .glb, .blend, .obj, .3mf, .stl, .step, .png, .svg, .html){}",
+                "unsupported scene export extension '.{ext}' (supported: .glb, .blend, .obj, .3mf, .stl, .step, .png, .svg, .pdf, .html, {}){}",
+                crate::formats::EXPORT_LIST,
                 crate::export::export_route_hint(&ext)
             ))),
         }
@@ -2409,9 +2508,9 @@ impl Scene {
             std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
             return Ok(written());
         }
-        if path.to_string_lossy().to_lowercase().ends_with(".svg") {
+        if path.to_string_lossy().to_lowercase().ends_with(".svg") || Self::is_pdf(path) {
             // the engineering blueprint, as `--draw`, MCP export and the npm CLI write it
-            self.export_blueprint_svg(path, part_opt)?;
+            self.export_blueprint(path, part_opt)?;
             return Ok(written());
         }
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
@@ -2799,6 +2898,7 @@ impl Scene {
                 opts,
                 wall,
                 wall,
+                &entry.mesh.intents,
                 &mut findings,
             );
             if entry.inv.is_valid_solid() {
@@ -2864,6 +2964,7 @@ impl Scene {
                     opts,
                     prototype_wall.as_ref(),
                     absolute_wall.as_ref(),
+                    &first.mesh.intents,
                     &mut findings,
                 );
                 if inv.is_valid_solid() {
@@ -2991,12 +3092,26 @@ impl Scene {
                     min_distance: dist,
                 });
             }
+            // `| intent("seated")` / `| intent("reveal")` on either part: meant that way
+            let meant = |k: &str| a.source.intents.contains(k) || b.source.intents.contains(k);
             match kind {
+                ContactKind::Intersecting if meant("seated") => findings.push(LintFinding {
+                    severity: LintSeverity::Info,
+                    code: "PART_INTERSECTION".into(),
+                    part: format!("{}<->{}", a.name, b.name),
+                    message: "parts volumetrically interpenetrate (intended: seated)".into(),
+                }),
                 ContactKind::Intersecting => findings.push(LintFinding {
                     severity: LintSeverity::Warn,
                     code: "PART_INTERSECTION".into(),
                     part: format!("{}<->{}", a.name, b.name),
                     message: "parts volumetrically interpenetrate (add clearance or boolean-union)".into(),
+                }),
+                ContactKind::NearGap if meant("reveal") => findings.push(LintFinding {
+                    severity: LintSeverity::Info,
+                    code: "GRAZING_GAP".into(),
+                    part: format!("{}<->{}", a.name, b.name),
+                    message: format!("micro-gap (min_dist={dist:.5}; intended: reveal)"),
                 }),
                 ContactKind::NearGap => findings.push(LintFinding {
                     severity: LintSeverity::Warn,
@@ -3019,7 +3134,8 @@ impl Scene {
         }
 
         LintReport {
-            clean: findings.is_empty(),
+            // findings the author declared with `| intent(...)` keep the scene clean
+            clean: findings.iter().all(crate::invariants::finding_is_intended),
             findings,
             contacts,
         }

@@ -2198,6 +2198,244 @@ fn rodrigues(v: Vec3, axis: Vec3, angle: f64) -> Vec3 {
     v * c + axis.cross(v) * s + axis * (axis.dot(v) * (1.0 - c))
 }
 
+/// Watertight triaxial ellipsoid with semi-axes `(rx, ry, rz)`: a UV sphere of `segs` sectors and
+/// `rings` bands scaled per axis (equal semi-axes give the plain [`make_sphere`]).
+pub fn make_ellipsoid(
+    rx: f64,
+    ry: f64,
+    rz: f64,
+    segs: usize,
+    rings: usize,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    if [rx, ry, rz].iter().any(|r| !r.is_finite() || *r <= 1e-9) {
+        return Err(format!("ellipsoid: semi-axes must be finite and > 0 (got rx={rx}, ry={ry}, rz={rz})"));
+    }
+    let mut m = if (rx - ry).abs() > 1e-12 || (rx - rz).abs() > 1e-12 {
+        let mut m = make_sphere(1.0, segs, rings, op_id);
+        // A non-uniform scale is no longer the analytic sphere the faces point at.
+        m.surfaces.clear();
+        for f in &mut m.faces {
+            f.surface = None;
+        }
+        for v in &mut m.verts {
+            v.x *= rx;
+            v.y *= ry;
+            v.z *= rz;
+        }
+        m
+    } else {
+        make_sphere(rx, segs, rings, op_id)
+    };
+    m.add_certificates(true, true);
+    Ok(m)
+}
+
+/// Watertight capsule (stadium solid): a cylinder of radius `r` whose straight body is `h` long,
+/// capped by two hemispheres, along `axis` (`'x'`, `'y'` or `'z'`); the whole length is `h + 2r`
+/// and `h == 0` gives a sphere. `segs` sectors around the axis.
+pub fn make_capsule(r: f64, h: f64, segs: usize, axis: char, op_id: u32) -> Result<PolyMesh, String> {
+    if !r.is_finite() || r <= 1e-9 {
+        return Err(format!("capsule: radius must be finite and > 0 (got {r})"));
+    }
+    if !h.is_finite() || h < 0.0 {
+        return Err(format!("capsule: body length h must be finite and >= 0 (got {h})"));
+    }
+    let segs = segs.clamp(6, 128);
+    let hemi_rings = (segs / 4).clamp(4, 24);
+    let mut m = if h <= 1e-9 {
+        make_sphere(r, segs, hemi_rings * 2, op_id)
+    } else {
+        let half_h = h * 0.5;
+        let mut prof: Vec<(f64, f64)> = Vec::with_capacity(hemi_rings * 2 + 2);
+        // lower hemisphere from the pole to the equator, then the upper one up to its pole
+        for i in 0..=hemi_rings {
+            let a = -0.5 * PI + 0.5 * PI * (i as f64) / (hemi_rings as f64);
+            let (s, c) = a.sin_cos();
+            prof.push((if i == 0 { 0.0 } else { r * c }, -half_h + r * s));
+        }
+        for i in 0..=hemi_rings {
+            let a = 0.5 * PI * (i as f64) / (hemi_rings as f64);
+            let (s, c) = a.sin_cos();
+            prof.push((if i == hemi_rings { 0.0 } else { r * c }, half_h + r * s));
+        }
+        make_revolve(&prof, segs, op_id)?
+    };
+    match axis {
+        'x' | 'X' => m.rotate_deg(0.0, 90.0, 0.0),
+        'y' | 'Y' => m.rotate_deg(-90.0, 0.0, 0.0),
+        'z' | 'Z' => {}
+        other => return Err(format!("capsule: axis must be x, y or z (got '{other}')")),
+    }
+    m.add_certificates(true, true);
+    Ok(m)
+}
+
+/// Most points a [`make_heightfield_from_grid`] grid may have (256 x 256).
+pub const MAX_HEIGHTFIELD_POINTS: usize = 65_536;
+
+/// Rows of an ESRI ASCII grid (`.asc`: `ncols`, `nrows`, `cellsize`, `NODATA_value` header lines,
+/// then `nrows` rows of `ncols` heights, north row first) and its cell size. No-data cells read as 0.
+pub fn parse_esri_ascii_grid(text: &str) -> Result<(Vec<Vec<f64>>, f64), String> {
+    let (mut ncols, mut nrows) = (None::<usize>, None::<usize>);
+    let mut cellsize = 1.0f64;
+    let mut nodata: Option<f64> = None;
+    let mut vals: Vec<f64> = Vec::new();
+    let mut in_data = false;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if !in_data {
+            let mut it = line.split_whitespace();
+            if let (Some(k), Some(v)) = (it.next(), it.next()) {
+                let k = k.to_ascii_lowercase();
+                let header = matches!(
+                    k.as_str(),
+                    "ncols" | "nrows" | "xllcorner" | "yllcorner" | "xllcenter" | "yllcenter" | "cellsize" | "nodata_value"
+                );
+                if header {
+                    let bad = |what: &str| format!("heightfield: invalid {what} '{v}'");
+                    match k.as_str() {
+                        "ncols" => ncols = Some(v.parse().map_err(|_| bad("ncols"))?),
+                        "nrows" => nrows = Some(v.parse().map_err(|_| bad("nrows"))?),
+                        "cellsize" => cellsize = v.parse().map_err(|_| bad("cellsize"))?,
+                        "nodata_value" => nodata = v.parse().ok(),
+                        _ => {}
+                    }
+                    continue;
+                }
+            }
+            in_data = true;
+            let (nc, nr) = (ncols.ok_or("heightfield: missing 'ncols' header")?, nrows.ok_or("heightfield: missing 'nrows' header")?);
+            if nc < 2 || nr < 2 {
+                return Err(format!("heightfield: grid must be at least 2x2 (got {nr}x{nc})"));
+            }
+            if nc.saturating_mul(nr) > MAX_HEIGHTFIELD_POINTS {
+                return Err(format!("heightfield: grid {nr}x{nc} has more than {MAX_HEIGHTFIELD_POINTS} points"));
+            }
+            vals.reserve(nc * nr);
+        }
+        for tok in line.split_whitespace() {
+            let mut z: f64 = tok.parse().map_err(|_| format!("heightfield: invalid height '{tok}'"))?;
+            if nodata.is_some_and(|nd| (z - nd).abs() < 1e-9) {
+                z = 0.0;
+            }
+            vals.push(z);
+        }
+    }
+    let nc = ncols.ok_or("heightfield: missing 'ncols' header")?;
+    let nr = nrows.ok_or("heightfield: missing 'nrows' header")?;
+    if vals.len() < nc * nr {
+        return Err(format!("heightfield: expected {} heights for a {nr}x{nc} grid, got {}", nc * nr, vals.len()));
+    }
+    if !cellsize.is_finite() || cellsize <= 0.0 {
+        return Err(format!("heightfield: cellsize must be > 0 (got {cellsize})"));
+    }
+    Ok((vals.chunks(nc).take(nr).map(<[f64]>::to_vec).collect(), cellsize))
+}
+
+/// Rows of heights from plain text: one row per line, numbers split by commas, semicolons or
+/// whitespace; blank lines and `#` comments are skipped.
+pub fn parse_height_rows(text: &str) -> Result<Vec<Vec<f64>>, String> {
+    let mut rows = Vec::new();
+    let mut points = 0usize;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let row = line
+            .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+            .filter(|t| !t.is_empty())
+            .map(|t| t.parse::<f64>().map_err(|_| format!("heightfield: invalid height '{t}'")))
+            .collect::<Result<Vec<f64>, String>>()?;
+        points += row.len();
+        if points > MAX_HEIGHTFIELD_POINTS {
+            return Err(format!("heightfield: more than {MAX_HEIGHTFIELD_POINTS} heights"));
+        }
+        if !row.is_empty() {
+            rows.push(row);
+        }
+    }
+    Ok(rows)
+}
+
+/// Watertight relief block from a grid of heights: `heights[row][col]` times `z_scale` is the top
+/// surface, cells `cell_x` by `cell_y`, centred on the origin, with straight walls down to a flat
+/// base at `base_z` (moved just under the lowest point if `base_z` is above it). Row 0 is the back
+/// (+y) edge, as a map is read.
+pub fn make_heightfield_from_grid(
+    heights: &[Vec<f64>],
+    cell_x: f64,
+    cell_y: f64,
+    base_z: f64,
+    z_scale: f64,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    let nr = heights.len();
+    let nc = heights.first().map_or(0, Vec::len);
+    if nr < 2 || nc < 2 {
+        return Err(format!("heightfield: grid must be at least 2x2 (got {nr}x{nc})"));
+    }
+    if nr.saturating_mul(nc) > MAX_HEIGHTFIELD_POINTS {
+        return Err(format!("heightfield: grid {nr}x{nc} has more than {MAX_HEIGHTFIELD_POINTS} points"));
+    }
+    if !cell_x.is_finite() || cell_x <= 1e-9 || !cell_y.is_finite() || cell_y <= 1e-9 {
+        return Err(format!("heightfield: cell size must be finite and > 0 (got {cell_x} x {cell_y})"));
+    }
+    if !base_z.is_finite() || !z_scale.is_finite() {
+        return Err("heightfield: base and z_scale must be finite".into());
+    }
+    let mut min_top = f64::INFINITY;
+    for (r, row) in heights.iter().enumerate() {
+        if row.len() != nc {
+            return Err(format!("heightfield: row {r} has {} heights, row 0 has {nc}", row.len()));
+        }
+        for &h in row {
+            if !h.is_finite() {
+                return Err(format!("heightfield: row {r} has a height that is not a finite number"));
+            }
+            min_top = min_top.min(h * z_scale);
+        }
+    }
+    let base = base_z.min(min_top - 1e-3 * cell_x.max(cell_y));
+    let mut m = PolyMesh::new();
+    let ox = -0.5 * ((nc - 1) as f64) * cell_x;
+    let oy = -0.5 * ((nr - 1) as f64) * cell_y;
+    let mut top = vec![vec![0usize; nc]; nr];
+    let mut bot = vec![vec![0usize; nc]; nr];
+    for r in 0..nr {
+        let y = oy + ((nr - 1 - r) as f64) * cell_y;
+        for c in 0..nc {
+            let x = ox + (c as f64) * cell_x;
+            top[r][c] = m.add_vert(Vec3::new(x, y, heights[r][c] * z_scale));
+            bot[r][c] = m.add_vert(Vec3::new(x, y, base));
+        }
+    }
+    for r in 0..nr - 1 {
+        for c in 0..nc - 1 {
+            let (t00, t10, t11, t01) = (top[r][c], top[r][c + 1], top[r + 1][c + 1], top[r + 1][c]);
+            m.add_face(smallvec![t00, t01, t11], op_id, Some("top"));
+            m.add_face(smallvec![t00, t11, t10], op_id, Some("top"));
+            let (b00, b10, b11, b01) = (bot[r][c], bot[r][c + 1], bot[r + 1][c + 1], bot[r + 1][c]);
+            m.add_face(smallvec![b00, b11, b01], op_id, Some("bottom"));
+            m.add_face(smallvec![b00, b10, b11], op_id, Some("bottom"));
+        }
+    }
+    for c in 0..nc - 1 {
+        m.add_face(smallvec![top[0][c], top[0][c + 1], bot[0][c + 1], bot[0][c]], op_id, Some("back"));
+        m.add_face(smallvec![top[nr - 1][c + 1], top[nr - 1][c], bot[nr - 1][c], bot[nr - 1][c + 1]], op_id, Some("front"));
+    }
+    for r in 0..nr - 1 {
+        m.add_face(smallvec![top[r + 1][0], top[r][0], bot[r][0], bot[r + 1][0]], op_id, Some("left"));
+        m.add_face(smallvec![top[r][nc - 1], top[r + 1][nc - 1], bot[r + 1][nc - 1], bot[r][nc - 1]], op_id, Some("right"));
+    }
+    m.ensure_outward_winding();
+    Ok(m)
+}
+
 /// A weighted tensor-product NURBS surface patch from a control grid (`ctrl[v][u]`), sampled
 /// finely enough in `u` and `v` (each on its own) that the chord error stays under `tol`, and
 /// thickened into a closed solid by [`make_sheet`]. `wrap_u` closes the patch round `u` (a periodic

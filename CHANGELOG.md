@@ -100,6 +100,37 @@
   `bench/results/render_2026-12-25.md` with a contact sheet): studio, lit, HDRI, textured stills,
   quick previews and turntable GIFs, matched camera, lights, samples and denoising.
 
+- Language features from upstream Sculta 0.5: comprehension filters (`[e for x in xs if c]`),
+  chained comparisons, list and string slicing, `exp`/`log`/`sign`/`hypot`/`linspace`,
+  `deform("shear")`, `hull()`, `ellipse`/`superellipse`/`lens` outlines, `nurbs_surface()`, helical
+  gears (`gear(..., helix=)`), bevel and fillet profile `shape=`, `chord_tol()` (round parts get
+  enough segments for a chord error you choose), function values (`(p, n) -> expr`) for
+  `uv(fn=)` and `vcolor(fn=)`, and `box_uv()` grain and atlas UVs. Example:
+  `examples/maker/gear-stand.sculpt`.
+
+- Core mesh APIs for Rust users from upstream Sculta 0.5: `boundary::winding_plan`,
+  `box_grid::box_frame`/`sharp_box_grid`, `bridge_loops`, `split_edge_fans`, soft-selection
+  weights (`influence`), quad-ring cuts, per-face inset, island and topology reports, weld,
+  dissolve, bisect and unsubdivide plans.
+- codesculpt-cad: workplanes, joints, analytic trimmed solids (exact volume only where it is
+  exact) and a 2D sketch constraint solver, with MCP tools `cad_resolve_workplane` and
+  `cad_solve_sketch`.
+
+- More file formats: export `.ply` (with vertex colours), `.off`, `.amf`, `.x3d`, `.dae`, `.usda` and
+  `.usdz` (passes `usdchecker --arkit`, opens in AR Quick Look) from the CLI, both MCP servers and
+  the JS API; `load()`, `load_scene()` and `inspect` read `.ply`, `.off` and `.gltf` (with its
+  buffer files, kept below the `.gltf`'s folder and inside `--root`).
+- `codesculpt convert IN OUT [--from UNIT] [--to UNIT] [--scene] [--force]` (native and npm): any
+  mesh file we read to any format we write. An existing OUT needs `--force`, and a `.3mf` that a
+  slicer saved or another program wrote is never replaced, even with `--force`.
+
+- Geometry and data features from upstream Sculta 0.5: `ellipsoid()`, `capsule()`, `merge()` (one
+  mesh without a boolean), `heightfield()` (`.asc` grids or lists), `load_csv()` and `load_json()`
+  (through the same file checks as `load()`), `offset(d)`, `conform()`, seeded `noise()` and
+  `deform("noise")` (same bits native and WASM), `scatter()`, `vcolor(ramp=)`, `| intent()` to mark
+  lint findings as wanted, and A4 PDF blueprints (`--draw x.pdf`). Example:
+  `examples/scene/rock-garden.sculpt`.
+
 ### Fixed
 
 - codesculpt-print never writes over a `.3mf` that a slicer saved or another program wrote

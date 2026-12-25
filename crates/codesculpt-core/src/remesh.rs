@@ -19,10 +19,29 @@ pub fn remesh_voxel(mesh: &PolyMesh, voxel_size: f64, op_id: u32) -> Result<Poly
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err("remesh: empty mesh".into());
     }
+    let diag = mesh.aabb().size().len().max(1e-4);
+    let base_h = if voxel_size > 1e-5 { voxel_size } else { diag / 28.0 };
+    // A grid that lands exactly on a thin feature can give a pinched surface; a slightly finer or
+    // coarser grid (always the same ladder, so the result stays deterministic) usually does not
+    // (from upstream Sculta #760). Without a closed result, the first one is returned.
+    let mut first: Option<Result<PolyMesh, String>> = None;
+    for scale in [1.0, 0.87, 1.13, 0.77] {
+        let res = remesh_voxel_once(mesh, base_h * scale, op_id);
+        if matches!(&res, Ok(out) if MeshInvariants::compute(out).is_valid_solid()) {
+            return res;
+        }
+        if first.as_ref().is_none_or(|f| f.is_err() && res.is_ok()) {
+            first = Some(res);
+        }
+    }
+    first.unwrap_or_else(|| Err("remesh produced an empty surface".into()))
+}
+
+fn remesh_voxel_once(mesh: &PolyMesh, requested_h: f64, op_id: u32) -> Result<PolyMesh, String> {
     let bb = mesh.aabb();
     let sz = bb.size();
     let diag = sz.len().max(1e-4);
-    let mut h = if voxel_size > 1e-5 { voxel_size } else { diag / 28.0 };
+    let mut h = requested_h;
     let max_axis = sz.x.max(sz.y).max(sz.z);
     if max_axis / h > 128.0 {
         h = max_axis / 128.0;

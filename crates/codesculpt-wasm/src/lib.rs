@@ -267,7 +267,8 @@ pub extern "C" fn codesculpt_session_free(id: u32) {
     });
 }
 
-/// Attach an in-memory binary asset (`.glb`, `.obj`, `.stl`) so `load("name")` works inside WASM.
+/// Attach an in-memory asset (`.glb`, `.gltf` and its buffers, `.3mf`, `.obj`, `.stl`, `.ply`, `.off`)
+/// so `load("name")` works inside WASM.
 ///
 /// # Safety
 ///
@@ -544,8 +545,8 @@ pub unsafe extern "C" fn codesculpt_session_tx(
     })
 }
 
-/// Export mesh bytes for format (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`, `svg`, `png`, `html`,
-/// `bambu.3mf`, `studio.png`).
+/// Export mesh bytes for format (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`, `svg`, `pdf`, `png`, `html`,
+/// `bambu.3mf`, `studio.png`, and `ply`, `off`, `amf`, `x3d`, `dae`, `usda`, `usdz`).
 /// `part_len == 0` exports the default merged/latest part.
 ///
 /// # Safety
@@ -596,6 +597,16 @@ pub unsafe extern "C" fn codesculpt_session_export(
         if matches!(ext.as_str(), "html" | "htm") && (scene.stage.camera.is_some() || !scene.stage.lights.is_empty()) {
             // the viewer opens at the script's camera(), its glTF carries the lights
             return match scene.export_part_html_bytes(part_opt.as_deref()) {
+                Ok(bytes) => {
+                    scene.mark_exported();
+                    s.set_ok_bytes(bytes)
+                }
+                Err(e) => s.set_err(e.to_string()),
+            };
+        }
+        if ext == "pdf" {
+            // the A4 blueprint, titled like the native `--draw part.pdf`
+            return match scene.blueprint_pdf_bytes(part_opt.as_deref()) {
                 Ok(bytes) => {
                     scene.mark_exported();
                     s.set_ok_bytes(bytes)
@@ -654,7 +665,7 @@ pub extern "C" fn codesculpt_session_export_scene(id: u32) -> u32 {
 }
 
 /// Export all named scene parts in the requested format (`glb`, `obj`, `stl`, `3mf`, `step`, `stp`, `png`,
-/// `svg`, `html`, `bambu.3mf`, `studio.png`).
+/// `svg`, `pdf`, `html`, `bambu.3mf`, `studio.png`, and `ply`, `off`, `amf`, `x3d`, `dae`, `usda`, `usdz`).
 ///
 /// # Safety
 ///
@@ -1248,7 +1259,7 @@ fn inspect_asset(scene: &Scene, key: &str, yup: Option<bool>, full: bool) -> Res
         }
         (mesh, Vec::new())
     } else {
-        match has_ext("glb").then(|| scene.load_glb_parts(key, yup)) {
+        match (has_ext("glb") || has_ext("gltf")).then(|| scene.load_glb_parts(key, yup)) {
             Some(Ok(parts)) if parts.len() > 1 => {
                 let mut mesh = parts[0].1.clone();
                 for (_, part) in &parts[1..] {
@@ -1296,7 +1307,7 @@ fn inspect_asset(scene: &Scene, key: &str, yup: Option<bool>, full: bool) -> Res
     Ok(report)
 }
 
-/// Inspect a mesh file (`.glb`, `.3mf`, `.obj`, `.stl`) attached with
+/// Inspect a mesh file (`.glb`, `.gltf`, `.3mf`, `.obj`, `.stl`, `.ply`, `.off`) attached with
 /// [`codesculpt_session_insert_asset`], like native `codesculpt inspect --json`; see
 /// [`inspect_asset`]. `key` is the asset name: its extension picks the format and its stem
 /// names the part. `yup`: 0 = as the file says, 1 = `--yup`, 2 = `--no-yup`. `full != 0`
@@ -1330,6 +1341,92 @@ pub unsafe extern "C" fn codesculpt_session_inspect_asset(
         };
         match inspect_asset(scene, &key, yup, full != 0) {
             Ok(report) => s.set_ok_str(report.to_string()),
+            Err(e) => s.set_err(e),
+        }
+    })
+}
+
+/// Parse the JSON options of [`codesculpt_session_convert_load`] and load the input into the
+/// empty `scene` (see `Scene::load_for_convert`).
+fn convert_load(scene: &mut Scene, args: &str) -> Result<serde_json::Value, String> {
+    let a: serde_json::Value = serde_json::from_str(args).map_err(|e| format!("convert options: {e}"))?;
+    let obj = a.as_object().ok_or("convert options: expected a JSON object")?;
+    if let Some(k) = obj.keys().find(|k| !["key", "input", "output", "from", "to", "scene", "yup"].contains(&k.as_str())) {
+        return Err(format!("convert options: unknown key '{k}'"));
+    }
+    let text = |k: &str| -> Result<Option<&str>, String> {
+        match obj.get(k) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(v) => v.as_str().map(Some).ok_or_else(|| format!("convert options: '{k}' must be a string")),
+        }
+    };
+    let flag = |k: &str| -> Result<Option<bool>, String> {
+        match obj.get(k) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(v) => v.as_bool().map(Some).ok_or_else(|| format!("convert options: '{k}' must be true or false")),
+        }
+    };
+    let key = text("key")?.ok_or("convert options: 'key' (the attached input) is required")?;
+    let output = text("output")?.ok_or("convert options: 'output' (the output file name) is required")?;
+    let from = codesculpt_core::Unit::parse(text("from")?.unwrap_or("mm"))?;
+    let to = match text("to")? {
+        Some(t) => codesculpt_core::Unit::parse(t)?,
+        None => from,
+    };
+    let opts = codesculpt_core::convert::ConvertOpts { from, to, scene: flag("scene")?.unwrap_or(false), yup: flag("yup")? };
+    let input = text("input")?.unwrap_or(key);
+    let report = scene.load_for_convert(key, input, output, &opts)?;
+    let mut v = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+    v["format"] = json!(codesculpt_core::convert::output_format(output)?);
+    Ok(v)
+}
+
+/// `codesculpt convert`, step 1: read the attached asset into this new, empty session. `args` is
+/// JSON `{"key", "output", "input"?, "from"?: "mm", "to"?: from, "scene"?: false, "yup"?: bool}`.
+/// The result is the JSON report (`text`, `unit`, `parts`, `notes`, `format`).
+///
+/// # Safety
+///
+/// When `args_len > 0`, `args_ptr` must be valid for reads of `args_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn codesculpt_session_convert_load(id: u32, args_ptr: *const u8, args_len: usize) -> u32 {
+    // SAFETY: Caller upholds the `# Safety` contract for `args_ptr`/`args_len`.
+    let args = match unsafe { read_utf8(args_ptr, args_len) } {
+        Ok(s) => s,
+        Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    STATE.with(|st| {
+        let mut s = st.borrow_mut();
+        let Some(scene) = s.sessions.get_mut(&id) else {
+            return s.set_err(format!("invalid session id {id}"));
+        };
+        match convert_load(scene, &args) {
+            Ok(report) => s.set_ok_str(report.to_string()),
+            Err(e) => s.set_err(e),
+        }
+    })
+}
+
+/// `codesculpt convert`, step 2: the output bytes in `format` (the report's `format`): every
+/// part when `scene != 0`, else the merged part.
+///
+/// # Safety
+///
+/// When `fmt_len > 0`, `fmt_ptr` must be valid for reads of `fmt_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn codesculpt_session_convert_bytes(id: u32, fmt_ptr: *const u8, fmt_len: usize, scene: u32) -> u32 {
+    // SAFETY: Caller upholds the `# Safety` contract for `fmt_ptr`/`fmt_len`.
+    let fmt = match unsafe { read_utf8(fmt_ptr, fmt_len) } {
+        Ok(s) => s,
+        Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    STATE.with(|st| {
+        let mut s = st.borrow_mut();
+        let Some(sc) = s.sessions.get(&id) else {
+            return s.set_err(format!("invalid session id {id}"));
+        };
+        match sc.convert_bytes(&fmt, scene != 0) {
+            Ok(bytes) => s.set_ok_bytes(bytes),
             Err(e) => s.set_err(e),
         }
     })
@@ -1403,6 +1500,28 @@ mod tests {
         // an asset that was never attached is an error, not a file read
         let err = inspect_asset(&scene, "missing.stl", None, false).unwrap_err();
         assert!(err.contains("sandboxed"), "{err}");
+    }
+
+    #[test]
+    fn convert_matches_native_steps() {
+        let mut scene = Scene::new();
+        scene.allow_fs_import = false;
+        scene.insert_asset("two.stl", two_cubes_stl());
+        let r = convert_load(&mut scene, r#"{"key":"two.stl","output":"two.ply","from":"in","to":"mm"}"#).unwrap();
+        assert_eq!((r["format"].as_str(), r["unit"].as_str()), (Some("ply"), Some("mm")), "{r}");
+        assert!(r["text"].as_str().unwrap().starts_with("OK convert 'two.stl' -> 'two.ply' (in -> mm, 1 part)"), "{r}");
+        let bytes = scene.convert_bytes("ply", false).unwrap();
+        let back = codesculpt_core::formats::ply::read_ply(&bytes).unwrap();
+        let vol = MeshInvariants::compute(&back).volume;
+        assert!((vol - 2.0 * 25.4f64.powi(3)).abs() < 1e-3, "{vol}");
+        // a second load into the same session, unknown keys and bad units are errors
+        assert!(convert_load(&mut scene, r#"{"key":"two.stl","output":"b.off"}"#).unwrap_err().contains("new session"));
+        let mut fresh = Scene::new();
+        fresh.allow_fs_import = false;
+        fresh.insert_asset("two.stl", two_cubes_stl());
+        assert!(convert_load(&mut fresh, r#"{"key":"two.stl","output":"b.off","force":true}"#).unwrap_err().contains("unknown key 'force'"));
+        assert!(convert_load(&mut fresh, r#"{"key":"two.stl","output":"b.off","from":"yd"}"#).is_err());
+        assert!(convert_load(&mut fresh, r#"{"key":"two.stl","output":"b.png"}"#).unwrap_err().contains("codesculpt render"));
     }
 
     #[test]

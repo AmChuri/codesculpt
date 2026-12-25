@@ -2480,9 +2480,10 @@ pub fn export_mesh_bytes(mesh: &PolyMesh, ext: &str) -> Result<Vec<u8>, String> 
 
 /// Export by extension string into memory bytes for a model authored in `unit`.
 ///
-/// - `3mf` / `step` / `stp`: coordinates are kept in model units and the unit is declared in the file.
-/// - `glb`: glTF is defined in metres, so positions are scaled from `unit` to metres.
-/// - `obj` / `stl`: no unit field exists; coordinates are written in model units (slicers read STL as mm).
+/// - `3mf` / `step` / `stp` / `dae` / `usda` / `usdz`: coordinates are kept in model units and the unit is declared in the file.
+/// - `glb` / `x3d`: the formats are defined in metres, so positions are scaled from `unit` to metres.
+/// - `amf`: written in millimetres (declared), the unit slicers assume.
+/// - `obj` / `stl` / `ply` / `off`: no unit field exists; coordinates are written in model units (slicers read STL as mm).
 pub fn export_mesh_bytes_with_unit(mesh: &PolyMesh, ext: &str, unit: Unit) -> Result<Vec<u8>, String> {
     match ext.trim_start_matches('.').to_lowercase().as_str() {
         "glb" => write_glb_bytes_with_unit(mesh, true, unit),
@@ -2490,6 +2491,7 @@ pub fn export_mesh_bytes_with_unit(mesh: &PolyMesh, ext: &str, unit: Unit) -> Re
         "stl" => write_stl_binary_bytes(mesh),
         "3mf" => write_3mf_bytes_with_unit(mesh, unit),
         "step" | "stp" => write_step_bytes_with_unit(mesh, unit),
+        "pdf" => crate::render::render_blueprint_pdf_bytes_with_unit(mesh, "codesculpt_part", unit),
         "html" | "htm" => {
             // The viewer draws material colours only, so textured parts show their maps' mean colour.
             let plain = crate::texture::without_textures(mesh);
@@ -2506,10 +2508,13 @@ pub fn export_mesh_bytes_with_unit(mesh: &PolyMesh, ext: &str, unit: Unit) -> Re
             )
             .into_bytes())
         }
-        other => Err(format!(
-            "unsupported export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .html){}",
-            export_route_hint(other)
-        )),
+        other => crate::formats::write_mesh(mesh, other, unit, "codesculpt_mesh").unwrap_or_else(|| {
+            Err(format!(
+                "unsupported export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .html, {}){}",
+                crate::formats::EXPORT_LIST,
+                export_route_hint(other)
+            ))
+        }),
     }
 }
 
@@ -2591,14 +2596,15 @@ pub(crate) fn write_named_blend_with_unit(
     write_blend_from_glb_bytes(&glb_bytes, path)
 }
 
-/// Export by extension (.glb, .obj, .stl, .3mf, .step, .stp, and .blend on native),
-/// treating model coordinates as metres.
+/// Export by extension (.glb, .obj, .stl, .3mf, .step, .stp, the [`crate::formats`] extensions,
+/// and .blend on native), treating model coordinates as metres.
 pub fn export_mesh(mesh: &PolyMesh, path: &Path) -> Result<(), String> {
     export_mesh_with_unit(mesh, path, Unit::Meter)
 }
 
-/// Export by extension (.glb, .obj, .stl, .3mf, .step, .stp, and .blend on native)
-/// for a model authored in `unit` (see [`export_mesh_bytes_with_unit`] for per-format behaviour).
+/// Export by extension (.glb, .obj, .stl, .3mf, .step, .stp, the [`crate::formats`] extensions,
+/// and .blend on native) for a model authored in `unit` (see [`export_mesh_bytes_with_unit`] for
+/// per-format behaviour).
 pub fn export_mesh_with_unit(mesh: &PolyMesh, path: &Path, unit: Unit) -> Result<(), String> {
     export_mesh_with_name(mesh, path, unit, "codesculpt_mesh")
 }
@@ -2623,13 +2629,17 @@ pub(crate) fn export_mesh_with_name(
         "html" | "htm" => std::fs::write(path, export_mesh_bytes_with_unit(mesh, "html", unit)?).map_err(|e| e.to_string()),
         #[cfg(not(target_arch = "wasm32"))]
         "blend" => write_named_blend_with_unit(mesh, path, unit, name),
+        other if crate::formats::is_export_ext(other) => {
+            std::fs::write(path, export_mesh_bytes_with_unit(mesh, other, unit)?).map_err(|e| format!("create {}: {e}", path.display()))
+        }
         _ => {
             #[cfg(not(target_arch = "wasm32"))]
             let supported = ".glb, .obj, .stl, .3mf, .step, .html, .blend";
             #[cfg(target_arch = "wasm32")]
             let supported = ".glb, .obj, .stl, .3mf, .step, .html";
             Err(format!(
-                "unsupported export extension '.{ext}' (supported: {supported}){}",
+                "unsupported export extension '.{ext}' (supported: {supported}, {}){}",
+                crate::formats::EXPORT_LIST,
                 export_route_hint(&ext)
             ))
         }

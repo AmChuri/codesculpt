@@ -27,6 +27,10 @@ const FILE_CALLS = new Map([
   ["trace", { kw: ["path", "file"], pos: true }],
   ["outline", { kw: ["path", "file"], pos: true }],
   ["heightmap", { kw: ["path", "file"], pos: true }],
+  // data readers; heightfield([[...]]) with a list reads no file
+  ["load_csv", { kw: ["path", "file"], pos: true }],
+  ["load_json", { kw: ["path", "file"], pos: true }],
+  ["heightfield", { kw: ["source", "path", "file"], pos: true }],
   // a name without a dot is a built-in pattern ("knurl", "weave"), not a file
   ["displace", { kw: ["image", "pattern"], pos: true, file: (p) => p.includes(".") }],
   // font="pixel" is the built-in block font
@@ -238,4 +242,41 @@ export function explainAssetError(msg, unread) {
 export function readFailure(err, where) {
   if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return `no such file${where ? ` in ${where}` : ""}`;
   return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * The buffer files a `.gltf` (its JSON `bytes`) reads, as the engine looks them up: each relative
+ * `uri`, percent-decoded, with `/` separators and no leading `./` (core `formats::gltf::buffer_path`).
+ * `data:` URIs are inside the JSON already; a uri the engine refuses (empty, a scheme or drive, an
+ * absolute path, `..`) is left out, and the engine says why when it reads the file.
+ */
+export function gltfBufferPaths(bytes) {
+  let json;
+  try {
+    json = JSON.parse(Buffer.from(bytes).toString("utf-8"));
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const b of Array.isArray(json?.buffers) ? json.buffers : []) {
+    const uri = b?.uri;
+    if (typeof uri !== "string" || !uri || uri.startsWith("data:")) continue;
+    if (uri.includes("://") || uri.split(/[/\\]/)[0].includes(":")) continue;
+    let path;
+    try {
+      path = decodeURIComponent(uri).replace(/\\/g, "/");
+    } catch {
+      continue;
+    }
+    if (path.startsWith("/") || path.includes("\0") || path.split("/").includes("..")) continue;
+    path = path.replace(/^(?:\.\/)+/, "");
+    if (path && !out.includes(path)) out.push(path);
+  }
+  return out;
+}
+
+/** The asset key of buffer `rel` next to the `.gltf` keyed `key` (core `formats::gltf::sibling_key`). */
+export function gltfSiblingKey(key, rel) {
+  const cut = Math.max(key.lastIndexOf("/"), key.lastIndexOf("\\"));
+  return cut >= 0 ? `${key.slice(0, cut)}/${rel}` : rel;
 }

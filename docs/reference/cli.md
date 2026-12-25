@@ -14,10 +14,11 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `eval` | Yes | Yes | Evaluate a script from a file path or stdin (`-` or omitted), print observation, and optionally export mesh, PNG, or SVG. |
 | `lint` | Yes | Yes | Evaluate a script and run deterministic Layer A craftsmanship lint + pairwise assembly contact graph. |
 | `render` | Yes | Yes | Evaluate a script and render a software PNG preview (`--out preview.png` required; pass `--scene` for all parts). |
-| `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic SVG blueprint (`--out blueprint.svg` required; pass `--scene` for all parts). |
+| `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic blueprint: SVG, or an A4 PDF page for a `.pdf` path (`--out blueprint.svg` or `--out blueprint.pdf` required; pass `--scene` for all parts). |
 | `spec` | Yes | Yes | Print the compiled `CodeSculpt-Pipe` or `CodeSculpt-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
 | `view` | Yes | No | Build one self-contained HTML 3D viewer page from `.sculpt`, `.glb`, `.3mf`, `.stl` and `.obj` files (see [`view`](#view)). |
-| `inspect` | Yes | Yes | Print the size, volume, watertightness and features of a `.glb`, `.3mf`, `.obj` or `.stl` file (see [`inspect`](#inspect)). |
+| `inspect` | Yes | Yes | Print the size, volume, watertightness and features of a `.glb`, `.gltf`, `.3mf`, `.obj`, `.stl`, `.ply` or `.off` file (see [`inspect`](#inspect)). |
+| `convert` | Yes | Yes | Convert a mesh file to another format, optionally changing its unit (see [`convert`](#convert)). |
 | `from-blender` | Yes | No | Convert a Blender `.blend` scene into a readable `.sculpt` script using a local Blender (see [`from-blender`](#from-blender)). |
 | `slice` | Yes | No | Slice a `.sculpt`, `.3mf` or `.stl` with an installed OrcaSlicer, Bambu Studio or PrusaSlicer, headless, and print the time, grams per filament slot, colour changes and layers (see [`slice`](#slice)). |
 | `doctor` | Yes | No | Check this install offline: version, customizer pages, `CODESCULPT_MCP_ROOT`, and where Blender, a slicer and Node.js are (see [`doctor`](#doctor)). |
@@ -42,7 +43,7 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `--smooth <deg>` | `35` | Yes | Yes | Auto-smooth angle for parts that never call `smooth()` / `flat()` (`0` = flat). A script `smooth(...)` / `flat()` statement overrides it. |
 | `--obj-up <y\|z>` | `z` | Yes | No (put `obj_up("y")` in the script) | Up axis of `.obj` exports. `y` writes `(x, y, z) -> (x, z, -y)` with a `# up: Y` line, for Blender, three.js and other tools that read OBJ as Y-up; `z` writes the model as it is (`# up: Z`). A script `obj_up(...)` statement overrides it, and works in every build. |
 | `--scene` | Disabled | Yes | Yes | Export/render/draw ALL named parts together (`.glb`/`.blend` nodes, multi-object `.obj`/`.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg`). Without `--scene`, only the last-modified part exports (a stderr `NOTE:` warns when `parts > 1`); a scene of only `inst()` instances exports all of them. |
-| `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge), a multi-colour slicer project for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura (`.bambu.3mf`, prints `NOTE: bambu slots: ...` on stderr), a self-contained HTML viewer (`.html`), a path-traced studio photo (`.studio.png`), a preview (`.png`) or the engineering blueprint (`.svg`, as `--draw`). Repeat `--out` to write several files in one run; the same path twice is an error (exit `2`). |
+| `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.obj`, `.stl`, `.3mf`, `.step`, `.ply`, `.off`, `.amf`, `.x3d`, `.dae`, `.usda`, `.usdz`, `.blend` via Blender bridge), a multi-colour slicer project for Bambu Studio, OrcaSlicer, PrusaSlicer and Cura (`.bambu.3mf`, prints `NOTE: bambu slots: ...` on stderr), a self-contained HTML viewer (`.html`), a path-traced studio photo (`.studio.png`), a preview (`.png`) or the engineering blueprint (`.svg` or an A4 `.pdf`, as `--draw`). Repeat `--out` to write several files in one run; the same path twice is an error (exit `2`). |
 | `--render <path.png>` | None | Yes | Yes | Render PNG preview alongside `eval`. Edges sharper than 30.5 deg get a crease line (22 deg on `flat()` parts), the same from every view. A path ending in `.studio.png` renders a path-traced studio still instead. Give `--render` once. |
 | `--render <path.gif\|path.y4m>` | None | Yes | No | For an [animated script](language-and-formats.md#animation) (`animate()`, `--frames` or `--turntable`), write the clip: `.gif` is a looping GIF from the preview renderer, `.studio.gif` a path-traced GIF, `.y4m` / `.studio.y4m` uncompressed YUV4MPEG2 4:2:0 video, and `.png` / `.studio.png` numbered frames (`x_0000.png`, ...). `--out` takes the same paths. Prints frame 0's summary and one `ANIM: 48 frames @ 24 fps (2.0 s) -> clip.gif 110 KB in 0.3 s` line; model files from `--out` hold frame 0. A failing frame stops the run with `ERR: animation: frame N (t=... s): ...` (exit `1`). |
 | `--frames <N>` | Script's `animate()`, else `1` | Yes | No | Frames in the clip (1-3000). Wins over `animate(frames=)`. `--frames` alone animates a script without `animate()`; the time variables `t`, `frame`, `frames`, `fps` move with it. |
@@ -53,7 +54,7 @@ For a task-oriented walk-through of the maker outputs (`.bambu.3mf`, `.html`, `.
 | `--view <view>` | `auto` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`, or `camera` (the script's `camera()`). The default `auto` is the script's `camera()` when it has one, else `quad`. For `.studio.png` the camera is `iso`, `front`, `back`, `left`, `right` or `top` (other names, including `quad`, give `iso`); without `--view` a script `camera()` is used. A named `--view` always wins over the script's camera. The `.png` through a camera is one `size` x 7/9 `size` picture. Clips (`.gif`, `.y4m`, numbered `.png`) use the script's `camera()` too, else `iso` (`quad` gives `iso`). |
 | `--size <px>` | `512` | Yes | Yes | Output PNG dimension in pixels (`quad` renders 4-view preview at `size`). For `.studio.png` it sets the width; the height is 7/9 of it (default 900 x 700). Clips default to 480 (`.gif`: 480 x 480, `.studio.gif`: 480 x 373). |
 | `--mode <section\|wire\|scale>` | None | Yes | No | Native PNG critique mode. `section` cuts at the view bounding-box mid-plane, `wire` renders clay plus hidden-line edges with a density guard, and `scale` draws an orthographic ruler with model-unit labels. |
-| `--draw <path.svg>` | None | Yes | Yes | Emit 3-view orthographic SVG engineering drawing. |
+| `--draw <path.svg\|path.pdf>` | None | Yes | Yes | Emit the 3-view orthographic engineering drawing as SVG, or as one A4 landscape PDF page (vector lines, Courier text) for a `.pdf` path. |
 | `--print [PRINTER[/MATERIAL]]` | Off; `a1/pla` when given without a value | Yes | No | Append one `PRINT` line that checks every part on the plate for printing: overhangs, unsupported ceilings, long bridges, thin walls, bed fit, floating parts and gaps that may fuse. Also `--print=p1s/petg`. With `--json` the result is a `print` object (`ok`, `line`, `issues`, `notes`). A script with no `units()` and no `--unit` (so 1.0 = 1 m) gets `fix: no units() set, so 1.0 = 1 m; add units("mm") (or --unit mm) for print parts` at the start of the line and as `fix` in the JSON. Only for `eval`; an unknown printer or material is exit `2`. See [Check that a model will print](../how-to/print-and-share.md#check-that-a-model-will-print---print). |
 | `--` | None | Yes | Yes | Ends the options: the next argument is the script file even if it starts with `-` (`codesculpt eval --strict -- -draft.sculpt`). Also for `lint`, `render` and `draw`; only one file may follow. |
 | `[file\|-]` | stdin | Yes | Yes | Script file path; reads stdin when omitted or `-`. |
@@ -83,8 +84,8 @@ The default `quad` shows front, right, top and isometric views. When a projected
 
 ### `draw`
 
-- Native: `codesculpt draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
-- WASM: `codesculpt draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
+- Native: `codesculpt draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg|blueprint.pdf [file|-]`
+- WASM: `codesculpt draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg|blueprint.pdf [file|-]`
 
 ### `spec`
 
@@ -106,14 +107,27 @@ The default `quad` shows front, right, top and isometric views. When a projected
 
 ### `inspect`
 
-- Both CLIs: `codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] FILE.(glb|3mf|obj|stl)`
+- Both CLIs: `codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] FILE.(glb|gltf|3mf|obj|stl|ply|off)`
 - Loads the file as one mesh in `--unit` (default `m`) and prints its invariants (vertices, faces, watertight, non-manifold and boundary edges, genus, volume, bounding box) and features (size, symmetry, wall thickness).
-- `.glb` and `.3mf` are converted from the unit they carry; `.obj` and `.stl` are read as `--unit`.
-- `--yup` / `--no-yup` override the up axis of a `.glb` or `.obj`, as `load(..., yup=)` does: `--yup` turns a Y-up file onto Z, `--no-yup` reads it as written. Without either, a `.glb` follows glTF (Y-up, legacy CodeSculpt Z-up files detected) and an `.obj` follows its `# up:` comment, else Z-up. On `.stl` and `.3mf` (always Z-up) they have no effect and print a `WARN:` line on stderr.
+- `.glb`, `.gltf` and `.3mf` are converted from the unit they carry; `.obj`, `.stl`, `.ply` and `.off` are read as `--unit`. A `.gltf` reads its buffers from `data:` URIs or from files next to it (or below its folder).
+- `--yup` / `--no-yup` override the up axis of a `.glb` or `.obj`, as `load(..., yup=)` does: `--yup` turns a Y-up file onto Z, `--no-yup` reads it as written. Without either, a `.glb` follows glTF (Y-up, legacy CodeSculpt Z-up files detected) and an `.obj` follows its `# up:` comment, else Z-up. On `.stl`, `.3mf`, `.ply` and `.off` (always Z-up) they have no effect and print a `WARN:` line on stderr.
 - A `.3mf` is read with every build item placed by its transform. A multi-plate Bambu Studio or OrcaSlicer project is read plate by plate, each plate moved back onto the bed and the plates laid left to right (bed width + 20 mm apart), with a `NOTE:` line (`plates` in `--json`). In a script, `load("x.3mf", plate=N)` reads one plate.
 - Planes and cylinders are searched only on meshes up to 300,000 faces: on a bigger mesh (a scan, a full slicer plate) that search takes minutes, so it is skipped and a `NOTE:` line (`features.skipped` in `--json`) says so. Size, symmetry and wall thickness are still measured. `--full` searches anyway (a 4.85M-triangle plate: about 9 s bounded, 2.5 min with `--full`).
 - `--json` prints one JSON object (`ok`, `unit`, `invariants`, `features`, `text`).
 - The npm CLI prints the same report. It reads the file itself (up to 256 MiB; `.glb`, `.obj` and `.stl` up to 32 MiB, as native) and hands it to the WASM engine; its `elapsed_ms` counts the inspection, not the file read. A missing or unreadable file prints `ERR: cannot read 'FILE': ...` (exit `1`).
+
+### `convert`
+
+- Both CLIs: `codesculpt convert IN.(glb|gltf|3mf|obj|stl|ply|off) OUT.(glb|obj|stl|3mf|bambu.3mf|step|ply|off|amf|x3d|dae|usda|usdz|html) [--from mm|cm|m|um|in|ft] [--to UNIT] [--scene] [--yup|--no-yup] [--force]`
+- Reads `IN` and writes `OUT` in the format of its extension, then prints `OK convert 'IN' -> 'OUT' (unit, N parts)` and one summary line per part.
+- `--from` (default `mm`) is the unit of the numbers in a file without a unit (`.stl`, `.obj`, `.ply`, `.off`). `.glb`, `.gltf`, `.3mf` and `.blend` (native only) carry their own unit, which is used; a `--from` other than `mm` on them prints a `NOTE:`.
+- `--to` (default: `--from`) is the unit of the output: `codesculpt convert part.stl part.stl --from in --to mm` scales by 25.4; `codesculpt convert part.stl part.usdz --to m` writes a USD stage in metres.
+- `--scene` keeps every part: the nodes of a `.glb` / `.gltf` (with their parent nodes as `group()` paths) or the objects of a `.3mf` (every plate). Without it, the file becomes one part named after it.
+- `--yup` / `--no-yup`: as for `inspect` (only `.glb`, `.gltf` and `.obj`).
+- An existing `OUT` is kept unless `--force` (`ERR: 'OUT' exists; pass --force to replace it`, exit `1`). An existing `.3mf` that CodeSculpt did not write, or that a slicer has saved since, is never replaced, with or without `--force`.
+- Open meshes are converted as they are (no watertight check), so a scan or an open surface keeps its shape. The size limits of `load()` still apply.
+- Exit codes: `0` written, `1` read or write error or refused overwrite, `2` usage error (wrong number of files, unknown flag or unit, an output extension `convert` does not write).
+- The npm CLI does the same with the WASM engine; it reads the input (and a `.gltf`'s buffer files) itself.
 
 ### `from-blender`
 
@@ -244,6 +258,7 @@ The printability check [`eval --print`](../how-to/print-and-share.md) (and the o
 | Script `camera()`, `light()`, `lights()`, `world()` | Yes | Yes | The same renderers and `.glb` writer. `world(hdri="x.hdr")` reads the file like `load()` (WASM: a quoted path in the call). |
 | CLI `--mode section\|wire\|scale` PNG critique modes | Yes | No | Native CLI only; MCP, WASM, and server APIs remain unchanged. |
 | `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.png`, `.svg` | Yes | Yes | Identical exporters and software rasterizer. |
+| `.ply`, `.off`, `.amf`, `.x3d`, `.dae`, `.usda`, `.usdz` outputs; `.gltf`, `.ply`, `.off` inputs; `convert` | Yes | Yes | Same writers and readers. |
 | `.bambu.3mf`, `.html`, `.studio.png` outputs | Yes | Yes | Same exporters. The WASM studio render runs on one core, so it is slower. |
 | Several `--out` files, `--terse`, `--spp` | Yes | Yes | |
 | Local files a script names: `load`/`import`/`load_scene`/`load_solid`, `trace`, `outline`, `heightmap`, `displace("x.png")`, `text3d(font=)` | Yes | Yes (Node CLI/MCP) | Relative paths start from the script's folder (stdin: the current folder); the MCP server reads inside `--root` only. WASM reads a path only when it is a quoted string in the call, not one held in a variable. `--no-fs` reads none. |

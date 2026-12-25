@@ -16,8 +16,17 @@ CodeSculpt forked, and what is worth bringing over.
 
 **Guard allows (reviewed, used by the CI `--tree` scan):**
 `secret-env:crates/codesculpt-mcp/src/remote/config.rs`. The hosted MCP server (`codesculpt-mcp --http`) reads its own
-optional bearer token from `CODESCULPT_MCP_TOKEN`. Reviewed 2026-12-25 in merge `9205966`. Any new `--allow` in
+optional bearer token from `CODESCULPT_MCP_TOKEN`. Reviewed 2026-12-25 in merge `9205966`. `blob:crates/codesculpt-cli/tests/cli_convert_formats.rs` and
+`blob:tests/npm_smoke.mjs`: each builds one `data:application/octet-stream;base64,` URI at run time from a
+168-byte test cube (glTF inline buffers); no encoded payload is stored. Reviewed 2026-12-25 in merge
+`5a6f9ee`. Any new `--allow` in
 `.github/workflows/ci.yml` gets a line here.
+
+**Own-code BLOCK reviews (not upstream):** formats merge `5a6f9ee`, 2026-12-25: npm-bin on
+`bin/codesculpt.mjs` (`convert`), `bin/codesculpt-mcp.mjs` and `bin/local-assets.mjs` (glTF buffer
+files) read line by line: no network, no spawn, no new dependency; buffer paths refuse schemes,
+absolute paths and `..`, and MCP checks each against `--root`. The two `blob` findings are test-only
+`data:` URIs built from a 168-byte cube.
 
 Next check: `git fetch upstream && git log --oneline --first-parent 1c43ab1..upstream/main`, then
 issues numbered above #929 (`gh issue list -R wrong-nebula/sculta --state all`). Upstream takes
@@ -95,6 +104,33 @@ needs a design review for the hosted multi-user MCP first).
   our own code (`04842be`): guard BLOCK npm-bin, reviewed line by line on 2026-12-25: fixed text only,
   no file reads, no spawn, no network; resource URIs map to spec topics only.
 - Ours on top: `685f5d9` puts every codesculpt-print `.3mf` write behind `overwrite_guard::check`.
+
+
+**Language features** (merge `7659bab`, 2026-12-25), author wrong-nebula, committer Amay:
+`7b091fa` as `af59408` (guard REVIEW: upstream grammar; our own GBNF lines written, none taken),
+`e7f914b` as `63f1d4f`, `7aabf02` as `8d1557d`, `88c2e18` as `84d5f6f`. Skipped: things we already
+have (ternary, `and`/`or`/`not`, `lerp`, `rrect`, `smoothstep`, planar revolve), upstream's Catmull-Rom
+`spline()` (we keep ours), CLI `--chord-tol` (no npm parity), open sheets (strict model), #822
+smooth_spans (no spans here), the op-cache bypass (no op cache), and every upstream test file (ours
+are written new).
+
+
+**Core APIs and CAD** (merge `74b4a69`, 2026-12-25), author wrong-nebula, committer Amay:
+`6450cdc` as `346ecc1` (our `repair()` hunk and the taper refactor skipped), `86ea55b` as `c99f5ab`
+(#901 `CornerSample` skipped: type absent), `3035ff4` as `a2f5408` (upstream's bounding-box "exact"
+volume replaced: it was wrong for L-brackets and crossing bores), `f761697` as `4947b89` with the
+sketch solver only: guard BLOCK `.github/workflows/server-release.yml` and REVIEW spawn in `python/`
+not taken, nor `flake.nix`, `packaging/` or `python/`.
+Not ported (BLOCK, needs a decision): `be371b8` (new crates sculta-sheet and sculta-fem).
+
+**Geometry and IO** (merge of `port-050-geom`, 2026-12-25), author wrong-nebula, committer Amay:
+`058d7f4` as `5b72046` (our camera/lights/turntable kept; upstream's not taken), `12e53c6` as `a6d1233`
+(guard REVIEW: upstream's serde_json move into the lang crate not taken; JSON parsed in core; our
+own PDF writer; gear internal/bevel/worm, `texture=` and the TTF parser not taken), `af60582` as `9c653d8`
+(`**` came with the language port; `load(union=true)`, repeatable `--render`/`--draw` and clamp
+warnings not taken). Own npm commit `c705a3f` (guard BLOCK npm-bin): reviewed line by line, `.pdf`
+for `--draw` and three data readers passed through the existing root checks; no spawn, network or
+dependency.
 
 ---
 
