@@ -9,7 +9,7 @@ Exact interface contracts verified against `AmChuri/codesculpt` `v0.7.0` (`crate
 - **Frame limit** (native server): a single request line larger than 16 MiB is rejected with JSON-RPC error `-32600`; the rest of the line is drained and the session stays usable.
 - **Protocol version**: `"2024-11-05"`.
 - **Server identity**: `{ "name": "codesculpt-mcp", "version": "0.7.0" }`.
-- **Supported methods**: `initialize`, `ping`, `tools/list`, `tools/call`.
+- **Supported methods**: `initialize`, `ping`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get`, `resources/list`, `resources/read` (see [Prompts and resources](#mcp-prompts-and-resources)).
 - **Token cost**: the four tool definitions are about 1,400 `o200k` tokens: 1,396 for the native `codesculpt-mcp` and 1,356 for the npm server, which has no `print` argument (compact JSON of the `tools/list` result, counted with tiktoken `o200k_base` on 2026-12-25). 906 of them are the `CodeSculpt-Pipe` spec that `eval`'s description embeds (`codesculpt spec`); topic specs load on demand through `inspect({ topic })`.
 - **File-access roots (opt-in)**: start either server with `--root DIR` (repeatable) or `CODESCULPT_MCP_ROOT=DIR[:DIR]` to confine `eval.out`, `export.path`/`paths`, and `load()`/`import()` files to those folders. Symlinks (including dangling links) are resolved and `..` is collapsed before the check; a request with any path outside the roots is refused whole, before anything is written. A relative path resolves against the server's working folder; a server started outside every root (as MCP clients often start it) works in the first root, so `out: ["b.glb"]` writes `<root>/b.glb`. Without a root the servers keep their unrestricted behaviour. The native `codesculpt-mcp`, `codesculpt-print --mcp` and `codesculpt-cad --mcp` exit 2 when a root is blank, a `--root` has no folder, or a root is not an existing folder. Recommended whenever an agent can be steered by untrusted content.
 - **Same roots for `codesculpt-print --mcp` and `codesculpt-cad --mcp`**: both accept the same `--root DIR` / `CODESCULPT_MCP_ROOT` and apply it to every file a tool reads or writes: `input` files, `out` and `heatmap_out`, and `load()`/`import()` inside scripts. Any argument after `--mcp` other than `--root` is a usage error (exit 2), so a typo cannot start an unrestricted server.
@@ -25,10 +25,25 @@ Exact interface contracts verified against `AmChuri/codesculpt` `v0.7.0` (`crate
 
 Both servers reject unknown arguments and incorrect types before executing the tool. For example, `"scene": "true"` returns `ERR: 'scene' must be a boolean, got "true"`. Omit optional settings or pass `null` to use their defaults. For exports, choose either a named `part` or `scene: true`. A failed argument check leaves the scene and output files unchanged.
 
+### MCP prompts and resources
+
+Both servers, and the hosted one, also offer prompts and resources. They are not tools, so `tools/list` and its token cost stay the same; a client shows them only when the user picks one.
+
+| Prompt | Arguments (all optional) | What it asks for |
+| --- | --- | --- |
+| `print-part` | `part` (what to make), `printer` (default `a1`) | A part in millimetres standing on z = 0, its requirements as `expect()` lines (size, wall, on the bed, `printable=`), evaluated until `WT=ok NM=0` and `EXPECT n/n ok`, then a `.bambu.3mf` and a `.png` preview. |
+| `fit-parts` | `parts`, `fit` (`press`, `snug`, `slip` (default), `loose`) | Parts that fit together after printing: the joint recipes or `fit()` clearances, `expect(a, fits=b, clearance=...)` checked assembled, then laid flat and exported together. |
+| `review-model` | `part` (default every part) | `inspect(lint=true)`, a quad and an iso picture, and a look for wrong proportions, floating pieces or missing holes before the final export. |
+
+`prompts/get` with another name, an argument the prompt does not have, or a non-string value is error `-32602`.
+
+Resources: `codesculpt://spec` is the `CodeSculpt-Pipe` spec (the text of `codesculpt spec`), and `codesculpt://spec/<topic>` is one topic of `inspect({ topic })`: `maker`, `deform`, `curves`, `uv`, `remesh`, `scene`, `expect`, `params`, `anim` (`mimeType` `text/plain`). These are compiled into the server: `resources/read` serves only those URIs and answers every other one, a `file://` URI or a path included, with error `-32002`, so a resource never reads a file, inside a `--root` or not.
+
 ## MCP over HTTP (`codesculpt-mcp --http`)
 
 - **Transport**: MCP Streamable HTTP on `/mcp` (`POST` JSON-RPC, answered as JSON or, for clients that accept only `text/event-stream`, one SSE event; `GET` 405; `DELETE` ends the session). Sessions via the `Mcp-Session-Id` header.
 - **Protocol versions**: `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` (an unknown requested version is answered with the newest).
+- **Prompts and resources**: the same as stdio (above). A download link is not a resource: `resources/read` refuses it like any other URI; fetch it with `GET`.
 - **Tools**: the four tools above, same descriptions and handlers, plus `upload { name, data? }`. Paths are file names; files come back as download links (`GET /dl/<id>/<name>`, 15 min), small ones also as embedded resources, PNG previews inline. `load()` reads only uploaded files and the built-in `flower.png` and `mandala.svg`.
 - **Limits**: body 16 MiB, 30 s per call (then the session's scene is reset), 500,000 faces per session, 64 sessions with a 30 min idle TTL and LRU eviction, 600 requests per minute per IP, optional bearer token. All configurable; see [How to run CodeSculpt as a remote MCP server](../how-to/remote-mcp.md).
 

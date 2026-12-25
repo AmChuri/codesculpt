@@ -30,6 +30,10 @@ pub struct Export3mfOptions {
     pub modifier_parts: Vec<String>,
     /// Whether to render and embed the 256x256 `Metadata/plate_1.png` thumbnail (default `true`).
     pub include_thumbnail: bool,
+    /// Optional bed-placement translation `[tx, ty, tz]` in mm written as a 3MF `<item transform="..."/>`
+    /// attribute so the exported `.3mf` preserves the exact checked pose (#876).
+    #[serde(default)]
+    pub build_transform_mm: Option<[f64; 3]>,
 }
 
 impl Default for Export3mfOptions {
@@ -41,6 +45,7 @@ impl Default for Export3mfOptions {
             nozzle_mm: None,
             modifier_parts: Vec::new(),
             include_thumbnail: true,
+            build_transform_mm: None,
         }
     }
 }
@@ -1012,9 +1017,20 @@ fn export_3mf_parts(
         });
     }
 
+    let build_shift = options
+        .build_transform_mm
+        .filter(|t| t[0].abs() + t[1].abs() + t[2].abs() > 1e-9);
     model_xml.push_str("</resources><build>");
     for asm in &assemblies {
-        let _ = write!(model_xml, r#"<item objectid="{}"/>"#, asm.asm_obj_id);
+        if let Some([tx, ty, tz]) = build_shift {
+            let _ = write!(
+                model_xml,
+                r#"<item objectid="{}" transform="1 0 0 0 1 0 0 0 1 {:.6} {:.6} {:.6}"/>"#,
+                asm.asm_obj_id, tx, ty, tz
+            );
+        } else {
+            let _ = write!(model_xml, r#"<item objectid="{}"/>"#, asm.asm_obj_id);
+        }
     }
     model_xml.push_str("</build></model>");
 
@@ -1157,11 +1173,14 @@ fn export_3mf_parts(
         .map_err(|e| PrintError::Export(e.to_string()))?;
 
     // Step 7: Metadata/plate_1.json
+    let shift_vec = build_shift
+        .map(Vec3::from_array)
+        .unwrap_or(Vec3::ZERO);
     let mut full_bb = Aabb::empty();
     for asm in &assemblies {
         if asm.bbox.is_valid() {
-            full_bb.include(asm.bbox.min);
-            full_bb.include(asm.bbox.max);
+            full_bb.include(asm.bbox.min + shift_vec);
+            full_bb.include(asm.bbox.max + shift_vec);
         }
     }
     let bbox_objects: Vec<serde_json::Value> = assemblies
@@ -1171,10 +1190,10 @@ fn export_3mf_parts(
                 "id": asm.asm_obj_id,
                 "name": asm.part_name,
                 "bbox": [
-                    asm.bbox.min.x,
-                    asm.bbox.min.y,
-                    asm.bbox.max.x,
-                    asm.bbox.max.y
+                    asm.bbox.min.x + shift_vec.x,
+                    asm.bbox.min.y + shift_vec.y,
+                    asm.bbox.max.x + shift_vec.x,
+                    asm.bbox.max.y + shift_vec.y
                 ],
                 "layer_height": layer_h,
                 "area": asm.area_mm2
@@ -1654,6 +1673,37 @@ pub(crate) mod tests {
             assert!(e.comp_size > 0);
             assert_eq!(zip_crc32(&e.data), e.crc);
         }
+    }
+
+    #[test]
+    fn build_transform_moves_the_item_and_keeps_the_application_marker() {
+        let b = make_box(20.0, 20.0, 20.0, 1);
+        let printer = get_printer("bambu_a1").unwrap();
+        let mat = get_material("PLA").unwrap();
+        let model_of = |opts: &Export3mfOptions| {
+            let bytes = export_3mf_bytes(&b, printer, mat, opts).unwrap();
+            let entries = parse_and_verify_zip(&bytes);
+            let model = String::from_utf8(entries["3D/3dmodel.model"].data.clone()).unwrap();
+            let plate = String::from_utf8(entries["Metadata/plate_1.json"].data.clone()).unwrap();
+            (model, plate)
+        };
+        let plain = Export3mfOptions { include_thumbnail: false, ..Default::default() };
+        let (model, _) = model_of(&plain);
+        assert!(model.contains(r#"<metadata name="Application">codesculpt-print</metadata>"#));
+        assert!(!model.contains("transform="), "no shift, no transform");
+        // a zero shift writes no transform either
+        let (model, _) = model_of(&Export3mfOptions { build_transform_mm: Some([0.0; 3]), ..plain.clone() });
+        assert!(!model.contains("transform="));
+
+        let moved = Export3mfOptions { build_transform_mm: Some([128.0, 128.0, 10.0]), ..plain };
+        let (model, plate) = model_of(&moved);
+        assert!(model.contains(r#"<metadata name="Application">codesculpt-print</metadata>"#));
+        assert!(model.contains(r#"transform="1 0 0 0 1 0 0 0 1 128.000000 128.000000 10.000000"/>"#), "{model}");
+        // the plate and object boxes move with it: the centred 20 mm box spans 118..138 in x and y
+        let plate: serde_json::Value = serde_json::from_str(&plate).unwrap();
+        assert_eq!(plate["bbox_min_mm"], json!([118.0, 118.0, 0.0]), "{plate}");
+        assert_eq!(plate["bbox_max_mm"], json!([138.0, 138.0, 20.0]), "{plate}");
+        assert_eq!(plate["bbox_objects"][0]["bbox"], json!([118.0, 118.0, 138.0, 138.0]), "{plate}");
     }
 
     #[test]

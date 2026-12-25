@@ -396,7 +396,7 @@ fn transport_rules_and_json_rpc_errors() {
     assert_eq!(r.status, 400);
     let r = send(port, "POST", "/mcp", &[("Mcp-Session-Id", &sid), ("Content-Type", "application/json")], b"{nope");
     assert_eq!((r.status, r.json()["error"]["code"].as_i64()), (400, Some(-32700)));
-    let r = post(port, Some(&sid), &[], &json!({ "jsonrpc": "2.0", "id": 2, "method": "resources/list" }));
+    let r = post(port, Some(&sid), &[], &json!({ "jsonrpc": "2.0", "id": 2, "method": "completion/complete" }));
     assert_eq!(r.json()["error"]["code"], -32601);
     assert_eq!(send(port, "GET", "/mcp", &[("Accept", "text/event-stream")], b"").status, 405);
     // a client that accepts only SSE gets the response as one event
@@ -488,4 +488,40 @@ fn per_ip_rate_limit_and_face_limit() {
     let r = limited.expect("a 429 within the burst");
     assert!(r.header("retry-after").is_some_and(|v| v.parse::<u64>().unwrap() >= 1));
     assert_eq!(send(port, "GET", "/health", &[], b"").status, 200, "health checks are not limited");
+}
+
+#[test]
+fn prompts_and_spec_resources_without_files() {
+    let srv = start(&[], &[]);
+    let port = srv.port;
+    let r = post(port, None, &[], &init_msg());
+    let caps = &r.json()["result"]["capabilities"];
+    assert!(caps["prompts"].is_object() && caps["resources"].is_object(), "{caps}");
+    let sid = open(port, &[]);
+    let rpc = |method: &str, params: Value| post(port, Some(&sid), &[], &json!({ "jsonrpc": "2.0", "id": 3, "method": method, "params": params })).json();
+
+    let list = rpc("prompts/list", json!({}));
+    let names: Vec<&str> = list["result"]["prompts"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["print-part", "fit-parts", "review-model"]);
+    let got = rpc("prompts/get", json!({ "name": "fit-parts", "arguments": { "parts": "a lid for a 50 mm box" } }));
+    let text = got["result"]["messages"][0]["content"]["text"].as_str().unwrap();
+    assert!(text.starts_with("Make a lid for a 50 mm box so they fit"), "{text}");
+    assert_eq!(rpc("prompts/get", json!({ "name": "nope" }))["error"]["code"], -32602);
+
+    let list = rpc("resources/list", json!({}));
+    let uris: Vec<String> = list["result"]["resources"].as_array().unwrap().iter().map(|r| r["uri"].as_str().unwrap().to_string()).collect();
+    assert_eq!(uris[0], "codesculpt://spec");
+    assert!(uris.contains(&"codesculpt://spec/maker".to_string()));
+    let maker = rpc("resources/read", json!({ "uri": "codesculpt://spec/maker" }));
+    assert!(maker["result"]["contents"][0]["text"].as_str().unwrap().contains("lidbox"), "{maker}");
+
+    // a hosted server never reads a file for a resource, not even its own download links
+    let (err, text, _) = call(port, &sid, "eval", json!({ "code": "units(\"mm\")\nb = box(20, 10, 4)", "out": ["b.stl"] }));
+    assert!(!err, "{text}");
+    let dl = text[text.find("http://").unwrap()..].split_whitespace().next().unwrap().to_string();
+    for uri in ["file:///etc/passwd", "codesculpt://spec/../../etc/passwd", "/etc/hosts", dl.as_str()] {
+        let r = rpc("resources/read", json!({ "uri": uri }));
+        assert_eq!(r["error"]["code"], -32002, "{uri}: {r}");
+        assert!(r.get("result").is_none(), "{uri}");
+    }
 }

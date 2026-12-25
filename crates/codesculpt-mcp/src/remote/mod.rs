@@ -489,6 +489,17 @@ fn handle_message(srv: &Arc<Server>, sess: &Arc<Session>, msg: &Value, base_url:
     Some(match method {
         "ping" => rpc_result(id, json!({})),
         "tools/list" => rpc_result(id, json!({ "tools": srv.tools })),
+        // compiled-in text only: no file is read for a prompt or a resource
+        "prompts/list" => rpc_result(id, crate::prompts::prompts_list()),
+        "prompts/get" => match crate::prompts::prompt_get(obj.get("params").unwrap_or(&Value::Null)) {
+            Ok(res) => rpc_result(id, res),
+            Err(msg) => rpc_error(id, crate::prompts::INVALID_PARAMS, msg),
+        },
+        "resources/list" => rpc_result(id, crate::prompts::resources_list()),
+        "resources/read" => match crate::prompts::resource_read(obj.get("params").unwrap_or(&Value::Null)) {
+            Ok(res) => rpc_result(id, res),
+            Err((code, msg)) => rpc_error(id, code, msg),
+        },
         "tools/call" => {
             let params = obj.get("params").cloned().unwrap_or_else(|| json!({}));
             let Some(name) = params.get("name").and_then(Value::as_str) else {
@@ -610,7 +621,11 @@ fn initialize(srv: &Arc<Server>, msg: &Value, sse: bool, note: &mut Note) -> Res
     note.sid = Some(short(&session.id, 8));
     let result = json!({
         "protocolVersion": version,
-        "capabilities": { "tools": { "listChanged": false } },
+        "capabilities": {
+            "tools": { "listChanged": false },
+            "prompts": { "listChanged": false },
+            "resources": { "listChanged": false, "subscribe": false }
+        },
         "serverInfo": { "name": "codesculpt-mcp", "title": "CodeSculpt", "version": VERSION },
         "instructions": instructions(&srv.cfg),
     });
