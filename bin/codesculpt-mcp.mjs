@@ -65,7 +65,7 @@ function buildToolsSchema(specPipe) {
         properties: {
           topic: {
             type: "string",
-            enum: ["maker", "deform", "curves", "uv", "normals", "remesh", "scene", "expect", "params", "anim"],
+            enum: ["maker", "deform", "curves", "sketch", "uv", "normals", "remesh", "scene", "expect", "params", "anim"],
             description: "Spec topic.",
           },
           part: { type: "string" },
@@ -113,6 +113,7 @@ const SPEC_RESOURCES = [
   ["maker", "Maker recipes: pots, trays, boxes with lids, joints and fits, text, SVG and picture input, print checks, Bambu files"],
   ["deform", "solidify and deform: bend, twist, taper, curve, lattice"],
   ["curves", "Curves and outlines: bezier, nurbs, extrude2d holes, outline, heightmap, trace, sweep"],
+  ["sketch", "2D sketches: rect2d, circle2d, poly2d, 2D booleans, offset, fillet, then extrude2d/revolve/loft/sweep; smooth_add"],
   ["uv", "Normals, UV unwrap, decimate, vertex colours, photo textures"],
   ["remesh", "repair, remesh, bisect and load for imported meshes"],
   ["scene", "Groups, instances, pivots, camera, lights, world"],

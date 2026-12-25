@@ -204,6 +204,34 @@ section(flange, 0.0)
     assert.ok(Math.abs(weldedInv.volume - native.parts.p.volume) < 1e-9);
   }
 
+  // 2D sketches: booleans with holes, fillet2d, a revolve and a smooth seam; the same in WASM and native
+  const sketchCode = [
+    'units("mm")',
+    "plate = extrude2d(rect2d(60, 40) | fillet2d(6) | cut2d(circle2d(5), at=[(20, 10), (-20, 10)]), 0, 5)",
+    "ring = revolve(rect2d(4, 10, at=(12, 5)) | fillet2d(1) | cut2d(circle2d(1, at=(12, 5))), segs=48)",
+    "post = box(20, 20, 10) | smooth_add(cyl(3, 12, at=(0, 0, 8)), 1.5)",
+  ].join("\n");
+  const sketched = await evalPipe(sketchCode, { strict: true });
+  assert.equal(sketched.ok, true, sketched.text);
+  assert.equal(sketched.parts.plate.genus, 2);
+  for (const name of ["plate", "ring", "post"]) {
+    assert.equal(sketched.parts[name].watertight, true, `${name}: ${sketched.text}`);
+    assert.equal(sketched.parts[name].non_manifold_edges, 0, `${name}: ${sketched.text}`);
+  }
+  await assert.rejects(evalPipe("a = extrude2d(poly2d([(0,0),(10,10),(10,0),(0,10)]), 0, 1)"), /crosses itself at \(5, 5\).*topic sketch/s);
+  if (existsSync(nativeWeldCli)) {
+    const native = JSON.parse(execFileSync(nativeWeldCli, ["eval", "--strict", "--json", "--scene"], {
+      input: sketchCode, encoding: "utf8",
+    }));
+    assert.equal(native.ok, true);
+    for (const name of ["plate", "ring", "post"]) {
+      for (const key of ["verts", "faces", "genus", "watertight", "non_manifold_edges"]) {
+        assert.equal(sketched.parts[name][key], native.parts[name][key], `native/WASM sketch ${name} ${key}`);
+      }
+      assert.ok(Math.abs(sketched.parts[name].volume - native.parts[name].volume) < 1e-6, `native/WASM sketch ${name} volume`);
+    }
+  }
+
   const png = await renderPng(flangeCode, 256, { strict: true });
   assert.equal(png[0], 0x89);
   assert.equal(png[1], 0x50); // PNG signature
@@ -588,7 +616,7 @@ label = text3d("Hi 5", height=8, depth=1.2) | move(0, 0, 2.4) | color(1, 0, 0)
   assert.ok(fitText.startsWith("Make a lid for a 50 mm box so they fit") && fitText.includes('clearance="snug"'), fitText);
   assert.equal(pr.get(3).error.code, -32602);
   const uris = pr.get(4).result.resources.map((r) => r.uri);
-  assert.deepEqual(uris, ["codesculpt://spec", ...["maker", "deform", "curves", "uv", "remesh", "scene", "expect", "params", "anim"].map((t) => `codesculpt://spec/${t}`)]);
+  assert.deepEqual(uris, ["codesculpt://spec", ...["maker", "deform", "curves", "sketch", "uv", "remesh", "scene", "expect", "params", "anim"].map((t) => `codesculpt://spec/${t}`)]);
   assert.ok(pr.get(5).result.contents[0].text.includes("expect("), JSON.stringify(pr.get(5)));
   for (const id of [6, 7]) {
     assert.equal(pr.get(id).error.code, -32002, JSON.stringify(pr.get(id)));
