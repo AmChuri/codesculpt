@@ -1,0 +1,6 @@
+units("mm")
+# a 380 x 300 mm wall sign is too big for the A1 (256 x 256): cut it into 4 numbered pieces
+# with dowel holes, plus the pins, laid out on plates
+sign = plaque(380, 300, t=12, r=20, border=8, border_h=3)
+  | union(text3d("WORKSHOP", height=48, depth=4) | move(0, 0, 11.99))
+split_for_bed(sign, printer="a1", pegs=true, clearance="slip")

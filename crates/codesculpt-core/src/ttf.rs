@@ -445,18 +445,23 @@ fn text_rings_from(f: &dyn Glyphs, text: &str, height: f64, tol: f64) -> Result<
     Ok(rings.into_iter().map(|r| r.into_iter().map(|(x, y)| (x, y - cy)).collect()).collect())
 }
 
-/// `text3d(text, height=, depth=)` with the built-in outline font: one watertight solid, z 0..depth.
-pub fn builtin_text_mesh(text: &str, height: f64, depth: f64, tol: f64, op_id: u32) -> Result<PolyMesh, String> {
-    if !(height > 0.0 && depth > 0.0) {
-        return Err("text3d: height and depth must be > 0".into());
-    }
-    let rings = text_rings_from(&Packed::parse(BUILTIN)?, text, height, tol).map_err(|e| {
+/// Text outline rings in the built-in font (see [`text_rings`]).
+pub fn builtin_text_rings(text: &str, height: f64, tol: f64) -> Result<Vec<Vec<Pt>>, String> {
+    text_rings_from(&Packed::parse(BUILTIN)?, text, height, tol).map_err(|e| {
         if e.starts_with("font has no glyph") {
             format!("{e}: the built-in font covers Latin text; pass font=\"file.ttf\", or for Devanagari etc. make an SVG and use outline()")
         } else {
             e
         }
-    })?;
+    })
+}
+
+/// `text3d(text, height=, depth=)` with the built-in outline font: one watertight solid, z 0..depth.
+pub fn builtin_text_mesh(text: &str, height: f64, depth: f64, tol: f64, op_id: u32) -> Result<PolyMesh, String> {
+    if !(height > 0.0 && depth > 0.0) {
+        return Err("text3d: height and depth must be > 0".into());
+    }
+    let rings = builtin_text_rings(text, height, tol)?;
     let mut m = extrude_nested(&rings, 0.0, depth, op_id)?;
     m.tag_all_faces("text");
     Ok(m)

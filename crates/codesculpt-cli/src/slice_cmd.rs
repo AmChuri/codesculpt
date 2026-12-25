@@ -716,6 +716,13 @@ fn project_slots(files: &[(String, Vec<u8>)]) -> (usize, Vec<String>) {
             n = n.max(v);
         }
     }
+    // per-layer filament swaps (`layer_colors()`) name the slots they swap to
+    let layers = entry(files, "Metadata/custom_gcode_per_layer.xml").map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
+    for tag in layers.split("<layer ").skip(1) {
+        if attr(&format!(" {tag}"), "type").as_deref() == Some("2") {
+            n = n.max(attr(&format!(" {tag}"), "extruder").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0));
+        }
+    }
     let model = entry(files, "3D/3dmodel.model").map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
     let colours: Vec<String> = model.split("<base ").skip(1).filter_map(|t| attr(&format!(" {t}"), "displaycolor")).map(|c| c.chars().take(7).collect()).collect();
     (n.max(1).max(if n == 0 { colours.len() } else { 0 }), colours)

@@ -282,6 +282,19 @@ pub fn bambu_3mf(parts: &[BambuPart], unit: Unit, changes: &[LayerChange]) -> Re
 /// Like [`bambu_3mf`], placing objects by an `arrange()` layout: one slicer plate per bed (see
 /// the module docs). `None` centres everything on plate 1 of a 256 mm bed.
 pub fn bambu_3mf_with(parts: &[BambuPart], unit: Unit, changes: &[LayerChange], layout: Option<&crate::arrange::Layout>) -> Result<(Vec<u8>, Vec<String>), String> {
+    bambu_3mf_full(parts, unit, changes, layout, None)
+}
+
+/// Like [`bambu_3mf_with`], with `layer_colors()` filament swaps by height
+/// ([`crate::fab::layer_colors`]): every part on one filament, the swaps written as the slicers'
+/// own layer changes.
+pub fn bambu_3mf_full(
+    parts: &[BambuPart],
+    unit: Unit,
+    changes: &[LayerChange],
+    layout: Option<&crate::arrange::Layout>,
+    layer_colors: Option<&crate::fab::layer_colors::LayerColors>,
+) -> Result<(Vec<u8>, Vec<String>), String> {
     if parts.is_empty() {
         return Err("bambu 3mf: no parts".into());
     }
@@ -306,6 +319,31 @@ pub fn bambu_3mf_with(parts: &[BambuPart], unit: Unit, changes: &[LayerChange], 
     if colours.len() > 16 {
         return Err(format!("bambu 3mf: {} colours, Bambu supports at most 16 filaments", colours.len()));
     }
+    // layer_colors(): the plate's one filament swapped by height; slots are its colours
+    let layer_plan = match layer_colors {
+        Some(lc) => {
+            if !changes.is_empty() {
+                return Err("bambu 3mf: use layer_colors() or color_change(), not both".into());
+            }
+            if colours.len() > 1 {
+                return Err(format!(
+                    "bambu 3mf: layer_colors() swaps the filament for the whole plate, but the parts have {} colours ({}): give them one colour, or swap per part with color_change(z, slot)",
+                    colours.len(),
+                    colours.join(" ")
+                ));
+            }
+            let layers: Vec<f64> = parts.iter().filter_map(|p| p.settings.and_then(|s| s.layer)).collect();
+            let plan = lc.plan(&layers).map_err(|e| format!("bambu 3mf: layer_colors: {e}"))?;
+            let (pal, of) = plan.slots(&colours[0]);
+            if pal.len() > 16 {
+                return Err(format!("bambu 3mf: layer_colors() uses {} colours, Bambu supports at most 16 filaments", pal.len()));
+            }
+            slot_names.resize(pal.len(), "layer_colors".into());
+            colours = pal;
+            Some((plan, of))
+        }
+        None => None,
+    };
     // layer colour changes: split each part at those heights into stacked pieces, one filament per
     // piece. Every slicer then swaps filament at exactly that layer (Bambu's own per-layer swaps are
     // only honoured on single-filament plates of its own projects).
@@ -497,7 +535,11 @@ pub fn bambu_3mf_with(parts: &[BambuPart], unit: Unit, changes: &[LayerChange], 
     let model = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" {NS}>\n <metadata name=\"Application\">CodeSculpt</metadata>\n <metadata name=\"Title\">CodeSculpt model</metadata>\n <resources>\n{res} </resources>\n <build>\n{items} </build>\n</model>\n"
     );
-    let per_layer = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<custom_gcodes_per_layer>\n</custom_gcodes_per_layer>\n".to_string();
+    let per_layer = match &layer_plan {
+        Some((plan, slots)) => plan.bambu_xml(slots, plates),
+        None => "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<custom_gcodes_per_layer>\n</custom_gcodes_per_layer>\n".to_string(),
+    };
+    let prusa_layers = layer_plan.as_ref().map(|(plan, _)| plan.prusa_xml());
     let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\n <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\n <Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/>\n <Default Extension=\"png\" ContentType=\"image/png\"/>\n <Default Extension=\"gcode\" ContentType=\"text/x.gcode\"/>\n</Types>";
     let root_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n <Relationship Target=\"/3D/3dmodel.model\" Id=\"rel-1\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/>\n</Relationships>";
     let layout_cfg = layout.map(|l| l.to_config(plates));
@@ -511,6 +553,9 @@ pub fn bambu_3mf_with(parts: &[BambuPart], unit: Unit, changes: &[LayerChange], 
     ];
     if let Some(c) = &layout_cfg {
         all.push((crate::arrange::LAYOUT_CONFIG, c.as_bytes()));
+    }
+    if let Some(x) = &prusa_layers {
+        all.push(("Metadata/Prusa_Slicer_custom_gcode_per_print_z.xml", x.as_bytes()));
     }
     let mut notes = vec![format!(
         "bambu slots: {}",

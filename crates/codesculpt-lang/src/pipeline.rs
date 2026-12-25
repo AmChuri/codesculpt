@@ -714,6 +714,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "snap_hook" => 4,
         "magnet" => 2,
         "color_change" => 2,
+        "lithophane" | "layer_colors" | "split_for_bed" => 1,
         "arrange" | "print" => 1,
         "copies" => 2,
         "bezier" => 2,
@@ -761,6 +762,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "bevel" => 3,
         "fillet" | "chamfer" => 3,
         "displace" => 2,
+        "emboss" | "deboss" => 1,
         "repair" => 0,
         "shell" | "extrude" | "subsurf" | "subdiv" => 2,
         "inset" => 3,
@@ -810,7 +812,7 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
 
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "icosphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
-    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "trace", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "load_scene", "load_solid", "bezier", "nurbs",
+    "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "outline", "heightmap", "trace", "fit", "rrect", "pot", "tray", "lidbox", "plaque", "star", "teardrop", "polyhedron", "peg", "dovetail", "snap_hook", "magnet", "color_change", "lithophane", "layer_colors", "split_for_bed", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "spline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
     "arrange", "copies", "print", "obj_up", "camera", "light", "lights", "world", "animate", "lerp", "ease", "pingpong", "wave",
@@ -846,7 +848,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "subdiv", "move", "translate", "rot", "rotate", "scale", "align_z0", "align", "on", "place_on", "mat", "material",
     "color", "mirror", "pattern_linear", "array", "pattern_radial", "radial", "decimate", "lod", "smooth", "flat",
     "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "repair", "fillet", "chamfer", "displace", "lay_flat",
-    "print",
+    "print", "emboss", "deboss",
 ];
 
 /// Names an agent reaches for to set up a shot; a near-miss suggestion for them (`sun` -> `sin`) would mislead.
@@ -959,6 +961,9 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "snap_hook" => &["w", "t", "len", "bead", "rot", "rotate", "at", "z0"],
         "magnet" => &["d", "h", "fit", "rot", "rotate", "at"],
         "color_change" => &["z", "slot"],
+        "lithophane" => crate::fab_ops::LITHOPHANE_KW,
+        "layer_colors" => crate::fab_ops::LAYER_COLORS_KW,
+        "split_for_bed" => crate::fab_ops::SPLIT_KW,
         "arrange" => crate::arrange_ops::ARRANGE_KW,
         "copies" => crate::arrange_ops::COPIES_KW,
         "print" => crate::arrange_ops::PRINT_KW,
@@ -1014,6 +1019,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "bevel" => &["edges", "w", "width", "r", "radius", "segs", "segments"],
         "fillet" | "chamfer" => &["edges", "w", "width", "r", "radius", "segs", "segments"],
         "displace" => &["image", "pattern", "depth", "map", "where", "repeat", "edge", "invert"],
+        "emboss" | "deboss" => crate::fab_ops::EMBOSS_KW,
         "shell" => &["t", "thickness", "wall", "open_top"],
         "extrude" => &["faces", "dist", "d"],
         "inset" => &["faces", "amt", "amount", "depth"],
@@ -2789,6 +2795,26 @@ impl<'a> Parser<'a> {
                 self.scene.bambu_changes.push(codesculpt_core::bambu::LayerChange { z, slot });
                 return Ok(Val::Bool(true));
             }
+            "layer_colors" => return crate::fab_ops::eval_layer_colors(self.scene, &pos, &kw, &ctx),
+            "split_for_bed" => {
+                let first = arg_names.pos.first().and_then(|o| o.as_deref());
+                let (out, gone, added) = crate::fab_ops::eval_split_for_bed(self.scene, &pos, &kw, first, &ctx)?;
+                if !added.contains(&gone) {
+                    self.vars.remove(&gone);
+                }
+                // the pieces are named parts; every name reads its (arranged) mesh
+                for n in added {
+                    if let Ok(m) = self.scene.get_part(&n) {
+                        self.vars.insert(n, Val::Mesh(Arc::clone(m)));
+                    }
+                }
+                for (k, v) in self.vars.iter_mut() {
+                    if let (Val::Mesh(_), Ok(m)) = (&v, self.scene.get_part(k)) {
+                        *v = Val::Mesh(Arc::clone(m));
+                    }
+                }
+                return Ok(out);
+            }
             "arrange" | "copies" | "print" => {
                 let first = arg_names.pos.first().and_then(|o| o.as_deref());
                 let out = match name {
@@ -3169,7 +3195,7 @@ impl<'a> Parser<'a> {
             | "pattern_linear" | "pattern_radial" | "array" | "radial"
             | "mat" | "material" | "color"
             | "decimate" | "lod" | "smooth" | "flat" | "solidify" | "deform"
-            | "unwrap" | "uv" | "vcolor" | "bake_color" | "remesh" | "bisect" | "pivot" | "lay_flat" => {
+            | "unwrap" | "uv" | "vcolor" | "bake_color" | "remesh" | "bisect" | "pivot" | "lay_flat" | "emboss" | "deboss" => {
                 if pos.is_empty() {
                     return Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)"));
                 }
@@ -3603,6 +3629,7 @@ impl<'a> Parser<'a> {
                     return Ok(Val::Bool(true));
                 }
             }
+            "lithophane" => crate::fab_ops::eval_lithophane(self.scene, &pos, &kw, op_id, &ctx)?,
             "heightmap" => {
                 // heightmap("img.png", width=|height=, depth=1, base=1, invert=false, res=200, smooth=0, center=true)
                 let path_or_key = kw
@@ -4043,6 +4070,7 @@ impl<'a> Parser<'a> {
         check_positional_count(pos.len(), max_pipe_positional(op_name), allowed_pipe_kwargs(op_name), &ctx)?;
         let op_id = self.scene.next_op();
         match op_name {
+            "emboss" | "deboss" => crate::fab_ops::eval_emboss(self.scene, &mesh, op_name, &pos, &kw, op_id, &ctx),
             "displace" => {
                 let src = kw.get("image").or_else(|| kw.get("pattern")).or_else(|| pos.first()).ok_or(format!("{ctx}: missing image path or pattern name"))?.as_str(&ctx)?.to_string();
                 let depth = kw.get("depth").or_else(|| pos.get(1)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.5);

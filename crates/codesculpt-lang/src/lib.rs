@@ -10,6 +10,7 @@ mod arrange_ops;
 mod bare_expr;
 pub mod compact;
 mod curve_profile;
+mod fab_ops;
 mod pipe_expr;
 pub mod pipeline;
 mod repair;
@@ -221,7 +222,7 @@ move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(bas
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false,map="wood.jpg"|maps="oak",bump=1,tile=) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
 Shot: camera("hero"|iso|front|top) or camera(at, look, fov=35); lights("studio"|product|rim|outdoor|night); light("area"|point|spot|sun, at=, power=W); world("white"|dark|sky, hdri="x.hdr")
 Animate: animate(frames=48,fps=24,seconds=,turntable=false); per frame t(s) frame frames fps; lerp(a,b,x) ease(x) pingpong(x) wave(period); out x.gif|x.studio.gif|x.y4m.
-Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world)"#;
+Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightmap,trace,lay_flat,arrange,copies,print,lithophane,emboss,split_for_bed,layer_colors) deform(solidify,deform) curves(bezier,nurbs,bspline,spline,sweep) uv(unwrap,decimate,vcolor) remesh(repair,remesh,bisect,load) scene(group,inst,camera,light,world)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -253,6 +254,10 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "lights" => Some("lights(\"studio\"|\"product\"|\"rim\"|\"outdoor\"|\"night\"|\"none\")"),
         "world" => Some("world(\"studio\"|\"dark\"|\"white\"|\"sky\", color=, strength=1, hdri=\"x.hdr\", rotate=0, backdrop=true)"),
         "print" => Some("part = part | print(layer=0.12, infill=15, walls=3, top=, bottom=, ironing=true, support=, brim=, pattern=\"gyroid\") or print(part, ...)"),
+        "lithophane" => Some("lithophane(\"photo.png\", width=100, t_min=0.8, t_max=3, shape=\"flat\"|\"curved\"|\"cylinder\", border=3, invert=false, stand=true, angle=120, d=, gamma=0.7, res=600)"),
+        "emboss" | "deboss" => Some("part | emboss(\"Text\", on=\"side\"|\"front\"|\"back\"|\"left\"|\"right\"|\"top\"|\"bottom\", at=, height=, depth=0.6, font=) (deboss: same, cut in)"),
+        "split_for_bed" => Some("split_for_bed(part, printer=\"a1\" | bed=(w, d, h), pegs=true, clearance=\"slip\"|mm, max_parts=, peg_d=5, gap=5, label=true)"),
+        "layer_colors" => Some("layer_colors([(0, \"white\"), (3.2, \"red\"), (6, \"black\")], layer=)"),
         _ => None,
     }
 }
@@ -278,6 +283,10 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `outline(\"f.svg\", z0, z1, width=)` — SVG shapes/text; `heightmap(\"img.png\", width=, depth=1, base=1)` — picture relief\n\
              - `trace(\"img.png\", z0, z1, width=, threshold=\"auto\", invert=false, smooth=0, simplify=, min_area=, stroke=, holes=true)` — extrude the dark shapes of a drawing/logo/silhouette (PNG; transparent = background; invert=true for light shapes); `stroke=2.4` draws every line of line art 2.4 wide (pencil drawing -> stencil); `min_area` drops specks\n\
              - Bambu: `--out name.bambu.3mf` -> one filament slot per part colour (order of first use), parts in the same `group(\"x\")` become one multi-part object; `color_change(z, slot)` adds a layer colour swap\n\
+             - `layer_colors([(0, \"white\"), (3.2, \"red\"), (6, \"black\")])` — one-nozzle colour swaps by height for the whole print (heights snap to layer tops and the note says where; Bambu/Orca filament change + PrusaSlicer M600 in the `.bambu.3mf`; one colour per part)\n\
+             - `lithophane(\"photo.png\", width=100, t_min=0.8, t_max=3, shape=\"flat\"|\"curved\"|\"cylinder\", border=3, invert=false, stand=true)` — backlit photo panel, dark = thick; stands upright as built; print 100% infill, layer 0.12, white PLA\n\
+             - `| emboss(\"ADA\", on=\"side\", at=(deg, z), height=, depth=0.6)` — raised text wrapped round a cylinder/cone/vase side or projected onto `front|back|left|right|top|bottom` (at=(x, z) etc.); `| deboss(...)` cuts it in\n\
+             - `split_for_bed(part, printer=\"a1\", pegs=true, clearance=\"slip\")` — cut a too-big part into numbered pieces that fit the bed, drilled for loose dowel pins (`<part>_pin` copies), arranged onto plates\n\
              - plates: `copies(tile, 12)` prints a part (or group) 12 times; `arrange(printer=\"a1\"|\"a1_mini\"|\"p1s\"..., bed=(w, d), gap=5)` packs every object onto beds (same face down, may turn 90 deg; full -> plate 2, 3 ...; multi-colour keeps the back-left prime tower corner) -> `.bambu.3mf` with real Bambu/Orca plates (PrusaSlicer: one bed); `codesculpt slice` reports each plate, `--plate N` slices one\n\
              - per-object slicer settings: `lid = lid | print(layer=0.12, infill=15, walls=3, top=, bottom=, ironing=true, support=, brim=, pattern=\"gyroid\")` (a prime-tower plate needs one layer height: arrange() splits them)\n\
              - viewer: `--out model.html` or `codesculpt view a.sculpt b.stl -o gallery.html`\n\

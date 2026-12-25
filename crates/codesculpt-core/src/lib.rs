@@ -24,6 +24,7 @@ pub mod deform;
 pub mod displace;
 pub mod export;
 pub mod export_opts;
+pub mod fab;
 pub mod features;
 pub mod fillet;
 pub mod hdr;
