@@ -139,6 +139,35 @@ The default `quad` shows front, right, top and isometric views. When a projected
 - Exit codes: `0` sliced, `1` script, preset or slicer error (including a timeout), `2` usage error or missing file, `3` no slicer found (or `--slicer cura`).
 - Full guide: [Slice and read the print time](../how-to/print-and-share.md#slice-and-read-the-print-time-codesculpt-slice).
 
+### `codesculpt-print` placement, spec and fit (opt-in crate)
+
+`codesculpt-print` is a separate binary (`cargo build --release -p codesculpt-print`); `codesculpt-print --help` lists every command. Lengths are millimetres.
+
+- **Placement.** `check` centres the part on the usable bed and drops it to z = 0 before it checks it (`--placement auto`, the default). `--placement fixed` checks the coordinates as they are, negative ones included, so a part placed for one nozzle's reach (the H2D's two-nozzle area starts at X = 25 mm) is checked where it stands. Reports carry `checked_pose`: `mode`, the `translation_mm` applied, the checked bounding box, and `transform_3mf` when the part moved.
+- `export` writes the coordinates as they are (`--placement fixed`, the default). `--placement auto` keeps the geometry and puts the checked bed pose on the `.3mf` build item (`<item transform="1 0 0 0 1 0 0 0 1 dx dy dz"/>`), so the slicer shows the part where `check` checked it. The `.3mf` is otherwise the same file.
+- **Spec gate.** `check --spec spec.json` measures bores (and an overall size) on the mesh in its own coordinates and fails the check (`printable: false`, exit `3`) when a required one is off. A bore is matched to at most one requirement.
+
+  ```json
+  {"units": "mm",
+   "bores": [{"id": "pin", "axis": "z", "center_mm": [5, 4], "diameter_mm": 6.0, "kind": "through"},
+             {"id": "shaft", "center_mm": [20, 4], "nominal_shaft_diameter_mm": 8, "fit": "slip"},
+             {"id": "pocket", "center_mm": [-10, 0], "diameter_mm": 6, "kind": "blind", "depth_mm": 4}],
+   "bbox_mm": {"size_mm": [40, 30, 6], "tol_mm": 0.1}}
+  ```
+
+  `axis` is `x`, `y`, `z` (default) or a vector; `center_mm` is the two coordinates across the axis or a full point. Tolerances: `pos_tol_mm`, `diameter_tol_mm` (both default 0.05), `depth_tol_mm`. `"required": false` reports a bore without failing the check. Instead of `diameter_mm`, a bore can give the shaft that goes in it: `nominal_shaft_diameter_mm` plus `radial_clearance_mm` (mm per side) or `fit` (a fit name). With neither, the clearance is `slip`. The expected bore is then the shaft plus twice the clearance, plus a measured correction when `--calibration` has one.
+- **Fit names** are the ones `fit()` and `expect(clearance=)` use, with the same numbers (mm per side): `press` 0.10, `snug` 0.15, `slip` 0.25 (the default), `loose` 0.40, `magnet` 0.05, `hole` 0.15.
+- **Calibration.** `--calibration cal.json` holds bore corrections you measured on test prints, one per printer, nozzle, material and bore orientation. `bore_undersize_diameter_mm` is how much smaller than drawn the bore printed (on the diameter). A horizontal bore never borrows a vertical number: a missing entry is reported as `calibration_status: "missing"`, with no correction.
+
+  ```json
+  {"units": "mm", "entries": [
+    {"printer": "bambu_a1", "nozzle_mm": 0.4, "material": "PLA", "orientation": "horizontal",
+     "bore_undersize_diameter_mm": 0.2, "notes": "8 mm test bores, 3 prints, calipers"}]}
+  ```
+
+- `codesculpt-print fit --shaft <mm> [--clearance <mm|fit name>] [--orientation vertical|horizontal|angled] [--printer ID] [--material ID] [--nozzle MM] [--calibration cal.json] [--json]` prints the bore to model for a shaft: the finished bore (shaft + 2 x clearance), the correction found, and the cutter diameter to draw. Example: `codesculpt-print fit --shaft 8 --clearance slip` gives an 8.500 mm bore.
+- MCP (`codesculpt-print --mcp`): `print_check` takes `placement`, `nozzle`, `spec` and `calibration` (an object, JSON text, or a `.json` path inside the `--root` folders); `print_export` takes `placement` and `nozzle`; `print_profiles` with `fit: {shaft_mm, clearance, orientation}` answers like `fit --json`.
+
 ## Exit codes
 
 | Code | Meaning |

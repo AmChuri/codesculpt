@@ -1,7 +1,12 @@
-//! Opt-in JSON-RPC 2.0 stdio MCP server for `codesculpt-print` (`391` `o200k` tokens).
+//! Opt-in JSON-RPC 2.0 stdio MCP server for `codesculpt-print` (`607` `o200k` tokens for tools/list).
 
-use crate::dfm::{CompactDfmIssue, DfmCheckStatus, DfmOptions, DfmReport, PrintStats};
+use crate::calibration::{radial_clearance_from_value, resolve_bore_fit, BoreOrientation, FitCalibrationProfile};
+use crate::dfm::{
+    compute_checked_pose, CheckedPose, CompactDfmIssue, DfmCheckStatus, DfmOptions, DfmReport,
+    PlacementMode, PrintStats,
+};
 use crate::export_3mf::Export3mfOptions;
+use crate::gate::{verify_spec_on_mesh, SpecContract, SpecEvalContext, SpecReport};
 use crate::orient::OrientCandidate;
 use crate::profiles::{
     default_material_for_printer, get_material, list_heat_inserts, list_materials,
@@ -30,6 +35,10 @@ pub fn tools_list_json() -> Value {
                     "material": { "type": "string" },
                     "unit": { "type": "string", "enum": ["auto", "m", "mm"] },
                     "scale": { "type": "number" },
+                    "nozzle": { "type": "number" },
+                    "placement": { "type": "string", "enum": ["auto", "fixed"], "description": "fixed: as given, no centring" },
+                    "spec": { "description": "bores/bbox_mm to verify: object or .json path" },
+                    "calibration": { "description": "measured bore corrections: object or .json path" },
                     "heatmap_out": { "type": "string" }
                 },
                 "required": ["input"]
@@ -64,6 +73,8 @@ pub fn tools_list_json() -> Value {
                     "material": { "type": "string" },
                     "unit": { "type": "string", "enum": ["auto", "m", "mm"] },
                     "scale": { "type": "number" },
+                    "nozzle": { "type": "number" },
+                    "placement": { "type": "string", "enum": ["fixed", "auto"], "description": "auto: .3mf at the checked bed pose" },
                     "orient": { "type": "boolean" }
                 },
                 "required": ["input", "out"]
@@ -71,11 +82,16 @@ pub fn tools_list_json() -> Value {
         },
         {
             "name": "print_profiles",
-            "description": "List built-in FDM/MSLA/SLS printers, materials, and M2-M5 heat-set inserts.",
+            "description": "List built-in FDM/MSLA/SLS printers, materials, and M2-M5 heat-set inserts; or with fit, the bore for a shaft.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "tech": { "type": "string", "enum": ["fdm", "sla", "msla", "sls"] }
+                    "tech": { "type": "string", "enum": ["fdm", "sla", "msla", "sls"] },
+                    "fit": { "type": "object", "description": "{shaft_mm, clearance: mm|fit name (slip), orientation: vertical|horizontal|angled}" },
+                    "printer": { "type": "string" },
+                    "material": { "type": "string" },
+                    "nozzle": { "type": "number" },
+                    "calibration": { "description": "object or .json path" }
                 }
             }
         }
@@ -88,12 +104,15 @@ struct McpCheckOutput {
     printer_id: String,
     material_id: String,
     part_count: usize,
+    checked_pose: CheckedPose,
     unit_scale: UnitScale,
     checks: BTreeMap<String, DfmCheckStatus>,
     issues: Vec<CompactDfmIssue>,
     stats: PrintStats,
     ams_swaps: usize,
     purge_grams: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spec_report: Option<SpecReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     heatmap_out: Option<String>,
 }
@@ -104,21 +123,26 @@ impl McpCheckOutput {
         part_count: usize,
         unit_scale: UnitScale,
         heatmap_out: Option<String>,
+        spec_report: Option<SpecReport>,
     ) -> Self {
         let ams_swaps = report.stats.ams_swap_count;
         let purge_grams = report.stats.purge_mass_g;
         let issues = report.issues.iter().map(CompactDfmIssue::from).collect();
+        // a failed spec makes the part not printable, as the CLI's `check --spec` does
+        let printable = report.printable && spec_report.as_ref().is_none_or(|s| s.passed);
         Self {
-            printable: report.printable,
+            printable,
             printer_id: report.printer_id,
             material_id: report.material_id,
             part_count,
+            checked_pose: report.checked_pose,
             unit_scale,
             checks: report.checks,
             issues,
             stats: report.stats,
             ams_swaps,
             purge_grams,
+            spec_report,
             heatmap_out,
         }
     }
@@ -172,6 +196,7 @@ struct McpExportOutput {
     printer_id: String,
     material_id: String,
     oriented: bool,
+    checked_pose: CheckedPose,
     unit_scale: UnitScale,
     parts: usize,
     bbox_min_mm: [f64; 3],
@@ -277,14 +302,72 @@ fn check_out_paths(roots: &[PathBuf], paths: &[Option<&String>]) -> std::result:
     Ok(())
 }
 
+/// A JSON argument given inline (object or JSON text) or as a path to a `.json` file; a path
+/// must be inside the roots like every other file the tools read.
+fn json_or_file_arg<T>(
+    args: &Value,
+    key: &str,
+    roots: &[PathBuf],
+    from_value: fn(&Value) -> std::result::Result<T, String>,
+    from_str: fn(&str) -> std::result::Result<T, String>,
+) -> std::result::Result<Option<T>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(obj @ Value::Object(_)) => from_value(obj).map(Some),
+        Some(Value::String(s)) => {
+            let t = s.trim();
+            if t.starts_with('{') {
+                return from_str(t).map(Some);
+            }
+            codesculpt_core::fs_roots::check_inside_roots(roots, t, &format!("{key} path"))?;
+            let raw = std::fs::read_to_string(t).map_err(|e| format!("failed reading {key} '{t}': {e}"))?;
+            from_str(&raw).map(Some)
+        }
+        Some(_) => Err(format!("'{key}' must be a JSON object or a path to a .json file")),
+    }
+}
+
+fn spec_arg(args: &Value, roots: &[PathBuf]) -> std::result::Result<Option<SpecContract>, String> {
+    json_or_file_arg(args, "spec", roots, SpecContract::from_value, SpecContract::from_json_str)
+}
+
+fn calibration_arg(args: &Value, roots: &[PathBuf]) -> std::result::Result<Option<FitCalibrationProfile>, String> {
+    json_or_file_arg(
+        args,
+        "calibration",
+        roots,
+        FitCalibrationProfile::from_value,
+        FitCalibrationProfile::from_json_str,
+    )
+}
+
+fn placement_arg(args: &Value, default: PlacementMode) -> std::result::Result<PlacementMode, String> {
+    match opt_str_arg(args, &["placement"])? {
+        Some(p) => PlacementMode::parse(p),
+        None => Ok(default),
+    }
+}
+
 fn handle_print_check(args: &Value, roots: &[PathBuf]) -> std::result::Result<ToolReply, String> {
     let heatmap_out = opt_nonempty_str_arg(args, &["heatmap_out"], "heatmap_out")?.map(str::to_string);
     check_out_paths(roots, &[heatmap_out.as_ref()])?;
+    let placement = placement_arg(args, PlacementMode::Auto)?;
+    let nozzle = opt_f64_arg(args, "nozzle")?;
+    let spec = spec_arg(args, roots)?;
+    let calibration = calibration_arg(args, roots)?;
     let resolved = resolve_common(args, roots)?;
 
-    let report = resolved
-        .loaded_mm
-        .audit(resolved.printer, resolved.material, &DfmOptions::default());
+    let opts = DfmOptions { nozzle_mm: nozzle, placement, ..Default::default() };
+    let report = resolved.loaded_mm.audit(resolved.printer, resolved.material, &opts);
+    let spec_report = spec.as_ref().map(|contract| {
+        let ctx = SpecEvalContext {
+            printer_id: resolved.printer.id,
+            nozzle_mm: nozzle.unwrap_or(resolved.printer.default_nozzle_mm),
+            material_id: resolved.material.id,
+            calibration: calibration.as_ref(),
+        };
+        verify_spec_on_mesh(&resolved.loaded_mm.to_merged_mesh(), contract, Some(ctx))
+    });
 
     let mut png = None;
     if let Some(ref hm_path) = heatmap_out {
@@ -302,6 +385,7 @@ fn handle_print_check(args: &Value, roots: &[PathBuf]) -> std::result::Result<To
         resolved.loaded_mm.part_count(),
         resolved.unit_scale,
         heatmap_out,
+        spec_report,
     );
     ToolReply::json(&out, png)
 }
@@ -347,6 +431,7 @@ fn handle_print_prep(args: &Value, roots: &[PathBuf]) -> std::result::Result<Too
         oriented.part_count(),
         resolved.unit_scale,
         heatmap_out.clone(),
+        None,
     );
     let out = McpPrepOutput {
         rotated_from_input: orient_res.rotated_from_input,
@@ -366,17 +451,25 @@ fn handle_print_export(args: &Value, roots: &[PathBuf]) -> std::result::Result<T
         .to_string();
     check_out_paths(roots, &[Some(&out_path)])?;
     let orient = opt_bool_arg(args, "orient", false)?;
+    let placement = placement_arg(args, PlacementMode::Fixed)?;
+    let nozzle = opt_f64_arg(args, "nozzle")?;
     let resolved = resolve_common(args, roots)?;
 
+    let dfm_opts = DfmOptions { nozzle_mm: nozzle, placement, ..Default::default() };
     let target = if orient {
         resolved
             .loaded_mm
-            .auto_orient_mm(resolved.printer, resolved.material, &DfmOptions::default())
+            .auto_orient_mm(resolved.printer, resolved.material, &dfm_opts)
             .map_err(|e| e.to_string())?
             .0
     } else {
         resolved.loaded_mm
     };
+    let bb = target.aabb();
+    // auto_orient_mm already moved the part onto the bed: its pose is checked as it stands
+    let pose_opts = if orient { DfmOptions { placement: PlacementMode::Fixed, ..dfm_opts } } else { dfm_opts };
+    let checked_pose = compute_checked_pose(bb.min.to_array(), bb.max.to_array(), resolved.printer, &pose_opts);
+    let build_transform_mm = checked_pose.transform_3mf.as_ref().map(|_| checked_pose.translation_mm);
 
     let p = Path::new(&out_path);
     let ext = p
@@ -387,6 +480,8 @@ fn handle_print_export(args: &Value, roots: &[PathBuf]) -> std::result::Result<T
     let opts_3mf = Export3mfOptions {
         part_name: target.source_label.clone(),
         scale_to_mm: 1.0,
+        nozzle_mm: nozzle,
+        build_transform_mm,
         ..Default::default()
     };
 
@@ -395,7 +490,6 @@ fn handle_print_export(args: &Value, roots: &[PathBuf]) -> std::result::Result<T
         .map_err(|e| e.to_string())?;
     std::fs::write(p, &bytes).map_err(|e| format!("failed writing '{out_path}': {e}"))?;
 
-    let bb = target.aabb();
     let sz = bb.size();
     let output_unit = crate::export_format_output_unit(&ext).to_string();
     let out = McpExportOutput {
@@ -407,6 +501,7 @@ fn handle_print_export(args: &Value, roots: &[PathBuf]) -> std::result::Result<T
         printer_id: resolved.printer.id.to_string(),
         material_id: resolved.material.id.to_string(),
         oriented: orient,
+        checked_pose,
         unit_scale: resolved.unit_scale,
         parts: target.part_count(),
         bbox_min_mm: bb.min.to_array(),
@@ -416,7 +511,48 @@ fn handle_print_export(args: &Value, roots: &[PathBuf]) -> std::result::Result<T
     ToolReply::json(&out, None)
 }
 
-fn handle_print_profiles(args: &Value) -> std::result::Result<ToolReply, String> {
+/// `print_profiles` with `fit`: the bore to model for a shaft, and the measured correction if a
+/// calibration covers this printer, nozzle, material and orientation.
+fn handle_fit(fit: &Value, args: &Value, roots: &[PathBuf]) -> std::result::Result<ToolReply, String> {
+    let fit = fit
+        .as_object()
+        .ok_or_else(|| "'fit' must be an object, e.g. {\"shaft_mm\": 8, \"clearance\": \"slip\", \"orientation\": \"vertical\"}".to_string())?;
+    let printer_id = opt_str_arg(args, &["printer", "printer_id"])?.unwrap_or(DEFAULT_PRINTER_ID);
+    let printer = crate::custom_profiles::resolve_printer(printer_id)?
+        .ok_or_else(|| PrintError::UnknownPrinter(printer_id.to_string()).to_string())?;
+    let material = match opt_str_arg(args, &["material", "material_id"])? {
+        Some(mid) => get_material(mid).ok_or_else(|| PrintError::UnknownMaterial(mid.to_string()).to_string())?,
+        None => default_material_for_printer(printer),
+    };
+    let nozzle_mm = opt_f64_arg(args, "nozzle")?.unwrap_or(printer.default_nozzle_mm);
+    let shaft = fit
+        .get("shaft_mm")
+        .or_else(|| fit.get("nominal_shaft_diameter_mm"))
+        .and_then(Value::as_f64)
+        .ok_or_else(|| "'fit' needs shaft_mm (the shaft diameter), e.g. {\"shaft_mm\": 8, \"clearance\": \"slip\"}".to_string())?;
+    let clearance_val = match (fit.get("radial_clearance_mm"), fit.get("clearance")) {
+        (Some(_), Some(_)) => return Err("'fit' takes clearance or radial_clearance_mm, not both".into()),
+        (a, b) => a.or(b),
+    };
+    let clearance = radial_clearance_from_value(clearance_val)?;
+    let orientation = BoreOrientation::parse(fit.get("orientation").and_then(Value::as_str).unwrap_or("vertical"))?;
+    let calibration = calibration_arg(args, roots)?;
+    let res = resolve_bore_fit(
+        calibration.as_ref(),
+        printer.id,
+        nozzle_mm,
+        material.id,
+        orientation,
+        shaft,
+        clearance,
+    )?;
+    ToolReply::json(&res, None)
+}
+
+fn handle_print_profiles(args: &Value, roots: &[PathBuf]) -> std::result::Result<ToolReply, String> {
+    if let Some(fit) = args.get("fit").filter(|v| !v.is_null()) {
+        return handle_fit(fit, args, roots);
+    }
     let tech = match opt_str_arg(args, &["tech", "technology"])? {
         Some(t) => Some(parse_tech(t).map_err(|e| e.to_string())?),
         None => None,
@@ -447,7 +583,7 @@ fn handle_tool_call(
         "print_check" => handle_print_check(args, roots),
         "print_prep" => handle_print_prep(args, roots),
         "print_export" => handle_print_export(args, roots),
-        "print_profiles" => handle_print_profiles(args),
+        "print_profiles" => handle_print_profiles(args, roots),
         other => Err(format!("unknown tool '{other}'")),
     }
 }
