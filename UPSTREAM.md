@@ -7,15 +7,15 @@ CodeSculpt forked, and what is worth bringing over.
 
 | | |
 |---|---|
-| Date | 2026-12-19 (issues #792-#801; head unchanged); 2026-12-18 (issues #790-#791); 2026-12-15 (merge triage) |
+| Date | 2026-12-25 (Sculta 0.4.8 + 0.5.0: 86 commits to `1c43ab1`, issues #802-#929; nothing ported yet); 2026-12-19 (issues #792-#801); 2026-12-18 (issues #790-#791); 2026-12-15 (merge triage) |
 | Fork point | `ef4024e` (Sculta 0.4.6) |
 | upstream/main head | `bdf8553` (docs only: issues-only contributions, pull request instructions removed); triaged up to `f50ff23` (post-release 0.4.8-dev, #746; release 0.4.7 is `72f85d5`, #376) |
-| Highest number seen on GitHub | **#801** (issue); 2026-12-19, 2026-12-18 and 2026-12-17: no new commits on upstream/main (guard on `bdf8553..upstream/main`: 0 changes, 0 BLOCK). Earlier: 73 open issues, 164 in all (`gh issue list -R wrong-nebula/sculta`). Pull requests are turned off on the repository (`has_pull_requests: false`; `gh pr list` returns nothing and the pulls API answers 404; head `bdf8553` documents issues-only contributions); former PRs come back as issues ("Former PR #194" is #760, "Former PR #621" is #761) |
+| Highest number seen on GitHub | **#929** (issue; 2026-12-25); 2026-12-19, 2026-12-18 and 2026-12-17: no new commits on upstream/main (guard on `bdf8553..upstream/main`: 0 changes, 0 BLOCK). Earlier: 73 open issues, 164 in all (`gh issue list -R wrong-nebula/sculta`). Pull requests are turned off on the repository (`has_pull_requests: false`; `gh pr list` returns nothing and the pulls API answers 404; head `bdf8553` documents issues-only contributions); former PRs come back as issues ("Former PR #194" is #760, "Former PR #621" is #761) |
 | Triaged this pass | every first-parent merge on upstream/main from `739a894` to `f50ff23` (103 merges, section 0a) |
 | CodeSculpt tested | HEAD after the section 0a ports, 2026-12-15 |
 
-Next check: `git fetch upstream && git log --oneline --first-parent bdf8553..upstream/main`, then
-issues numbered above #801 (`gh issue list -R wrong-nebula/sculta --state all`). Upstream takes
+Next check: `git fetch upstream && git log --oneline --first-parent 1c43ab1..upstream/main`, then
+issues numbered above #929 (`gh issue list -R wrong-nebula/sculta --state all`). Upstream takes
 contributions as issues now, so new fixes arrive as maintainer merges on main. Upstream now
 integrates contributor PRs through `codex/*` maintainer branches; the merge on main carries a
 new number (for example #515 integrates #403 and #410), so look for both numbers in our
@@ -32,6 +32,32 @@ Scripts for this pass are in the session scratch folder `ports3/`: `port.py SHA`
 merges one upstream merge (against its first parent, renamed, Tear harness files and the
 bundled wasm skipped), `both.py` resolves conflict blocks, `commit.py` commits exactly the
 listed paths with the PR author.
+
+---
+
+## 000000. Upstream 0.4.8 + 0.5.0 and issues #802-#929 (checked 2026-12-25)
+
+Upstream released v0.4.8 and v0.5.0: 86 commits `bdf8553..1c43ab1` (tags `v0.4.8`, `v0.5.0`).
+Guard on the range: 22 BLOCK, 14 REVIEW, 50 clean commits (BLOCK rules: npm-bin 12, binary 12,
+new-crate 10, ci 9, shell-script 4, tooling 3, blob 3, build-script 1). The BLOCK commits mix kernel
+work with CI/npm/packaging/new crates; nothing is ported yet. Issue text #802-#929: no hidden
+Unicode or agent instructions found. Repros run on CodeSculpt 0.7.0+ (`target/release/codesculpt`,
+main after the #794-#801 ports).
+
+| Issue | CodeSculpt status | Upstream fix |
+|---|---|---|
+| #802 equal-radius sphere cut on a cylinder axis: self-intersecting | **Reproduces** (both scripts) | in `6b8e12a` (BLOCK commit; take the core part) |
+| #803 GLB ignores vcolor alpha | **Reproduces** (no material, alpha ignored) | `43c66b8` (clean; also has #795/#796, done here) |
+| #805 cut(box) on remesh() output | Does not reproduce (all heights OK) | |
+| #819 bend inverts shells of multi-part meshes under strict | **Reproduces** (vol 0.397 and 0.029) | in `6b8e12a` (BLOCK commit) |
+| #821 sculta.cc distributes a crypto-miner under the Sculta name | Not code. Suggest an "official downloads" note + SECURITY.md here | `9c1fc5c` (REVIEW) |
+| #838 bevel("all") on a plate with a hole bevels triangulation edges | **Reproduces** (80 vs 48 verts) | `683ac8d` (clean) |
+| #839 top_rim skips hole rims silently | **Reproduces** (no note) | `683ac8d` (clean) |
+| #845 OBJ with CR-only line ends: no valid faces | **Reproduces** | `683ac8d` (clean) |
+| #897 OBJ export has no normals (vn) | **Reproduces** | `d8e0ede`, `0a6134b` (clean) |
+| #906 STEP colour walk: exponential CPU on a crafted file | **Present** (`codesculpt-cad/src/step_import.rs` `find_color_recursive`, no memo; codesculpt-cad is not in the release archives) | `d6f60a5` (clean) |
+| #917 octagon slot adds material | Does not reproduce (no cylinder fast path here) | |
+| #928 union phantom volume (upstream regression in 0.4.8) | Does not reproduce (116544.6, correct). Re-test after any boolean perf port | open upstream |
 
 ---
 
