@@ -14,6 +14,11 @@ CodeSculpt forked, and what is worth bringing over.
 | Triaged this pass | every first-parent merge on upstream/main from `739a894` to `f50ff23` (103 merges, section 0a) |
 | CodeSculpt tested | HEAD after the section 0a ports, 2026-12-15 |
 
+**Guard allows (reviewed, used by the CI `--tree` scan):**
+`secret-env:crates/codesculpt-mcp/src/remote/config.rs`. The hosted MCP server (`codesculpt-mcp --http`) reads its own
+optional bearer token from `CODESCULPT_MCP_TOKEN`. Reviewed 2026-12-25 in merge `9205966`. Any new `--allow` in
+`.github/workflows/ci.yml` gets a line here.
+
 Next check: `git fetch upstream && git log --oneline --first-parent 1c43ab1..upstream/main`, then
 issues numbered above #929 (`gh issue list -R wrong-nebula/sculta --state all`). Upstream takes
 contributions as issues now, so new fixes arrive as maintainer merges on main. Upstream now
