@@ -267,7 +267,7 @@ pub const SPEC_PIPE_GBNF: &str = include_str!("../../../grammar/codesculpt_pipe.
 /// It is part of the MCP `eval` tool description (the four tools are ~1,400 o200k tokens in all), so it
 /// stays short; advanced topics load on demand via `spec_topic`.
 pub const SPEC_PIPE: &str = r#"CodeSculpt-Pipe (Z-up, watertight, default m; scalars persist):
-name = expr | op (multi-line: leading |, trailing op or ( ); _tmp local; del("name"); def f(a=1)=expr; [e for x in xs for y in range(x)], (a, b) unpack (a mesh list pipes as its union; add/cut/union([..])); # or line-start // comments; math +-*/ // % sqrt sin cos tan asin acos atan atan2 abs pi; a if c else b, < > <= >= == != and or not; list+list, "tile_"+i, xs[i], a, b = [..], len sum; assert cond[, "msg"] fails the run; last part exports, --scene / scene=true = all parts).
+name = expr | op (multi-line: leading |, trailing op or ( ); _tmp local; del("name"); def f(a=1)=expr; [e for x in xs for y in range(x) if c], (a, b) unpack (a mesh list pipes as its union; add/cut/union([..])); # or line-start // comments; math +-*/ // % sqrt sin cos tan asin acos atan atan2 abs pi; a if c else b, < > <= >= == != and or not; list+list, "tile_"+i, xs[i], a, b = [..], len sum; assert cond[, "msg"] fails the run; last part exports, --scene / scene=true = all parts).
 Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz)):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r,segs=32,rings=) icosphere(r,subdiv=1) torus(R,r,segs=32,rings=) pipe(ro,ri,h)
 revolve(profile,segs=32) [(r,z) pairs or bezier/spline(...) of them] extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=radius)
@@ -285,7 +285,7 @@ Topics (inspect): maker(pot,tray,lidbox,plaque,star,teardrop,fit,outline,heightm
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
     match name {
         "solidify" => Some("solidify(t, offset=-1.0, open_top=false)"),
-        "deform" => Some("deform(\"bend\"|\"twist\"|\"taper\", axis=x|y|z, angle=45, factor=0.5, subdivs=0) | deform(\"curve\", path=[(x,y,z),...], axis=x|y|z) | deform(\"lattice\", corners=[8 pts])"),
+        "deform" => Some("deform(\"bend\"|\"twist\"|\"taper\", axis=x|y|z, angle=45, factor=0.5, subdivs=0) | deform(\"shear\", axis=z, factor=0.5 or angle=deg, dir=x|-x|y|-y) | deform(\"curve\", path=[(x,y,z),...], axis=x|y|z) | deform(\"lattice\", corners=[8 pts])"),
         "bezier" => Some("bezier(points2d_or_3d, segs=24)"),
         "nurbs" | "bspline" | "spline" => Some("nurbs(points2d_or_3d, degree=3, segs=32, weights=, interp=false)"),
         "sweep" => Some("sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)"),
@@ -353,6 +353,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
             "CodeSculpt-Pipe // Deform & Solidify:\n\
              - `solidify(t, offset=-1.0, open_top=false)` — true vertex-normal offset shell (safe on concave/curved shapes)\n\
              - `deform(\"bend\"|\"twist\"|\"taper\", axis=x|y|z, angle=45, factor=0.5, subdivs=0)` — auto-subdivides & deforms\n\
+             - `deform(\"shear\", axis=z, factor=0.5 | angle=15, dir=x|-x|y|-y)` — lean/slant: each point moves along `dir` by (height above the low end of `axis`) x factor (angle: tan(angle)); the base stays put, volume is kept. dir defaults to x (z for axis=x|y). A rigid tilt is `rot()`\n\
              - `deform(\"curve\", path=[(x,y,z),...], axis=x|y|z)` — parallel-transport curve warp (accepts `bezier()`/`nurbs()`)\n\
              - `deform(\"lattice\", corners=[8 Vec3 points in (x,y,z) bit order: 000,100,010,110,001,101,011,111])` — trilinear 3D FFD cage"
         ),

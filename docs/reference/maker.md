@@ -1494,8 +1494,9 @@ These make one parametric script cover several variants.
 | Feature | Example | Notes |
 | --- | --- | --- |
 | Conditional expression | `W = 80 if SIZE == "large" else 60` | Lazy: only the chosen branch is built. Chains: `a if c1 else b if c2 else c`. `else` is required. |
-| Comparisons | `<  >  <=  >=  ==  !=` | Work on numbers and strings. |
-| Logic | `and`, `or`, `not` | `true` and `false` are literals. |
+| Comparisons | `<  >  <=  >=  ==  !=` | Work on numbers and strings; a bare `x`, `y` or `z` compares as its name (`ax == "z"`). Chains read as in Python: `0 <= i < n` is `0 <= i and i < n`. |
+| Logic | `and`, `or`, `not` | `true` and `false` are literals. Short-circuit: in `x != 0 and 10 / x > 2` the right side is not evaluated when `x` is 0. |
+| Comprehension filter | `[i for i in range(10) if i % 3 != 0]` | One or more `if cond` after a `for ... in ...` clause; an item is kept only when all are true, and the body is not built for the others. A conditional list to walk needs brackets: `for x in (a if c else b)`. |
 | List join | `[10, 20] + [30]` | `+` on two lists makes one list. |
 | String join | `"Size " + SIZE`, `"tile_" + i` | `+` with a string on either side joins strings and numbers, left to right: `"tile_" + 3` is `"tile_3"`, `1 + 2 + "x"` is `"3x"`. Put arithmetic in parentheses: `"tile_" + (i + 1)`. |
 | Indexing | `xs[0]`, `xs[-1]` | Negative counts from the end. Out of range is an error. |
@@ -1535,6 +1536,7 @@ Gotchas:
   part (a `WARN` says so; `_tiles` is a quiet helper); pipe it (`[...] | flat()`) or wrap it
   (`union([...])`) to make one.
 - `a if cond` without `else` is an error: `expected 'else' after 'if' condition`.
+- There are no `if` blocks: `if x > 0:` is an error that points to `a if cond else b` and to filters.
 - `a, b = [box(1,1,1)]` is an error: `2 names but the right side has 1 values`.
 
 ## Checks that catch silent mistakes

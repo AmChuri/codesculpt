@@ -90,6 +90,13 @@ pub(crate) fn statement_for_error(stmt_line: usize) -> String {
     )
 }
 
+/// A statement-level `if cond:` (Python block): CodeSculpt has conditional expressions and filters.
+pub(crate) fn statement_if_error(stmt_line: usize) -> String {
+    format!(
+        "line {stmt_line}: no 'if' blocks; use a conditional value `name = a if cond else b` or a filter `[e for x in xs if cond]`"
+    )
+}
+
 /// Binary operators and keywords that cannot begin an expression of their own. A line that
 /// starts with one was meant to carry on the line above (`xs = [1, 2]` / `   + [3, 4]`), but only
 /// `|` does that, so the rest would become a statement of its own and be thrown away.

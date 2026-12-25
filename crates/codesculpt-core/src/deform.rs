@@ -1,6 +1,6 @@
 //! Pure-Rust Mesh Modifiers:
 //! - True normal-offset `solidify_mesh` (angle-weighted vertex pseudonormals + miter clamping)
-//! - Non-linear deformers: `deform_simple` (bend, twist, taper), `deform_curve`, `deform_lattice`
+//! - Non-linear deformers: `deform_simple` (bend, twist, taper), `deform_shear`, `deform_curve`, `deform_lattice`
 //!   with automatic edge pre-subdivision so coarse primitives deform smoothly!
 
 use crate::analytic::SurfaceRef;
@@ -1137,7 +1137,62 @@ fn restore_deformed_shell_winding(mesh: &mut PolyMesh, pre_shells: &[(Vec<usize>
     }
 }
 
+/// Linear shear along `axis`: every vertex moves along `dir` by `(coord(axis) - min(axis)) * factor`,
+/// so the face at the low end of `axis` stays put and the part leans. Volume is unchanged and the
+/// mesh stays closed. `subdivs > 0` adds rings across `axis` first (a shear itself needs none).
+pub fn deform_shear(
+    mesh: &PolyMesh,
+    axis: char,
+    dir: char,
+    factor: f64,
+    subdivs: usize,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    check_axis(axis)?;
+    check_axis(dir)?;
+    let (ax, dr) = (axis.to_ascii_lowercase(), dir.to_ascii_lowercase());
+    if ax == dr {
+        return Err(format!("deform(\"shear\"): dir '{dir}' must differ from axis '{axis}'"));
+    }
+    if !factor.is_finite() {
+        return Err(format!("deform(\"shear\"): factor must be finite (got {factor})"));
+    }
+    if mesh.faces.is_empty() {
+        return Err("deform: empty mesh".into());
+    }
+    let mut out = if subdivs > 0 {
+        subdivide_across_axis(mesh, ax, subdivs.clamp(2, 24), op_id)
+    } else {
+        let mut copy = mesh.clone();
+        copy.clear_surfaces();
+        copy
+    };
+    let pre_shells = capture_shell_signs(&out);
+    let bb = out.aabb();
+    let min_t = match ax {
+        'x' => bb.min.x,
+        'y' => bb.min.y,
+        _ => bb.min.z,
+    };
+    for v in &mut out.verts {
+        let t = match ax {
+            'x' => v.x,
+            'y' => v.y,
+            _ => v.z,
+        };
+        let shift = (t - min_t) * factor;
+        match dr {
+            'x' => v.x += shift,
+            'y' => v.y += shift,
+            _ => v.z += shift,
+        }
+    }
+    restore_deformed_shell_winding(&mut out, &pre_shells);
+    Ok(out)
+}
+
 /// Non-linear Simple Deform modifiers (`bend`, `twist`, `taper`) matching Blender's SimpleDeform math.
+/// `shear` goes to [`deform_shear`] with its default direction (x for a z axis, else z).
 pub fn deform_simple(
     mesh: &PolyMesh,
     mode: &str,
@@ -1147,6 +1202,10 @@ pub fn deform_simple(
     subdivs: usize,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
+    if mode.eq_ignore_ascii_case("shear") {
+        let dir = if matches!(axis.to_ascii_lowercase(), 'x' | 'y') { 'z' } else { 'x' };
+        return deform_shear(mesh, axis, dir, factor, subdivs, op_id);
+    }
     check_axis(axis)?;
     if mesh.faces.is_empty() {
         return Err("deform: empty mesh".into());
@@ -1241,7 +1300,7 @@ pub fn deform_simple(
                 }
             }
         }
-        other => return Err(format!("deform: unknown mode '{other}' (expected bend|twist|taper|curve|lattice)")),
+        other => return Err(format!("deform: unknown mode '{other}' (expected bend|twist|taper|shear|curve|lattice)")),
     }
 
     restore_deformed_shell_winding(&mut out, &pre_shells);

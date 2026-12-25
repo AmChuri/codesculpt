@@ -49,6 +49,14 @@ pub(crate) fn synonym(name: &str) -> Option<Synonym> {
         "hull" => Hint("no hull op; use loft([(z,[(x,y),...]),...]) or revolve(...)"),
         "minkowski" => Hint("no minkowski op; use bevel(edges, w, segs=3) or shell(t)"),
         "workplane" => Hint("no workplanes: name = box(...) | cut(...)"),
+        "lean" | "tilt" | "slant" | "skew" | "shear" => Hint(
+            "rot(rx, ry, rz) tilts a part rigidly; | deform(\"shear\", axis=z, angle=15, dir=x) slants it with the base kept in place",
+        ),
+        "bend" | "twist" | "taper" => Hint(match name.to_ascii_lowercase().as_str() {
+            "bend" => "a deform mode: | deform(\"bend\", axis=z, angle=30); inspect(topic=\"deform\")",
+            "twist" => "a deform mode: | deform(\"twist\", axis=z, angle=90); inspect(topic=\"deform\")",
+            _ => "a deform mode: | deform(\"taper\", axis=z, factor=0.5); inspect(topic=\"deform\")",
+        }),
         "smoothstep" => Rename("ease"),
         "mix" => Rename("lerp"),
         "animation" | "anim" => Rename("animate"),

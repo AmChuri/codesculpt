@@ -205,6 +205,12 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
                 if matches!(out.get(start..start + 3), Some([(Tok::Ident(f), _), (Tok::Ident(_), _), (Tok::Ident(inkw), _)]) if f == "for" && inkw == "in") {
                     return Err(pipe_expr::statement_for_error(line));
                 }
+                // `if cond:` written as a Python block: point at conditionals and filters.
+                if matches!(out.get(start), Some((Tok::Ident(kw), _)) if kw == "if" || kw == "elif" || kw == "else")
+                    && !matches!(out.get(start + 1), Some((Tok::Eq, _)))
+                {
+                    return Err(pipe_expr::statement_if_error(line));
+                }
                 return Err(format!("line {line}: unexpected character ':'"));
             }
             ';' => { out.push((Tok::Newline, line)); i += 1; }
@@ -265,6 +271,8 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
                 let s: String = chars[start..i].iter().collect();
                 out.push((Tok::Ident(s), line));
             }
+            '!' => return Err(format!("line {line}: unexpected character '!' (use 'not' for negation, '!=' for not equal)")),
+            '&' => return Err(format!("line {line}: unexpected character '&' (use 'and' for logical AND)")),
             _ => return Err(format!("line {line}: unexpected character '{c}'")),
         }
     }
@@ -289,9 +297,11 @@ impl Val {
     pub(crate) fn as_num(&self, ctx: &str) -> Result<f64, String> {
         match self {
             Val::Num(n) => Ok(*n),
-            Val::BareAxis(s) => Err(format!(
-                "{ctx}: expected number, got axis name '{s}' (assign a number to '{s}' before use)"
-            )),
+            Val::BareAxis(s) => {
+                // `-x` is a signed axis (`dir=-y`); as a number it is still the unset name.
+                let s = s.trim_start_matches('-');
+                Err(format!("{ctx}: expected number, got axis name '{s}' (assign a number to '{s}' before use)"))
+            }
             _ => Err(format!("{ctx}: expected number")),
         }
     }
@@ -490,8 +500,9 @@ fn orient_along_axis(m: &mut PolyMesh, axis: Option<&Val>, ctx: &str) -> Result<
 /// `==`/`!=` only.
 fn compare_vals(lhs: &Val, rhs: &Val, op: &Tok, ctx: &str) -> Result<bool, String> {
     Ok(match (lhs, rhs, op) {
-        (Val::Str(a), Val::Str(b), Tok::EqEq) => a == b,
-        (Val::Str(a), Val::Str(b), Tok::Ne) => a != b,
+        // a bare x, y or z reads as its name: `ax == "z"` in a `def` with `ax=z`
+        (Val::Str(a) | Val::BareAxis(a), Val::Str(b) | Val::BareAxis(b), Tok::EqEq) => a == b,
+        (Val::Str(a) | Val::BareAxis(a), Val::Str(b) | Val::BareAxis(b), Tok::Ne) => a != b,
         (Val::Bool(a), Val::Bool(b), Tok::EqEq) => a == b,
         (Val::Bool(a), Val::Bool(b), Tok::Ne) => a != b,
         _ => {
@@ -535,6 +546,32 @@ fn axis_letter(v: Option<&Val>, ctx: &str) -> Result<char, String> {
         Some(Val::Mesh(_)) => "a mesh".to_string(),
     };
     Err(format!("{ctx}: invalid axis: got {got}, not x, y or z (quote the axis if a variable or part has that name)"))
+}
+
+/// The direction `deform("shear")` moves vertices in, and its sign: `x|y|z`, `+x` or `-x` etc.
+/// Absent, it is x for a z axis and z for an x or y axis.
+fn shear_dir(v: Option<&Val>, axis: char, ctx: &str) -> Result<(char, f64), String> {
+    let got = match v {
+        None => return Ok((if matches!(axis.to_ascii_lowercase(), 'x' | 'y') { 'z' } else { 'x' }, 1.0)),
+        Some(Val::Str(s) | Val::BareAxis(s)) => {
+            let t = s.trim();
+            let (sign, rest) = match t.strip_prefix('-') {
+                Some(r) => (-1.0, r),
+                None => (1.0, t.strip_prefix('+').unwrap_or(t)),
+            };
+            return match rest.to_ascii_lowercase().as_str() {
+                "x" => Ok(('x', sign)),
+                "y" => Ok(('y', sign)),
+                "z" => Ok(('z', sign)),
+                _ => Err(format!("{ctx}: invalid shear dir '{s}' (use x, y, z, -x, -y or -z; quote a signed one: dir=\"-y\")")),
+            };
+        }
+        Some(Val::Num(n)) => n.to_string(),
+        Some(Val::Bool(b)) => b.to_string(),
+        Some(Val::List(_)) => "a list".to_string(),
+        Some(Val::Mesh(_)) => "a mesh".to_string(),
+    };
+    Err(format!("{ctx}: invalid shear dir: got {got}, not x, y or z (quote the axis if a variable or part has that name)"))
 }
 
 /// A result of `-0.0` becomes `0.0`, so it never prints or exports as `-0`.
@@ -782,7 +819,8 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "pivot" => 1,
         "smooth" | "unwrap" | "uv" => 2,
         "vcolor" | "bake_color" => 1,
-        "solidify" | "deform" | "bisect" => 3,
+        "solidify" | "bisect" => 3,
+        "deform" => 4,
         _ => return None,
     })
 }
@@ -1067,7 +1105,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "smooth" => &["angle", "weighted"],
         "pivot" => &["mode", "at"],
         "solidify" => &["t", "thickness", "offset", "open_top"],
-        "deform" => &["mode", "axis", "path", "corners", "angle", "factor", "subdivs"],
+        "deform" => &["mode", "axis", "dir", "path", "corners", "angle", "factor", "subdivs"],
         "unwrap" | "uv" => &["angle", "margin"],
         "vcolor" | "bake_color" => &["color", "low", "high", "axis", "sun", "shadow", "ambient", "steps", "ao", "faces", "multiply"],
         "remesh" => &["voxel_size", "size"],
@@ -1082,6 +1120,15 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
 struct MacroParam {
     name: String,
     default_range: Option<(usize, usize)>,
+}
+
+/// One `for names in iterable [if cond]...` clause of a list comprehension, as token ranges.
+struct CompClause {
+    names: Vec<String>,
+    iter_start: usize,
+    iter_end: usize,
+    /// Token ranges of the clause's `if` conditions.
+    filters: Vec<(usize, usize)>,
 }
 
 #[derive(Clone)]
@@ -1425,6 +1472,11 @@ impl<'a> Parser<'a> {
         ) {
             return Err(pipe_expr::statement_for_error(stmt_line));
         }
+        if matches!(self.peek(), Tok::Ident(s) if s == "if")
+            && !matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Eq))
+        {
+            return Err(pipe_expr::statement_if_error(stmt_line));
+        }
         if matches!(self.peek(), Tok::Ident(s) if s == "assert") && !matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Eq)) {
             return self.parse_assert_stmt();
         }
@@ -1717,6 +1769,9 @@ impl<'a> Parser<'a> {
             other => return Err(format!("line {line}: expected 'else' after 'if' condition, got {} (write: a if cond else b)", other.describe())),
         }
         let else_at = self.pos;
+        if self.expr_end(else_at) == else_at {
+            return Err(format!("line {line}: missing expression after 'else' (write: a if cond else b)"));
+        }
         if cond {
             self.pos = start;
             let v = self.parse_or()?;
@@ -1769,28 +1824,57 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `a or b`, short-circuit: `b` is not evaluated when `a` is true (`x == 0 or 10 / x > 2`).
     fn parse_or(&mut self) -> Result<Val, String> {
         let mut v = self.parse_and()?;
         while matches!(self.peek(), Tok::Ident(w) if w == "or") {
             let line = self.line();
             self.bump();
-            let r = self.parse_and()?;
             let ctx = format!("line {line}: 'or'");
-            v = Val::Bool(v.as_bool(&ctx)? || r.as_bool(&ctx)?);
+            if v.as_bool(&ctx)? {
+                self.skip_operand(false);
+                v = Val::Bool(true);
+            } else {
+                v = Val::Bool(self.parse_and()?.as_bool(&ctx)?);
+            }
         }
         Ok(v)
     }
 
+    /// `a and b`, short-circuit: `b` is not evaluated when `a` is false (`x != 0 and 10 / x > 2`).
     fn parse_and(&mut self) -> Result<Val, String> {
         let mut v = self.parse_not()?;
         while matches!(self.peek(), Tok::Ident(w) if w == "and") {
             let line = self.line();
             self.bump();
-            let r = self.parse_not()?;
             let ctx = format!("line {line}: 'and'");
-            v = Val::Bool(v.as_bool(&ctx)? && r.as_bool(&ctx)?);
+            if v.as_bool(&ctx)? {
+                v = Val::Bool(self.parse_not()?.as_bool(&ctx)?);
+            } else {
+                self.skip_operand(true);
+                v = Val::Bool(false);
+            }
         }
         Ok(v)
+    }
+
+    /// Step over the right operand of a short-circuited `and` / `or` without evaluating it: up to
+    /// the end of the expression (`,` `)` `]`, line end, `if` `else` `for`), and for `and` also up to
+    /// the next `and` / `or`, which the caller's loop then reads.
+    fn skip_operand(&mut self, stop_at_bool_op: bool) {
+        let mut depth = 0usize;
+        while let Some((tok, _)) = self.toks.get(self.pos) {
+            match tok {
+                Tok::LParen | Tok::LBracket => depth += 1,
+                Tok::RParen | Tok::RBracket if depth == 0 => break,
+                Tok::RParen | Tok::RBracket => depth -= 1,
+                Tok::Comma | Tok::Newline | Tok::Eof if depth == 0 => break,
+                Tok::Ident(w) if depth == 0 && matches!(w.as_str(), "if" | "else" | "for") => break,
+                Tok::Ident(w) if depth == 0 && stop_at_bool_op && matches!(w.as_str(), "and" | "or") => break,
+                _ => {}
+            }
+            self.pos += 1;
+        }
     }
 
     fn parse_not(&mut self) -> Result<Val, String> {
@@ -1803,16 +1887,22 @@ impl<'a> Parser<'a> {
         self.parse_cmp()
     }
 
+    /// `a < b`, chained as in Python: `0 <= i < n` is `0 <= i and i < n` (each operand built once).
     fn parse_cmp(&mut self) -> Result<Val, String> {
-        let lhs = self.parse_pipe()?;
+        let mut lhs = self.parse_pipe()?;
         if !matches!(self.peek(), Tok::Lt | Tok::Gt | Tok::Le | Tok::Ge | Tok::EqEq | Tok::Ne) {
             return Ok(lhs);
         }
-        let line = self.line();
-        let op = self.bump();
-        let rhs = self.parse_pipe()?;
-        let ctx = format!("line {line}: comparison");
-        Ok(Val::Bool(compare_vals(&lhs, &rhs, &op, &ctx)?))
+        let mut all = true;
+        while matches!(self.peek(), Tok::Lt | Tok::Gt | Tok::Le | Tok::Ge | Tok::EqEq | Tok::Ne) {
+            let line = self.line();
+            let op = self.bump();
+            let rhs = self.parse_pipe()?;
+            let ctx = format!("line {line}: comparison");
+            all = compare_vals(&lhs, &rhs, &op, &ctx)? && all;
+            lhs = rhs;
+        }
+        Ok(Val::Bool(all))
     }
 
     /// True when the rest of this statement (up to a top-level `,` or the end of the line) is
@@ -2040,6 +2130,10 @@ impl<'a> Parser<'a> {
                     }
                     (a, b) => {
                         if !(matches!(a, Val::Num(_)) && matches!(b, Val::Num(_))) {
+                            // an unset x, y or z: say so, as for any other number
+                            if let Some(axis) = [&a, &b].into_iter().find(|v| matches!(v, Val::BareAxis(_))) {
+                                axis.as_num(&ctx)?;
+                            }
                             return Err(format!("{ctx}: '+' needs two numbers, two lists, or a string and a string or number"));
                         }
                         let r = a.as_num(&ctx)? + b.as_num(&ctx)?;
@@ -2081,8 +2175,11 @@ impl<'a> Parser<'a> {
         let res = if matches!(self.peek(), Tok::Minus) {
             let line = self.line();
             self.bump();
-            let v = self.parse_unary()?;
-            Ok(Val::Num(-v.as_num(&format!("line {line}: unary '-'"))?))
+            match self.parse_unary()? {
+                // A signed axis (`deform("shear", dir=-y)`); still an error wherever a number is read.
+                Val::BareAxis(s) if matches!(s.as_str(), "x" | "y" | "z") => Ok(Val::BareAxis(format!("-{s}"))),
+                v => Ok(Val::Num(-v.as_num(&format!("line {line}: unary '-'"))?)),
+            }
         } else if matches!(self.peek(), Tok::Plus) {
             self.bump();
             self.parse_unary()
@@ -2261,16 +2358,17 @@ impl<'a> Parser<'a> {
     /// List comprehension with one or more `for var in <iterable>` clauses, where an iterable is
     /// `range(...)` or any expression giving a list: `[(x, y, 0) for x in range(3) for y in xs]`.
     /// Iterables are evaluated per outer iteration, so an inner one may use outer variables
-    /// (`for y in range(x)`).
+    /// (`for y in range(x)`). Each clause may end in `if cond` filters (Python order): an item is
+    /// kept only when all are true, and the body is not evaluated for the others.
     fn parse_list_comp(&mut self, body_start: usize, for_pos: usize, line: usize) -> Result<Val, String> {
         let ctx = format!("line {line}: list comprehension");
         if body_start == for_pos {
             return Err(format!("{ctx}: missing expression before 'for'"));
         }
-        // Clauses: (loop names, first token of the iterable, token after it). Iterables are only
-        // scanned here (to the next depth-0 `for` or the closing `]`) and evaluated per iteration.
-        // Several names (`for (x, z) in pairs` or `for x, z in pairs`) unpack each item.
-        let mut clauses: Vec<(Vec<String>, usize, usize)> = Vec::new();
+        // Iterables and filters are only scanned here (to the next depth-0 `for` / `if` or the
+        // closing `]`) and evaluated per iteration. Several names (`for (x, z) in pairs` or
+        // `for x, z in pairs`) unpack each item.
+        let mut clauses: Vec<CompClause> = Vec::new();
         self.pos = for_pos;
         loop {
             self.bump(); // 'for'
@@ -2281,7 +2379,7 @@ impl<'a> Parser<'a> {
             let mut names: Vec<String> = Vec::new();
             loop {
                 match self.bump() {
-                    Tok::Ident(s) if !matches!(s.as_str(), "for" | "in" | "def") => {
+                    Tok::Ident(s) if !matches!(s.as_str(), "for" | "in" | "def" | "if" | "else" | "and" | "or" | "not") => {
                         if names.contains(&s) {
                             return Err(format!("{ctx}: loop variable '{s}' appears twice after 'for'"));
                         }
@@ -2320,7 +2418,7 @@ impl<'a> Parser<'a> {
                     Tok::LParen | Tok::LBracket => depth += 1,
                     Tok::RParen | Tok::RBracket if depth > 0 => depth -= 1,
                     Tok::RParen | Tok::RBracket => break,
-                    Tok::Ident(s) if depth == 0 && s == "for" => break,
+                    Tok::Ident(s) if depth == 0 && (s == "for" || s == "if") => break,
                     _ => {}
                 }
                 self.pos += 1;
@@ -2328,7 +2426,29 @@ impl<'a> Parser<'a> {
             if self.pos == iter_start {
                 return Err(format!("{ctx}: expected 'range(...)' or list after 'in', got {}", self.peek().describe()));
             }
-            clauses.push((names, iter_start, self.pos));
+            let iter_end = self.pos;
+            let mut filters = Vec::new();
+            while matches!(self.peek(), Tok::Ident(s) if s == "if") {
+                self.bump();
+                let start = self.pos;
+                let mut depth = 0usize;
+                loop {
+                    match self.peek() {
+                        Tok::Eof | Tok::Newline => return Err(format!("{ctx}: missing ']' at the end")),
+                        Tok::LParen | Tok::LBracket => depth += 1,
+                        Tok::RParen | Tok::RBracket if depth > 0 => depth -= 1,
+                        Tok::RParen | Tok::RBracket => break,
+                        Tok::Ident(s) if depth == 0 && (s == "for" || s == "if") => break,
+                        _ => {}
+                    }
+                    self.pos += 1;
+                }
+                if self.pos == start {
+                    return Err(format!("{ctx}: missing condition after 'if' (write: [e for x in xs if cond])"));
+                }
+                filters.push((start, self.pos));
+            }
+            clauses.push(CompClause { names, iter_start, iter_end, filters });
             if !matches!(self.peek(), Tok::Ident(s) if s == "for") {
                 break;
             }
@@ -2338,7 +2458,7 @@ impl<'a> Parser<'a> {
 
         let saved: Vec<(String, Option<Val>)> = clauses
             .iter()
-            .flat_map(|(names, _, _)| names.iter())
+            .flat_map(|c| c.names.iter())
             .map(|name| (name.clone(), self.vars.get(name).cloned()))
             .collect();
         let mut out = Vec::new();
@@ -2360,7 +2480,7 @@ impl<'a> Parser<'a> {
 
     fn eval_comp_clauses(
         &mut self,
-        clauses: &[(Vec<String>, usize, usize)],
+        clauses: &[CompClause],
         idx: usize,
         body_start: usize,
         for_pos: usize,
@@ -2380,7 +2500,7 @@ impl<'a> Parser<'a> {
             out.push(item);
             return Ok(());
         }
-        let (names, iter_start, iter_end) = &clauses[idx];
+        let CompClause { names, iter_start, iter_end, filters } = &clauses[idx];
         let var_name = if names.len() == 1 { names[0].clone() } else { format!("({})", names.join(", ")) };
         self.pos = *iter_start;
         let items = if matches!(self.peek(), Tok::Ident(s) if s == "range")
@@ -2390,7 +2510,8 @@ impl<'a> Parser<'a> {
             let (r_pos, r_kw) = self.parse_call_args()?;
             pipe_expr::expand_range(r_pos, r_kw, MAX_COMP_ITERS, ctx)?
         } else {
-            let v = self.parse_expr()?;
+            // An or-expression, as in Python: a following `if` is a filter, not a conditional.
+            let v = self.parse_or()?;
             pipe_expr::expect_comp_list(v, MAX_COMP_ITERS, ctx)?
         };
         if self.pos != *iter_end {
@@ -2427,9 +2548,33 @@ impl<'a> Parser<'a> {
                     _ => return Err(format!("{ctx}: for {var_name} in ...: item {i} is not a tuple")),
                 }
             }
+            if !self.comp_filters_pass(filters, ctx)? {
+                continue;
+            }
             self.eval_comp_clauses(clauses, idx + 1, body_start, for_pos, ctx, out)?;
         }
         Ok(())
+    }
+
+    /// The `if cond` filters of one comprehension clause, in order; false at the first false one.
+    fn comp_filters_pass(&mut self, filters: &[(usize, usize)], ctx: &str) -> Result<bool, String> {
+        for &(start, end) in filters {
+            self.pos = start;
+            let line = self.line();
+            let cond = self.parse_or()?;
+            if self.pos != end {
+                let hint = if matches!(self.peek(), Tok::Ident(w) if w == "else") {
+                    " (a filter has no 'else'; for either/or items write [a if c else b for x in xs])"
+                } else {
+                    ""
+                };
+                return Err(format!("line {}: unexpected {} in list comprehension filter{hint}", self.line(), self.peek().describe()));
+            }
+            if !cond.as_bool(&format!("{ctx}: filter 'if' on line {line}"))? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn eval_macro_call(
@@ -4691,15 +4836,16 @@ impl<'a> Parser<'a> {
             }
             "deform" => {
                 let mode = kw.get("mode").or_else(|| pos.first())
-                    .ok_or(format!("{ctx}: missing deform mode (bend|twist|taper|curve|lattice)"))?.as_str(&ctx)?;
+                    .ok_or(format!("{ctx}: missing deform mode (bend|twist|taper|shear|curve|lattice)"))?.as_str(&ctx)?;
                 // The parameter each positional argument fills, as the arms below read them: the 3rd is
-                // the angle for bend and twist and the factor for taper. Any other mode is left unchecked
-                // so that deform_simple reports it as unknown.
+                // the angle for bend and twist and the factor for taper and shear. Any other mode is left
+                // unchecked so that deform_simple reports it as unknown.
                 let slots: Option<&[&str]> = match mode.to_lowercase().as_str() {
                     "curve" => Some(&["mode", "path", "axis"]),
                     "lattice" => Some(&["mode", "corners"]),
                     "bend" | "twist" => Some(&["mode", "axis", "angle"]),
                     "taper" => Some(&["mode", "axis", "factor"]),
+                    "shear" => Some(&["mode", "axis", "factor", "dir"]),
                     _ => None,
                 };
                 if let Some(slots) = slots {
@@ -4719,6 +4865,30 @@ impl<'a> Parser<'a> {
                             format!("{ctx}: deform('lattice') requires exactly 8 corner points, got {}", pts.len())
                         })?;
                         codesculpt_core::deform::deform_lattice(&mesh, &corners, op_id).map_err(|e| format!("{ctx}: {e}"))
+                    }
+                    "shear" => {
+                        let axis = axis_letter(kw.get("axis").or_else(|| pos.get(1)), &ctx)?;
+                        let (dir, sign) = shear_dir(kw.get("dir").or_else(|| pos.get(3)), axis, &ctx)?;
+                        let factor = kw.get("factor").or_else(|| pos.get(2));
+                        let slope = match (kw.get("angle"), factor) {
+                            (Some(_), Some(_)) => {
+                                return Err(format!("{ctx}: deform(\"shear\") takes factor= or angle=, not both"))
+                            }
+                            (Some(a), None) => {
+                                let deg = a.as_num(&ctx)?;
+                                if !deg.is_finite() || deg.abs() >= 89.0 {
+                                    return Err(format!(
+                                        "{ctx}: deform(\"shear\") angle must be strictly between -89 and 89 degrees (got {deg})"
+                                    ));
+                                }
+                                deg.to_radians().tan()
+                            }
+                            (None, Some(f)) => f.as_num(&ctx)?,
+                            (None, None) => 0.5,
+                        };
+                        let subdivs = whole_count(kw.get("subdivs").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0), &ctx)?;
+                        codesculpt_core::deform::deform_shear(&mesh, axis, dir, slope * sign, subdivs, op_id)
+                            .map_err(|e| format!("{ctx}: {e}"))
                     }
                     _ => {
                         let axis = axis_letter(kw.get("axis").or_else(|| pos.get(1)), &ctx)?;
