@@ -5,6 +5,11 @@
 //!   2. `inspect` — Return scene invariants/tags or a domain topic spec without mutating state
 //!   3. `tx`      — Copy-on-write snapshot control (`checkpoint`, `rollback`, `undo`, `reset`)
 //!   4. `export`  — Export `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via Blender bridge), or 4-view `.png`
+//!
+//! `--http [ADDR]` serves the same tools as a remote MCP server (Streamable HTTP, see `remote.rs`).
+
+mod http;
+mod remote;
 
 use codesculpt_core::invariants::DisplayVolume;
 use codesculpt_core::{Scene, SceneError};
@@ -50,14 +55,17 @@ struct ToolCallResult {
     is_error: bool,
     text: String,
     png_blocks: Vec<Vec<u8>>,
+    /// Extra MCP content blocks (remote mode: embedded export files).
+    resources: Vec<Value>,
 }
 
 impl ToolCallResult {
-    fn ok_with_pngs(text: impl Into<String>, png_blocks: Vec<Vec<u8>>) -> Self {
+    fn ok(ok: ToolOk) -> Self {
         Self {
             is_error: false,
-            text: text.into(),
-            png_blocks,
+            text: ok.text,
+            png_blocks: ok.png_blocks,
+            resources: ok.resources,
         }
     }
 
@@ -66,6 +74,42 @@ impl ToolCallResult {
             is_error: true,
             text: text.into(),
             png_blocks: Vec::new(),
+            resources: Vec::new(),
+        }
+    }
+}
+
+/// Where `eval(out=[...])` and `export` files go.
+enum Sink<'a> {
+    /// stdio: files are written to disk (inside `--root` when set).
+    Disk,
+    /// `--http`: files become download links (small ones also embedded) of one remote session.
+    Remote(&'a mut remote::Delivery),
+}
+
+impl Sink<'_> {
+    /// Check the requested paths before anything runs; remote paths become plain file names.
+    fn prepare(&self, paths: Vec<String>) -> Result<Vec<String>, String> {
+        match self {
+            Sink::Disk => check_out_paths(&paths).map(|()| paths),
+            Sink::Remote(_) => remote::file_names(paths),
+        }
+    }
+
+    fn export_one(&mut self, scene: &mut Scene, p: &str, o: &ExportOptions<'_>) -> Result<(String, Option<Vec<u8>>), String> {
+        match self {
+            Sink::Disk => export_single_path(scene, p, o),
+            Sink::Remote(delivery) => match customizer_page(scene, p, o)? {
+                Some((msg, bytes)) => remote::deliver_made(scene, delivery, p, msg, bytes),
+                None => remote::export_one(scene, delivery, p, o.part, o.is_scene, o.size, o.view),
+            },
+        }
+    }
+
+    fn take_resources(&mut self) -> Vec<Value> {
+        match self {
+            Sink::Disk => Vec::new(),
+            Sink::Remote(delivery) => delivery.take_resources(),
         }
     }
 }
@@ -110,7 +154,7 @@ fn tools_schema() -> Value {
                     "size": { "type": "integer" },
                     "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso"] },
                     "print": { "type": "string", "description": "Print check of the plate: a1, a1/petg, p1s..." },
-                    "params": { "type": "object", "description": "param() values for this run, e.g. {\"width\": 80}; with params an .html out is a customizer." }
+                    "params": { "type": "object", "description": "param() values" }
                 },
                 "required": ["code"]
             }
@@ -287,7 +331,7 @@ fn export_single_path(
     p: &str,
     options: &ExportOptions<'_>,
 ) -> Result<(String, Option<Vec<u8>>), String> {
-    let &ExportOptions { part, is_scene, size, view, script } = options;
+    let &ExportOptions { part, is_scene, size, view, .. } = options;
     let path = PathBuf::from(p);
     if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| format!("ERR: {e}"))?;
@@ -297,8 +341,11 @@ fn export_single_path(
         .and_then(|s| s.to_str())
         .map(|s| s.to_lowercase())
         .unwrap_or_default();
-    if let Some(code) = script.filter(|_| matches!(ext.as_str(), "html" | "htm") && !scene.params.declared.is_empty()) {
-        return export_customizer(scene, &path, p, code, is_scene);
+    if let Some((msg, bytes)) = customizer_page(scene, p, options)? {
+        codesculpt_core::overwrite_guard::check(&path).map_err(|e| format!("ERR: {e}"))?;
+        std::fs::write(&path, &bytes).map_err(|e| format!("ERR: {e}"))?;
+        scene.mark_exported();
+        return Ok((msg, None));
     }
 
     if is_scene {
@@ -386,17 +433,23 @@ fn export_single_path(
     }
 }
 
-/// A customizer page for the eval that declared `param()`s: the viewer plus a control per param.
-fn export_customizer(scene: &mut Scene, path: &Path, p: &str, code: &str, is_scene: bool) -> Result<(String, Option<Vec<u8>>), String> {
-    codesculpt_core::overwrite_guard::check(path).map_err(|e| format!("ERR: {e}"))?;
-    let params = scene.params.declared.clone();
+/// For an `.html` out of an eval whose script declared `param()`s: the customizer page (the viewer
+/// plus a control per param) and its message; `None` for every other export.
+fn customizer_page(scene: &Scene, p: &str, o: &ExportOptions<'_>) -> Result<Option<(String, Vec<u8>)>, String> {
+    let path = Path::new(p);
+    let html = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
+    let Some(code) = o.script.filter(|_| html && !scene.params.declared.is_empty()) else {
+        return Ok(None);
+    };
+    let params = &scene.params.declared;
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "model".into());
-    let c = codesculpt_core::viewer::Customizer { script: code, params: &params, unit: None, scene: is_scene, engine: ENGINE, file_stem: &stem };
-    let bytes = scene.customizer_html_bytes(is_scene, &c).map_err(|e| format!("ERR: {e}"))?;
-    std::fs::write(path, &bytes).map_err(|e| format!("ERR: {e}"))?;
-    scene.mark_exported();
+    let c = codesculpt_core::viewer::Customizer { script: code, params, unit: None, scene: o.is_scene, engine: ENGINE, file_stem: &stem };
+    let bytes = scene.customizer_html_bytes(o.is_scene, &c).map_err(|e| format!("ERR: {e}"))?;
     let names: Vec<&str> = params.iter().map(|q| q.name.as_str()).collect();
-    Ok((format!("OK exported customizer '{p}' ({} bytes, params: {})", bytes.len(), names.join(", ")), None))
+    Ok(Some((format!("OK exported customizer '{p}' ({} bytes, params: {})", bytes.len(), names.join(", ")), bytes)))
 }
 
 fn multi_part_single_export_note(scene: &Scene, part: Option<&str>, is_scene: bool) -> Option<String> {
@@ -431,6 +484,7 @@ fn consumed_helper_export_note(scene: &Scene, is_scene: bool) -> Option<String> 
 struct ToolOk {
     text: String,
     png_blocks: Vec<Vec<u8>>,
+    resources: Vec<Value>,
 }
 
 impl ToolOk {
@@ -438,20 +492,18 @@ impl ToolOk {
         Self {
             text: text.into(),
             png_blocks: Vec::new(),
-        }
-    }
-
-    fn with_pngs(text: impl Into<String>, png_blocks: Vec<Vec<u8>>) -> Self {
-        Self {
-            text: text.into(),
-            png_blocks,
+            resources: Vec::new(),
         }
     }
 }
 
 fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResult {
-    match handle_tool_call_result(scene, name, args) {
-        Ok(ok) => ToolCallResult::ok_with_pngs(ok.text, ok.png_blocks),
+    handle_tool_call_in(scene, name, args, &mut Sink::Disk)
+}
+
+fn handle_tool_call_in(scene: &mut Scene, name: &str, args: &Value, sink: &mut Sink<'_>) -> ToolCallResult {
+    match handle_tool_call_result(scene, name, args, sink) {
+        Ok(ok) => ToolCallResult::ok(ok),
         Err(msg) => ToolCallResult::err(msg),
     }
 }
@@ -461,12 +513,13 @@ fn export_paths(
     paths: &[String],
     options: ExportOptions<'_>,
     mut lines: Vec<String>,
+    sink: &mut Sink<'_>,
 ) -> Result<ToolOk, String> {
     let after_eval = !lines.is_empty();
     let (part, is_scene) = (options.part, options.is_scene);
     let mut pngs = Vec::new();
     for p in paths {
-        match export_single_path(scene, p, &options) {
+        match sink.export_one(scene, p, &options) {
             Ok((msg, maybe_png)) => {
                 lines.push(msg);
                 if let Some(bytes) = maybe_png {
@@ -491,7 +544,11 @@ fn export_paths(
     if let Some(note) = consumed_helper_export_note(scene, is_scene) {
         lines.push(note);
     }
-    Ok(ToolOk::with_pngs(lines.join("\n"), pngs))
+    Ok(ToolOk {
+        text: lines.join("\n"),
+        png_blocks: pngs,
+        resources: sink.take_resources(),
+    })
 }
 
 /// The argument names of each tool, as in `tools_schema()` (a test keeps the two equal).
@@ -520,7 +577,7 @@ fn check_known_arguments(name: &str, args: &Value) -> Result<(), String> {
     }
 }
 
-fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Result<ToolOk, String> {
+fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value, sink: &mut Sink<'_>) -> Result<ToolOk, String> {
     if !args.is_object() && !args.is_null() {
         return Err("ERR: tool arguments must be an object".into());
     }
@@ -531,8 +588,7 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                 .get("code")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "ERR: missing 'code' string".to_string())?;
-            let out_paths = collect_eval_out_paths(args)?;
-            check_out_paths(&out_paths)?;
+            let out_paths = sink.prepare(collect_eval_out_paths(args)?)?;
             let mut options = export_options(args, &out_paths)?;
             options.script = Some(code);
             let overrides = match args.get("params") {
@@ -564,7 +620,7 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             if out_paths.is_empty() {
                 return Ok(ToolOk::text(lines.join("\n")));
             }
-            export_paths(scene, &out_paths, options, lines)
+            export_paths(scene, &out_paths, options, lines, sink)
         }
         "inspect" => {
             let topic = opt_str(args, "topic")?;
@@ -622,14 +678,17 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                     .map(|_| format!("OK undo\n{}", scene.observe(0.0, None).text))
                     .map_err(|e| format!("ERR: {e}"))?,
                 "reset" => {
-                    // A fresh scene keeps the --root limit on load()/import().
+                    // A fresh scene keeps the --root limit on load()/import(), and a remote
+                    // session's limits and uploaded files.
                     let roots = scene.fs_import_roots().to_vec();
-                    let allow = scene.allow_fs_import;
-                    let terse = scene.terse;
-                    *scene = Scene::new();
-                    scene.set_fs_import_roots(roots);
-                    scene.allow_fs_import = allow;
-                    scene.terse = terse;
+                    let mut fresh = Scene::new();
+                    fresh.set_fs_import_roots(roots);
+                    fresh.allow_fs_import = scene.allow_fs_import;
+                    fresh.terse = scene.terse;
+                    fresh.max_faces_per_part = scene.max_faces_per_part;
+                    fresh.max_statements = scene.max_statements;
+                    fresh.assets = std::mem::take(&mut scene.assets);
+                    *scene = fresh;
                     "OK scene reset".into()
                 }
                 _ => {
@@ -641,10 +700,9 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             Ok(ToolOk::text(msg))
         }
         "export" => {
-            let paths = collect_export_paths(args)?;
-            check_out_paths(&paths)?;
+            let paths = sink.prepare(collect_export_paths(args)?)?;
             let options = export_options(args, &paths)?;
-            export_paths(scene, &paths, options, Vec::new())
+            export_paths(scene, &paths, options, Vec::new(), sink)
         }
         other => Err(format!(
             "ERR: unknown tool '{other}' (valid: eval, inspect, tx, export)"
@@ -664,6 +722,7 @@ fn tool_call_content(res: ToolCallResult) -> (Vec<Value>, bool) {
                 }));
             }
         }
+        content.extend(res.resources);
     }
     (content, res.is_error)
 }
@@ -785,6 +844,26 @@ fn frame_from_bytes(raw: Vec<u8>, too_long: bool) -> io::Result<Frame> {
 }
 
 fn main() {
+    // `--http [ADDR]` (or CODESCULPT_MCP_HTTP): the remote MCP server instead of stdio.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--http" || a.starts_with("--http=")) && args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{}", remote::HELP);
+        return;
+    }
+    match remote::Config::from_args(&args, |k| std::env::var(k).ok()) {
+        Ok(Some(cfg)) => {
+            if let Err(e) = remote::serve(cfg) {
+                eprintln!("ERR: {e}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("ERR: {e}");
+            std::process::exit(2);
+        }
+    }
     let log_path = parse_log_path_from(std::env::args().skip(1), std::env::var("CODESCULPT_MCP_LOG").ok());
     // A blank, bare or missing --root stops the server: dropping it would start with no limit.
     let roots = match parse_roots_from(std::env::args().skip(1), std::env::var("CODESCULPT_MCP_ROOT").ok()) {

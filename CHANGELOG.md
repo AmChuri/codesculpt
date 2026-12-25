@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+### Upgrade notes
+
+- `inset()` on several flat faces that touch (for example a top cap that a boolean split into
+  triangles, a `pipe` top or a `text3d` cap) now borders the whole flat region once, instead of
+  each face. A selection that used to make one pit per face now makes one groove.
+- Face selectors `max_z`, `min_x`, ... and the rim edge selectors use a tolerance scaled to the
+  part. Parts under about 1.1 mm (or thinner than 0.011 mm along the tested axis) select only the
+  faces at the extreme; larger parts select exactly as before.
+- Flat-shaded faces turned away from the key light no longer get key light in `--render` previews,
+  so the front face of a box in the iso view is a little darker.
+
+### Added
+
+- `load("x.obj", yup=true)` stands a Y-up OBJ (Blender, three.js) on Z; a `# up: Y` or `# up: Z`
+  comment in the file is honoured when `yup=` is not given. OBJ exports carry `# up: Z`, and
+  `obj_up("y")` in a script (or `eval --obj-up y` on the native CLI) writes Y-up OBJ. `yup=` on
+  STL, 3MF or `.blend` now warns instead of being ignored (upstream #801).
+- npm CLI: `codesculpt inspect [--unit] [--yup|--no-yup] [--json] [--full] FILE`, the same report
+  as the native CLI, and `session.inspectAsset()` in the library (upstream #794).
+- Print MCP (`codesculpt-print --mcp`): with `heatmap_out` the heatmap PNG also comes back inline
+  as an image block (upstream #797).
+
+### Changed
+
+- Print MCP replies are compact JSON (about 30% fewer bytes), and `top_candidates` lists up to 5
+  runner-up orientations by score without repeating `best` (upstream #797).
+
+### Fixed
+
+- Scripts with Windows line endings (CRLF): `\` line continuation works, and strings that span a
+  line break no longer keep the carriage return (upstream #798).
+- `inset()` after `cut`, `union` or `bisect` no longer fails with "amount does not fit face" on the
+  triangulated cap (upstream #799).
+- `faces="max_z"` (and the other extreme selectors) no longer select every face of a sub-millimetre
+  part in a metre scene; `X>0`, `Y<1`, `Z>0` work in upper case (upstream #795).
+- Flat shading used `abs()` of the key-light angle, lighting faces from behind (upstream #796).
+
 ## 0.7.0 — 2026-12-17
 
 ### Upgrade notes

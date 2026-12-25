@@ -1,5 +1,43 @@
 # Security policy
 
+## Official downloads
+
+CodeSculpt is free and open source. It is published only here:
+
+| What | Where |
+|---|---|
+| Source code | <https://github.com/AmChuri/codesculpt> |
+| Release binaries and their SHA-256 files | <https://github.com/AmChuri/codesculpt/releases> |
+| Install script | `https://raw.githubusercontent.com/AmChuri/codesculpt/main/install.sh` |
+| npm package | [`codesculpt`](https://www.npmjs.com/package/codesculpt) (exactly that name) |
+| Homebrew tap | [`AmChuri/codesculpt`](https://github.com/AmChuri/homebrew-codesculpt) (`brew install AmChuri/codesculpt/codesculpt`) |
+| Website, docs and playground | <https://amchuri.github.io/codesculpt/> |
+
+Anything else that uses the CodeSculpt or Sculta name is not ours. In particular:
+
+- There is no Windows `.exe`, `.msi` or installer. On Windows, CodeSculpt runs through npm or WSL.
+- There is no other website or domain, no paid version, and no browser extension.
+- We never ask you to turn off antivirus, run a downloaded program as administrator, or paste a
+  command from a chat message, video or advert.
+
+Copies on other sites can contain malware. Upstream Sculta has had a report of a look-alike site
+offering a "Sculta" download that ran a crypto-miner
+([wrong-nebula/sculta#821](https://github.com/wrong-nebula/sculta/issues/821)). If you find a site
+or package that pretends to be CodeSculpt, report it through the
+[Security tab](https://github.com/AmChuri/codesculpt/security) as below.
+
+### Check a download
+
+Each release file has a `.sha256` next to it. The install script checks it for you; to check a file
+you downloaded by hand, keep both files in one folder and run:
+
+```bash
+shasum -a 256 -c codesculpt-macos-aarch64.tar.gz.sha256   # macOS
+sha256sum -c codesculpt-linux-x86_64-musl.tar.gz.sha256   # Linux
+```
+
+It must print `OK`. Anything else means the file is not the one we published: delete it.
+
 ## Report a vulnerability privately
 
 Use GitHub's private vulnerability reporting: open the repository's
@@ -36,6 +74,9 @@ In scope:
 - **MCP `--root` confinement**: `codesculpt-mcp` (native and npm), `codesculpt-print --mcp` and
   `codesculpt-cad --mcp` started with `--root DIR` or `CODESCULPT_MCP_ROOT` must not read or write
   outside those folders, through tool arguments, `load()` in a script, symlinks or `..`.
+- **The hosted MCP server** (`codesculpt-mcp --http`): reading or writing the server's own files,
+  reaching another session's scene, uploads or downloads, getting past its token, origin, size,
+  time, face, session or rate limits, or stopping it with a small request.
 - **`codesculpt-server`**: reading host files, getting past its request, size and statement limits,
   or stopping it with a small request.
 - **The WASM module and the npm package** (`wasm/codesculpt.wasm`, `lib/`, `bin/`): escaping the
