@@ -28,6 +28,13 @@
   script replaces them instead of adding more; `del("light:*")`, `del("camera")`, `del("world")`
   remove them. A script without them renders exactly as before. Example:
   `examples/scene/lit_product.sculpt`.
+- Maker features: `lithophane("photo.png", width=100)` (backlit photo panel, dark = thick; flat,
+  curved or cylinder lamp shade, stands on its own foot); `| emboss("ADA")` and `| deboss(...)`
+  wrap text round a cylinder, cone or vase side or project it onto a face; `split_for_bed(part,
+  printer="a1")` cuts a too-big part into numbered pieces with dowel holes (slip fit) and pins,
+  arranged on plates; `layer_colors([(0, "white"), (3.2, "red"), (6, "black")])` swaps filament by
+  height for the whole print (Bambu/Orca filament changes, PrusaSlicer `M600`). Examples in
+  `examples/maker/`.
 - Animation: one `animate()` line (48 frames at 24 fps; `frames=`, `fps=`, `seconds=`,
   `turntable=true`) re-runs the script per frame with `t` (seconds), `frame`, `frames` and `fps`;
   helpers `lerp`, `ease`, `pingpong`, `wave`. `--render clip.gif`, `clip.studio.gif`
