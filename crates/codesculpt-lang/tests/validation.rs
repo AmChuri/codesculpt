@@ -355,14 +355,14 @@ fn pipe_unknown_names_get_a_suggestion_and_a_verified_fix() {
 
 #[test]
 fn pipe_load_of_a_step_file_names_the_codesculpt_cad_import() {
-    // Core load() reads .glb, .3mf, .obj and .stl. STEP import lives in the opt-in codesculpt-cad, so the
+    // Core load() reads .glb, .gltf, .3mf, .obj, .stl, .ply and .off. STEP import lives in the opt-in codesculpt-cad, so the
     // error names the command that turns the file into something load() reads.
     for ext in ["step", "STP"] {
         let path = std::env::temp_dir().join(format!("codesculpt_load_step_{}.{ext}", std::process::id()));
         std::fs::write(&path, "ISO-10303-21;\nEND-ISO-10303-21;\n").expect("write the STEP file");
         let e = pipe_err(&format!("p = load({:?})", path.to_string_lossy()));
         let _ = std::fs::remove_file(&path);
-        assert!(e.contains("(supported: .glb, .3mf, .obj, .stl)"), "{e}");
+        assert!(e.contains("(supported: .glb, .gltf, .3mf, .obj, .stl, .ply, .off)"), "{e}");
         assert!(e.contains("codesculpt-cad import-step"), "{e}");
     }
 }
