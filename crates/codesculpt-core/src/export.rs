@@ -53,6 +53,25 @@ pub(crate) fn linear_rgba_to_srgb(rgba: [f32; 4]) -> [f32; 4] {
     ]
 }
 
+/// True when any packed vertex colour has alpha < 1.0 (`u16::MAX`).
+fn prim_has_translucent_vcolor(p: &PackedGlbPrim) -> bool {
+    p.colors.iter().any(|c| c[3] < u16::MAX)
+}
+
+/// Neutral glTF 2.0 material with `alphaMode: "BLEND"` for primitives that carry
+/// translucent `COLOR_0` vertex colours without an explicit `Material` (upstream #803).
+fn build_vcolor_blend_material() -> serde_json::Value {
+    serde_json::json!({
+        "name": "vcolor_blend",
+        "pbrMetallicRoughness": {
+            "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+            "metallicFactor": 0.0,
+            "roughnessFactor": 0.55
+        },
+        "alphaMode": "BLEND"
+    })
+}
+
 /// Build a spec-compliant glTF 2.0 material JSON object from a CodeSculpt `Material`.
 /// Converts sRGB `color[0..3]` and `emissive[0..3]` to linear RGB per glTF 2.0,
 /// emits `alphaMode: "BLEND"` whenever `color[3] < 1.0`, and records any used KHR
@@ -627,6 +646,10 @@ pub(crate) fn write_named_glb_bytes(
                 r#"{{"attributes":{attrs},"indices":{idx_acc},"material":{},"mode":4}}"#,
                 p.gid
             ));
+        } else if prim_has_translucent_vcolor(p) {
+            prims_json.push_str(&format!(
+                r#"{{"attributes":{attrs},"indices":{idx_acc},"material":0,"mode":4}}"#,
+            ));
         } else {
             prims_json.push_str(&format!(
                 r#"{{"attributes":{attrs},"indices":{idx_acc},"mode":4}}"#,
@@ -635,13 +658,30 @@ pub(crate) fn write_named_glb_bytes(
     }
 
     let mut used_extensions: BTreeSet<&'static str> = BTreeSet::new();
+    let any_vcolor_blend = !has_mats && prims.iter().any(prim_has_translucent_vcolor);
     let mats_json = if has_mats {
+        // A material drawn with translucent vertex colours blends, or viewers ignore the alpha.
+        let mut gid_vcolor_blend: Vec<bool> = vec![false; mesh.materials.len()];
+        for p in &prims {
+            if prim_has_translucent_vcolor(p) {
+                gid_vcolor_blend[p.gid] = true;
+            }
+        }
         let mats: Vec<serde_json::Value> = mesh
             .materials
             .iter()
-            .map(|mat| build_gltf_material(mat, &mut used_extensions))
+            .zip(&gid_vcolor_blend)
+            .map(|(mat, &vcolor_blend)| {
+                let mut obj = build_gltf_material(mat, &mut used_extensions);
+                if vcolor_blend && obj.get("alphaMode").is_none() {
+                    obj["alphaMode"] = serde_json::json!("BLEND");
+                }
+                obj
+            })
             .collect();
         format!(r#","materials":{}"#, serde_json::Value::Array(mats))
+    } else if any_vcolor_blend {
+        format!(r#","materials":[{}]"#, build_vcolor_blend_material())
     } else {
         String::new()
     };
@@ -848,12 +888,25 @@ pub fn write_scene_glb_bytes_with_options(
                 "indices": iacc,
                 "mode": 4
             });
+            let vcolor_blend = prim_has_translucent_vcolor(p);
             if has_mats {
                 let mat = &mesh.materials[p.gid];
-                let key = gltf_material_dedup_key(mat);
+                let mut obj = build_gltf_material(mat, &mut used_extensions);
+                if vcolor_blend && obj.get("alphaMode").is_none() {
+                    obj["alphaMode"] = serde_json::json!("BLEND");
+                }
+                // Same factors but a different alpha mode must stay separate materials.
+                let key = format!("{}:{}", gltf_material_dedup_key(mat), obj["alphaMode"]);
                 let mslot = *mat_dedup.entry(key).or_insert_with(|| {
                     let idx = gltf_materials.len();
-                    gltf_materials.push(build_gltf_material(mat, &mut used_extensions));
+                    gltf_materials.push(obj);
+                    idx
+                });
+                prim["material"] = serde_json::json!(mslot);
+            } else if vcolor_blend {
+                let mslot = *mat_dedup.entry("__codesculpt_vcolor_blend__".to_string()).or_insert_with(|| {
+                    let idx = gltf_materials.len();
+                    gltf_materials.push(build_vcolor_blend_material());
                     idx
                 });
                 prim["material"] = serde_json::json!(mslot);
