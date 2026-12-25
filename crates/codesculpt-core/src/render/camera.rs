@@ -24,6 +24,8 @@ pub(super) struct Frame {
     pub near: f64,
     depth_min: f64,
     depth_span: f64,
+    /// World direction toward the key light (a scene light); `None` keeps the camera-relative key.
+    pub key: Option<Vec3>,
 }
 
 impl Frame {
@@ -68,6 +70,7 @@ impl Frame {
             near,
             depth_min: lo,
             depth_span: (hi - lo).max(1e-12),
+            key: None,
         })
     }
 

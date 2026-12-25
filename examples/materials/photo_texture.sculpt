@@ -1,0 +1,5 @@
+units("mm")
+# photo textures: maps="wood" picks up wood_color/_rough/_bump.png (CC0, from make_textures.py)
+board = box(140, 80, 12) | fillet(vertical, 10) | cut(cyl(7, 30), at=(54, 0, 0)) | mat("oak", maps="wood", tile=70)
+bowl = revolve([(0, 0), (30, 0), (40, 16), (42, 30), (38, 30), (35, 18), (0, 10)], segs=96)
+  | move(-20, 0, 6) | mat("walnut", map="wood_color.png", color=(0.55, 0.4, 0.32), tile=50, bump=1)

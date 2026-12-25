@@ -101,15 +101,17 @@ fn compound_format(ext: &str) -> Option<&'static str> {
 }
 
 /// Studio render options for WASM: defaults (no env vars on wasm32), optional width
-/// (`size`, height 7/9 of it), view (`quad`/empty keeps the default `iso`) and samples per pixel.
+/// (`size`, height 7/9 of it), view (`quad`/`auto`/empty keeps the script's camera() or the
+/// default `iso`; a named view wins over the camera) and samples per pixel.
 fn studio_opts(size: u32, view: &str, spp: u32) -> codesculpt_core::studio::StudioOpts {
     let mut o = codesculpt_core::studio::StudioOpts::default();
     if size > 0 {
         o.set_size(&size.to_string());
     }
     let v = view.trim();
-    if !v.is_empty() && !v.eq_ignore_ascii_case("quad") {
+    if !v.is_empty() && !["quad", "auto", "camera"].iter().any(|k| v.eq_ignore_ascii_case(k)) {
         o.view = v.to_lowercase();
+        o.use_camera = false;
     }
     if spp > 0 {
         o.spp = spp as usize;
@@ -591,6 +593,16 @@ pub unsafe extern "C" fn codesculpt_session_export(
                 Err(e) => s.set_err(e.to_string()),
             };
         }
+        if matches!(ext.as_str(), "html" | "htm") && (scene.stage.camera.is_some() || !scene.stage.lights.is_empty()) {
+            // the viewer opens at the script's camera(), its glTF carries the lights
+            return match scene.export_part_html_bytes(part_opt.as_deref()) {
+                Ok(bytes) => {
+                    scene.mark_exported();
+                    s.set_ok_bytes(bytes)
+                }
+                Err(e) => s.set_err(e.to_string()),
+            };
+        }
         let mesh = match scene.merged_mesh(part_opt.as_deref()) {
             Ok(m) => m,
             Err(e) => return s.set_err(e.to_string()),
@@ -598,8 +610,9 @@ pub unsafe extern "C" fn codesculpt_session_export(
         let is_png = ext == "png";
         let bytes_res = match ext.as_str() {
             "png" => {
+                // the quad sheet, or the script's camera() view
                 let sz = if size == 0 { 512 } else { size as usize };
-                codesculpt_core::render::render_quad_png_bytes(&mesh, sz)
+                scene.render_preview_view_bytes(part_opt.as_deref(), sz, "auto").map_err(|e| e.to_string())
             }
             "svg" => {
                 let title = part_opt.as_deref().unwrap_or("CODESCULPT PART");
@@ -683,7 +696,7 @@ pub unsafe extern "C" fn codesculpt_session_export_scene_format(
     })
 }
 
-/// Render a named view (`quad|front|back|right|left|top|iso`) of a part directly to PNG bytes.
+/// Render a named view (`quad|front|back|right|left|top|iso|camera`; empty = the script's camera() or quad) of a part directly to PNG bytes.
 ///
 /// # Safety
 ///
@@ -707,7 +720,7 @@ pub unsafe extern "C" fn codesculpt_session_export_png_view(
     // SAFETY: Caller upholds the `# Safety` contract for `view_ptr`/`view_len`.
     let view = match unsafe { read_utf8(view_ptr, view_len) } {
         Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
-        Ok(_) => "quad".to_string(),
+        Ok(_) => "auto".to_string(),
         Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
     };
     STATE.with(|st| {
@@ -715,14 +728,10 @@ pub unsafe extern "C" fn codesculpt_session_export_png_view(
         let Some(scene) = s.sessions.get(&id) else {
             return s.set_err(format!("invalid session id {id}"));
         };
-        let mesh = match scene.merged_mesh(part_opt.as_deref()) {
-            Ok(m) => m,
-            Err(e) => return s.set_err(e.to_string()),
-        };
         let sz = if size == 0 { 512 } else { size as usize };
-        match codesculpt_core::render::render_view_png_bytes(&mesh, sz, &view) {
+        match scene.render_preview_view_bytes(part_opt.as_deref(), sz, &view) {
             Ok(bytes) => s.set_ok_bytes(bytes),
-            Err(e) => s.set_err(e),
+            Err(e) => s.set_err(e.to_string()),
         }
     })
 }
@@ -746,7 +755,7 @@ pub extern "C" fn codesculpt_session_export_scene_png(id: u32, size: u32) -> u32
     })
 }
 
-/// Render a named view (`quad|front|back|right|left|top|iso`) PNG for either a single part or the full scene.
+/// Render a named view (`quad|front|back|right|left|top|iso|camera`; empty = the script's camera() or quad) PNG for either a single part or the full scene.
 ///
 /// # Safety
 ///
@@ -771,7 +780,7 @@ pub unsafe extern "C" fn codesculpt_session_export_view_png(
     // SAFETY: Caller upholds the `# Safety` contract for `view_ptr`/`view_len`.
     let view = match unsafe { read_utf8(view_ptr, view_len) } {
         Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
-        Ok(_) => "quad".to_string(),
+        Ok(_) => "auto".to_string(),
         Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
     };
     STATE.with(|st| {
@@ -795,7 +804,7 @@ pub unsafe extern "C" fn codesculpt_session_export_view_png(
     })
 }
 
-/// Render a named view (`quad|front|back|right|left|top|iso`) of all named scene parts combined.
+/// Render a named view (`quad|front|back|right|left|top|iso|camera`; empty = the script's camera() or quad) of all named scene parts combined.
 ///
 /// # Safety
 ///
@@ -810,7 +819,7 @@ pub unsafe extern "C" fn codesculpt_session_export_scene_png_view(
     // SAFETY: Caller upholds the `# Safety` contract for `view_ptr`/`view_len`.
     let view = match unsafe { read_utf8(view_ptr, view_len) } {
         Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
-        Ok(_) => "quad".to_string(),
+        Ok(_) => "auto".to_string(),
         Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
     };
     STATE.with(|st| {

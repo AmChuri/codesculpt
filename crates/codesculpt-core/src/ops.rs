@@ -676,7 +676,7 @@ fn inset_flat_region(
 fn miter_2d(prev: (f64, f64), next: (f64, f64)) -> Option<(f64, f64)> {
     let (np, nn) = ((-prev.1, prev.0), (-next.1, next.0));
     let denom = 1.0 + np.0 * nn.0 + np.1 * nn.1;
-    (denom >= 1e-6).then(|| ((np.0 + nn.0) / denom, (np.1 + nn.1) / denom))
+    (denom >= 1e-6).then_some(((np.0 + nn.0) / denom, (np.1 + nn.1) / denom))
 }
 
 /// Outline loops of a flat region in its plane: mesh vertices, points, unit edge directions
@@ -4365,7 +4365,7 @@ pub fn array_radial_ex_bounded(
         return Err("radial array radius must be finite".into());
     }
     let ax = axis.to_ascii_lowercase();
-    if !matches!(ax, 'x' | 'y' | 'z') {
+    if !matches!(ax, 'x'..='z') {
         return Err(format!("invalid radial array axis '{axis}' (use x, y, or z)"));
     }
     const MAX_TOTAL: usize = 256;

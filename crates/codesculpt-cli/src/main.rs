@@ -2,7 +2,7 @@
 //!
 //! Usage:
 //!   codesculpt eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--set NAME=VALUE]... [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--out FILE] [--render PNG] [--mode section|wire|scale] [--draw SVG] [file|-]
-//!   codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] --out preview.png [file|-]
+//!   codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso|camera] [--mode section|wire|scale] --out preview.png [file|-]
 //!   codesculpt draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]
 //!   codesculpt inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] [--full] <file.(glb|3mf|obj|stl)>
 //!   codesculpt spec [--dialect pipe|compact] [--topic TOPIC] [--gbnf]
@@ -44,7 +44,7 @@ fn write_stdout_line(line: &str) -> bool {
 const USAGES: &[(&str, &str)] = &[
     ("eval", "codesculpt eval [--scene] [--terse] [--set NAME=VALUE]... [--out FILE]... [--render PNG] [--spp N] [--view VIEW] [--size 512] [--mode section|wire|scale] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--min-wall LEN] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--obj-up y|z] [--print [PRINTER[/MATERIAL]]] [--json] [--dialect pipe|compact] [file|-]"),
     ("lint", "codesculpt lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--max-faces N] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--min-wall LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]"),
-    ("render", "codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] [--mode section|wire|scale] [--camera FILE] --out preview.png [file|-]"),
+    ("render", "codesculpt render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso|camera] [--mode section|wire|scale] [--camera FILE] --out preview.png [file|-]"),
     ("view", view_cmd::USAGE),
     ("slice", slice_cmd::USAGE),
     ("from-blender", from_blender::USAGE),
@@ -63,7 +63,8 @@ const KEY_OPTIONS: &str = "KEY OPTIONS:\n\
   --out, -o FILE        Export (.glb .obj .stl .3mf .step .blend, .bambu.3mf multi-colour project for Bambu/Orca/Prusa,\n\
                         .html 3D viewer, .studio.png photo, .png preview); repeat for several files\n\
   --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
-  --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
+  --view VIEW           Preview angle: quad|front|back|right|left|top|iso|camera (default: the
+                        script's camera() if it has one, else quad); a named view wins over camera()\n\
   --size PX             Preview PNG size in pixels (default: 512)\n\
   --mode MODE           Native PNG critique mode: section|wire|scale (scale needs orthographic)\n\
   --camera FILE         Render one JSON camera frame (eye, target, up, width, height,\n\
@@ -144,6 +145,9 @@ fn canonical_view(v: &str) -> Option<&'static str> {
         "left" | "l" => "left",
         "top" | "t" => "top",
         "iso" | "hero" => "iso",
+        // the script's camera(): `auto` falls back to quad without one, `camera` requires it
+        "auto" => "auto",
+        "camera" | "cam" => "camera",
         _ => return None,
     })
 }
@@ -456,7 +460,8 @@ fn main() {
     let mut render_path: Option<PathBuf> = None;
     let mut draw_path: Option<PathBuf> = None;
     let mut render_size: usize = 512;
-    let mut render_view: String = "quad".into();
+    // `auto`: the script's camera() when it has one, else the quad sheet (the studio: iso)
+    let mut render_view: String = "auto".into();
     let mut camera_path = None;
     let mut render_mode: Option<RenderMode> = None;
     let mut preset_option = false;
@@ -560,14 +565,14 @@ fn main() {
             "--view" => {
                 preset_option = true;
                 if option_value(&args, i).is_none() {
-                    eprintln!("ERR: --view requires value (quad|front|back|right|left|top|iso)");
+                    eprintln!("ERR: --view requires value (quad|front|back|right|left|top|iso|camera)");
                     process::exit(2);
                 }
                 // validated here: the studio renderer would silently fall back to iso
                 render_view = canonical_view(&args[i + 1])
                     .unwrap_or_else(|| {
                         eprintln!(
-                            "ERR: invalid --view '{}': expected quad|front|back|right|left|top|iso",
+                            "ERR: invalid --view '{}': expected quad|front|back|right|left|top|iso|camera",
                             args[i + 1]
                         );
                         process::exit(2);
@@ -935,8 +940,12 @@ fn main() {
             // studio stills honour --spp / --view / --size, whether asked for with --out or --render
             let studio_opts = {
                 let mut so = codesculpt_core::studio::StudioOpts::from_env();
-                if render_view != "quad" {
-                    so.view = render_view.clone();
+                // an explicit --view wins over the script's camera(); `--view camera` asks for it
+                if !matches!(render_view.as_str(), "auto" | "camera") {
+                    so.use_camera = false;
+                    if render_view != "quad" {
+                        so.view = render_view.clone();
+                    }
                 }
                 if let Some(n) = studio_spp {
                     so.spp = n;
@@ -951,6 +960,9 @@ fn main() {
                 so
             };
             let write_studio = |png: &std::path::Path| {
+                if render_view == "camera" && scene.stage.camera.is_none() {
+                    return Err(codesculpt_core::SceneError::OpFailed("view 'camera' needs a camera(...) in the script".into()));
+                }
                 scene
                     .render_studio_png_bytes(export_scene, None, &studio_opts)
                     .and_then(|b| std::fs::write(png, b).map_err(|e| codesculpt_core::SceneError::OpFailed(e.to_string())))
@@ -995,6 +1007,10 @@ fn main() {
                     }
                 } else if let Err(e) = scene.export(out, None) {
                     fail_output(format!("export failed: {e}"));
+                }
+                // what glTF cannot hold of the scene's lights and world (one line)
+                if let Some(note) = scene.stage_export_note(out) {
+                    eprintln!("WARN: {note}");
                 }
             }
             for png in out_paths.iter().filter(|p| direct_png(p)).chain(render_path.iter()) {

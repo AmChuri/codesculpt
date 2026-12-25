@@ -39,6 +39,7 @@ One run checks every part, prints one line per healthy part (`--terse`), adds on
 - **Colour printing:** each colour gets a filament slot; parts in the same `| group("x")` become one multi-part object (inlays); `color_change(z, slot)` swaps filament at that height.
 - **Batches and plates:** `copies(tile, 12)` prints a part (or group) 12 times; `arrange(printer="a1")` packs every object onto beds and spills to plate 2, 3 ... (real plates in `.bambu.3mf`); `lid = lid | print(layer=0.12, ironing=true)` gives one object its own slicer settings.
 - **Several models in one viewer page:** `codesculpt view a.sculpt b.stl -o models.html`.
+- **Shots (stills, previews, `.glb`):** `camera("hero")`, `lights("product")` and `world("white")` set the camera, a light rig sized to the parts and the background in three lines; `.studio.png`, the `.png` preview and `.glb`/`.html` use them. One light: `light("area"|"point"|"spot"|"sun", at=, power=)` (only the kind is needed); an HDRI: `world(hdri="studio.hdr")` (Radiance `.hdr`; free CC0 maps at Poly Haven). Re-running replaces them, never doubles them; a named `--view` wins over the camera.
 - **Customizable models:** `w = param("width", 60, min=40, max=120, step=1, label="Width (mm)")` returns the default, or the value given with `--set width=80` (CLI, repeatable) or MCP `eval(code, params={"width": 80})`; also `param("style", "round", choices=["round", "square"])`, `param("hollow", true)` and text `param("name", "ADA")`; `group="Size"` sorts the controls. Out-of-range numbers clamp with a `WARN`. The result lists them in one `params:` line. `--out x.html` of such a script is a customizer page: a slider or field per param, live updates in the browser, STL/3MF/Bambu downloads and share links (`x.html#p.width=80`).
 
 ## Cross-engine goal planner
@@ -63,7 +64,7 @@ Exposed tools (4 tools, ~1,280 `o200k` tokens total, Native = WASM parity; optio
 - `eval` — Run transactional `CodeSculpt-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
 - `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "maker"|"deform"|"curves"|"uv"|"remesh"|"scene"`).
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.
-- `export` — Export to `.glb`, `.step`, `.3mf`, `.bambu.3mf`, `.stl`, `.obj`, `.html` viewer, `.svg`, `.png` (~2.8 ms preview), `.studio.png` (path-traced still), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`.
+- `export` — Export to `.glb`, `.step`, `.3mf`, `.bambu.3mf`, `.stl`, `.obj`, `.html` viewer, `.svg`, `.png` (~2.8 ms preview), `.studio.png` (path-traced still), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso|camera"` (default: the script's `camera()` if any).
 
 ### Viewers (one file, no server)
 - `codesculpt eval --scene --out model.html script.sculpt` (or MCP `export(path="model.html", scene=true)`) writes a self-contained 3D viewer page.
@@ -82,7 +83,7 @@ codesculpt lint --json script.sculpt                   # Deterministic Layer A l
 # (Omitting --scene exports ONLY the last-modified part.)
 # --out (repeatable, one path each): .glb .blend .obj .3mf .bambu.3mf .stl .step .html .studio.png
 # --terse: one short line per healthy part
-# --render: --view quad|front|back|right|left|top|iso
+# --render: --view quad|front|back|right|left|top|iso|camera (default: the script's camera(), else quad)
 codesculpt eval --strict --terse --critique --scene \
   --out scene.glb --out scene.html \
   --render preview.png \
@@ -159,6 +160,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - `on(base)` (rests cleanly on top of `base`) | `align(x|y|z, min|center|max, val)` | `align_z0(z)`
 - **Materials, State & Spatial Queries:**
   - `mat("name", color=(r,g,b[,a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r,g,b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)` | `color(r,g,b[,a], alpha=)`
+    - Photo textures: `mat("oak", map="oak.jpg")` is enough (box projection on every face, tile size from the part). `maps="oak"` picks up a downloaded set (`oak_color`/`_rough`/`_normal`/`_bump`, JPEG or PNG). Also `rough_map=`, `bump_map=`, `normal_map=`, `bump=1` (relief from brightness), `tile=` (mm per repeat), `project="uv"` (after `unwrap()`). Drawn in `.studio.png`, `.png` and `.glb`; other outputs get the picture's mean colour.
     - `mat("wood")` creates a default grey material. Repeat the original arguments to reuse its appearance. CodeSculpt warns if both definitions remain on scene faces.
     - Two definitions under one name keep that name on export (valid glTF, but Blender renames the second `name.001`). For a colour palette, pass or build a distinct name per colour: `def book(c, n) = box(1,1,1) | mat("book_" + n, color=c)` — `+` joins strings and numbers (`"tile_" + i` → `tile_0`).
     - Colors are display **sRGB** (`0..1`) and automatically converted to linear RGB in glTF `.glb` export (matching CodeSculpt's PNG preview).
@@ -173,7 +175,7 @@ Minimize round-trips and output tokens by treating `CodeSculpt-Pipe` as a parame
   - `curves`: `bezier([...])`, `nurbs([...])`, `sweep(profile2d, path3d, scale_end=, twist=)`
   - `uv`: `smooth(angle=35)`, `flat()`, `unwrap()`, `vcolor()` (`COLOR_0`), `decimate(ratio=)`
   - `remesh`: `remesh(voxel_size=)`, `bisect(normal=, offset=)`
-  - `scene`: `group("a/b")` parent nodes, `inst(proto, at=[...])` copies sharing one mesh (scatter with it, not `add`), `pivot("base")`, multi-part `--scene` / `scene: true` exports across `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, `.svg`
+  - `scene`: `camera("hero")`, `light("area")`, `lights("studio")`, `world("sky"|hdri="x.hdr")` (the shot), `group("a/b")` parent nodes, `inst(proto, at=[...])` copies sharing one mesh (scatter with it, not `add`), `pivot("base")`, multi-part `--scene` / `scene: true` exports across `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, `.svg`
 
 ---
 

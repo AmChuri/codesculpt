@@ -23,7 +23,7 @@ export type CodeSculptUnit = "m" | "cm" | "mm" | "um" | "in" | "ft";
 /** `html` = self-contained viewer page, `bambu.3mf` = Bambu Studio project, `studio.png` = path-traced still. */
 export type CodeSculptExportFormat =
   | "glb" | "step" | "stp" | "3mf" | "stl" | "obj" | "svg" | "png" | "html" | "htm" | "bambu.3mf" | "studio.png";
-export type CodeSculptView = "quad" | "front" | "back" | "right" | "left" | "top" | "iso";
+export type CodeSculptView = "quad" | "front" | "back" | "right" | "left" | "top" | "iso" | "camera";
 export type CodeSculptRenderView = CodeSculptView;
 
 export interface CodeSculptSyncStatus {
@@ -208,7 +208,7 @@ export interface ExportOptions extends EvalOptions {
   scene?: boolean;
   /** Render resolution in pixels for PNG exports (default `512`; `.studio.png`: width, default `900`). */
   size?: number;
-  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`; `.studio.png` default `iso`). */
+  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso|camera`, default `"quad"`; `.studio.png` default `iso`). With a script `camera()`, the default (`quad` for `.png`, `iso` or no view for `.studio.png`) shows that camera; `front|back|right|left|top|iso` still win over it. */
   view?: CodeSculptRenderView | string;
   /** Samples per pixel for `.studio.png` (default `64`; WASM renders on one core). */
   spp?: number;
